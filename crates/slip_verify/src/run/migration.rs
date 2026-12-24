@@ -410,13 +410,22 @@ impl MigrationReport {
     }
 }
 
+/// One listed `side_effect_unplaced` finding of a rejected reader (WP-631):
+/// what the finding is about, and its cause.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unplaced {
+    pub name: String,
+    pub cause: String,
+}
+
 /// The publication gate's reading of a report (WP-250).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a definite finding
     /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
-    /// clears. An indeterminate finding is evidence, not a rejection, unless
-    /// its recorded part differs.
+    /// clears. A side effect nothing places is one (WP-631). An
+    /// indeterminate finding is evidence, not a rejection, unless its
+    /// recorded part differs.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of
@@ -433,8 +442,9 @@ pub struct DefiniteRejections {
 /// The cause of an indeterminate finding whose shard names none.
 pub(super) const NO_CAUSE: &str = "not recorded";
 
-/// The name of an indeterminate finding whose recorded part differs. It is
-/// not a `changed` one: what changed is not named.
+/// The name of an indeterminate finding whose recorded part differs, or that
+/// is an emitted definition of one image. It is not a `changed` one: what
+/// changed is not named.
 pub const RECORDED_PART_DIFFERS: &str = "recorded_part_differs";
 
 /// What a report says of a reader that verify did not accept (WP-609).
@@ -443,7 +453,7 @@ pub struct ReaderFindings {
     /// Its findings by kind, listed or not, and of the indeterminate ones
     /// those under [`RECORDED_PART_DIFFERS`]; no name without one.
     pub kinds: BTreeMap<&'static str, u64>,
-    /// Its listed indeterminate findings by cause.
+    /// Its listed findings that have a cause, by cause.
     pub causes: BTreeMap<String, u64>,
 }
 
@@ -560,6 +570,12 @@ impl Report {
     /// parsed.
     pub fn migration_finding_keys(&self) -> BTreeMap<Digest, BTreeSet<Digest>> {
         self.migration_findings.clone()
+    }
+
+    /// By reader: its listed `side_effect_unplaced` findings (WP-631). A
+    /// reader without one has no entry.
+    pub fn migration_unplaced(&self) -> BTreeMap<Digest, BTreeSet<Unplaced>> {
+        self.migration_unplaced.clone()
     }
 
     /// The overlay files each reader read with its bound post-image content.

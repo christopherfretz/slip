@@ -1926,10 +1926,22 @@ fn wp120_local_classes_of_templates_end_to_end() {
     }
 }
 
+/// The differences of a run without the unit of the friend an instantiation
+/// defines, which is one in every image, right or wrong (WP-631).
+fn besides_friends(r: &EndToEnd) -> Vec<&str> {
+    let of_friend = |d: &str| d.ends_with("::<injected_friend>");
+    r.differences.iter().map(String::as_str).filter(|d| !of_friend(d)).collect()
+}
+
 /// `docs/wp/WP-119.md` item 4 (b): a namespace-scope redeclaration of a
 /// friend the class template defines, before or after the instantiation
-/// (WP-073 fix round F4). Both orders rename and verify with every rule
-/// kept; the redeclaration left behind is a difference in both.
+/// (WP-073 fix round F4). Both orders rename with every rule kept, and both
+/// images are right. WP-631 refuses them all the same, a known loss with the
+/// cause `effects/injected-friend`: where the class defines the friend is not
+/// known (`spec/verify.md` §4 step 1b). `slip_cli`'s `rename/wp631.rs` has
+/// their values.
+/// That is their only difference; the redeclaration left behind is another
+/// one in both.
 #[test]
 fn wp119_friend_redeclared_both_orders_end_to_end() {
     let after: [(&str, &[u8]); 1] = [(
@@ -1942,12 +1954,13 @@ fn wp119_friend_redeclared_both_orders_end_to_end() {
     )];
     for (name, files) in [("wp119-f4-after", &after), ("wp119-f4-before", &before)] {
         let r = end_to_end(name, files, &["main.cpp"], &["n", "f"], "g", &right);
-        assert!(r.refusals.is_empty() && r.differences.is_empty(), "{name}: {r:?}");
+        assert!(r.refusals.is_empty(), "{name}: {r:?}");
+        assert_eq!(r.differences, ["main.cpp: changed n::f(n::S<int>)::<injected_friend>"]);
         let w =
             end_to_end(&format!("{name}-wrong"), files, &["main.cpp"], &["n", "f"], "g", &|post| {
                 edit_back(post, "main.cpp", "void g(S<int>);", "void f(S<int>);");
             });
-        assert!(!w.differences.is_empty(), "{name}: {w:?}");
+        assert!(!besides_friends(&w).is_empty(), "{name}: {w:?}");
     }
 }
 
@@ -1955,9 +1968,12 @@ fn wp119_friend_redeclared_both_orders_end_to_end() {
 /// defines, redeclared at namespace scope, seen by an observer that does
 /// not instantiate the class (A) and one that does and calls it (B, where
 /// a global template `f` would take the call if it were left behind).
-/// Renamed, both verify; each wrong edit is a difference.
+/// Renamed, both images are right, and A verifies. B is a known loss: it
+/// instantiates the class, and WP-631 refuses it for that cause alone, as in
+/// the test above. Each wrong edit is another difference.
 #[test]
 fn wp119_friend_over_two_observers_end_to_end() {
+    const LOST: [&str; 1] = ["b.cpp: changed n::f(n::S<int>)::<injected_friend>"];
     let files: [(&str, &[u8]); 3] = [
         (
             "s.h",
@@ -1971,7 +1987,8 @@ fn wp119_friend_over_two_observers_end_to_end() {
     ];
     let mains = ["a.cpp", "b.cpp"];
     let r = end_to_end("wp119-i5", &files, &mains, &["n", "f"], "g", &right);
-    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert!(r.refusals.is_empty(), "{r:?}");
+    assert_eq!(r.differences, LOST);
     let wrongs: [(&str, &str, &str, &str); 3] = [
         ("wp119-i5-namespace-kept", "s.h", "int g(S<int>);", "int f(S<int>);"),
         ("wp119-i5-friend-kept", "s.h", "friend int g(S)", "friend int f(S)"),
@@ -1981,9 +1998,9 @@ fn wp119_friend_over_two_observers_end_to_end() {
         let w = end_to_end(name, &files, &mains, &["n", "f"], "g", &|post| {
             edit_back(post, path, from, to);
         });
-        let stale_a = w.differences.iter().any(|d| d.starts_with("a.cpp: stale"));
-        let b_differs =
-            w.differences.iter().any(|d| d.starts_with("b.cpp: ") && !d.contains("stale"));
+        let others = besides_friends(&w);
+        let stale_a = others.iter().any(|d| d.starts_with("a.cpp: stale"));
+        let b_differs = others.iter().any(|d| d.starts_with("b.cpp: ") && !d.contains("stale"));
         match name {
             // A keeps `f(S<int>)` (or the friend pattern) under the name the
             // rule says was renamed: stale; B shows the function changed.
@@ -2003,7 +2020,8 @@ fn wp119_friend_over_two_observers_end_to_end() {
         ("b.cpp", b"#include \"s.h\"\nint u() { n::S<int> s; return f(s); }\n"),
     ];
     let r = end_to_end("wp119-i5-alone", &alone, &mains, &["n", "f"], "g", &right);
-    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert!(r.refusals.is_empty(), "{r:?}");
+    assert_eq!(r.differences, LOST);
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         end_to_end("wp119-i5-alone-call-kept", &alone, &mains, &["n", "f"], "g", &|post| {
             edit_back(post, "b.cpp", "return g(s);", "return f(s);");

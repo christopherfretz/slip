@@ -76,6 +76,32 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+**What the premise is for, and what happens without it.** If a unit
+outside the run instantiates a template of the run, the edit can change
+what that unit does, with no error from a compiler and no finding here.
+Two forms are known, both tested
+(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
+`known_limit`):
+
+- *A stringized argument whose bound is read* (WP-526). In the outside
+  unit the template's type parameter selects an overload that deduces the
+  length of `#x`. The name in the argument is shorter after the move, and
+  the unit goes from 24 to 22. The site is listed when no observer of the
+  run instantiates the template (§9.3). When one does and its call decays
+  the literal, nothing is listed, and the outside unit can change all the
+  same. A branch that no configuration of the run compiles is outside the
+  run too, also in a file the run reads.
+- *A lookup by the namespace of an argument's type*. The outside unit adds
+  an overload to the old namespace. The moved type no longer leads there,
+  and the unit goes from 50 to 7. No observer has a record of it, so
+  nothing is listed.
+
+With the outside unit in the run, the first form is a finding of that
+unit and the edit is refused. A unit in an owned directory that the run
+does not read stops `migrate run` (`closure_gap`), unless it has no
+command in the compilation database and `--unobserved` names it. Such a
+unit is outside the run, and can change in the same way.
+
 ## 2. Declared changes
 
 ```
@@ -331,10 +357,11 @@ needs no map.
   key follows the pattern member's, and a rule that matches the member
   itself makes its key indeterminate (`tests/rules/instantiated/`).
   And a part of a unit: a rule of kind `resolved`, `default_argument`,
-  `substitution` or `operands` is refused (`RULE_ON_PART`): its key's
-  parent is its owner's mapped key, and its name a property, a
+  `substitution`, `operands` or `nominee` is refused (`RULE_ON_PART`): its
+  key's parent is its owner's mapped key, and its name a property, a
   parameter index, a substitution's kind (`spec/digest.md` §2.5,
-  WP-267) or `operands`, which no edit renames apart from the owner.
+  WP-267), `operands` or an ordinal, which no edit renames apart from the
+  owner.
 - **No rule moves an entity into or out of the unnamed namespace by
   renaming a namespace.** A rule of kind `namespace` whose `name` is the
   unnamed namespace's and whose `to_name` is not, or the reverse, is
@@ -2081,6 +2108,67 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    a `b` in another file), never removes `a` when `a ∈ Pg` (preserving
    C6), and adds `b` even when `a ∈ Pg` (matching C7). Steps 2 and 4 run
    on `Dp` and this `Dq`.
+1b. **A friend that an instantiation defines** (WP-631; `digest.md`
+   §2.1a). Every key that has a unit with flag bit 4 in `Dp` or in `Dq` is
+   one finding `side_effect_unplaced`, also when both images have the same
+   unit. Kiln's tables say in which top-level declaration a class was
+   completed, but not where inside it, nor its order against the
+   initialization of variables, nor whether a compiler may instantiate it
+   later. Images that agree there can still differ in value, so the friend's
+   presence refuses. This step comes before step 1,
+   so the key has no `indeterminate` finding. No exemption prevents the
+   finding, step 2r does not see the key, and step 5 never accepts an
+   observer that has one, whatever file declares the friend, a read-only
+   one included.
+
+   One friend is one finding. If only one image has the friend at all, its
+   own key would give `removed` or `added` in step 2; the finding of this
+   step takes the place of that row, which is neither listed nor counted.
+   A `changed` row of the friend's own unit is another fact (its text
+   differs) and stays.
+
+   *Not for an unchanged observer* (§5.5). In the overlay form an observer
+   whose post-image has the `inputs` of its pre shard, byte for byte, and
+   whose pre shard is of no base image, is the program it was: this step
+   gives it no finding. The other steps are as for every observer.
+
+   *What the step does not look at.* An earlier instantiation can also change
+   the order in which instantiated variables are initialized; this step does
+   not look at that, and such an image can be accepted (WP-631).
+
+   *Limit of `slip migrate run` and `slip rename`.* An observer that has a
+   friend defined in a class template and declared outside it, with the
+   class instantiated, is refused whatever the change to a file it reads
+   is, a move or a rename. `slip rename` then writes nothing. In ordinary
+   mode and with `--site-ladders`, `slip migrate run` publishes
+   no edit of a file that such an observer reads, for any reader of the
+   run, right or wrong. The edits of other files can still be published:
+   the run builds and verifies a new image without the withheld ones, for
+   every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
+   `--judged-control` nothing is held back file by file. The search can try
+   another spelling at a site, which can remove a friend that only the
+   image after the move has. If a reader is still refused at the end, the
+   run publishes nothing (`wp631_the_engine_and_a_reader_with_a_friend`).
+   A rename
+   moves nothing, but a new name can make another function a candidate of a
+   call, and looking at that candidate can instantiate the class earlier
+   (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
+   one program with g++ only). Right images are lost with the wrong ones
+   (`right_programs_that_the_rule_costs`,
+   `wp631_right_renames_that_the_rule_costs`). In real code no reader had
+   such a friend: 0 of 157 in the LLVM Support slice and 0 of 398 in the
+   closure of `support`, before or after the move, and 0 of 300 in a sample
+   of all of LLVM, read as it is (a friend that only an edited image
+   instantiates is not counted there). A stage that places the friend
+   instead would need a record the front end does not give: for each class
+   specialisation its place in the order of the unit's instantiations and
+   initializers, the chain of requesters up to written code, and for each
+   link whether the language demands the instantiation there or the
+   compiler may make it later. The location Kiln records
+   (`SpecInfo::point_of_instantiation`) is not enough: for two of the four
+   renames of that test it is the same for the class in both images (values
+   printed, C++17, C++20 and C++23), and for a class instantiated for a
+   candidate's parameter it is invalid.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as
@@ -2140,17 +2228,25 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    not. An `indeterminate` or `derived_indeterminate` key is counted in
    `verify.findings.recorded_part_differs` when it has indeterminate units
    in both images and each image has a digest among them that the other has
-   not. Only the publication gate reads the counter (`migrate.md` §8); the
-   verdict, its findings and the outcome tier do not.
+   not. A `derived_indeterminate` key is counted there too when one image
+   has every unit of it that the other has and beyond those an **emitted**
+   one (above), complete or not: the definition is in one image only, and a
+   program can miss it although nothing names it. Only the publication gate
+   reads the counter (`migrate.md` §8); the verdict, its findings and the
+   outcome tier do not.
 
-   A key with an indeterminate unit in one image only is not counted. If
+   Any other key with an indeterminate unit in one image only is not
+   counted. If
    the other image has a complete unit of the key, the two digests differ
    by the constant alone, whatever the program says. The post-image can lose
    a record without a change: only its walk decides who owns a declaration,
    and a skipped `#if` group of a read-only file that asks for an owned macro
    makes its `<order>` indeterminate and not that of the pre-image (§2.1).
    If the other image has no unit of the key, there is nothing to compare
-   with.
+   with. Without the mark the program is taken to reach the definition by a
+   use only, which is a row of its own. That is not so for the two known
+   wrong shapes that the mark does not see (digest.md §11, "The mark"): there
+   the finding is not counted, or there is none, until WP-711.
 
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a
@@ -2271,7 +2367,13 @@ The observer is **verified** when there is no finding.
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
      namespace alias or unpaired directive has no exception. Block-scope
-     directives are part of their function's digest.
+     directives are part of their function's digest: one whose namespace has
+     another key makes the function `changed`, or its nominee unit
+     (`digest-kinds.md` §11.12) where the function is indeterminate, and
+     neither tier accepts that. Some closures have no nominee unit, or one
+     that is indeterminate; a change there has no such finding (§8). The old
+     namespace and the one it moves to have one key, so a directive at the
+     other of the two is no finding (§8).
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -2437,8 +2539,8 @@ The observer is **verified** when there is no finding.
    signature exponential in the source. The census depends only on the
    findings, the walks, the groups and the number of step 2r pairs.
 
-   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
-   finding whose key a walk has indeterminate names its *cause*: the
+   **Causes** (WP-279). Every `indeterminate`, `derived_indeterminate` and
+   `side_effect_unplaced` finding whose key a walk has indeterminate names its *cause*: the
    first cause the post-image's walk records for the key (`digest.md`
    §2.5, §10 "Every cause is kept": the one the walk met first) when that
    walk has the key indeterminate, else the pre-image's. The causes form
@@ -2703,13 +2805,25 @@ units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
 compared (§4.1). Those units write what each construct selected. A
 holder accepted through a changed string site discharges like any
-other: G-str passes a literal only as the operand of an array-to-pointer
-decay, in a frame that is otherwise equal (the relaxed digest covers
-every row but the literal's own), so the holder's every selection is the
-same in both images and only the pointer's target text differs. What
-reads the literal's bound (`sizeof`, a reference to the array, a
-template deducing `N`, an array initialised from it, a literal as a
-template argument) leaves no string site: the literal is then a
+other. G-str requires a same-stream array-to-pointer decay or a proven
+deferred pattern (§4.4, WP-526). A deferred call has no selection yet.
+Each instantiated use is checked in its own right. The relaxed frame
+still covers every row but the literal's own, so the selections in
+that holder must agree between the two images. A compiler builtin that
+reads the literal through a pointer (`__builtin_object_size`,
+`__builtin_strlen`) leaves a string site. It is accepted although its
+value changes when the call is evaluated at run time, or initializes a
+variable that is not a constant. A constant here is a `constexpr`
+variable, or a `static` or namespace-scope `const` variable of integral
+or enumeration type that is neither `volatile` nor `thread_local` and
+whose initializer is a constant expression (one that calls
+`__builtin_object_size` with type 0 or 2 on the literal is not). As an enumerator, a case
+label, an array bound or the value of a constant, the changed value is a
+finding, in a template for each instantiation. In a template that no
+unit of the run instantiates it can be accepted, and is not listed. What reads the
+literal's array itself (`sizeof`, a
+reference to the array, a template deducing `N`, an array initialised from
+it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
@@ -2987,7 +3101,8 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit above bit 3 (`BadFlags`);
+   - every unit's `flags` has no bit above bit 4, and bit 4 only on an
+     indeterminate unit of the `tu` group (`BadFlags`);
    - `count` is the number of units (`CountMismatch`);
    - `indeterminate` is the number of units with the flag
      (`IndeterminateMismatch`);
@@ -3098,7 +3213,12 @@ space, ownership has no effect there). When the range is a body range (tier
 `PpRecord::expansions_of`), each through Kiln's `Origin::Body` of an
 expansion of that definition: an expansion whose copy of the name is not a
 resolved reference with `K` (it is stringised only, or names another entity)
-keeps the claim from holding. Under a namespace rule the exact-range check is
+keeps the claim from holding. **If §10.2 rule 6 decides the claim, that
+answer replaces both sides:** the claim holds iff the rule says *holds*, and
+neither `held` nor the pre check is asked. The rule has read both parses.
+One text in a `#define` can then stand in the literals for a different
+overload at each expansion, if each selects what it selected before.
+Under a namespace rule the exact-range check is
 one-sided: *pre* requires an exact single-name range, while *post* uses
 §10.2's `held` (any answering reference ending at `hi`), so extra tokens before
 the name in the post range are caught on the substituted copy by `stream'`
@@ -3122,6 +3242,53 @@ has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1)
 finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
+
+**Dependent calls (WP-526).** Patterns and instantiations both require
+the stringization and edited-argument proof in `digest.md` §9. A dependent
+call can have no array-to-pointer decay in the pattern's stream. In
+that case Kiln must prove the whole literal's aggregate use `Deferred`
+in an exact, nonempty enumeration of direct holders in that command.
+A single `Unknown` or `LengthObserved` holder prevents this proof.
+The pre and post images must agree on the use proof, including whether
+a concrete decay was observed. Neither image borrows a conversion,
+a holder, or a claim from the other. The comparison still checks every
+other byte and every specialization's own stream.
+
+The absence of an instantiation is never treated as evidence of a decay.
+An accepted pair records each changed string site its pattern defers in
+`changed`, with the `string` bit and `rows` 1 when an instantiation in
+this command decays the literal, else 0 (`model.md` §8.11). A site with
+no such row in the whole run is residue `pattern_unwitnessed`, as a set
+site is (§9.3): listed; under the closed-world premise (§1.1) it is
+accepted by outcome, not strict; without the premise `slip verify` still
+prints `verified` beside the list. A literal that the pattern's own stream
+decays needs no instantiation and is not recorded there.
+
+When the literal has no array-to-pointer conversion in its own stream, a
+use that Kiln answers `Unknown` keeps it strict, so the edit is refused. A
+literal with that conversion is accepted without asking Kiln, also where
+Kiln would answer `Unknown`. It stays strict in the condition of a
+`static_assert`, in a template argument and in a `decltype` operand. An
+argument of `__builtin_object_size` is a use that Kiln answers `Unknown`,
+and at run time the program's value changes.
+
+Many of these refusals are lost moves, not wrong images: every use decays
+the literal, and Kiln does not prove it. Known at this pin:
+
+- any use inside a lambda with an instantiation; a range `for`; a
+  `constexpr` function; a pack expansion; the initializer of a `static`
+  local variable, and what else Kiln's rule R1 excludes; an explicitly
+  specialized or befriended callee;
+- refused in the pattern alone, with the instantiation accepted: a call of
+  a function template of a namespace; a call of a non-static member
+  function through a dependent object (`T().rep(#x, x)`) or through `this`;
+  insertion into a stream-like class (`o << #x`); a literal that is an arm
+  of `?:`; a parameter of class type that is built from `const char *`.
+
+The list is not complete. Kiln's rules D1 to D3 and R1 to R3 say which uses
+of an instantiation it proves, and its rule for `Deferred` which uses of a
+pattern (`spec/ast.md` there). A default argument, a `requires` clause and a
+`noexcept` operand are no function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -4317,6 +4484,7 @@ Finding := kind:  FindingKind
 FindingKind := changed = 0 | removed = 1 | added = 2 | indeterminate = 3
              | derived_changed = 4 | derived_indeterminate = 5
              | derived_only_pre = 6 | derived_only_post = 7          (WP-155)
+             | side_effect_unplaced = 8                              (WP-631)
 ```
 
 Findings are ordered by `(rank, file, key)`: `file` and `key` by their
@@ -4330,8 +4498,9 @@ bytes, and `rank` from the kind:
 | `derived_changed` | 4 | 3 |
 | `derived_only_pre` | 6 | 4 |
 | `derived_only_post` | 7 | 5 |
-| `indeterminate` | 3 | 6 |
-| `derived_indeterminate` | 5 | 7 |
+| `side_effect_unplaced` | 8 | 6 |
+| `indeterminate` | 3 | 7 |
+| `derived_indeterminate` | 5 | 8 |
 
 - The findings that say a unit differs come before those that say a unit
   is unknown: a `derived_changed` finding is within the first `limit`
@@ -4374,7 +4543,7 @@ are the same whether or not the comparison was restricted to `G`:
   (which no group sum holds, step 1), is not the same. Groups are paired across the images by `(class, file)`; so given
   only the groups of `G` the comparison decides the same as given all
   groups, since a group outside `G` has the same units in both.
-- For `indeterminate` and `derived_indeterminate`: `pre` is the digest of
+- For `indeterminate`, `derived_indeterminate` and `side_effect_unplaced`: `pre` is the digest of
   the key's indeterminate unit in the pre-image when there is exactly one
   such unit (counting multiplicity: one unit in two groups is two), else
   absent; `post` likewise. `file` is the file of the first
@@ -4438,6 +4607,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| a nominee unit (`digest-kinds.md` §11.12) | the name of the unit that holds the declaration, and `::<K n>`, `K` the declaration's kind (`using_directive`, `namespace_alias`, `using_declaration`, `using_enum`) and `n` its ordinal: `g(int)::<using_directive 0>` |
 | an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
@@ -4518,6 +4688,7 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- A nominee unit (`digest-kinds.md` §11.12) is traced at its declaration.
 - An operand unit (`digest.md` §2.4) is traced as its parent's stream
   is, with the parent's numbering: its first mark at its parent's
   place, then a mark at each operand's expression where the operand
@@ -4580,7 +4751,7 @@ say without recording where each node ends ("Open questions").
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
-| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
+| `indeterminate`, `derived_indeterminate`, `side_effect_unplaced` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
 
 For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
@@ -4777,7 +4948,7 @@ FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
                   "where": <Where of spec/model.md §10, or null>,
-                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "cause": <str or null> /* indeterminate, derived_indeterminate and side_effect_unplaced only; WP-279 */,
                   "field": <str> /* only when its shard names one; WP-287 */,
                   "reason": <str> /* only when its shard names one; WP-287 */ }
 
@@ -4892,6 +5063,19 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   individual markers within one literal; a literal with two markers contributes
   `1`, while keeping the JSON field name `markers`), and `listed` is the first
   100 by `(name, key)`.
+  For accepted changed pattern literals with the deferred proof, the
+  optional `deferred` array has one row per such command in plan order.
+  Each gives the plan `index`, `main`, `count` of those sites, and the
+  `unwitnessed` subset with no concrete decay in this command. The job
+  emits the corresponding nonzero counters `verify.relaxed.deferred_strings`
+  and `verify.relaxed.unwitnessed_strings` only after the whole pair
+  passes. They equal the number of string sites recorded in `changed`
+  and of those with no row. A shard where they do not is not believed.
+  The array is per command; the residue is per run (§9.3), so a site
+  counted here is residue only if no other command instantiates it.
+  Text notes say `observer deferred
+  to instantiations` and, for a nonempty subset, `accepted with no
+  instantiation observed`. Nothing is added to other reports.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
   (at most 100, then `note: stringised argument changed: <n> more`). Under
   `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
@@ -4981,7 +5165,7 @@ Counters of a verify shard, added to those of the parse and of
 |---|---|
 | `verify.groups.differing` | groups of `G` (§4.1); 0 when the sums were equal |
 | `verify.findings` | findings (`total`) |
-| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post` | findings of each kind, all eight always present when there is a verdict (the last two since WP-155) |
+| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post`, `.side_effect_unplaced` | findings of each kind, all nine always present when there is a verdict |
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
@@ -4995,7 +5179,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
-| `verify.findings.recorded_part_differs` | of the `indeterminate` and `derived_indeterminate` findings, listed or not, those whose recorded part differs (§4 step 3, WP-609): the publication gate rejects their reader; only when not 0 |
+| `verify.findings.recorded_part_differs` | of the `indeterminate` and `derived_indeterminate` findings, listed or not, those whose recorded part differs, or of which one image alone has an emitted unit (§4 step 3, WP-609): the publication gate rejects their reader; only when not 0 |
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only definite findings (`migrate.md` §8) these are; only when not 0 |
 | `verify.findings.nomination_excluded.moved_parent` | findings in otherwise matching pairs whose enclosing namespace itself moved (WP-492), only when nonzero |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
@@ -5011,7 +5195,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
-`verify.findings` and the eight by kind always (the job writes them with
+`verify.findings` and the nine by kind always (the job writes them with
 every verdict), and one without any of them is not believed: the
 observer is `failed`, "the shard has no counter <name>" (§7, WP-114).
 The counters by kind are what
@@ -5169,7 +5353,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
-| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
@@ -5290,6 +5474,141 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
+
+- **A block-scope declaration at the old namespace or the new one**
+  (WP-602). A using-directive or a namespace alias at block scope refers to
+  its namespace as one entity (`digest-kinds.md` §2.4), and under the rule the
+  old namespace and the one it moves to have one key. The image can hold both:
+  a member stays, the old one is left empty, or a dependency opens it. A
+  declaration that names the one where it should name the other has no finding
+  of its own. What it names is a means; a reference found through it that
+  changed is a finding wherever the lookup is recorded. A run may keep the old
+  name for the members that stay or take the new one for those that moved, and
+  it writes no second directive in a block. A namespace that is neither is a
+  finding. At namespace scope the declaration must name each part that holds
+  something (`digest.md` §3.4).
+  (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`,
+  `a_use_of_an_alias_left_at_a_split_namespace_is_compared`.)
+
+  **Known wrong result.** The operator that a local class's explicitly
+  defaulted comparison picks is in no finding. If it is found through the
+  directive and the directive names the other of the two, the comparison can
+  pick another operator, and an image with other behaviour is `verified`.
+  This holds for each comparison, `==`, `!=`, `<` and the others, and `<=>`,
+  also one synthesised from `==` and `<`. The ordinary mode and site ladders
+  both publish such images. WP-611 is to cure this.
+  (`known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison`,
+  `known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`,
+  `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
+  `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
+
+- **A block-scope directive into a namespace that a dependency also opens**
+  (WP-602). A lost move, never a wrong result. A read-only header that opens
+  the destination namespace keeps its part there, so that namespace has two
+  keys in the image: the rule's, which is the old name's, for the part that
+  moved, and its own for the dependency's part. A using-directive or a
+  namespace alias at block scope writes one reference, the own key. The
+  original wrote the old name's key. When the edit redirects such a
+  declaration to the destination, its function is `changed` although the
+  image is right, also when nothing is found through the declaration.
+  Neither tier accepts it. At namespace scope the declaration's unit has
+  alternates for this (`digest.md` §3.4); a function's unit has none.
+
+  What is lost is more than the function. The ordinary loop and site ladders
+  freeze each compile command that sees it, with everything the command would
+  have moved. When it is defined in a header, that is every command that
+  includes the header and the dependency's. A run whose loop has no such
+  fallback, as the judged search has none, publishes nothing at all because
+  of one such function. WP-613 is to cure this.
+  (`lost_move_*` in `migrate_run/block_scope_names.rs`,
+  `rules/views/b1-block-scope`.)
+
+- **A function that is indeterminate for another reason** (WP-602), such as
+  one with an array of variable bound (`VariableArray`). Verify answers
+  `not_verified` for a right image and a wrong one alike. Its block-scope
+  declarations are still compared, each in a nominee unit
+  (`digest-kinds.md` §11.12), and one that names another entity is
+  `changed`, but for the closures of the next entry. What else is found in the
+  function has no finding that decides: an operator picked through the other
+  half of a split namespace leaves the `indeterminate` rows alone, as the right
+  image does. The publication gate (`migrate.md`) rejects such a row only if
+  the recorded part differs (§4 step 3, WP-609); WP-644 is to record the bound.
+  A run with site
+  ladders publishes neither image, because verify does not accept the reader
+  (WP-571).
+  (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
+  `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
+  Where the edit rebinds an operator in the bound itself, the bound can become
+  a constant. The function is then determinate in the image, and the nominee
+  unit it had before is `removed`.
+  (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
+
+- **A block-scope declaration in a closure that no deciding unit holds**
+  (WP-602). Known wrong results; the images were accepted, or published,
+  before WP-602 too.
+
+  A closure in a type at namespace scope, or in a base or a member's type of a
+  local class, has no nominee unit when its unit's stream does not meet it
+  (`digest-kinds.md` §11.12). Verify answers `not_verified` for the right image
+  and for one whose directive names another namespace, and no finding is on the
+  directive. When the closure is called through the type, the wrong image can
+  return another value. The gate on findings rejects a `derived_changed` row,
+  and an `indeterminate` one whose recorded part differs (WP-609). In a base or
+  a member's type of a local class the wrong image can have neither.
+
+  Two assertions of one namespace that differ at most inside their lambdas have
+  one key for both. Their nominee units collide and are `indeterminate`, in the
+  right image as in the wrong one.
+  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`, for
+  both.)
+
+  What a run publishes depends on its mode, and on which namespace moves.
+
+  - *The ordinary mode*, when the namespace that holds the closure moves: the
+    declaration in it is not edited, and finds the destination's `sys` or `E`
+    in place of the one it found before. For a closure in a type at namespace
+    scope and for the two assertions a row says that something changed, and
+    since WP-609 the gate refuses the image. For a closure in a base or a
+    member's type of a local class no finding says so, and the wrong image is
+    published, as before WP-602. So is one for a closure that a type only
+    measures, where no value depends on the declaration.
+    (`a_moved_closure_with_a_changed_row_is_refused`,
+    `known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode`,
+    `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
+    When instead the namespace that the directive names moves, the ordinary
+    mode leaves the tests' programs as they are.
+  - *Site ladders* publish none of these wrong images. For a using-directive,
+    as in the tests' programs, a ladder run publishes nothing when verify does
+    not accept a reader (WP-571). That is not a finding: the right images are
+    withheld for the same reason, a known loss, and nothing names the
+    directive. For a `using enum`, and for some uses of an alias or a
+    using-declaration, the run rejects the step and the program stays as it is,
+    as before WP-571.
+  - *The judged engine* (`--judged-control`) publishes none of the tests'
+    programs, right or wrong, whichever namespace moves. It stops with
+    `rejected`, because it needs an accepted verdict for every reader too.
+    (`the_engine_withholds_an_undecided_*`.)
+  (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
+
+  A member using-declaration of a local class is compared by its shadow units.
+  In a lambda the shadows are no units, and nothing else holds what the
+  declaration names. An image where it names another base is `verified`, and a
+  defaulted comparison that uses it can give another value.
+  (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`.)
+
+- **A lambda in the dependent qualifier of a block-scope using-declaration**
+  (WP-602), such as `using sys::V<T, [] { return 1; }()>::m;`. A loss. The
+  qualifier is written (`digest-kinds.md` §2.4), but the function's numbering
+  of its local types does not find the closure in it (`undeclared_local`,
+  `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
+  and the right image is `not_verified`. Before WP-602 nothing was written and
+  the right image was `verified`, as was the wrong one. The ordinary mode still
+  publishes the right image; site ladders withhold it, because verify does not
+  accept the reader (WP-571).
+  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
+  `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every
@@ -5489,6 +5808,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   instantiated (WP-153 review, `zz153-q2`). The rule of §4 step 3 is as
   good as the match between the front end's compatibility level and the
   compiler of the compilation database.
+- **The order of start-up** (WP-631). An earlier instantiation can also change
+  the order in which instantiated variables are initialized; §4 step 1b does
+  not look at that, and such an image can be accepted (WP-631).
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of
@@ -5502,7 +5824,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   is not marked.
 - **An instantiation observed by its symbol, or by order alone** (WP-609).
   A weak declaration whose assembler label spells the mangled name of an
-  instantiated function sees whether one image instantiates it; two
+  instantiated function that has no label itself sees whether one image instantiates it; two
   initialisers of implicitly instantiated specialisations can run in
   another order when one of them is instantiated earlier. The first is
   text no fact ties to the entity; the second order is unspecified
@@ -5604,8 +5926,13 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   report, a finding only under `--strict-names`. A note does not say
   whether the rules account for the change (§4.4; "Open questions").
   The `line()` and `column()` of a passed-on `source_location` are
-  neither verified nor noted: any edit above them moves them. Strings
-  read at compile time are verified by value.
+  neither verified nor noted: any edit above them moves them. The same
+  holds for `__builtin_COLUMN()` and `__builtin_LINE()`: a column or line
+  value that reaches run time is neither verified nor noted, whether it is
+  passed on or tested there. One read at compile time is compared by the value
+  the front end computes; inside a macro expansion that value can be wrong
+  (WP-603.md §4).
+  Strings read at compile time are verified by value.
 - **Other languages and build files.** A name held in a file that is not
   a C++ translation unit of the run: a renamed `extern "C"` function
   called from `.c` files the run does not parse, a linker or version
@@ -5711,9 +6038,13 @@ moved, not only how many. One row per entity and count it is in (an
 entity in the `direct` of two rules has two rows; two entities of one
 key and name are two rows), ordered by `(how, rule, key, keyed, name)`;
 at most 64 rows of one how, the rest counted in `named_more` (not 0 only
-beside 64 rows of that how). The walk writes it beside the counts it
-names (`slip_digest::rule_use::finish`); the reader checks it agrees
-with them (§9.3).
+beside 64 rows of that how). An entity with no ownership row (a
+using-shadow, or a declaration keyed by its content) gets a place only
+after all others, and `digest.rule_use.unlisted_rowless.<rule>` counts
+the unlisted ones of a rule's `direct` and `kept_via` when there are any
+(WP-571): no plan moves such an entity by itself. The walk writes `named`
+beside the counts it names (`slip_digest::rule_use::finish`); the reader
+checks it agrees with them (§9.3).
 
 ```
 
@@ -6306,7 +6637,9 @@ under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, or whose `named` disagrees with its counts (WP-220 fix
 round 2: per how, the rows and `named_more` add up to the sum of the
 `direct`, `kept_via` or `unfit` counts; per rule, or kept index for
-`kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
+`kept_unfit`, there are no more rows than its count; and a rule's
+`unlisted_rowless` counter, §9.1, is no more than its rows leave out),
+an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
 rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, has any
@@ -6528,7 +6861,8 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
 matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
-non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+non-empty `changed` folds its changed sites, set sites and the string
+sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
 is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
 `(pattern, index)`. Any changed site whose folded `rows == 0` across every
@@ -7047,7 +7381,8 @@ file is in the parse's `inputs`:
    list: the name range of the reference in **every expansion** of that
    definition, so each expansion's reference answers an obligation there,
    and one with another key, or an unresolved name in one expansion,
-   fails it (rule 5). A definition never expanded in the observer gives
+   fails it (rule 5). For a call under a namespace rule, rule 6 decides
+   instead. A definition never expanded in the observer gives
    no reference, and its obligation is not seen. A reference
    whose name has no such range takes no part. Neither does one whose
    range lies in a file Kiln re-encoded when it loaded it (invalid
@@ -7090,16 +7425,116 @@ file is in the parse's `inputs`:
      use, in the replacement list of a definition the observer never
      expands, or in a name the table does not record.
 
+   Rule 6 replaces this answer for a call in a replacement list.
+
    An answer covers the names the table records at the range, and no
    other: a use of the same bytes that Kiln does not record, or records
    with no name range, cannot make the obligation fail (§10.7, the named
    hole).
+6. **Calls in a replacement list, under a namespace rule** (WP-549,
+   WP-610). An edit in a `#define` has one text and its obligation one key,
+   `K`, but each expansion can select another overload. So the observer
+   compares, expansion by expansion, what its parse of the original
+   selected with what its parse of the post-image selects. The result
+   replaces the answer of rule 5. `K` decides only what (c) says.
+
+   **When.** All of these hold:
+   - the run has a namespace rule;
+   - the obligation is the only one whose range is the post range of a
+     replacement, with text on both sides (a **markable** edit; an
+     insertion is none), and this observer requires of it no written role,
+     or the role expression name (D-1, below);
+   - the end of the edit's post range is in the replacement list of a
+     definition of the post-image parse, or this cannot be excluded: the
+     preprocessing record is not whole, or a definition that may be in that
+     file has no bytes;
+   - a **call answers** in one of the two parses. That is a reference with
+     the role expression name to a function or function template, whose
+     whole written name, qualifier included, is exactly the edit's range in
+     that parse, at tier 2; or an expression name without a referent at tier
+     2 that ends where the range ends and does not start before it.
+
+   Otherwise rules 2 to 5 decide. The rule is not limited to macros that
+   make a string, and not to sites where two readers differ.
+
+   **(a) What a parse selects.** The expected expansions are all expansions
+   (Kiln's `PpRecord::expansions_of`) of every definition whose replacement
+   list holds the end of the range. A header read twice gives two such
+   definitions. The parse has an answer only if
+   - the preprocessing record is whole and every definition that may hold
+     the range has bytes;
+   - each expected expansion gives at least one call that answers. A call
+     belongs to the expansion that Kiln's `Origin::Body` names for its first
+     token;
+   - all calls of one expansion select one function. There is more than one
+     if an argument is delivered several times, and their number counts;
+   - that function's origin (rule 4) has a key: in the original under no
+     rule, with every file read-only, and in the post-image under the run's
+     rules and ownership, as in rule 4. Both are keys of the original;
+   - no other name of rule 1 is at the place: none that ends where the range
+     ends, does not start before it and is not such a call. Examples are a
+     dependent name, a name in another role, an entity of another kind, and
+     a written name that is longer or shorter than the range;
+   - at least one expansion is expected.
+
+   **(b) Which expansion is the same.** An expansion is known by its place:
+   from the inner one out to the one written in a file, the place of the
+   macro name that invokes it and the place of the `#` of its definition.
+   Each place is a file and the byte range of the token, with the places of
+   the `#include`s through which the file was read. The places of the
+   original are carried to the post-image over the spans of the overlay. A
+   parse has no answer if a place is inside an edit, in a file that changed
+   and has no spans, in a file without a subject path or that Kiln
+   re-encoded, or in no file, and none if two expected expansions have the
+   same places. The order of the expansions, their number and their text
+   identify nothing.
+
+   **(c) One overload family.** In the original, all selected functions must
+   have an identifier as their name, and have that name and the owner in
+   common. The owner is the global scope or an entity with a key; a function
+   with C linkage has none. `K` must be the key of a member of this family:
+   an expansion of this observer selects it, or this parse declares a
+   function or function template of that name and owner with that key. A
+   spelling alone proves nothing. The post-image needs no such check,
+   because it has to select the same keys. This check refuses a right image
+   if the observer does not declare the function with key `K`
+   (`spec/landed/migrate/WP-610.md`, Limits).
+
+   **(d) The answer.** The obligation
+   - **holds** if both parses have the same expansions, at least one, and
+     each selects the same key in the post-image as in the original, with
+     the same number of calls;
+   - **fails** in every other case: a parse in which a call answers has no
+     answer by (a) to (c), an expansion exists on one side only, or it
+     selects another key or has another number of calls. This is so also if
+     the new selection is `K`, and if every other expansion agrees.
+
+   `found` (§10.4) is the key that the expansion selects now, if (a) to (d)
+   name one. If they name none and rule 5 had found a key that is not `K`,
+   that key stays, with both reasons in `name`.
+
+   **(e) The parse of the original.** It is the one of §5.2 step 4, of the
+   base with its overlay if the run has one. If the sums are equal (step 3)
+   there is no such parse, so if a call answers in the post-image the job
+   makes one for this rule alone. Its inputs must be those of the map shard.
+   If they are not, or it does not parse, the observer is unverifiable
+   (`pre-image: macro expansion inputs no longer match the map`). If the
+   sums are equal and no call answers in the post-image, rules 2 to 5 decide.
+   They also stay the answer of an observer that is unverifiable before the
+   parse of the original.
+
+   **(f) What it gates.** The answer is the observer's row in the
+   `spellings` section, judged over the run as in §10.3, and it is the
+   string claim of the edit for both sides (§4.4).
 
 A name in a macro argument that is substituted twice gives two
 references with one name range; each must have the key. So does a name
 in a replacement list, once per expansion of its definition (tier 2):
-`#define CALL(x) legacy::f(x)` expanded in three functions gives three
-references with the one range of `f` in the `#define`.
+`#define SIZE() sizeof(legacy::S)` expanded in three functions gives three
+references with the one range of `S` in the `#define`. For a call under a
+namespace rule each reference must instead select what it selected before
+(rule 6): if `f` has overloads, `#define CALL(x) legacy::f(x)` can select
+another one in each of three functions, and no single key is right for all.
 
 A failed obligation does not change the observer's `Verdict` (§6): the
 comparison is of digests and stays what it is. It is recorded beside the
@@ -7221,9 +7656,11 @@ Span   := first: uv, count: uv       count at least 1
 Failed := index: uv
           found: opt<KeyId>          the key, under the rules, of the origin of the first answering reference
                                      in unit order that does not have the obligation's key; absent if it has none,
-                                     or if the first that fails is an unresolved name (§10.2 rule 1)
+                                     or if the first that fails is an unresolved name (§10.2 rule 1);
+                                     for an expansion, as §10.2 rule 6 says
           name:  str                 that entity as a person would write it (§6.1), or, for an unresolved name,
-                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`;
+                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`,
+                                     or the place of the expansion and what is wrong with it (rule 6);
                                      for the report only
 ```
 
@@ -7379,7 +7816,9 @@ obligation pass on its word.
 
 For a name written as a spelled piece: in every observer that resolves
 the name where the piece landed, it denotes the entity whose key the
-piece carries, and at least one observer resolves it. It does not show
+piece carries, and at least one observer resolves it. For a call in a
+replacement list under a namespace rule it shows that each expansion selects
+the function it selected in the original (§10.2 rule 6). It does not show
 that the edit was right to name that entity, and it shows nothing about
 a literal piece, a copy, or a name the front end does not record a
 reference for (a declaration's own name). Those are judged by the

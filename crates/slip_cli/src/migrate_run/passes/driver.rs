@@ -2,6 +2,63 @@
 use super::*;
 use crate::migrate_run::judge::Basis;
 
+/// WP-571. Lose the edits of `m.cpp` from the offset `WP571_LOSE` on, as a
+/// planner does which misses an opening. Every reader accepts that image.
+pub(in super::super) fn lose(set: &mut EditSet) {
+    let Ok(from) = std::env::var("WP571_LOSE") else { return };
+    let from: u64 = from.parse().unwrap();
+    let Some(file) = set.files.iter().position(|f| f.path.ends_with(b"/m.cpp")) else { return };
+    let kept: Vec<_> = set.edits.iter().map(|e| e.file as usize != file || e.lo < from).collect();
+    let mut each = kept.iter();
+    set.edits.retain(|_| *each.next().unwrap());
+    set.groups.clear();
+    if let Some(flat) = &mut set.flat {
+        let mut each = kept.iter();
+        flat.provenance.retain(|_| *each.next().unwrap());
+    }
+}
+
+/// The same for a set the run already named.
+pub(in super::super) fn lose_from(id: &mut Digest, set: &mut EditSet) {
+    let edits = set.edits.len();
+    lose(set);
+    if edits != set.edits.len() {
+        *id = slip_model::formats::content_id(&set.to_bytes()).unwrap();
+    }
+}
+
+/// The same loss in the image of the last pass.
+pub(in super::super) fn lose_banked(store: &Store, bank: &mut Bank) -> Result<()> {
+    let edits = bank.flat.edits.len();
+    lose(&mut bank.flat);
+    if edits != bank.flat.edits.len() {
+        let built = slip_apply::flatten::build_flat(&bank.flat, &DiskFiles)
+            .map_err(|e| Failure::Input(format!("split image: {e:?}")))?;
+        for (id, bytes) in &built.blobs {
+            assert_eq!(*id, store.publish_blob(bytes).unwrap());
+        }
+        let mut overlay = built.overlay;
+        include_base(&mut overlay, &bank.overlay);
+        bank.overlay = Arc::new(overlay);
+    }
+    Ok(())
+}
+
+/// The placement records of a sweep's last image are lost. The pass then
+/// reports none of its movers as moved.
+pub(in super::super) fn unplaced(evidence: &mut crate::verify_diagnostics::Evidence) {
+    evidence.missing |= std::env::var_os("WP571_UNPLACED").is_some();
+}
+
+/// Reject every change of one file at the final gate.
+fn refuse(checked: &mut Gate, current: &Bank, file: &[u8]) {
+    let mut files = current.overlay.files.iter().enumerate();
+    let (i, file) = files.find(|(_, f)| f.path.ends_with(file)).unwrap();
+    checked.clean = false;
+    checked.points = file.spans.iter().map(|s| (i, s.post_lo, true)).collect();
+    assert!(!checked.points.is_empty());
+}
+
 pub(in super::super) fn challenge(
     basis: &Basis<'_>,
     frames: &mut [Frame],
@@ -9,8 +66,29 @@ pub(in super::super) fn challenge(
     checked: &mut Gate,
     rule: &MigrateRule,
     survey: &KeyedShards<'_>,
+    judge: &mut super::super::judge::Driver,
 ) -> Result<()> {
     let Ok(case) = std::env::var("WP530_CASE") else { return Ok(()) };
+    if case == "unedited" {
+        // A replay which drops every edit of the first pass. All its movers
+        // stay, also one that no recorded opening declares.
+        let first = &mut frames[0];
+        first.ladders.reset_all();
+        let repair = first.rebuild(basis, 1, rule, survey, &mut String::new())?.unwrap();
+        assert!(repair.set.edits.is_empty());
+        let opened: BTreeSet<_> =
+            first.table.roots.values().flatten().flat_map(|r| &r.units).copied().collect();
+        let (opened, unopened): (Vec<_>, Vec<_>) =
+            first.movers.iter().partition(|&k| opened.contains(k));
+        assert!(!opened.is_empty() && !unopened.is_empty());
+        assert!(opened.iter().all(|k| repair.declared.kept().contains(k)));
+        assert!(repair.movers.is_empty());
+        let err = &mut io::stderr();
+        assert!(gate(basis, &repair.image, &repair.declared, judge, err)?.clean);
+        // The run has to replay from the first pass.
+        refuse(checked, current, b"/m.cpp");
+        return Ok(());
+    }
     let [first, second] = frames else { panic!("expected two banked passes") };
     let units = first.creations.units();
     assert_eq!(units.len(), 2);
@@ -18,16 +96,7 @@ pub(in super::super) fn challenge(
     if case == "drop" {
         // Reject the ADL changes at the final gate. Replay must drop their
         // pass-1 insertion, keeping the independent edits to the other file.
-        let (i, file) = current
-            .overlay
-            .files
-            .iter()
-            .enumerate()
-            .find(|(_, f)| f.path.ends_with(b"/b.cpp"))
-            .unwrap();
-        checked.clean = false;
-        checked.points = file.spans.iter().map(|s| (i, s.post_lo, true)).collect();
-        assert!(!checked.points.is_empty());
+        refuse(checked, current, b"/b.cpp");
         return Ok(());
     }
     assert_eq!(case, "rebuild");

@@ -95,6 +95,8 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
+#[path = "verify_wrong_images/block_scope_names.rs"]
+mod block_scope_names;
 #[path = "verify_wrong_images/wp284.rs"]
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]
@@ -1313,6 +1315,9 @@ wrong_images! {
     wp469_type_and_function_right => "wp469/type-and-function-right";
     // WP-609: the row that the publication gate has to refuse.
     wp609_c_linkage_default_argument => "wp609/c-linkage-default-argument";
+    wp571_split_in_one_file => "wp571/split-in-one-file";
+    wp571_split_across_files => "wp571/split-across-files";
+    wp571_split_across_files_right => "wp571/split-across-files-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

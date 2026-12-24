@@ -5,7 +5,7 @@ the changed row of that template's specialization. In `eq_base` and `lt_conv`
 the class stays because a member of it has no definition to move.
 The `include_vector_` programs only include a header of C++20 whose templates
 have a `using enum`: a guard against the loss of every file that does so.
-//== std_swap c++23 7 7
+//== std_swap c++23 7 7/7/-
 //stay llvm::sys::std_swap::Arg
 #include <utility>
 namespace llvm::sys::std_swap {
@@ -15,7 +15,7 @@ inline void swap(Arg &a, Arg &b) { int t = a.v; a.v = b.v; b.v = t; ++swaps; }
 int right() { std::pair<Arg, int> a, b; a.swap(b); return swaps == 1 ? 7 : 50; }
 }
 int main() { return llvm::sys::std_swap::right(); }
-//== eq_base c++20 7 7
+//== eq_base c++20 7 7/7/-
 #include <utility>
 namespace base { struct B { int k = 0; }; inline bool operator==(const B &, const B &) { return true; } }
 namespace llvm::sys::eq_base {
@@ -25,7 +25,7 @@ void show(const Arg &a) { if (false) a.print(); }
 bool right() { Arg a, b; a.v = 1; b.v = 2; return !(std::make_pair(a, 1) == std::make_pair(b, 1)); }
 }
 int main() { return llvm::sys::eq_base::right() ? 7 : 50; }
-//== lt_conv c++23 7 7
+//== lt_conv c++23 7 7/7/-
 #include <set>
 namespace llvm::sys::lt_conv {
 struct Arg { int v = 0; int k = 0; operator int() const { return k; } void print() const; };
@@ -34,7 +34,7 @@ void show(const Arg &a) { if (false) a.print(); }
 bool right() { Arg a, b; a.v = 1; b.v = 2; return std::set<Arg>{a, b}.size() == 2; }
 }
 int main() { return llvm::sys::lt_conv::right() ? 7 : 50; }
-//== hash_template c++17 7 7
+//== hash_template c++17 7 7/7/-
 namespace gen { template <class X> int hash_value(const X &) { return 0; } template <class X> int get(const X &x) { return hash_value(x); } }
 namespace llvm::sys::hash_template {
 struct Arg { int v = 0; void print() const; };
@@ -43,7 +43,7 @@ void show(const Arg &a) { if (false) a.print(); }
 bool right() { Arg a; a.v = 1; return gen::get(a) == 1; }
 }
 int main() { return llvm::sys::hash_template::right() ? 7 : 50; }
-//== class_moves c++20 7 7
+//== class_moves c++20 7 7/7/-
 //stay llvm::sys::class_moves::operator==
 #include <utility>
 namespace base { struct B { int k = 0; }; inline bool operator==(const B &, const B &) { return true; } }
@@ -58,12 +58,12 @@ int main() { return llvm::sys::class_moves::right() ? 7 : 50; }
 namespace llvm::msys { namespace include_vector_17 { struct E { int v; }; } }
 namespace llvm::sys { namespace include_vector_17 { inline int seven(const std::vector<msys::include_vector_17::E>& e) { return e[0].v; } } }
 int main() { return llvm::sys::include_vector_17::seven({llvm::msys::include_vector_17::E{7}}); }
-//== include_vector_20 c++20 7 7
+//== include_vector_20 c++20 7 7/held
 #include <vector>
 namespace llvm::msys { namespace include_vector_20 { struct E { int v; }; } }
 namespace llvm::sys { namespace include_vector_20 { inline int seven(const std::vector<msys::include_vector_20::E>& e) { return e[0].v; } } }
 int main() { return llvm::sys::include_vector_20::seven({llvm::msys::include_vector_20::E{7}}); }
-//== include_vector_23 c++23 7 7
+//== include_vector_23 c++23 7 7/held
 #include <vector>
 namespace llvm::msys { namespace include_vector_23 { struct E { int v; }; } }
 namespace llvm::sys { namespace include_vector_23 { inline int seven(const std::vector<msys::include_vector_23::E>& e) { return e[0].v; } } }

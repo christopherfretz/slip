@@ -362,6 +362,30 @@ fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
     }
 }
 
+/// WP-609: a definition that is not recorded completely and stands in one
+/// image only is listed with its unit's key, by which the run finds the edit
+/// to take back. A unit that is the same in both images is not.
+#[test]
+fn wp609_the_unit_of_a_definition_of_one_image_is_listed() {
+    use slip_model::Counter;
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    for before in [false, true] {
+        let kind = FindingKind::DerivedIndeterminate;
+        let mut one_sided = finding(kind, 3, "/s/shared.h", "hook(int)");
+        *(if before { &mut one_sided.post } else { &mut one_sided.pre }) = None;
+        let mut same = finding(kind, 4, "/s/shared.h", "f<int>");
+        same.post = same.pre;
+        let mut shard = mismatch(1, vec![one_sided.clone(), same]);
+        shard.counters.push(Counter { name: RECORDED_PART_COUNTER.to_owned(), value: 1 });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut report = report(false, false);
+        report.enable_ladder_findings();
+        add_parse(&mut report, 0, shard);
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(3)].into());
+        assert_eq!(report.ladder_findings(&d(1)), [one_sided]);
+    }
+}
+
 #[test]
 fn migration_file_readers_preserve_indeterminate_outcomes() {
     let mut report = report(false, false);
@@ -1124,4 +1148,21 @@ fn wp477_both_folds_must_cover_the_selected_readers() {
             assert_eq!(readers.migration_coverage(), (both.clone(), false));
         }
     }
+}
+
+/// WP-631 (spec/migrate.md §8): a side effect that nothing places rejects
+/// its reader on its own, and the gate's record names it.
+#[test]
+fn wp631_an_unplaced_side_effect_rejects_its_reader() {
+    let mut report = report(false, false);
+    let friend = finding(FindingKind::SideEffectUnplaced, 7, "/s/dep.h", "flag(Tag)");
+    add_parse(&mut report, 0, mismatch(1, vec![friend]));
+    let derived = finding(FindingKind::DerivedIndeterminate, 8, "/s/dep.h", "other");
+    add_parse(&mut report, 1, mismatch(2, vec![derived]));
+    let definite = report.migration_definite_rejections();
+    assert_eq!(definite.rejected, [d(1)].into());
+    assert!(definite.nomination_only.is_empty());
+    let unplaced = report.migration_unplaced();
+    assert_eq!(unplaced.keys().collect::<Vec<_>>(), [&d(1)]);
+    assert_eq!(unplaced[&d(1)].iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["flag(Tag)"]);
 }

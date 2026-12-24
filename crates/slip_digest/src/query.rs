@@ -970,6 +970,24 @@ pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
         || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
 }
 
+/// Whether declarations of `kind` have no ownership row of their own:
+/// using-shadows and what is keyed by its content. A plan reads its units
+/// from those rows, so it moves such a declaration only with the text
+/// around it. (The rows of a rebuilt root's all stay.)
+#[must_use]
+pub fn no_ownership_row(kind: DeclKind) -> bool {
+    matches!(
+        kind,
+        DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow
+            | DeclKind::UsingDirective
+            | DeclKind::StaticAssert
+            | DeclKind::FileScopeAsm
+            | DeclKind::ConstevalBlock
+            | DeclKind::UsingEnum
+    )
+}
+
 /// A digest unit's pre-image key returned by [`Keys::keepable_unit_key`]:
 /// its raw `KeyId`, `KeyKind`, and (for TU-local units) the declaring file that
 /// `unit_id_of` hashes into `local_unit_key`.
@@ -1050,7 +1068,8 @@ pub fn walk_units(
                 let part = u.resolved().is_some()
                     || u.default_argument().is_some()
                     || u.operands.is_some()
-                    || u.substitution().is_some();
+                    || u.substitution().is_some()
+                    || u.nominee().is_some();
                 let key_cause = match (part, w.key(entity)) {
                     (false, KeyRes::Key { cause, .. }) => cause,
                     _ => None,

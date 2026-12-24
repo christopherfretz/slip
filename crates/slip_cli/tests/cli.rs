@@ -1266,5 +1266,273 @@ fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
     );
 }
 
+fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 11] {
+    [
+        ("parse", vec!["parse", "--db", "cdb.json", "--store", "store", "-j1"]),
+        ("verify", vec!["verify", "--plan", id, "--store", "store", "-j1"]),
+        (
+            "declare",
+            vec![
+                "declare", "--plan", id, "--from", "decl.txt", "--out", "out.decl", "--store",
+                "store",
+            ],
+        ),
+        ("units", vec!["units", "--plan", id, "--store", "store"]),
+        (
+            "units --diff",
+            vec![
+                "units", "--plan", id, "--store", "store", "--fields", "--diff", id, "--round", "1",
+            ],
+        ),
+        ("toolchain", vec!["toolchain"]),
+        (
+            "map",
+            vec![
+                "map",
+                "--db",
+                "cdb.json",
+                "--from",
+                "legacy::x",
+                "--to",
+                "y",
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "-j1",
+            ],
+        ),
+        (
+            "rename",
+            vec![
+                "rename",
+                "--from",
+                "legacy::x",
+                "--to",
+                "y",
+                "--db",
+                "cdb.json",
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "-j1",
+            ],
+        ),
+        (
+            "check",
+            vec!["check", "--plan", id, "--round", "1", "--edits", id, "--store", "store", "-j1"],
+        ),
+        (
+            "migrate survey",
+            vec![
+                "migrate", "survey", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
+                "--owned", "src", "--store", "store", "-j1",
+            ],
+        ),
+        (
+            "migrate run",
+            vec![
+                "migrate", "run", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
+                "--owned", "src", "--store", "store", "-j1",
+            ],
+        ),
+    ]
+}
+
+fn line_value(out: &str, key: &str) -> String {
+    out.lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+fn run_with_switch_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+    let mut cmd = proc::program(SLIP);
+    cmd.args(args)
+        .current_dir(root)
+        .env_remove("KILN_VERIFY_SUBST_FAILED")
+        .env_remove("KILN_FN_NAMES_VERIFY")
+        .env_remove("KILN_VERIFY_WRITTEN_REFS")
+        .env("SLIP_HARNESS", "1");
+    for &(k, v) in env {
+        cmd.env(k, v);
+    }
+    run_bounded(cmd)
+}
+
+#[test]
+fn parsing_commands_refuse_kiln_verify_written_refs() {
+    let f = Fixture::new("kiln-switch-cli");
+    f.write("src/a.cpp", "namespace legacy { int x = 1; }\n");
+    f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
+    f.write("decl.txt", "");
+
+    let id = "0".repeat(64);
+    let commands = parsing_switch_commands(&id);
+
+    for var in ["KILN_VERIFY_WRITTEN_REFS", "KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY"] {
+        let expected = format!("slip: {}\n", slip_kiln::switch_message(var));
+        for (name, args) in &commands {
+            let out = run_with_switch_env(&f.root, args, &[(var, "1")]);
+            assert_eq!(
+                out.code(),
+                Some(i32::from(slip_cli::status::INPUT)),
+                "{name} with {var}=1 should refuse with INPUT status: {out:?}"
+            );
+            assert!(out.stdout.is_empty(), "{name} with {var}=1 wrote stdout: {out:?}");
+            assert_eq!(out.stderr, expected, "{name} with {var}=1 stderr mismatch: {out:?}");
+            assert!(
+                !f.root.join("store").exists(),
+                "{name} with {var}=1 created store before refusing"
+            );
+        }
+    }
+
+    // Values Kiln reads as off for `KILN_VERIFY_WRITTEN_REFS` (and unset) do not refuse.
+    for value in [Some("0"), Some(""), Some("yes"), None] {
+        let env = value.map(|v| ("KILN_VERIFY_WRITTEN_REFS", v));
+        let out = run_with_switch_env(
+            &f.root,
+            &["parse", "--db", "cdb.json", "--store", "store-ok", "-j1"],
+            env.as_slice(),
+        );
+        assert_eq!(
+            out.code(),
+            Some(0),
+            "parse with KILN_VERIFY_WRITTEN_REFS={value:?} should succeed: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn toolchain_and_units_diff_refuse_kiln_verify_written_refs() {
+    let f = Fixture::new("kiln-switch-toolchain-diff");
+    f.write("src/a.cpp", "int f(int x) { return x + 1; }\n");
+    f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
+    let expected = format!("slip: {}\n", slip_kiln::switch_message("KILN_VERIFY_WRITTEN_REFS"));
+
+    let ok = run_with_switch_env(&f.root, &["toolchain"], &[]);
+    assert_eq!(ok.code(), Some(0), "toolchain without switch should succeed: {ok:?}");
+    let refused =
+        run_with_switch_env(&f.root, &["toolchain"], &[("KILN_VERIFY_WRITTEN_REFS", "1")]);
+    assert_eq!(
+        (refused.code(), refused.stdout.as_str(), refused.stderr.as_str()),
+        (Some(i32::from(slip_cli::status::INPUT)), "", expected.as_str())
+    );
+
+    let plan_out =
+        run_with_switch_env(&f.root, &["plan", "--db", "cdb.json", "--store", "store"], &[]);
+    assert_eq!(plan_out.code(), Some(0), "{plan_out:?}");
+    let plan = line_value(&plan_out.stdout, "plan");
+    let map_out = run_with_switch_env(
+        &f.root,
+        &[
+            "map", "--plan", &plan, "--from", "f", "--to", "g", "--owned", "src", "--store",
+            "store", "-j1",
+        ],
+        &[],
+    );
+    assert_eq!(map_out.code(), Some(0), "{map_out:?}");
+    let red_out = run_with_switch_env(
+        &f.root,
+        &["reduce", "--plan", &plan, "--round", "1", "--store", "store"],
+        &[],
+    );
+    assert_eq!(red_out.code(), Some(0), "{red_out:?}");
+    let edits = line_value(&red_out.stdout, "edits");
+    let chk_out = run_with_switch_env(
+        &f.root,
+        &["check", "--plan", &plan, "--round", "1", "--edits", &edits, "--store", "store", "-j1"],
+        &[],
+    );
+    assert_eq!(chk_out.code(), Some(0), "{chk_out:?}");
+    let units_out = run_with_switch_env(
+        &f.root,
+        &["units", "--plan", &plan, "--store", "store", "--fields", "--name", "f"],
+        &[],
+    );
+    assert_eq!(units_out.code(), Some(0), "{units_out:?}");
+    let key = units_out
+        .stdout
+        .lines()
+        .find(|l| l.contains("\tfunction\t"))
+        .unwrap()
+        .split('\t')
+        .nth(1)
+        .unwrap();
+    let diff =
+        ["units", "--plan", &plan, "--store", "store", "--fields", "--diff", key, "--round", "1"];
+    let diff_ok = run_with_switch_env(&f.root, &diff, &[]);
+    assert_eq!(diff_ok.code(), Some(0), "units --diff without switch should succeed: {diff_ok:?}");
+    let diff_ref = run_with_switch_env(&f.root, &diff, &[("KILN_VERIFY_WRITTEN_REFS", "1")]);
+    assert_eq!(
+        (diff_ref.code(), diff_ref.stdout.as_str(), diff_ref.stderr.as_str()),
+        (Some(i32::from(slip_cli::status::INPUT)), "", expected.as_str())
+    );
+}
+
+#[test]
+fn non_parsing_commands_run_with_kiln_verify_written_refs() {
+    let f = Fixture::new("kiln-switch-non-parsing");
+    f.write("src/a.cpp", "int f(int x) { return x + 1; }\n");
+    f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
+    let sw = [("KILN_VERIFY_WRITTEN_REFS", "1")];
+
+    let plan_out =
+        run_with_switch_env(&f.root, &["plan", "--db", "cdb.json", "--store", "store"], &sw);
+    assert_eq!(plan_out.code(), Some(0), "plan must run with switch set: {plan_out:?}");
+    let plan = line_value(&plan_out.stdout, "plan");
+
+    let plan_file = format!("store/plans/{plan}.plan");
+    let dump_out = run_with_switch_env(&f.root, &["dump", &plan_file], &sw);
+    assert_eq!(dump_out.code(), Some(0), "dump must run with switch set: {dump_out:?}");
+
+    let map_out = run_with_switch_env(
+        &f.root,
+        &[
+            "map", "--plan", &plan, "--from", "f", "--to", "g", "--owned", "src", "--store",
+            "store", "-j1",
+        ],
+        &[],
+    );
+    assert_eq!(map_out.code(), Some(0), "{map_out:?}");
+
+    let red_out = run_with_switch_env(
+        &f.root,
+        &["reduce", "--plan", &plan, "--round", "1", "--store", "store"],
+        &sw,
+    );
+    assert_eq!(red_out.code(), Some(0), "reduce must run with switch set: {red_out:?}");
+    let edits = line_value(&red_out.stdout, "edits");
+
+    let chk_out = run_with_switch_env(
+        &f.root,
+        &["check", "--plan", &plan, "--round", "1", "--edits", &edits, "--store", "store", "-j1"],
+        &[],
+    );
+    assert_eq!(chk_out.code(), Some(0), "{chk_out:?}");
+    let result = line_value(&chk_out.stdout, "result");
+
+    let apply_out = run_with_switch_env(
+        &f.root,
+        &["apply", "--result", &result, "--write", "--store", "store"],
+        &sw,
+    );
+    assert_eq!(apply_out.code(), Some(0), "apply must run with switch set: {apply_out:?}");
+
+    for (name, args) in [
+        ("resource", &["resource", "--write", "resources"][..]),
+        ("--version", &["--version"][..]),
+        ("--help", &["--help"][..]),
+    ] {
+        let out = run_with_switch_env(&f.root, args, &sw);
+        assert_eq!(out.code(), Some(0), "{name} must run with switch set: {out:?}");
+    }
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

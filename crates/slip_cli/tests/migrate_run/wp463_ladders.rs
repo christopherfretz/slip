@@ -1,4 +1,5 @@
 //! WP-463. Real map, application and exact-overlay judge in a single sweep.
+use super::built::same_value;
 use super::wp438_judge::run_with_options;
 use super::*;
 
@@ -209,18 +210,17 @@ fn check_tag_declares(source: &str, result: &Value) {
         assert!(passes.iter().all(|p| get_field(p, "unobserved_writes").is_none()));
         assert!(pins.is_empty());
     } else {
-        // WP-471. The two offers for S in sizeof(S) have no
-        // observable binding. Neither absence can authorize a pin:
-        // the one pin comes from the error of the third pass.
-        for pass in &passes[..2] {
-            assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
-            let discarded = rows(pass, "unobserved_writes");
-            assert_eq!(discarded.len(), 1);
-            assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
-        }
-        assert_eq!(get_u64(&passes[2], "sites_refuted"), Some(1));
-        assert_eq!(pins.len(), 1);
-        assert_eq!(get_u64(&pins[0], "verify_round"), get_u64(&passes[2], "verify_round"));
+        // WP-471. The offer for S in sizeof(S) has no observable
+        // binding, and its absence cannot authorize a pin. WP-571: the
+        // stale row of S does, since the image moves only one of its
+        // declarations.
+        let [first, last] = passes else { panic!("{result:?}") };
+        assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+        let [split] = rows(first, "refutations") else { panic!("{first:?}") };
+        assert_eq!(get_str(split, "reason"), Some("split"));
+        let [pin] = pins else { panic!("{result:?}") };
+        assert_eq!(get_str(pin, "key"), get_str(split, "target"));
+        assert!(rows(last, "refutations").is_empty());
     }
 }
 
@@ -292,6 +292,11 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         }
         for pin in pins {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
+                // WP-571: a stale row names an entity, not a site.
+                if get_str(pin, "reason") == Some("split") {
+                    assert_eq!(get_str(pin, "target"), get_str(pin, "key"));
+                    continue;
+                }
                 // WP-465: the finding names the declaration of k. The site
                 // is the call, which the changed k<int> names (WP-609).
                 assert_eq!(class, "found_split");
@@ -336,20 +341,33 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
 #[test]
 fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     let root = test_root("wp463-contested");
-    let summary = run_with_options(
-        &root,
-        "3",
-        "namespace legacy { inline int f(){return 1;} }\n#include \"shared.h\"\nint main(){return use();}\n",
-        "",
-        &[
-            ("shared.h", "inline int use(){return legacy::f();}\n"),
-            (
-                "other.cpp",
-                "namespace other { namespace legacy { inline int f(){return 2;} }\n#include \"shared.h\"\n}\n",
-            ),
-        ],
-        &["--site-ladders"],
-    );
+    let attempt = |limit| {
+        run_with_options(
+            &root,
+            limit,
+            "namespace legacy { inline int f(){return 1;} }\n#include \"shared.h\"\nint main(){return use();}\n",
+            "",
+            &[
+                ("shared.h", "inline int use(){return legacy::f();}\n"),
+                (
+                    "other.cpp",
+                    "namespace other { namespace legacy { inline int f(){return 2;} }\n#include \"shared.h\"\n}\n",
+                ),
+            ],
+            &["--site-ladders"],
+        )
+    };
+    // The readers refute `acme::f` and `::acme::f`. The third choice has the
+    // original spelling and a forwarder (WP-610: it had none left while one
+    // text was two steps).
+    let three = attempt("3");
+    assert_eq!(get_str(&three, "stop_reason"), Some("refusal_free"));
+    assert_eq!(rows(three.get("sides").unwrap(), "movers").len(), 1);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace legacy { using ::acme::f; }"), "{patch}");
+    let value = &["m.cpp", "other.cpp"];
+    same_value(&root, get_str(&three, "overlay").unwrap(), value, "use()", 11);
+    let summary = attempt("2");
     let result = report(&summary);
     assert_eq!(get_field(result, "counts").and_then(|c| get_u64(c, "contested")), Some(1));
     let shared = rows(result, "sites")
@@ -358,9 +376,10 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
         .unwrap();
     assert_eq!(get_u64(shared, "rung"), Some(0));
     let rejected = rows(shared, "refutations");
-    assert_eq!(get_u64(&rejected[0], "rung"), Some(1));
+    let rungs: Vec<_> = rejected.iter().map(|r| get_u64(r, "rung").unwrap()).collect();
+    assert_eq!(rungs, [1, 2, 0]);
     assert!(rows(shared, "base_readers").is_empty());
-    assert!(get_u64(result, "judge_rounds").unwrap() <= 3);
+    assert!(get_u64(result, "judge_rounds").unwrap() <= 2);
     // A reset after abandonment would also leave every site at zero.
     // Require a judged identity after withdrawal of the rejected reader.
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));

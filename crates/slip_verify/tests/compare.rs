@@ -21,7 +21,7 @@ use slip_verify::{
 
 use FindingKind::{
     Added, Changed, DerivedChanged, DerivedIndeterminate, DerivedOnlyPost, DerivedOnlyPre,
-    Indeterminate, Removed,
+    Indeterminate, Removed, SideEffectUnplaced,
 };
 use GroupClass::{Declared, Derived, Tu};
 
@@ -225,7 +225,9 @@ fn check_valid(v: &Verdict) {
     for x in &v.findings {
         match x.kind {
             Indeterminate => {}
-            Changed | DerivedChanged | DerivedIndeterminate => assert!(x.key.is_some()),
+            Changed | DerivedChanged | DerivedIndeterminate | SideEffectUnplaced => {
+                assert!(x.key.is_some());
+            }
             Removed | DerivedOnlyPre => assert!(x.key.is_some() && x.post.is_none()),
             Added | DerivedOnlyPost => assert!(x.key.is_some() && x.pre.is_none()),
         }
@@ -667,6 +669,40 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
     assert_eq!(plain(&[], &pre), only(vec![f(DerivedOnlyPost, 1, "/a.h", None, None)]));
 }
 
+// §4 step 3 (WP-609): a derived key with an indeterminate unit is one
+// `derived_indeterminate`, and it is counted in `recorded_part_differs` when
+// one image alone has a unit of it marked "emitted unreferenced".
+#[test]
+fn s4_3_an_emitted_unit_of_one_image_differs_in_its_recorded_part() {
+    let marked = |k: u8, d: u8| Unit { flags: Unit::INDETERMINATE | Unit::EMITTED, ..u(k, d) };
+    let count = |pre: &[Unit], post: &[Unit]| {
+        let of =
+            |units: &[Unit]| if units.is_empty() { vec![] } else { vec![deriv("/a.h", units)] };
+        let [there, back] = [(pre, post), (post, pre)].map(|(p, q)| plain(&of(p), &of(q)));
+        assert_eq!(there.recorded_part_differs, back.recorded_part_differs);
+        let kinds: Vec<_> = there.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [DerivedIndeterminate]);
+        there.recorded_part_differs
+    };
+    // In one image, with the mark and without it.
+    assert_eq!(count(&[], &[marked(1, 1)]), 1);
+    assert_eq!(count(&[], &[ui(1, 1)]), 0);
+    // Beside a unit that both images have: the marked one is the new one,
+    // complete or not, or it is the one that both have.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 1), marked(1, 2)]), 1);
+    assert_eq!(count(&[ui(1, 1)], &[ui(1, 1), ue(1, 2)]), 1);
+    assert_eq!(count(&[marked(1, 1)], &[marked(1, 1), u(1, 2)]), 0);
+    // In both images: a gap in one of them only says nothing (§4 step 3).
+    assert_eq!(count(&[u(1, 1)], &[marked(1, 2)]), 0);
+    assert_eq!(count(&[marked(1, 1)], &[marked(1, 1)]), 0);
+    // The unit that both have is in a group that is the same: the group is
+    // not among those that are opened (§4.1), and the count is the same.
+    let same = deriv("/b.h", &[u(1, 1)]);
+    let post = [same.clone(), deriv("/a.h", &[marked(1, 2)])];
+    assert_eq!(plain(&[same], &post).recorded_part_differs, 1);
+    assert_eq!(plain(&[], &post[1..]).recorded_part_differs, 1);
+}
+
 // §4 step 3 (WP-156 fix round 5): an operand unit (flag bit 2) on one
 // side only is a finding `derived_changed`, counted in
 // `operands_one_sided`, unless its parent (the unit whose key it is
@@ -814,15 +850,17 @@ fn s4_3_the_mark_is_read_on_the_difference_only() {
 }
 
 // §4 step 3 (WP-155): an indeterminate one-sided key stays
-// `derived_indeterminate`, marked or not; no exemption applies to the new
-// findings; a marked declared unit is read as an unmarked one.
+// `derived_indeterminate`, marked or not (a marked one is counted in
+// `recorded_part_differs`, WP-609); no exemption applies to the new findings;
+// a marked declared unit is read as an unmarked one.
 #[test]
 fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let marked_indeterminate =
         Unit { key: key(3), digest: dg(3), flags: Unit::INDETERMINATE | Unit::EMITTED };
     let pre = [deriv("/a.h", &[marked_indeterminate])];
-    assert_eq!(plain(&pre, &[]), only(vec![f(DerivedIndeterminate, 3, "/a.h", Some(3), None)]));
-    assert_eq!(plain(&[], &pre), only(vec![f(DerivedIndeterminate, 3, "/a.h", None, Some(3))]));
+    let counted = |finding| Comparison { recorded_part_differs: 1, ..only(vec![finding]) };
+    assert_eq!(plain(&pre, &[]), counted(f(DerivedIndeterminate, 3, "/a.h", Some(3), None)));
+    assert_eq!(plain(&[], &pre), counted(f(DerivedIndeterminate, 3, "/a.h", None, Some(3))));
     // No exemption prevents derived_only_pre or derived_only_post.
     let pre = [deriv("/a.h", &[ue(1, 1)])];
     let post = [deriv("/a.h", &[ue(2, 2)])];
@@ -847,6 +885,46 @@ fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let pre = [decl("/a.h", &[u(1, 1)])];
     let post = [deriv("/b.h", &[ue(1, 2)])];
     assert_eq!(plain(&pre, &post), only(vec![f(Changed, 1, "/a.h", Some(1), None)]));
+}
+
+// §4 step 1b (WP-631): a friend an instantiation defines, in either image,
+// is one finding that no exemption prevents, also when the two images are
+// equal. The friend's own `removed` or `added` is not a second one; any
+// other finding stays.
+#[test]
+fn s4_1b_a_friend_an_instantiation_defines() {
+    let friend = key(1);
+    let id = Key::injected_friend(friend).id();
+    let unit = Unit { key: id, digest: dg(1), flags: Unit::INJECTED_FRIEND | Unit::INDETERMINATE };
+    let with = |own: &[Unit]| vec![decl("/a.h", own), tu(&[u(9, 9), unit])];
+    let without = |own: &[Unit]| vec![decl("/a.h", own), tu(&[u(9, 9)])];
+    let of = |pre, post| Finding { key: Some(id), ..f(SideEffectUnplaced, 0, "", pre, post) };
+    let keys = |mut v: Vec<Digest>| {
+        v.sort();
+        v
+    };
+    let all = keys(vec![friend, id]);
+    let all = Exemptions::new(all.clone(), all.clone(), all).unwrap();
+    for ex in [Exemptions::none(), all] {
+        let found = |p: &[Group], q: &[Group]| run(p, q, &ex);
+        let (own, other) = ([u(1, 1), u(2, 2)], [u(2, 2)]);
+        assert_eq!(found(&with(&own), &with(&own)), only(vec![of(Some(1), Some(1))]));
+        assert_eq!(found(&with(&own), &without(&own)), only(vec![of(Some(1), None)]));
+        assert_eq!(found(&without(&own), &with(&own)), only(vec![of(None, Some(1))]));
+        assert_eq!(found(&without(&own), &without(&own)), none());
+        // The friend itself is in one image only.
+        for (p, q, one) in [
+            (with(&own), without(&other), of(Some(1), None)),
+            (without(&other), with(&own), of(None, Some(1))),
+        ] {
+            assert_eq!(found(&p, &q).findings, [one]);
+        }
+    }
+    // Another entity's row, and the friend's own change, stay.
+    let ex = Exemptions::none();
+    let got = run(&with(&[u(1, 1), u(2, 2)]), &without(&[u(1, 3)]), &ex).findings;
+    let changed = f(Changed, 1, "/a.h", Some(1), Some(3));
+    assert_eq!(got, [changed, f(Removed, 2, "/a.h", Some(2), None), of(Some(1), None)]);
 }
 
 // digest.md §11 (WP-155): the mark is part of no group digest, so a group
@@ -1651,12 +1729,15 @@ fn s4_2_malformed_groups_are_rejected() {
         Group { digest: group_digest(&flagged), units: Some(flagged), ..good.clone() },
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
-    // WP-318: the flag space ends at bit 3.
-    let flags = vec![u(1, 1), Unit { flags: 16, ..u(2, 2) }];
-    check(
-        Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
-        |file, post| CompareError::BadFlags { class: Declared, file, post },
-    );
+    // WP-631: the flag space ends at bit 4, which only an indeterminate
+    // unit of the `tu` group has.
+    for flag in [32, Unit::INJECTED_FRIEND, Unit::INJECTED_FRIEND | Unit::INDETERMINATE] {
+        let flags = vec![u(1, 1), Unit { flags: flag, ..u(2, 2) }];
+        check(
+            Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
+            |file, post| CompareError::BadFlags { class: Declared, file, post },
+        );
+    }
     check(Group { count: 3, ..good.clone() }, |file, post| CompareError::CountMismatch {
         class: Declared,
         file,

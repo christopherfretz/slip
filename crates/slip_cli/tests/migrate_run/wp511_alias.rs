@@ -1,5 +1,6 @@
 //! A qualified reference in unrewritable text needs one judged import,
 //! even when independent readers and distinct physical sites request it.
+use super::built::same_value;
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -18,6 +19,21 @@ pub(super) fn run(
     policy: &str,
     files: &[(&str, &str)],
     off: bool,
+) -> Value {
+    let result = run_until(root, definitions, generated, policy, files, off, "refusal_free");
+    let last = rows(report(&result), "blame").last().unwrap();
+    assert_eq!(result.get("overlay"), last.get("overlay"));
+    result
+}
+
+fn run_until(
+    root: &Path,
+    definitions: &str,
+    generated: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    off: bool,
+    stop: &str,
 ) -> Value {
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
@@ -42,13 +58,12 @@ pub(super) fn run(
         &inputs,
         &options,
     );
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(get_str(&result, "stop_reason"), Some(stop), "{result:?}");
     assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(!off)));
     let gate = rows(&result, "rounds")[0].get("publication").unwrap();
     let last = rows(report(&result), "blame").last().unwrap();
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
-    assert_eq!(result.get("overlay"), last.get("overlay"));
     for key in ["rejected", "missing", "no_pre_image"] {
         assert!(rows(gate, key).is_empty());
     }
@@ -307,6 +322,12 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
 /// include whose macro stays as it was. c.cpp defers the same include on
 /// a macro whose definition names a moving function. The rewrite of that
 /// definition changes the deferred condition and has to be undone.
+///
+/// The image the judge ends with is right: it compiles and means the same.
+/// It is not published. The carried group leaves an indeterminate finding
+/// (`unsupported ownership/skipped-group-reads-owned-macro`, in a read-only
+/// header), verify does not accept a reader with one, and with ladders every
+/// reader has to be accepted (WP-571).
 #[test]
 fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
     for changed in [false, true] {
@@ -326,7 +347,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
                 "#include \"def.h\"\n#include \"hook.h\"\n#include \"dep/observe.h\"\nint use(){return OWN_FLAG;}\n",
             ));
         }
-        let result = run(&root, &definitions, CALL, "", &files, false);
+        let result = run_until(&root, &definitions, CALL, "", &files, false, "reader_not_accepted");
         let ladder = report(&result);
         let readers: &[&str] = if changed { &["/a.cpp", "/c.cpp"] } else { &["/a.cpp"] };
         let carried = rows(&result, "carried_pending");
@@ -335,7 +356,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
             let id = unit(&result, reader).get("observer");
             assert!(carried.iter().any(|row| row.get("observer") == id), "{reader}: {carried:?}");
         }
-        assert_eq!(get_u64(&result, "alias_count"), Some(1 + u64::from(changed)), "{ladder:?}");
+        assert_eq!(get_u64(&result, "alias_count"), Some(0), "{ladder:?}");
         assert!(rows(ladder, "pins").is_empty());
         let passes = rows(ladder, "blame");
         assert!(rows(passes.last().unwrap(), "refutations").is_empty());
@@ -354,19 +375,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
             assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
             assert_eq!(repair.get("lo"), site.get("lo"));
         }
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-        assert!(!patch.contains("+++ hook.h"), "{patch}");
-        assert!(patch.contains("+namespace acme { inline int target()"), "{patch}");
-        assert_eq!(patch.contains("using ::acme::target;"), changed, "{patch}");
-        let mut commands = vec!["m.cpp", "a.cpp"];
-        commands.extend(changed.then_some("c.cpp"));
-        wp343_compile_image(
-            "wp511-pending",
-            &root.join("src"),
-            &root.join("vfs.json"),
-            &commands,
-            &patch,
-        );
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
     }
 }
 
@@ -428,7 +437,11 @@ fn wp511_banked_alias_survives_a_second_pass() {
     );
 }
 
-fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Value) {
+/// Pass 2 moves `f`, and the rebuilt file needs its old spelling. With `keyed`
+/// a type in the key of `f` has moved in pass 1, and the last gate refuses the
+/// created names of pass 2 (a limit of WP-610). Else `wrap.cpp` has a call that
+/// pass 2 writes for a function of pass 1.
+fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, PathBuf, Value) {
     let root = test_root(tag);
     let declared = root.join("declared");
     let rebuilt = root.join("src/gen.inc");
@@ -442,6 +455,13 @@ fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Val
              namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n{inc}"
         )
     };
+    let defs = if keyed {
+        "namespace legacy { struct Key { int v; }; \
+         template<class T> int f(T*, Key* k = nullptr){return k ? k->v : 2;} }\n"
+    } else {
+        "namespace legacy { template<class T> int f(T*){return 2;} }\n"
+    };
+    let last = if keyed { "int main(){return 0;}\n" } else { wrap };
     let result = run_with_options(
         &root,
         "5",
@@ -449,13 +469,13 @@ fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Val
         "",
         &[
             ("b.cpp", &reader("int h();", false)),
-            ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
+            ("defs.h", defs),
             (
                 "shared.h",
                 "#define FUN f\nstatic int use(){using namespace legacy; return FUN(legacy::h());}\n",
             ),
             ("gen.inc", "int gen_use(){return legacy::f((int*)0);}\n"),
-            ("replay.cpp", wrap),
+            ("wrap.cpp", last),
         ],
         &[
             "--site-ladders",
@@ -467,7 +487,29 @@ fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Val
             declared.to_str().unwrap(),
         ],
     );
+    same_value(
+        &root,
+        get_str(&result, "overlay").unwrap(),
+        &["m.cpp", "b.cpp", "wrap.cpp"],
+        "gen_use()",
+        2,
+    );
     (root, declared, result)
+}
+
+/// The program of this test was replayed too before WP-610: pass 2 asked for
+/// `acme::other`, which pass 1 moved, by a key of its own.
+#[test]
+fn wp511_an_alias_of_the_second_pass_is_published() {
+    let (root, declared, result) = run_second_pass_alias("wp511-second-alias", false);
+    let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
+    assert_eq!(states, [Some("banked"); 2]);
+    assert!(rows(&result, "replays").is_empty());
+    assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    let decl = Declared::from_bytes(&fs::read(&declared).unwrap()).unwrap();
+    assert_eq!(decl.created().len(), 2);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.matches("namespace legacy { using ::acme::f; }").count(), 1, "{patch}");
 }
 
 /// WP-511 (F5): `--site-ladders --passes 2` where pass 2 banks an
@@ -481,7 +523,7 @@ fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Val
 /// (`reconcile_published_aliases`).
 #[test]
 fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
-    let (root, declared, result) = run_replay_discarded_alias("wp511-replay-drop-alias");
+    let (root, declared, result) = run_second_pass_alias("wp511-replay-drop-alias", true);
     let rounds = rounds_of(&result);
     assert_eq!(rounds.len(), 2, "expected two passes: {result:?}");
     assert!(
@@ -555,7 +597,7 @@ fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
 
 #[test]
 fn wp511_publishing_round_omits_replay_discarded_alias() {
-    let (_root, _declared, result) = run_replay_discarded_alias("wp511-pub-omits-dropped-alias");
+    let (_root, _declared, result) = run_second_pass_alias("wp511-pub-omits-dropped-alias", true);
     let rounds = rows(&result, "rounds");
     let last = rounds.last().unwrap();
     assert!(last.get("publication").is_some());

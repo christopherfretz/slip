@@ -15,7 +15,7 @@ use slip_refactor::relocate::requalify::recheck::{
     self, DefinitionSite, Failure as RecheckFailure,
 };
 use slip_refactor::relocate::requalify::{
-    ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
+    ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
 };
 use slip_verify::run::migration::{
     CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
@@ -44,7 +44,7 @@ pub(super) struct Offer {
     pub candidates: Vec<Candidate>,
 }
 
-pub(crate) fn encode(sites: &[JudgeSite]) -> Vec<u8> {
+pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
     let mut e = Encoder::new();
     e.count(sites.len());
     for site in sites {
@@ -67,6 +67,15 @@ pub(crate) fn encode(sites: &[JudgeSite]) -> Vec<u8> {
             };
         }
     }
+    e.count(next.len());
+    for rung in next {
+        e.bytes(&rung.file.path)
+            .uv(rung.file.size)
+            .digest(&rung.file.content)
+            .uv(u64::from(rung.lo))
+            .uv(u64::from(rung.hi))
+            .bytes(&rung.text);
+    }
     e.into_bytes()
 }
 
@@ -84,6 +93,18 @@ fn read_rung(d: &mut Decoder<'_>) -> Result<JudgeRung, String> {
         .ok_or_else(|| "invalid judge rung".into())
 }
 
+fn read_site(d: &mut Decoder<'_>) -> Result<Site, String> {
+    let path = d.bytes().map_err(wire_error)?.to_vec();
+    let size = d.uv().map_err(wire_error)?;
+    let content = d.digest().map_err(wire_error)?;
+    let lo = u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site lo exceeds u32")?;
+    let hi = u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site hi exceeds u32")?;
+    if !is_file_path(&path) || lo >= hi || u64::from(hi) > size {
+        return Err("invalid physical judge site".into());
+    }
+    Ok(Site { file: FileRef { path, size, content }, lo, hi })
+}
+
 fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
@@ -91,19 +112,14 @@ fn wire_error(error: slip_model::wire::Error) -> String {
 fn decode(
     bytes: &[u8],
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
     let mut offers = Vec::new();
     let mut sites = BTreeSet::new();
     for _ in 0..n {
-        let path = d.bytes().map_err(wire_error)?.to_vec();
-        let file_size = d.uv().map_err(wire_error)?;
-        let content = d.digest().map_err(wire_error)?;
-        let lo =
-            u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site lo exceeds u32")?;
-        let hi =
-            u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site hi exceeds u32")?;
+        let site = read_site(&mut d)?;
         let original = match d.u8().map_err(wire_error)? {
             x if x == Stance::Keep as u8 => Stance::Keep,
             x if x == Stance::Replace as u8 => Stance::Replace,
@@ -112,10 +128,9 @@ fn decode(
         };
         let start = read_rung(&mut d)?;
         let n = d.count().map_err(wire_error)?;
-        if !is_file_path(&path) || lo >= hi || u64::from(hi) > file_size || n == 0 {
+        if n == 0 {
             return Err("invalid physical judge site".into());
         }
-        let site = Site { file: FileRef { path, size: file_size, content }, lo, hi };
         if !sites.insert(site.clone()) {
             return Err("duplicate physical judge site in one observer".into());
         }
@@ -151,6 +166,14 @@ fn decode(
         }
         offers.push(Offer { site, original, start, candidates });
     }
+    for _ in 0..d.count().map_err(wire_error)? {
+        let site = read_site(&mut d)?;
+        let text = d.bytes().map_err(wire_error)?;
+        if text.is_empty() {
+            return Err("empty judge replacement".into());
+        }
+        next.entry(site).or_default().insert(text.to_vec());
+    }
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
         if !is_file_path(path) {
@@ -182,13 +205,15 @@ fn checked_keys(
     answer.unwrap_or(Err(RecheckFailure::Unavailable))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Offers {
     pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     arguments: BTreeSet<(Site, Digest)>,
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
+    /// Spellings to try after a site's claim, with no binding to check.
+    next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
 }
 
 impl Offers {
@@ -224,7 +249,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw, &mut self.pasted)? {
+        for offer in decode(raw, &mut self.pasted, &mut self.next)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -590,6 +615,16 @@ impl Site {
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
+        for (site, texts) in &self.next {
+            let rank = 1 + JudgeRung::Rooted as u32;
+            let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
+            proposals.add(Proposal {
+                site: site.physical(),
+                rungs: texts.iter().map(rung).collect(),
+                subjects: Vec::new(),
+                unit: Vec::new(),
+            });
+        }
         for (site, readers) in &self.by_site {
             let pasted = self
                 .pasted
@@ -777,7 +812,7 @@ impl Offers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1091,6 +1126,7 @@ mod tests {
                 "verify.findings.derived_only_pre",
                 "verify.findings.indeterminate",
                 "verify.findings.removed",
+                "verify.findings.side_effect_unplaced",
             ]
             .into_iter()
             .map(|name| Counter { name: name.into(), value: 0 })
@@ -1410,25 +1446,28 @@ mod tests {
         let reader = |id, alternatives: &[(JudgeRung, &[u8])]| {
             let mut shard = map.clone();
             shard.observer = Digest([id; 32]);
-            let raw = encode(&[JudgeSite {
-                file: file.clone(),
-                lo: site.lo,
-                hi: site.hi,
-                original: Stance::Replace,
-                start: Reroot,
-                candidates: alternatives
-                    .iter()
-                    .map(|&(rung, text)| JudgeCandidate {
-                        rung,
-                        action: JudgeAction::Replace(text.to_vec()),
-                        expected: ExpectedBinding {
-                            key: shard.observer,
-                            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
-                        },
-                        check: JudgeCertificate::Plan,
-                    })
-                    .collect(),
-            }]);
+            let raw = encode(
+                &[JudgeSite {
+                    file: file.clone(),
+                    lo: site.lo,
+                    hi: site.hi,
+                    original: Stance::Replace,
+                    start: Reroot,
+                    candidates: alternatives
+                        .iter()
+                        .map(|&(rung, text)| JudgeCandidate {
+                            rung,
+                            action: JudgeAction::Replace(text.to_vec()),
+                            expected: ExpectedBinding {
+                                key: shard.observer,
+                                requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                            },
+                            check: JudgeCertificate::Plan,
+                        })
+                        .collect(),
+                }],
+                &[],
+            );
             (shard, raw)
         };
         let expensive = reader(1, &[(Relative, b"a"), (Rooted, b"x")]);
@@ -1522,7 +1561,10 @@ mod tests {
                 checked.unparsed_files.insert(input.path.clone());
                 assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
             }
-            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            let fold = issues::tests::fold_with_movers(&[key]);
+            let plan = (&fold, [].as_slice());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), plan);
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());
@@ -1536,6 +1578,105 @@ mod tests {
                 matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
             );
             assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
+        }
+    }
+
+    /// The answers for an image that `reader` verified. It kept the name of
+    /// `left`, as its stale row says.
+    pub(in super::super) fn stale_reader(
+        reader: Digest,
+        left: Digest,
+    ) -> (slip_verify::run::Report, slip_verify::run::migration::MigrationReport, Overlay) {
+        use slip_model::Status;
+        use slip_model::agreement::{How, Named, RuleUse, Use};
+        use slip_model::declared::Declared;
+        use slip_model::migrate::MigrateRule;
+        use slip_model::overlay::{Content, OverlayFile};
+        use slip_verify::ownership::OwnershipFoldResult;
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+        let [old, new, image, plan, declared_id] = [2, 3, 5, 6, 7].map(|v| Digest([v; 32]));
+        let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
+        let declared = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/m.cpp".to_vec(), size: 17, content: new };
+        let overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: input.path.clone(),
+                pre: Content { size: 17, content: old },
+                post: Content { size: 17, content: new },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let mut report = Report::new(header.clone(), &declared);
+        report.enable_migration_verdicts();
+        report.overlay(image, &overlay);
+        let mut shard = verified_reader(reader, &header, image, &input, true);
+        shard.spellings = None;
+        shard.ownership = Some(vec![]);
+        let name = "legacy::f()".to_owned();
+        shard.rule_use = Some(RuleUse {
+            rules: header.rules,
+            uses: vec![Use { rule: 0, via: 0, direct: 1, kept_via: 0 }],
+            kept: vec![],
+            named: vec![Named { how: How::Direct, rule: 0, key: left, keyed: true, name }],
+            named_more: [0; 3],
+            created: vec![],
+        });
+        let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+        report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+        report.set_ownership(OwnershipFoldResult {
+            folded_observers: 1,
+            ..OwnershipFoldResult::default()
+        });
+        assert_eq!(report.stale().len(), 1, "{:?}", report.states());
+        let checked = report
+            .migration_verdicts(JudgeInput {
+                plan,
+                declared: declared_id,
+                round: 1,
+                overlay: image,
+                sites: &[],
+            })
+            .unwrap();
+        (report, checked, overlay)
+    }
+
+    /// The only reader verifies, no spelling fails and every other fact lets
+    /// both drivers publish. Its stale row decides, and only for a mover.
+    #[test]
+    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
+        use super::super::issues::{self, SPLIT};
+        use super::super::publication::{self, Decision};
+        let [reader, left, other] = [1, 4, 8].map(|v| Digest([v; 32]));
+        let (report, checked, overlay) = stale_reader(reader, left);
+        for (mover, splits) in [(left, true), (other, false)] {
+            let fold = issues::tests::fold_with_movers(&[mover]);
+            let none = BTreeSet::new();
+            let plan = (&fold, [].as_slice());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, none.clone(), plan);
+            assert!(verdict.rejected.is_empty() && verdict.missing.is_empty(), "{verdict:?}");
+            let expected = if splits { Decision::Repair } else { Decision::Publish };
+            assert_eq!(publication::decide(&none, &none, Some(&verdict)), expected);
+            assert_eq!(super::super::sweep::publishable(&checked, &verdict, 0, 1), !splits);
+            let named: Vec<_> = verdict.issues.iter().map(|i| (i.cause, i.entity)).collect();
+            assert_eq!(named, if splits { vec![(SPLIT, Some(left))] } else { vec![] });
         }
     }
 }

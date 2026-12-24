@@ -592,13 +592,22 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `profile.overflow_checks=true` on every compiler artifact, including
   dependencies, build scripts and procedural macros. They also require
   `profile.opt_level="0"` on workspace artifacts other than build scripts
-  and procedural macros. Cargo metadata identifies workspace crates. An
-  absent or different required value names the crate and fails the check.
+  and procedural macros, but for the exceptions below. Cargo metadata
+  identifies workspace crates. An absent or different required value names
+  the crate and fails the check.
   Clippy's stream must contain compiler artifacts and a successful
   completion record. Its test-mode artifacts can have null executable
   paths. Doc tests and the Cargo environment probe use the profile pins
   without inspecting their artifacts. The release check exercises the
   release profile.
+  **Opt-level exceptions.** A workspace crate with a row in
+  `OPT_LEVEL_EXCEPTIONS` (`xtask/src/test_runner.rs`) must have exactly the
+  opt-level of its row, and every other one exactly 0. Debug assertions and
+  overflow checks stay required for all. The only row is `slip_model` at 3:
+  every `slip migrate run` hashes its own executable with that crate, and a
+  run over one file of two lines takes 3.7 s of CPU time at opt-level 0 and
+  0.5 s at 3. A new row needs its reason and measured cost here. A row that
+  names no workspace crate fails a test of xtask.
   **Dev-only dependency-profile limit.** Standalone `lint`, `fmt`, `test`
   and `release` steps lack a checked dev build. `test` checks the test
   profile and the initiating executable. Any Cargo environment probe
@@ -607,8 +616,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   dev build includes that crate in the same invocation, for example through
   `preflight`, `clippy` or the Kiln toolchain probe. Artifact refusals tell the caller
   to remove the Cargo profile override or unset the profile environment
-  variable. An initiating-executable refusal also suggests building
-  `xtask` with the dev profile.
+  variable; for a crate with an opt-level row whose level differs, they say
+  to set that level in its profile stanza instead. An initiating-executable
+  refusal also suggests building `xtask` with the dev profile.
   **Workspace build-dependency limit.** The gate requires opt-level zero
   for a workspace library used solely as a build dependency, even when
   Cargo's build override optimizes it. The artifact identifies it as a

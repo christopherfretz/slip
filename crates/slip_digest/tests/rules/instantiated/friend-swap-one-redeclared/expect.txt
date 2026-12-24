@@ -1,3 +1,6 @@
 changed u()
 added g(S<int>)
 removed f(S<int>)
+# An instantiated class defines a friend that is declared elsewhere too: the
+# friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate f(S<int>)::<injected_friend>

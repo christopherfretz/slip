@@ -12,6 +12,8 @@
 #[path = "common/ci_support.rs"]
 mod ci_support;
 mod common;
+#[path = "corpus_migrate/generated.rs"]
+mod generated;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -7758,6 +7760,7 @@ fn install_tool_judge_verify_artifacts(
             ("verify.findings.derived_only_pre", 0),
             ("verify.findings.indeterminate", 0),
             ("verify.findings.removed", 0),
+            ("verify.findings.side_effect_unplaced", 0),
         ]
         .into_iter()
         .map(|(name, value)| slip_model::Counter { name: name.to_owned(), value })
@@ -9240,6 +9243,42 @@ fn wp476_harness_checks_and_forwards_the_pass_limit() {
     assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
     let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
     assert!(calls.lines().any(|l| l.starts_with("migrate run ") && l.contains(" --passes 2")));
+}
+
+/// Both corpus commands pass the switch on, and only when it is given. The
+/// harness has the same default budget as the command that it runs.
+#[test]
+fn wp584_harness_forwards_the_judged_control_and_its_budget() {
+    let run = |target: bool, flags: &[&str], judged: i128| {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(judged);
+        write_json(&path, &summary);
+        let mut out = Vec::new();
+        let result = if target {
+            let slip = fx.slip.display().to_string();
+            let args = strs(&["mini-all", "--no-tests", "--slip", &slip, "-j", "1"]);
+            let opts = targets::parse_run_args(&[args, strs(flags)].concat()).unwrap();
+            targets::run(&fx.repo, &opts, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        } else {
+            let args = [fixture_args(&fx, "1"), strs(flags)].concat();
+            migrate::run(&fx.repo, &args, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        };
+        let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        let call = calls.lines().find(|l| l.starts_with("migrate run ")).unwrap().to_owned();
+        (result.map(|ok| assert!(ok)), call.contains(" --judged-control"))
+    };
+    let over = |r: Result<(), String>| r.unwrap_err().contains("exceeded its judge round budget");
+    for target in [true, false] {
+        assert_eq!(run(target, &["--judged-control"], 40), (Ok(()), true));
+        assert_eq!(run(target, &["--site-ladders"], 3), (Ok(()), false));
+        let (result, passed) = run(target, &["--judged-control"], 41);
+        assert!(passed && over(result));
+        let (result, passed) = run(target, &["--site-ladders"], 4);
+        assert!(!passed && over(result));
+    }
 }
 
 /// WP-480 r4 (F8): the F5 refusal is scoped strictly to `Status::Diagnosed`

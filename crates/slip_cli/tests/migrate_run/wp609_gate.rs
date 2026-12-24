@@ -3,11 +3,18 @@
 //! of a reader that is published and not verified. At C++17, C++20 and C++23,
 //! in the ordinary mode and with the site ladders.
 
+use super::wp571_split::{LADDERS, migrate_at};
 use super::*;
+
+#[path = "definitions_without_a_row.rs"]
+mod definitions_without_a_row;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const MODES: [(&str, &[&str]); 2] =
     [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "20"])];
+const JUDGED: (&str, &[&str]) = ("judged", &["--judged-control"]);
+/// For [`migrate_at`], which sets the number of rounds itself.
+const ALL_MODES: [(&str, &[&str]); 3] = [MODES[0], ("ladders", LADDERS), JUDGED];
 
 struct End {
     /// The exit value before the move and after; `None` when nothing moves.
@@ -16,8 +23,14 @@ struct End {
     gate: Value,
     /// The findings of each reader that a gate rejected, in every round.
     rejected: Vec<Counts>,
+    /// The causes of their indeterminate findings, in the same order.
+    causes: Vec<Counts>,
     /// Why each reader that the run gave up was given up.
     frozen: Vec<String>,
+    /// How many names were pinned by each class.
+    pinned: Counts,
+    /// Whether a reader that verify does not accept stopped the run.
+    held: bool,
     out: String,
     patch: String,
 }
@@ -47,6 +60,20 @@ fn migrate_by_policy(
     dep: &str,
     main: &str,
 ) -> End {
+    let run = |root: &Path, image: Option<&Path>| exit(root, standard, image);
+    migrate_and(tag, standard, options, policy, dep, main, run)
+}
+
+/// `exit` runs the program, as it was or as the image of `vfs.json` has it.
+fn migrate_and(
+    tag: &str,
+    standard: &str,
+    options: &[&str],
+    policy: &str,
+    dep: &str,
+    main: &str,
+    exit: impl Fn(&Path, Option<&Path>) -> i32,
+) -> End {
     let root = test_root(&format!("wp609-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
@@ -73,18 +100,33 @@ fn migrate_by_policy(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let patch = fs::read_to_string(root.join("patch")).unwrap_or_default();
-    let after =
-        (!patch.trim().is_empty()).then(|| exit(&root, standard, Some(&root.join("vfs.json"))));
+    let after = (!patch.trim().is_empty()).then(|| exit(&root, Some(&root.join("vfs.json"))));
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let rounds = summary.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.iter().rev().find_map(|r| r.get("publication")).expect("a gate").clone();
     let rejected = (rounds.iter().filter_map(|r| r.get("publication")))
         .flat_map(|gate| gate.get("rejected").unwrap().as_array().unwrap())
-        .map(|row| members(row, "findings"))
-        .collect();
+        .map(|row| (members(row, "findings"), members(row, "causes")));
+    let (rejected, causes) = rejected.unzip();
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let frozen = frozen.iter().map(|row| get_str(row, "cause").unwrap().to_owned()).collect();
-    End { exits: (exit(&root, standard, None), after), gate, rejected, frozen, out, patch }
+    let pinned = members(summary.get("stayer_census").unwrap(), "pinned_by_class");
+    let held = get_str(&summary, "stop_reason") == Some("reader_not_accepted");
+    let exits = (exit(&root, None), after);
+    End { exits, gate, rejected, causes, frozen, pinned, held, out, patch }
+}
+
+impl End {
+    /// The gate rejects no reader. With site ladders the run still publishes
+    /// nothing, because verify does not accept one (WP-477).
+    fn is_held(&self, at: &str) {
+        assert!(self.held, "{at}");
+        assert_eq!((self.exits.1, self.patch.as_str()), (None, ""), "{at}");
+        assert!(self.frozen.is_empty() && self.rejected.is_empty(), "{at}: {:?}", self.frozen);
+        assert_eq!(get_u64(&self.gate, "unverified"), Some(1), "{at}");
+        let named = self.gate.get("published_not_verified").unwrap().as_array().unwrap();
+        assert!(named.is_empty() && !self.out.contains("published, not verified"), "{at}");
+    }
 }
 
 type Counts = Vec<(String, u64)>;
@@ -173,7 +215,8 @@ fn a_changed_row_beside_the_pair_rejects() {
 
 /// A reader that is not accepted, and whose only rows that say something
 /// changed are the pair, is published: Kiln clears the pair
-/// (`verify.findings.nominations_clear`, WP-255). The summary names it.
+/// (`verify.findings.nominations_clear`, WP-255). The summary names it. With
+/// site ladders the gate lets it pass as well, and verify stops the run.
 #[test]
 fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
     let array = "unsupported TypeView/VariableArray";
@@ -181,8 +224,13 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
         for (mode, options) in MODES {
             let main = format!("{SPLIT}{ARRAY}");
             let end = migrate(&format!("cleared-{mode}"), standard, options, STAYS, &main);
-            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}");
             assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
+            if !options.is_empty() {
+                assert_eq!(end.exits, (7, None), "{mode} {standard}");
+                end.is_held(&format!("{mode} {standard}: {}", end.out));
+                continue;
+            }
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}");
             let (findings, causes) = named(&end.gate, "published_not_verified");
             let expected =
                 [("added", 1), ("derived_indeterminate", 1), ("indeterminate", 1), ("removed", 1)];
@@ -203,8 +251,9 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
 }
 
 /// The summary and the last lines name a reader only when its image is
-/// published. With a policy that keeps everything the site ladders check an
-/// image without an edit; the ordinary mode has then nothing to check.
+/// published, and site ladders publish none that verify does not accept. With
+/// a policy that keeps everything they check an image without an edit; the
+/// ordinary mode has then nothing to check.
 #[test]
 fn a_reader_is_named_only_when_its_image_is_published() {
     let main = "namespace legacy { inline int s() { return 7; } }\n\
@@ -213,9 +262,9 @@ fn a_reader_is_named_only_when_its_image_is_published() {
     let [ordinary, ladders] = MODES;
     for standard in STANDARDS {
         for ((mode, options), policy, published) in
-            [(ordinary, "", true), (ladders, "", true), (ladders, "stay legacy::s\n", false)]
+            [(ordinary, "", true), (ladders, "", false), (ladders, "stay legacy::s\n", false)]
         {
-            let tag = format!("published-{published}-{mode}");
+            let tag = format!("named-{mode}-{}", if policy.is_empty() { "moves" } else { "stays" });
             let end = migrate_by_policy(&tag, standard, options, policy, "", main);
             let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
             assert_eq!(end.exits, (7, published.then_some(7)), "{at}");
@@ -224,6 +273,227 @@ fn a_reader_is_named_only_when_its_image_is_published() {
             assert_eq!(end.out.contains("published, not verified:"), published, "{at}");
             // The count beside the rows is of every reader, as before.
             assert_eq!(get_u64(&end.gate, "unverified"), Some(1), "{at}");
+        }
+    }
+}
+
+/// A read-only `Dep` outside every namespace, and one in the destination that
+/// a function finds after the move, 50 for 7.
+const DEP: &str = "struct Dep { int k() const { return 7; } };\n";
+const DEP_OF_ACME: &str = "namespace acme { struct Dep { int k() const { return 50; } }; }\n";
+/// Functions that hold one part the digest does not record, beside the call
+/// that changes: the function, the call, the findings, the causes.
+type Counted = &'static [(&'static str, u64)];
+const NOT_RECORDED: [(&str, &str, &str, Counted, Counted); 2] = [
+    (
+        "array",
+        "int h(int n) { int a[n]; a[0] = 0; return Dep().k() + a[0]; }",
+        "h(3)",
+        &[("derived_indeterminate", 1), ("indeterminate", 1)],
+        &[("unsupported TypeView/VariableArray", 2)],
+    ),
+    (
+        "undeclared-class",
+        "int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }",
+        "h()",
+        &[("indeterminate", 1)],
+        &[("undeclared_local", 1)],
+    ),
+];
+
+/// The exit value with a GNU compiler, `None` where it is not installed.
+fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str) -> Option<i32> {
+    if !proc::tool(compiler).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("no {compiler}: its half is SKIPPED");
+        return None;
+    }
+    let src = root.join("gnu");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(src.join("dep/d.h"), dep).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
+    let executable = root.join("gnu-program");
+    let mut gcc = proc::tool(compiler);
+    gcc.args(options).arg("-w").arg(src.join("m.cpp"));
+    let output = gcc.arg("-o").arg(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    Some(proc::program(&executable).status().unwrap().code().expect("the program crashed"))
+}
+
+/// One part of a function that is recorded in neither image does not hide the
+/// rest of it.
+/// Without the changed call the gate lets the same function pass: it is
+/// published and named, or held with site ladders. Before WP-609 the ordinary
+/// mode published both, the first one as 50 for 7.
+#[test]
+fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
+    for standard in STANDARDS {
+        for (name, function, call, rows, causes) in NOT_RECORDED {
+            let main = format!(
+                "#include \"dep/d.h\"\nnamespace legacy {{ {function} }}\n\
+                 int main() {{ return legacy::{call}; }}\n"
+            );
+            let moved = main.replace("legacy", "acme");
+            let root = test_root(&format!("wp609-by-hand-{name}-{standard}"));
+            for (dep, value) in [(format!("{DEP_OF_ACME}{DEP}"), 50), (DEP.to_owned(), 7)] {
+                for (main, value) in [(&main, 7), (&moved, value)] {
+                    let std = format!("-std={standard}");
+                    let exit = gnu_exit("g++-14", &root, &[&std], &dep, main);
+                    assert!([None, Some(value)].contains(&exit), "{main}: {exit:?}");
+                }
+                for (mode, options) in MODES {
+                    let tag = format!("beside-{name}-{value}-{mode}");
+                    let end = migrate(&tag, standard, options, &dep, &main);
+                    let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                    if value == 7 && !options.is_empty() {
+                        assert_eq!(end.exits, (7, None), "{at}");
+                        end.is_held(&at);
+                        continue;
+                    }
+                    if value == 7 {
+                        assert_eq!(end.exits, (7, Some(7)), "{at}");
+                        assert!(end.patch.contains("namespace acme"), "{at}");
+                        let named = named(&end.gate, "published_not_verified");
+                        assert_eq!(named, (counts(rows), counts(causes)), "{at}");
+                        continue;
+                    }
+                    assert_eq!(end.exits, (7, None), "{at}");
+                    if options.is_empty() {
+                        let differs = [rows, &[("recorded_part_differs", 1)]].concat();
+                        assert_eq!(end.rejected, [counts(&differs)], "{at}");
+                        assert_eq!(end.causes, [counts(causes)], "{at}");
+                    } else {
+                        // The judge refutes what `Dep` names, and `h` stays.
+                        assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Functions that change, where the gate has no recorded part to compare: the
+/// gap is in one image only (WP-667), or the changed name is inside the gap
+/// (WP-644).
+const HIDDEN: [(&str, &str, &str, Counted, Counted); 2] = [
+    (
+        "one-image",
+        "namespace acme { struct Nowhere; struct Dep { int k() const { return 50; } }; }\n\
+         struct Dep { int k() const { return 7; } };\n",
+        "int h() { struct Nowhere *p = 0; int z = p != 0; return z + Dep().k(); }",
+        &[("indeterminate", 1)],
+        &[("undeclared_local", 1)],
+    ),
+    (
+        "inside",
+        "namespace acme { struct Dep { char c[9]; }; }\n\
+         struct Dep { char c; };\n",
+        "int h() { int n = 1; Dep (*a)[n] = 0; return sizeof *a == 1 ? 7 : 50; }",
+        &[("derived_indeterminate", 1), ("indeterminate", 1)],
+        &[("unsupported TypeView/VariableArray", 2)],
+    ),
+];
+
+/// Known wrong, a stated limit (`spec/migrate.md` §8): the ordinary mode
+/// publishes both, 50 for 7, and names the reader. Site ladders publish
+/// nothing.
+#[test]
+fn known_wrong_a_gap_in_one_image_or_around_the_changed_name_is_published() {
+    for standard in STANDARDS {
+        for (name, dep, function, rows, causes) in HIDDEN {
+            let main = format!(
+                "#include \"dep/d.h\"\nnamespace legacy {{ {function} }}\n\
+                 int main() {{ return legacy::h(); }}\n"
+            );
+            let root = test_root(&format!("wp609-hidden-{name}-{standard}"));
+            for (main, value) in [(&main, 7), (&main.replace("legacy", "acme"), 50)] {
+                let exit = gnu_exit("g++-14", &root, &[&format!("-std={standard}")], dep, main);
+                assert!([None, Some(value)].contains(&exit), "{main}: {exit:?}");
+            }
+            for (mode, options) in MODES {
+                let end = migrate(&format!("hidden-{name}-{mode}"), standard, options, dep, &main);
+                let at = format!("{name} {mode} {standard}: {}\n{}", end.out, end.patch);
+                if options.is_empty() {
+                    assert_eq!(end.exits, (7, Some(50)), "{at}");
+                    let named = named(&end.gate, "published_not_verified");
+                    assert_eq!(named, (counts(rows), counts(causes)), "{at}");
+                } else {
+                    assert_eq!(end.exits, (7, None), "{at}");
+                    assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                }
+            }
+        }
+    }
+}
+
+/// The one name of `<meta>` that the programs need, without the header.
+const INFO: &str = "#include \"dep/d.h\"\n\
+    namespace std { namespace meta { using info = decltype(^^int); } }\n";
+/// Programs in which a reflection is only a template argument, and which ask
+/// what specialisation it makes: by its static, or by its address. The
+/// destination has an entity of the same name. Whether the gate rejects it
+/// with site ladders.
+const REFLECTED: [(&str, &str, &str, bool); 2] = [
+    (
+        "static",
+        "void on_open();",
+        "template <std::meta::info E> int hits = 0;\n\
+         inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
+         namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
+        false,
+    ),
+    (
+        "address",
+        "struct Dep {};",
+        "template <std::meta::info E> int id = 0;\n\
+         int *outer() { return &id<^^Dep>; }\n\
+         namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
+        true,
+    ),
+];
+
+/// Known wrong, a stated limit (`spec/migrate.md` §8, WP-691): the digest has
+/// a reflection neither by entity nor by name, so nothing that is recorded
+/// differs. The ordinary mode publishes both images, which return 50 for 7;
+/// only GCC 16 can run them. Site ladders publish neither, and it is verify
+/// not accepting the reader that holds the first one back, no row.
+#[test]
+fn known_wrong_a_reflection_that_is_only_a_template_argument_is_published() {
+    const NOT_RUN: i32 = -1;
+    for (name, declared, program, rejected) in REFLECTED {
+        let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
+        let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
+        let moved = main.replace("legacy", "acme");
+        let run = |root: &Path, image: Option<&Path>| {
+            let main = if image.is_some() { &moved } else { &main };
+            gnu_exit("g++-16", root, &["-std=c++26", "-freflection"], &dep, main).unwrap_or(NOT_RUN)
+        };
+        for (mode, options) in MODES {
+            let tag = format!("reflected-{name}-{mode}");
+            let end = migrate_and(&tag, "c++26", options, "", &dep, &main, run);
+            let at = format!("{tag}: {}\n{}", end.out, end.patch);
+            let exits = |after: Option<i32>| [(7, after), (NOT_RUN, after.map(|_| NOT_RUN))];
+            if !options.is_empty() {
+                assert!(exits(None).contains(&end.exits), "{at}");
+                if rejected {
+                    assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                } else {
+                    end.is_held(&at);
+                }
+                continue;
+            }
+            assert!(exits(Some(50)).contains(&end.exits), "{at}");
+            // The image is `moved`, whose value this is.
+            let added = end.patch.lines().filter_map(|l| l.strip_prefix('+'));
+            let added: Vec<_> = added.filter(|l| !l.starts_with("++")).collect();
+            let expected: Vec<_> = moved.lines().filter(|l| l.contains("acme")).collect();
+            assert_eq!(added, expected, "{at}");
+            let (findings, causes) = named(&end.gate, "published_not_verified");
+            assert_eq!(findings, counts(&[("derived_indeterminate", 5), ("indeterminate", 2)]));
+            let reflection = [
+                ("unsupported ExprKind/CXXReflectExpr", 1),
+                ("unsupported ValueKind/Reflection", 6),
+            ];
+            assert_eq!(causes, counts(&reflection), "{at}");
         }
     }
 }
@@ -272,18 +542,28 @@ const ENTITIES: [(&str, &str, &str, &str); 4] = [
     ),
 ];
 
-fn one_image(tag: &str, entity: &str, user: &str, body: &str) {
+fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
     let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
     let main = format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n");
-    for standard in ["c++20", "c++23"] {
+    for standard in STANDARDS {
         for (mode, options) in MODES {
             let end = migrate(&format!("{tag}-{mode}"), standard, options, &dep, &main);
             assert_eq!(end.exits, (7, None), "{tag} {mode} {standard}: {}", end.patch);
             assert_eq!(end.frozen, ["verify_rejected"], "{tag} {mode} {standard}");
             // The ladders' record keeps no row: their judge gives the reader up.
             if options.is_empty() {
-                let row = counts(&[("derived_only_post", 1)]);
-                assert_eq!(end.rejected, [row], "{tag} {standard}");
+                let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
+                // A friend that a declaration outside a function names too has
+                // the row of WP-631 beside the one of this gate.
+                let friend = user.contains("Set<T>") && !entity.starts_with("template <class T>");
+                let mut expected = vec![row];
+                expected.extend(friend.then_some("side_effect_unplaced"));
+                let mut definite = rows.clone();
+                definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
+                definite.sort();
+                let expected: Vec<_> =
+                    expected.iter().map(|kind| ((*kind).to_owned(), 1)).collect();
+                assert_eq!(definite, expected, "{tag} {standard}: {rows:?}");
             }
         }
     }
@@ -293,7 +573,227 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str) {
 #[test]
 fn a_definition_of_one_image_that_the_program_finds_is_refused() {
     for (name, entity, user, body) in ENTITIES {
-        one_image(&format!("found-{name}"), entity, user, body);
+        one_image(&format!("found-{name}"), entity, user, body, "derived_only_post");
+    }
+}
+
+/// Where `@VLA@` is, a function holds an array of variable length, whose type
+/// is not recorded: the definition of one image is then indeterminate. The
+/// last one is a friend that only a block-scope declaration names: the front
+/// end does not join the two, and their units collide.
+const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 7] = [
+    (
+        "constructor",
+        "inline int count = 7;\n\
+         template <class T> struct Reg {\n\
+         __attribute__((constructor)) static void r() { @VLA@ count = 50 + a[0]; } };",
+        "(void)&Reg<T>::r",
+        "return count;",
+    ),
+    (
+        "initializer",
+        "inline int count = 7;\n\
+         template <class T> struct Reg { static int r; };\n\
+         template <class T> int Reg<T>::r = [] { @VLA@ count = 50 + a[0]; return 1; }();",
+        "(void)&Reg<T>::r",
+        "return count;",
+    ),
+    (
+        "local-constructor",
+        "inline int count = 7;",
+        "struct L { __attribute__((constructor)) static void r() { @VLA@ count = 50 + a[0]; } };\n\
+         (void)&L::r",
+        "return count;",
+    ),
+    (
+        "label",
+        "extern \"C\" __attribute__((weak)) int hook();\n\
+         template <class T> struct Reg {\n\
+         static int r() __asm__(\"hook\") { @VLA@ return 50 + a[0]; } };",
+        "(void)&Reg<T>::r",
+        "return hook ? hook() : 7;",
+    ),
+    (
+        "friend",
+        "__attribute__((weak)) int hook(int);\n\
+         template <class T> struct Set { friend int hook(int) { @VLA@ return 50 + a[0]; } };",
+        "(void)sizeof(Set<T>)",
+        "return hook ? hook(0) : 7;",
+    ),
+    (
+        "block-scope",
+        "template <class T> struct Set { friend int hook(int) { @VLA@ return 50 + a[0]; } };",
+        "(void)sizeof(Set<T>)",
+        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
+    ),
+    (
+        "block-scope-recorded",
+        "template <class T> struct Set { friend int hook(int) { return 50; } };",
+        "(void)sizeof(Set<T>)",
+        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
+    ),
+];
+const VLA: &str = "int n = 3; int a[n]; a[0] = 0;";
+
+/// Published in the ordinary mode by the first form of WP-609, 50 for 7: the
+/// definition of one image is not recorded completely, which is no reason to
+/// publish it.
+#[test]
+fn a_definition_of_one_image_that_is_not_recorded_is_refused() {
+    for (name, entity, user, body) in NOT_RECORDED_ENTITIES {
+        let [entity, user] = [entity, user].map(|text| text.replace("@VLA@", VLA));
+        let tag = format!("unrecorded-{name}");
+        one_image(&tag, &entity, &user, body, "recorded_part_differs");
+    }
+}
+
+const STAYING_CALL: &str = "#include \"dep/d.h\"\n\
+    namespace legacy { struct S {}; inline int f(S, int) { return 7; } }\n\
+    template <class T> int h(T t) { return f(t, 0); }\n";
+
+/// The definition that only the image before the move has, 7 for 50: the
+/// template stays, and the call that moves finds it no more.
+#[test]
+fn a_definition_that_goes_and_is_not_recorded_is_refused() {
+    let of = |name: &str| NOT_RECORDED_ENTITIES.iter().find(|e| e.0 == name).unwrap();
+    for (name, vla) in [("constructor", VLA), ("label", VLA), ("local-label", "")] {
+        let (entity, user, body) = if name == "local-label" {
+            (LOCAL_LABEL, LOCAL_LABELS[0].1, "return hook ? hook() : 7;")
+        } else {
+            let &(_, entity, user, body) = of(name);
+            (entity, user, body)
+        };
+        let dep = CANDIDATE.replace("namespace acme", "namespace legacy");
+        let dep = dep.replace("@ENTITY@", entity).replace("@USE@", user).replace("@VLA@", vla);
+        let main = format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n");
+        for standard in STANDARDS {
+            for (mode, options) in MODES {
+                let end = migrate(&format!("goes-{name}-{mode}"), standard, options, &dep, &main);
+                assert_eq!(end.exits, (50, None), "{name} {mode} {standard}: {}", end.patch);
+            }
+        }
+    }
+}
+
+/// The same array where nothing can miss the definition: published, in the
+/// ordinary mode, and named as not verified. With site ladders verify stops it.
+#[test]
+fn an_unrecorded_definition_of_one_image_that_nothing_can_miss_is_published() {
+    let entity = "template <class T> struct Reg { static int r() { @VLA@ return 50 + a[0]; } };";
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", "(void)&Reg<T>::r");
+    let dep = dep.replace("@VLA@", VLA);
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("unmissed-{mode}"), standard, options, &dep, &main);
+            if options.is_empty() {
+                assert_eq!(end.exits, (7, Some(7)), "{standard}: {}", end.out);
+                named(&end.gate, "published_not_verified");
+            } else {
+                end.is_held(&format!("{mode} {standard}: {}", end.out));
+            }
+        }
+    }
+}
+
+const LOCAL_LABEL: &str = "extern \"C\" __attribute__((weak)) int hook();";
+/// A member function with an assembler label, in a class local to a function
+/// template: what `g` declares.
+const LOCAL_LABELS: [(&str, &str); 4] = [
+    ("member", "struct L { static int r() __asm__(\"hook\") { return 50; } }; (void)&L::r"),
+    ("unnamed", "struct L { static int r() __asm__(\"hook\") { return 50; } }; (void)sizeof(L)"),
+    (
+        "nested",
+        "struct L { struct M { static int r() __asm__(\"hook\") { return 50; } }; };\n\
+         (void)&L::M::r",
+    ),
+    (
+        "in-a-lambda",
+        "auto l = [] { struct L { static int r() __asm__(\"hook\") { return 50; } };\n\
+         return &L::r; }; (void)l",
+    ),
+];
+
+/// Published in both modes by the first form of WP-609, 50 for 7: the member
+/// has no unit of its own, so the unit of the function around it has the mark.
+#[test]
+fn a_local_member_with_a_label_marks_the_function_around_it() {
+    for (name, user) in LOCAL_LABELS {
+        let body = "return hook ? hook() : 7;";
+        one_image(&format!("local-{name}"), LOCAL_LABEL, user, body, "derived_only_post");
+    }
+    // Without the label nothing can name it, and the program moves.
+    let user = LOCAL_LABELS[0].1.replace("__asm__(\"hook\") ", "");
+    let dep = CANDIDATE.replace("@ENTITY@", LOCAL_LABEL).replace("@USE@", &user);
+    let main = format!(
+        "{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); return hook ? hook() : x; }}\n"
+    );
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("local-plain-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
+        }
+    }
+}
+
+/// A member function that is not static has the object as an argument, so the
+/// label is not that of `int hook()` to the front end, and the image does not
+/// compile: refused all the same.
+#[test]
+fn a_local_member_that_is_not_static_marks_too() {
+    let user = LOCAL_LABELS[0].1.replace("static ", "");
+    let dep = CANDIDATE.replace("@ENTITY@", LOCAL_LABEL).replace("@USE@", &user);
+    let main = format!(
+        "{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); return hook ? hook() : 7; }}\n"
+    );
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("local-object-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+        }
+    }
+}
+
+/// The judged engine publishes none of the shapes above, whether the program
+/// finds the definition that the image after the move has or misses the one
+/// that goes.
+#[test]
+fn the_judged_engine_refuses_a_definition_of_one_image() {
+    let mut programs = Vec::new();
+    for &(name, entity, user, body) in ENTITIES.iter().chain(&NOT_RECORDED_ENTITIES) {
+        programs.push((name.to_owned(), entity, user.to_owned(), body));
+    }
+    let label = "return hook ? hook() : 7;";
+    for (name, user) in LOCAL_LABELS {
+        programs.push((format!("local-{name}"), LOCAL_LABEL, user.to_owned(), label));
+    }
+    // The image does not compile, see above.
+    let object = LOCAL_LABELS[0].1.replace("static ", "");
+    programs.push(("local-object".to_owned(), LOCAL_LABEL, object, label));
+    let of = |goes: bool, entity: &str, user: &str, body: &str| {
+        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+        let dep = dep.replace("@VLA@", VLA);
+        if goes {
+            let dep = dep.replace("namespace acme", "namespace legacy");
+            (dep, format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n"))
+        } else {
+            (dep, format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n"))
+        }
+    };
+    let goes = |name: &str| matches!(name, "constructor" | "label" | "local-member");
+    let programs = programs.iter().flat_map(|(name, entity, user, body)| {
+        let comes = (name, 7, of(false, entity, user, body));
+        [comes].into_iter().chain(goes(name).then(|| (name, 50, of(true, entity, user, body))))
+    });
+    for (name, value, (dep, main)) in programs {
+        for standard in STANDARDS {
+            let tag = format!("wp609-engine-{name}-{value}-{standard}");
+            let extra = [("dep/d.h", &dep[..])];
+            let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
+            // Nothing is published, so the value is that of the program itself.
+            let end = (run.stop(), &run.patch[..], run.code);
+            assert_eq!(end, ("rejected", "", value), "{tag}");
+        }
     }
 }
 
@@ -305,26 +805,68 @@ fn a_definition_of_one_image_that_the_program_finds_is_refused() {
 fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     for (name, entity, user, body) in ENTITIES {
         let body = format!("if (x == 7) return 7; {body}");
-        one_image(&format!("unreached-{name}"), entity, user, &body);
+        one_image(&format!("unreached-{name}"), entity, user, &body, "derived_only_post");
     }
     for (name, entity, user, _) in &ENTITIES[..2] {
-        one_image(&format!("unnamed-{name}"), entity, user, "return x;");
+        one_image(&format!("unnamed-{name}"), entity, user, "return x;", "derived_only_post");
+    }
+    // A block-scope declaration and a friend, whose units collide: not reached,
+    // not called, and the friend that does what the program does without it.
+    let (_, entity, user, body) = NOT_RECORDED_ENTITIES[6];
+    let seven = entity.replace("return 50", "return 7");
+    for (name, entity, body) in [
+        ("unreached-block-scope", entity, format!("if (x == 7) return 7; {body}")),
+        ("unnamed-block-scope", entity, body.replace("return hook ? hook(0) : 7", "return x")),
+        ("same-block-scope", &seven, body.to_owned()),
+    ] {
+        one_image(name, entity, user, &body, "recorded_part_differs");
+    }
+    // The function that the program names is in another file, not weak.
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!(
+        "{CHOSEN}int main() {{ if (legacy::h(legacy::S()) == 7) return 7;\n\
+         extern int hook(int); return hook(0); }}\n"
+    );
+    let extra = [("dep/d.h", &dep[..]), ("b.cpp", "int hook(int) { return 7; }\n")];
+    for standard in STANDARDS {
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            let tag = format!("wp609-other-file-{mode}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
+            assert_eq!((run.code, &run.patch[..]), (7, ""), "{tag}");
+        }
     }
 }
 
-/// The same move without a label, and with a friend that nothing calls.
+/// The same move without a label.
 #[test]
 fn a_definition_of_one_image_that_nothing_can_name_is_published() {
     let plain = "template <class T> struct Reg { static int r() { return 50; } };";
-    for (name, entity, user) in
-        [("plain", plain, "(void)&Reg<T>::r"), ("uncalled", ENTITIES[2].1, ENTITIES[2].2)]
-    {
-        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
-        let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
-        for standard in ["c++20", "c++23"] {
-            for (mode, options) in MODES {
-                let end = migrate(&format!("{name}-{mode}"), standard, options, &dep, &main);
-                assert_eq!(end.exits, (7, Some(7)), "{name} {mode} {standard}: {}", end.out);
+    let dep = CANDIDATE.replace("@ENTITY@", plain).replace("@USE@", "(void)&Reg<T>::r");
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("plain-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
+        }
+    }
+}
+
+/// A right move, 7 and 7, that is lost until WP-711 compares the definitions
+/// of both images: a friend that nothing calls. The row is the one of WP-631,
+/// which a friend has that a declaration outside its class names.
+#[test]
+fn lost_move_a_friend_of_one_image_that_nothing_calls_is_refused() {
+    let (_, entity, user, _) = ENTITIES[2];
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("uncalled-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+            assert_eq!(end.frozen, ["verify_rejected"], "{mode} {standard}");
+            if options.is_empty() {
+                let row = ("side_effect_unplaced".to_owned(), 1);
+                assert_eq!(end.rejected, [[row]], "{standard}");
             }
         }
     }
@@ -357,6 +899,76 @@ fn a_missing_directive_of_a_declared_destination_is_refused() {
             let twin = run("undeclared", DIRECTIVE);
             assert_eq!(twin.exits, (7, Some(7)), "{mode} {standard}");
             assert!(twin.patch.contains("using namespace ::acme;"), "{}", twin.patch);
+        }
+    }
+}
+
+/// Before the move and after it the program returns 7, because `g` only names a
+/// function that is defined nowhere: `constructor` says nothing of it. Refused
+/// by the first forms of WP-609. Where a definition follows, it inherits the
+/// attribute in one image only, and no mode publishes that image.
+#[test]
+fn an_attribute_of_a_block_scope_declaration_counts_only_with_a_definition() {
+    let user = "extern void zk() __attribute__((constructor))";
+    let dep = CANDIDATE.replace("@ENTITY@", "").replace("@USE@", user);
+    let extra = [("dep/d.h", &dep[..])];
+    let undefined = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    let defined = format!(
+        "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n\
+         int n = 7;\nnamespace acme {{ void zk() {{ n = 50; }} }}\n\
+         int main() {{ legacy::e(); return n; }}\n"
+    );
+    for standard in STANDARDS {
+        for (mode, options) in ALL_MODES {
+            for (name, main, moves) in
+                [("undefined", &undefined, true), ("defined", &defined, false)]
+            {
+                let tag = format!("wp609-attribute-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, main, &extra, "", options, None);
+                assert_eq!((run.code, !run.patch.is_empty()), (7, moves), "{tag}");
+            }
+        }
+    }
+}
+
+/// `b.cpp` has a macro whose text WP-610 lets a reader accept, and a dependent
+/// call that finds `acme::f` only when `S` moves. The equal texts answer for the
+/// macro alone: the changed row of `pick` rejects the reader in the ordinary
+/// mode and in the judged engine. The site ladders publish the macro's new text
+/// and leave `S` where it is. The image with all of it moved returns 50, with
+/// Clang 19 and with GCC 13, at each of these standards. Without `acme::f` the
+/// class moves in every mode, and the macro in all but the ordinary one, which
+/// leaves it as it is.
+#[test]
+fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
+    let macros = "#pragma once\nint check(const char *text, int value);\n\
+        #define EXPECT(V) check(#V, V)\n\
+        namespace legacy { namespace detail {\n\
+        inline int Take(int) { return 3; }\ninline int Take(long) { return 4; }\n} }\n\
+        #define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
+    let library = "#include \"t.h\"\nint check(const char *text, int value) { return text[0] ? value : -1; }\n";
+    let main = "#include \"t.h\"\nint b();\nint main() { return EXPECT_TAKE(1) + b() - 7; }\n";
+    let reader = "#include \"t.h\"\n#include \"dep/d.h\"\n\
+        namespace legacy { struct S { }; inline int f(S, long) { return 0; } }\n\
+        template <class T> int pick(T t) { return f(t, 0); }\n\
+        int b() { legacy::S s; return EXPECT_TAKE(1) + EXPECT_TAKE(1L) + pick(s) - 3; }\n";
+    for standard in STANDARDS {
+        for (mode, options) in ALL_MODES {
+            for (name, finds) in [("f", true), ("g", false)] {
+                let dep = format!(
+                    "namespace acme {{ template <class T> int {name}(T, int) {{ return 50; }} }}\n"
+                );
+                let extra =
+                    [("t.h", macros), ("lib.cpp", library), ("b.cpp", reader), ("dep/d.h", &dep)];
+                let tag = format!("wp609-equal-texts-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, main, &extra, "", options, None);
+                assert_eq!(run.code, 0, "{tag}");
+                let added: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).collect();
+                let moves =
+                    |text: &str| added.iter().any(|l| l.contains("acme") && l.contains(text));
+                let expected = (mode == "ladders" || !finds && mode == "judged", !finds);
+                assert_eq!((moves("EXPECT("), moves("struct S")), expected, "{tag}: {}", run.patch);
+            }
         }
     }
 }
