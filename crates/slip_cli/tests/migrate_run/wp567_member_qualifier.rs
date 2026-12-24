@@ -97,6 +97,32 @@ fn held(tag: &str, body: &str, result: i32, refused: u64) {
     );
 }
 
+/// Nothing of the file is edited, also not [`MOVER`]. Kiln gives a namespace behind
+/// `.` or `->` on a dependent object, and the names after it, no lookup route since
+/// WP-5523. Slip refuses the name (`route_unseen`), and again when what it finds
+/// stays, so the file is kept: a known loss (`wp630_kiln_pin`). The name is not
+/// rewritten, as before.
+fn held_with_its_file(tag: &str, body: &str, result: i32) {
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let (patch, _, summary) = wp343_run_image(
+        &format!("wp567-{tag}"),
+        &[("a.cpp", &source), ("dep/dep.h", DEP)],
+        &["a.cpp"],
+        false,
+        None,
+        &[],
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
+            assert_eq!(clang_runs_fixture(&main, &program, Some(vfs)), result, "{tag}: after");
+        },
+    );
+    assert_eq!(patch, "", "{tag}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
+    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap();
+    assert_eq!(get_u64(sites, "route_unseen"), Some(1), "{tag}: {sites:?}");
+}
+
 /// The object's class has a member template `X` of its own, beside the base
 /// `legacy::X<…>` the definition's lookup finds.
 fn own_template(arg: &str) -> String {
@@ -148,7 +174,7 @@ fn wp567_member_template_qualifier_is_never_respelled() {
 fn wp567_member_class_qualifier_is_never_respelled() {
     held("class", &template("p->B::k()", "legacy::S"), 4, 1);
     held("alias", &template("p->A::k()", "legacy::S"), 4, 1);
-    held("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5, 1);
+    held_with_its_file("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5);
     held("dot", &template("(*p).B::k()", "legacy::S"), 4, 1);
     held("function-template", &template("p->B::template tk<int>()", "legacy::S"), 2, 1);
     held("data", &template("p->B::d", "legacy::S"), 9, 1);
@@ -202,11 +228,11 @@ fn wp567_leading_namespace_name_is_never_renamed() {
     let body = "namespace legacy { struct M { static int k() { return 8; } };\n\
                 template <class T> int f(T *p) { return p->legacy::M::k(); } }\n\
                 int main() { legacy::M s; return legacy::f(&s); }";
-    held("leading-namespace", body, 8, 1);
+    held_with_its_file("leading-namespace", body, 8);
     let outside = "namespace legacy { struct M { static int k() { return 8; } }; }\n\
                    template <class T> int f(T *p) { return p->legacy::M::k(); }\n\
                    int main() { legacy::M s; return f(&s); }";
-    held("leading-namespace-outside", outside, 8, 1);
+    held_with_its_file("leading-namespace-outside", outside, 8);
 }
 
 /// The same form written in a macro's argument and in its replacement list.

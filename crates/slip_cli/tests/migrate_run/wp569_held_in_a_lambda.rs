@@ -877,16 +877,17 @@ const MAKE: &str =
 const G: &str = "namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
     int main() { return legacy::g(); }";
 const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(a); } }";
-const G_KEPT: &str = "namespace acme { } namespace legacy {  \
-    inline int g() { return static_cast<int>(a); } } namespace acme {  }";
 const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 
-/// The using-declaration is kept by name: `make`, which it ties, stays, and so
-/// does the user `g` beside the using-declaration.
+/// The using-declaration is kept by name, and `make`, which it ties, stays. The user
+/// `g` moves and names the enumerator through the using-declaration that stays. It
+/// stayed too until Kiln's WP-5578 gave the owner of such a name, an enumerator of an
+/// enumeration in a block, as the namespace of the using-declaration.
 #[test]
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
-    a_lost_move("using", &body, "stay legacy::a\n", &[G_KEPT, MOVED], "acme::make()");
+    let g = G_MOVED.replace("(a)", "(::legacy::a)");
+    a_lost_move("using", &body, "stay legacy::a\n", &[&g, MAIN_MOVED, MOVED], "acme::make()");
 }
 
 /// Everything but `make` is kept by name, and `make` stays with it.
@@ -896,7 +897,8 @@ fn wp569_ladder_limit_everything_else_kept() {
     a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "acme::make()");
 }
 
-/// The using-declaration is kept by a wildcard, and `make` stays with it.
+/// The using-declaration is kept by a wildcard, and `make` stays with it. `g` moves,
+/// as above.
 #[test]
 fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
     let body = format!(
@@ -905,7 +907,7 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
          namespace legacy {{ namespace in2 {{ UE }} }}\n// apart\n// apart\n{}",
         G.replace("(a)", "(in2::a)")
     );
-    let lines = [&G_KEPT.replace("(a)", "(in2::a)"), MOVED];
+    let lines = [&G_MOVED.replace("(a)", "(::legacy::in2::a)"), MAIN_MOVED, MOVED];
     a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "acme::in::make()");
 }
 
@@ -931,8 +933,9 @@ fn wp569_a_stringized_name_beside_the_using_declaration_is_respelled() {
 
 /// `using enum FE;` beside a kept `make`: the tie keeps the declaration, whose
 /// enumerators no `kept` line can name (`spec/migrate.md` §2.2,
-/// `using_enum_unkept`), with its user on the same line and on its own. Verify
-/// accepts the unit and has no finding, and its verdict is `not_verified`.
+/// `using_enum_unkept`), with its user on the same line and on its own. On its own the
+/// user moves since Kiln's WP-5587 and names the enumerator through the `using enum` that
+/// stays. Verify accepts the unit and has no finding, and its verdict is `not_verified`.
 #[test]
 fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
     let make = MAKE.replace("enum E", "enum class E").replace("return a;", "return E::a;");
@@ -942,9 +945,11 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
          namespace legacy {{ UE {user} }}\nint main() {{ return legacy::g(); }}"
     );
     let apart = macro_using(MAKE, "").replace("using FE::x;", "using enum FE;");
-    for (tag, body, lines) in
-        [("using-enum", &one_line, &[MOVED][..]), ("using-enum-apart", &apart, &[G_KEPT, MOVED])]
-    {
+    let g = G_MOVED.replace("(a)", "(::legacy::a)");
+    for (tag, body, lines) in [
+        ("using-enum", &one_line, &[MOVED][..]),
+        ("using-enum-apart", &apart, &[&g, MAIN_MOVED, MOVED]),
+    ] {
         for run in ladders_in_both_forms(tag, body, "stay legacy::make\n", lines) {
             assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
             assert_eq!(run.causes(), BTreeSet::new(), "{tag}");
