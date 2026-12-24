@@ -15,7 +15,6 @@ use slip_kiln::kiln::ast::decl::ParamData;
 use crate::Cause;
 use crate::stream::{FlagWord, Stream};
 use crate::tables::walk_row;
-use crate::units::REDECL_LIMIT;
 use crate::walk::Walk;
 
 /// Function `d`, or the pattern of function template `d`; `d` for any
@@ -49,19 +48,19 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
         return;
     }
     let chain = w.chain(e);
-    if chain.len() < 2 || chain.len() > REDECL_LIMIT {
+    // Most entities have one declaration: it adds nothing to itself.
+    if chain.len() < 2 {
         return;
     }
-    let made: Vec<DeclId> =
-        chain.iter().rev().copied().filter(|&d| crate::units::made_by_another(w, d)).collect();
+    let mut made: Vec<DeclId> =
+        chain.iter().copied().filter(|&d| crate::units::made_by_another(w, d)).collect();
     if made.is_empty() {
         return;
     }
+    // Of an entity that only instantiations declare, and of a chain over the
+    // limit, the unit reads made declarations too: these add nothing to it.
     let carried = w.redecls(e);
-    // An entity that only instantiations declare: its unit reads them.
-    if carried.iter().any(|&d| crate::units::made_by_another(w, d)) {
-        return;
-    }
+    made.reverse();
     // The nodes are compared in a state of their own: what is not written
     // is not the unit's.
     let saved = w.take_unit();
@@ -77,6 +76,7 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     if attributes.is_empty() && !inline && defaults.is_empty() && params.is_empty() {
         return;
     }
+    // The nodes are written in the state of the unit.
     same_params(w, &carried, &made);
     s.section(SECTION);
     s.uv(u64::from(walk_row::ADDED));
@@ -134,19 +134,19 @@ fn read(
     carried: &[DeclId],
 ) -> Added {
     let ast = w.ast;
-    // A template's attributes are its own or its pattern's.
-    let with_functions = |w: &Walk<'_>, decls: &[DeclId]| -> Vec<(DeclId, DeclId)> {
-        let functions = decls.iter().map(|&d| (d, function_of(w, d)));
-        decls.iter().map(|&d| (d, d)).chain(functions.filter(|(d, f)| d != f)).collect()
+    // Kiln gives the attributes of a function template to its pattern.
+    let functions = |w: &Walk<'_>, decls: &[DeclId]| -> Vec<(DeclId, DeclId)> {
+        decls.iter().map(|&d| (d, function_of(w, d))).collect()
     };
-    let (m, c) = (with_functions(w, made), with_functions(w, carried));
+    let (m, c) = (functions(w, made), functions(w, carried));
     let attributes = crate::attrs::added_nodes(w, s, &m, &c).into_values().collect();
     let is_inline =
         |d: &DeclId| ast.decls.function(function_of(w, *d)).is_some_and(|f| f.spec.is_inline());
     let inline = made.iter().any(is_inline) && !carried.iter().any(is_inline);
     // The defaults of a block-scope declaration are its own
-    // ([dcl.fct.default]/4). A default Kiln has not instantiated yet is
-    // marked.
+    // ([dcl.fct.default]/4). Kiln defers a friend's default and marks the
+    // parameter, for good; its rule is to read the two together
+    // (`ParamData::DEFAULT_ARG_PENDING`).
     let gives = |w: &Walk<'_>, d: DeclId, i: usize| {
         !w.is_local_extern(d)
             && params(w, d).get(i).and_then(|&p| ast.decls.param(p)).is_some_and(|p| {
@@ -162,7 +162,7 @@ fn read(
             .rev()
             .copied()
             .find(|&d| gives(w, d, i) && (made.contains(&d) || carried.contains(&d)));
-        if let Some(d) = first.filter(|d| made.contains(d)) {
+        if let Some(d) = first.filter(|d| !carried.contains(d)) {
             defaults.push((i, d));
         }
         let nth = |w: &Walk<'_>, decls: &[DeclId]| -> Vec<(DeclId, DeclId)> {

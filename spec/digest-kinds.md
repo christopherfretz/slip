@@ -341,14 +341,17 @@ attribute `constructor`. The row holds what such declarations add.
 
 The declarations *made* are, of a function or function template `e`, those
 instantiated outside their class (digest §2.2) and the block-scope
-`extern` declarations of instantiated functions. The *carriers* are the
-declarations the unit reads (`Walk::redecls`). There is no row when no
-declaration is made, when the unit itself is read from one (every
-declaration of `e` is made by instantiation), or when nothing is added.
-Else `tag 1539`, then
+`extern` declarations of instantiated functions, but for those that the
+unit reads. The *carriers* are the declarations the unit reads
+(`Walk::redecls`). So a declaration that the unit reads adds nothing, and
+any other that an instantiation made can: where only friends of
+instantiated classes declare `e`, the unit reads these friends, and a
+block-scope declaration still adds. There is no row when no declaration is
+made, or when nothing is added. Else `tag 1539`, then
 
-1. the attributes of the made declarations, for a template also of their
-   patterns, that no carrier has: `count`, then `record AttrNode` for each;
+1. the attributes of the made declarations that no carrier has: `count`,
+   then `record AttrNode` for each. For a function template they are those
+   of the pattern, to which Kiln gives them;
 2. `flags`: bit 0, a made declaration is written `inline` and no carrier is;
 3. `count`, then for each parameter, by position, that has a default
    argument in a made declaration and in no carrier: `uv` its position,
@@ -370,12 +373,25 @@ friend adds nothing when a declaration before it gave the default, and it
 does when a later one has the default from the friend. In the same way an
 `inherited` attribute of a carrier written in source is not the carrier's.
 
-What Kiln records on the instantiated declaration is what is read. It does
-not copy `visibility` to it, as clang does not, and neither clang++ 19 nor
-g++ 13 and 14 give the symbol the visibility of such a friend. The other
-properties of a declaration cannot be added: an exception specification or
-a default template argument that another declaration does not have is
-ill-formed there, and Kiln diagnoses it.
+What is read is what Kiln records on the declarations of `e`'s chain. Two
+cases are not there, so the row does not have them and an image with them
+compares equal (known wrong, both pinned in
+`slip_cli/tests/migrate_run/one_image_addition.rs`):
+
+- a friend that names a specialisation (`friend __attribute__((constructor))
+  int probe<int>();`): Kiln makes no redeclaration, and records only that
+  there are attributes. clang++ 19 merges them into the specialisation.
+  Owner: WP-711;
+- a friend that comes after a block-scope declaration of the function: Kiln
+  does not link the two, clang++ 19 and 22 do, and each is an entity of its
+  own that lacks what the other says. Owner: Kiln WP-5751.
+
+Kiln does not copy `visibility` to an instantiated friend, as clang does
+not, and neither clang++ 19 nor g++ 13 and 14 give the symbol the
+visibility of such a friend. The other properties of a declaration cannot
+be added: an exception specification or a default template argument that
+another declaration does not have is ill-formed there, and Kiln diagnoses
+it.
 
 Every name a key holds is rewritten by a rule; what the row `enclosing` holds is
 not, so a relocation that changes it changes the unit

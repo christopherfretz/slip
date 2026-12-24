@@ -4,8 +4,9 @@
 //! WP-696). The programs are those of `one_image_definition`: `legacy` moves
 //! to `acme`, where a candidate is tried and lost, and trying it completes
 //! `K<int>`, whose friend redeclares `probe`. The standards are C++17, C++20
-//! and C++23.
-use super::one_image_definition::{Program, RIGHT, STANDARDS, Values, WRONG, program, verify};
+//! and C++23. These tests read verdicts only: `migrate_run/one_image_addition.rs`
+//! measures what the programs give before and after the move.
+use super::one_image_definition::{Program, STANDARDS, program, verify};
 use super::{Shard, VerdictKind, kind};
 
 const START: &str = "inline int n = 7;\n";
@@ -34,12 +35,10 @@ fn found(at: &str, v: &Shard, entity: &str) {
     assert!(blame.names.iter().any(|n| n == "added_by_instantiation"), "{at}: {:?}", blame.names);
 }
 
-/// Each program with its values for Clang and for GCC.
-fn wrong(entity: &str, programs: &[(Program, Values, Values)]) {
+fn refused(entity: &str, programs: &[Program]) {
     for standard in STANDARDS {
-        for (p, clang, gcc) in programs {
-            let v = verify(p, standard, *clang, *gcc);
-            found(&format!("{} {standard}", p.name), &v, entity);
+        for p in programs {
+            found(&format!("{} {standard}", p.name), &verify(p, standard), entity);
         }
     }
 }
@@ -47,7 +46,7 @@ fn wrong(entity: &str, programs: &[(Program, Values, Values)]) {
 fn right(programs: &[Program]) {
     for standard in STANDARDS {
         for p in programs {
-            let v = verify(p, standard, RIGHT, RIGHT);
+            let v = verify(p, standard);
             assert_eq!(kind(&v), VerdictKind::Verified, "{} {standard}: {:?}", p.name, v.verdict);
         }
     }
@@ -57,24 +56,17 @@ fn right(programs: &[Program]) {
 #[test]
 fn an_attribute_that_a_friend_adds_is_found() {
     let constructor = "__attribute__((constructor)) int probe();";
-    wrong(
-        "probe()",
-        &[(friend("constructor", "int probe();", constructor, CONSTRUCTOR), RIGHT, WRONG)],
-    );
+    refused("probe()", &[friend("constructor", "int probe();", constructor, CONSTRUCTOR)]);
     let folds = "__attribute__((noinline)) int probe(int) { n += 1; __asm__(\"\"); return 1; }
 int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
     let pure = "__attribute__((const)) int probe(int);";
-    wrong("probe(int)", &[(friend("const", "int probe(int);", pure, folds), RIGHT, WRONG)]);
+    refused("probe(int)", &[friend("const", "int probe(int);", pure, folds)]);
 }
 
-/// Refused by design, value unchanged: each program gives 7 before and after
-/// the move with every compiler. The image still has a declaration that says
-/// more, and equal values here do not show that the property is harmless.
+/// Refused by design, though these programs keep their value: the image has a
+/// declaration that says more.
 #[test]
 fn everything_that_a_friend_adds_is_found() {
-    let refused = |entity: &str, programs: Vec<Program>| {
-        wrong(entity, &programs.into_iter().map(|p| (p, RIGHT, RIGHT)).collect::<Vec<_>>());
-    };
     let probe = |name, text| friend(name, "int probe();", text, CALL);
     // The body is instantiated for its return type.
     let block = "int probe();
@@ -84,7 +76,7 @@ template <class T> struct K {
 };\n";
     refused(
         "probe()",
-        vec![
+        &[
             probe("inline", "inline int probe();"),
             probe("weak", "__attribute__((weak)) int probe();"),
             probe("nodiscard", "__attribute__((warn_unused_result)) int probe();"),
@@ -93,17 +85,17 @@ template <class T> struct K {
     );
     let nonnull = "int probe(int *p __attribute__((nonnull)));";
     let main = "int probe(int *p) { return *p; }\nint main() { int v = 7; return probe(&v); }\n";
-    refused("probe(int *)", vec![friend("nonnull", "int probe(int *);", nonnull, main)]);
+    refused("probe(int *)", &[friend("nonnull", "int probe(int *);", nonnull, main)]);
     let main = "int S::f() { return 7; }\nint main() { return S().f(); }\n";
     let member = "__attribute__((cold)) int S::f();";
-    refused("S::f()", vec![friend("cold", "struct S { int f(); };", member, main)]);
+    refused("S::f()", &[friend("cold", "struct S { int f(); };", member, main)]);
     let main = "void stop() { throw 1; }\nint main() { return 7; }\n";
     let noreturn = "__attribute__((noreturn)) void stop();";
-    refused("stop()", vec![friend("noreturn", "void stop();", noreturn, main)]);
+    refused("stop()", &[friend("noreturn", "void stop();", noreturn, main)]);
     let template = "template <class U> int probe(U u) { return u; }
 template <class T> struct K { template <class U> friend __attribute__((cold)) int probe(U); };\n";
     let entity = "template <class> int probe(type-parameter-0-0)";
-    refused(entity, vec![program("template", template, CALL_7)]);
+    refused(entity, &[program("template", template, CALL_7)]);
 }
 
 /// The friend declares the function again, and says nothing new.
@@ -163,6 +155,28 @@ fn a_block_scope_using_declaration_names_the_function_in_both_images() {
 int read() { using ::probe; return sizeof(probe()) == sizeof(int) ? n : 0; }
 int main() { return read(); }\n";
     let using = |name, text| friend(name, "int probe();", text, named);
-    wrong("probe()", &[(using("using-adds", constructor), RIGHT, WRONG)]);
+    refused("probe()", &[using("using-adds", constructor)]);
     right(&[using("using-plain", "int probe();")]);
+}
+
+/// The default argument of a block-scope declaration is its own
+/// ([dcl.fct.default]/4): the row does not read it. The finding is of the
+/// order unit, which does not hold such a default (a known loss, before
+/// WP-696 too).
+#[test]
+fn a_default_argument_at_block_scope_is_not_added() {
+    let dep = "int probe(int);
+template <class T> struct K {
+  template <class U> static auto go() { extern int probe(int = 1); return 1; }
+  char c[sizeof(go<T>())];
+};\n";
+    let main = "int probe(int v) { return v; }\nint main() { return probe(7); }\n";
+    for standard in STANDARDS {
+        let v = verify(&program("block-default", dep, main), standard);
+        let findings = &v.verdict.as_ref().unwrap().findings;
+        let names: Vec<_> = findings.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["<order>"], "{standard}");
+        let blame = v.blame.as_ref().map(|b| b.names.clone()).unwrap_or_default();
+        assert!(!blame.iter().any(|n| n == "added_by_instantiation"), "{standard}: {blame:?}");
+    }
 }

@@ -1158,3 +1158,120 @@ fn the_own_unit_holds_a_default_and_what_a_template_adds() {
     assert_eq!(block("", ""), block("", uses));
     assert_ne!(block(cold, ""), block(cold, uses));
 }
+
+/// The row `added` names a parameter by its position, and the friend's own
+/// name for it is not in the row.
+#[test]
+fn an_added_attribute_names_a_parameter_by_its_position() {
+    let of = |friend: &str, read: &str| {
+        let friend = format!(
+            "friend void g({friend}) __attribute__((diagnose_if({read} > 0, \"\", \"warning\")));"
+        );
+        let src =
+            format!("void g(int, int); template <class T> struct K {{ {friend} }}; K<int> k;");
+        caused(&src, "g(int, int)", &[])
+    };
+    let first = of("int a, int b", "a");
+    assert_ne!(first, of("int a, int b", "b"));
+    assert_eq!(first, of("int b, int a", "b"));
+}
+
+/// Only instantiations declare `g`: its unit reads the friends, which add
+/// nothing to themselves, not even a default argument. A block-scope
+/// declaration of an instantiated function is not read, and adds, but its
+/// default argument is its own.
+#[test]
+fn a_friend_that_the_unit_reads_adds_nothing() {
+    let rows = |src: &str| {
+        with_walk(src, |w| {
+            // The pattern of the friend is an entity of its own.
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function)
+                .into_iter()
+                .find(|&d| crate::units::made_by_another(w, d));
+            let g = w.entity(g.expect("a friend that K<int> makes"));
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            !s.as_bytes().is_empty()
+        })
+    };
+    let k = "template <class T> struct K { friend void g(int = 1) { } }; K<int> k;";
+    let cold = "extern __attribute__((cold)) void g(int);";
+    let block = format!("template <class T> void in() {{ {cold} }} void use() {{ in<int>(); }}");
+    assert!(!rows(k));
+    assert!(rows(&format!("void g(int); {k}")));
+    let k = k.replace("(int = 1)", "(int)");
+    assert!(!rows(&k));
+    assert!(rows(&format!("{k} {block}")));
+    // No instantiation made the declaration of a template that is not used.
+    let unused = block.replace("in<int>();", "");
+    assert!(!rows(&format!("void g(int); {k} {unused}")));
+    let plain = block.replace("__attribute__((cold)) ", "");
+    let default = plain.replace("g(int)", "g(int = 1)");
+    for block in [&plain, &default] {
+        assert!(!rows(&format!("{k} {block}")));
+        assert!(!rows(&format!("void g(int); {block}")));
+    }
+    assert!(rows(&format!(
+        "void g(int); {}",
+        default.replace("extern", "extern __attribute__((cold))")
+    )));
+}
+
+/// KNOWN WRONG, owner Kiln WP-5751. Clang 19 and 22 link the friend to the
+/// block-scope declaration. Kiln does so only where the friend is not the
+/// later one of the two, so an attribute of the block-scope declaration is not
+/// in the unit of the function that the friend declares.
+#[test]
+fn a_friend_after_a_block_scope_declaration_is_not_linked() {
+    let block = "void f() { extern int g(int); }";
+    let friend = "struct S { friend int g(int); };";
+    for (src, linked) in [
+        (format!("{block} {friend}"), 1),
+        (format!("{friend} {block}"), 2),
+        (format!("{block} int g(int);"), 2),
+    ] {
+        with_walk(&src, |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            assert_eq!(g.len(), 2, "{src}");
+            assert_eq!(w.chain(g[0]).len(), linked, "{src}");
+        });
+    }
+}
+
+/// What the row `added` relies on: Kiln marks a default argument that a
+/// friend of an instantiated class gives, used or not, and gives the
+/// attributes of a function template to its pattern.
+#[test]
+fn kiln_marks_a_friends_default_and_keeps_attributes_on_the_pattern() {
+    use slip_kiln::kiln::ast::decl::{DeclKind, ParamData};
+    use slip_kiln::kiln::ast::{DeclId, ListId};
+    for (declared, friend, call) in [
+        ("void g(int);", "friend void g(int = 1) { }", ""),
+        ("void g(int);", "friend void g(int = sizeof(T)) { }", ""),
+        ("", "friend void g(K, int = 1) { }", "void use() { g(k); }"),
+    ] {
+        with_walk(
+            &format!("{declared} template <class T> struct K {{ {friend} }}; K<int> k; {call}"),
+            |w| {
+                let made: Vec<DeclId> = decls_named(w, "g", DeclKind::Function)
+                    .into_iter()
+                    .filter(|&d| crate::units::made_by_another(w, d))
+                    .collect();
+                let [d] = made[..] else { panic!("{friend}: {made:?}") };
+                let params = w.ast.decls.function(d).unwrap().params;
+                let last = w.ast.lists.iter::<DeclId>(params).last().unwrap();
+                let last = w.ast.decls.param(last).unwrap();
+                assert_ne!(last.flags & ParamData::DEFAULT_ARG_PENDING, 0, "{friend}");
+                assert_eq!(last.default_arg.is_some(), !call.is_empty(), "{friend}");
+            },
+        );
+    }
+    let friend = "template <class U> friend __attribute__((cold)) void g(U);";
+    with_walk(&format!("template <class T> struct K {{ {friend} }}; K<int> k;"), |w| {
+        for d in decls_named(w, "g", DeclKind::FunctionTemplate) {
+            let pattern = w.ast.template_info(d).unwrap().pattern.unwrap();
+            assert_eq!(w.ast.attrs.of_decl(d), ListId::EMPTY);
+            assert_ne!(w.ast.attrs.of_decl(pattern), ListId::EMPTY);
+        }
+    });
+}

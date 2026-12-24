@@ -4,8 +4,8 @@
 //! publishes the image: the function's own unit changes, a direct finding. The
 //! standards are C++17, C++20 and C++23.
 use super::one_image_definition::{
-    ENGINE, LADDERS, ORDINARY, Program, STANDARDS, compilers, migrate, program, right,
-    verify_report,
+    ENGINE, LADDERS, ORDINARY, Program, STANDARDS, compilers, migrate, program, right, runs,
+    second, verify_report,
 };
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::published;
@@ -20,63 +20,77 @@ const SEVEN: Values = [Some(7), Some(7)];
 /// The value of `main` with each compiler, `None` where it does not compile.
 fn run_each(root: &Path, standard: &str, main: &Path) -> Vec<Option<i32>> {
     let value = |mut compiler: std::process::Command| {
-        compiler.arg(format!("-std={standard}")).args(["-O1", "-w", "-I"]).arg(root.join("src"));
-        let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
+        compiler.arg(format!("-std={standard}")).args(["-O2", "-w", "-I"]).arg(root.join("src"));
+        let out = compiler
+            .arg(main)
+            .args(second(root))
+            .arg("-o")
+            .arg(root.join("prog"))
+            .output()
+            .unwrap();
         out.status.success().then(|| proc::program(root.join("prog")).status().unwrap().code())?
     };
-    compilers().into_iter().map(value).collect()
+    // Clang 22 where the machine has it: it does as Clang 19.
+    let clang = oracle::find_subject(&["clang++-22"]).map(|clang| with_linker(&clang));
+    let values: Vec<_> = compilers().into_iter().map(value).collect();
+    if let Some(clang) = clang {
+        assert_eq!(value(clang), values[0], "Clang 22");
+    }
+    values
 }
 
-/// `p` gives 7 before the move and `after` after it. `entity` is the function
+/// `p` has these values before and after the move. `entity` is the function
 /// the friend redeclares. `ladders` and `ordinary` are the stops of these
 /// modes, `None` where the mode publishes the image.
 fn refused(
     p: &Program,
     entity: &str,
-    after: Values,
+    [before, after]: [Values; 2],
     [ladders, ordinary]: [Option<&'static str>; 2],
 ) {
-    let modes = [
-        (ENGINE.0, ENGINE.1, Some(ENGINE.2)),
-        (LADDERS.0, LADDERS.1, ladders),
-        (ORDINARY.0, ORDINARY.1, ordinary),
-    ];
-    for (mode, options, stop) in modes {
-        for standard in STANDARDS {
-            let at = format!("one-image-{}-{mode}-{standard}", p.name);
-            let (root, summary) = migrate(p, &at, standard, options);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            let image = if let Some(stop) = stop {
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
-                assert!(patch.is_empty(), "{at}: {patch}");
-                let moved = root.join("moved.cpp");
-                fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
-                moved
-            } else {
-                assert!(!patch.is_empty(), "{at}");
-                let image = published(&root);
-                let report = verify_report(&at, &root, &image);
-                assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{at}");
-                let findings = get_field(&report, "findings").unwrap();
-                let Some(Value::Array(groups)) = get_field(findings, "groups") else {
-                    panic!("{at}: {findings:?}")
-                };
-                let named = |g: &Value| get_str(g, "name") == Some(entity);
-                assert!(groups.iter().any(named), "{at}: {groups:?}");
-                image
+    for ((mode, options, stop), standard) in runs(after != before) {
+        let stop = match mode {
+            "ladders" => ladders,
+            "ordinary" => ordinary,
+            _ => Some(stop),
+        };
+        let at = format!("one-image-{}-{mode}-{standard}", p.name);
+        let (root, summary) = migrate(p, &at, standard, options);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        let image = if let Some(stop) = stop {
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
+            assert!(patch.is_empty(), "{at}: {patch}");
+            let moved = root.join("moved.cpp");
+            fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
+            moved
+        } else {
+            assert!(!patch.is_empty(), "{at}");
+            let image = published(&root);
+            let report = verify_report(&at, &root, &image);
+            assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{at}");
+            let findings = get_field(&report, "findings").unwrap();
+            let Some(Value::Array(groups)) = get_field(findings, "groups") else {
+                panic!("{at}: {findings:?}")
             };
-            for (main, [clang, gcc]) in [(root.join("src/m.cpp"), SEVEN), (image, after)] {
-                let values = run_each(&root, standard, &main);
-                assert_eq!(values[0], clang, "{at}: Clang");
-                assert!(values[1..].iter().all(|&value| value == gcc), "{at}: {values:?}");
-            }
+            let named = |g: &Value| get_str(g, "name") == Some(entity);
+            assert!(groups.iter().any(named), "{at}: {groups:?}");
+            image
+        };
+        // The images are the same text in every mode.
+        if mode != ENGINE.0 {
+            continue;
+        }
+        for (main, [clang, gcc]) in [(root.join("src/m.cpp"), before), (image, after)] {
+            let values = run_each(&root, standard, &main);
+            assert_eq!(values[0], clang, "{at}: Clang");
+            assert!(values[1..].iter().all(|&value| value == gcc), "{at}: {values:?}");
         }
     }
 }
 
 /// The publication gate rejects the direct finding and withdraws the edits.
 fn wrong(p: &Program, entity: &str, after: Values) {
-    refused(p, entity, after, [Some("base_verified"); 2]);
+    refused(p, entity, [SEVEN, after], [Some("base_verified"); 2]);
 }
 
 const CONSTRUCTOR: &str = "inline int n = 7;
@@ -91,6 +105,13 @@ return 1; }
 int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
 const STARTED: &str = "int probe() { n = 50; return 1; }\nint main() { return n; }\n";
 const MAIN: &str = "int main() { return 7; }\n";
+const CALL: &str = "int probe() { return 1; }\nint main() { return probe() + 6; }\n";
+
+/// A friend of `K` redeclares what `first` declares.
+fn friend(name: &'static str, first: &str, friend: &str, main: &str) -> Program {
+    let class = format!("template <class T> struct K {{ friend {friend} }};\n");
+    program(name, &format!("{first}\n{class}"), main)
+}
 
 #[test]
 fn an_attribute_that_the_move_adds_is_not_published() {
@@ -98,6 +119,156 @@ fn an_attribute_that_the_move_adds_is_not_published() {
     wrong(&p, "probe()", [Some(7), Some(50)]);
     let p = program("added-const", PURE, COUNTED);
     wrong(&p, "probe(int)", [Some(7), Some(50)]);
+}
+
+/// The declaration at block scope comes before the one in the owned file.
+/// With `const` Clang drops one of two calls after the move, GCC does so on
+/// both sides.
+#[test]
+fn an_attribute_that_a_block_scope_declaration_adds_is_not_published() {
+    let of = |name, attribute: &str| {
+        let dep = format!(
+            "inline int n = 7;
+template <class T> struct K {{
+  template <class U> static auto go() {{ extern {attribute} int probe(int); return 1; }}
+  char c[sizeof(go<T>())];
+}};\n"
+        );
+        let main = "int probe(int);
+int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
+        let second = "#include \"dep/dep.h\"\nint probe(int) { n += 1; return 1; }\n";
+        Program { second: Some(second), ..program(name, &dep, main) }
+    };
+    let p = of("added-block-const", "__attribute__((const))");
+    let values = [[Some(7), Some(50)], [Some(50), Some(50)]];
+    refused(&p, "probe(int)", values, [Some("base_verified"); 2]);
+    right(&[of("block-plain", "")]);
+}
+
+/// Refused by design, value unchanged: each program gives 7 before and after
+/// the move with every compiler. The image still has a declaration that says
+/// more, and equal values here do not show that the property is harmless.
+#[test]
+fn an_addition_that_keeps_the_value_is_refused_by_design() {
+    let probe = |name, text| friend(name, "int probe();", text, CALL);
+    // The body is instantiated for its return type.
+    let block = "int probe();
+template <class T> struct K {
+  template <class U> static auto go() { extern __attribute__((cold)) int probe(); return 1; }
+  char c[sizeof(go<T>())];
+};\n";
+    let nonnull = "int probe(int *p __attribute__((nonnull)));";
+    let pointer = "int probe(int *p) { return *p; }\nint main() { int v = 7; return probe(&v); }\n";
+    let member = "int S::f() { return 7; }\nint main() { return S().f(); }\n";
+    let stop = "void stop() { throw 1; }\nint main() { return 7; }\n";
+    let template = "template <class U> int probe(U u) { return u; }
+template <class T> struct K { template <class U> friend __attribute__((cold)) int probe(U); };\n";
+    for (p, entity) in [
+        (probe("keeps-inline", "inline int probe();"), "probe()"),
+        (probe("keeps-weak", "__attribute__((weak)) int probe();"), "probe()"),
+        (probe("keeps-nodiscard", "__attribute__((warn_unused_result)) int probe();"), "probe()"),
+        (program("keeps-block-extern", block, CALL), "probe()"),
+        (friend("keeps-nonnull", "int probe(int *);", nonnull, pointer), "probe(int *)"),
+        (
+            friend(
+                "keeps-cold",
+                "struct S { int f(); };",
+                "__attribute__((cold)) int S::f();",
+                member,
+            ),
+            "S::f()",
+        ),
+        (
+            friend(
+                "keeps-noreturn",
+                "void stop();",
+                "__attribute__((noreturn)) void stop();",
+                stop,
+            ),
+            "stop()",
+        ),
+        (
+            program("keeps-template", template, "int main() { return probe(7); }\n"),
+            "template <class> int probe(type-parameter-0-0)",
+        ),
+    ] {
+        wrong(&p, entity, SEVEN);
+    }
+}
+
+/// Every mode publishes `p`, which has these values before and after.
+fn known_wrong(p: &Program, before: Values, after: Values) {
+    for (mode, options, _) in [ENGINE, LADDERS, ORDINARY] {
+        for standard in STANDARDS {
+            let at = format!("one-image-{}-{mode}-{standard}", p.name);
+            let (root, summary) = migrate(p, &at, standard, options);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
+            for (main, [clang, gcc]) in
+                [(root.join("src/m.cpp"), before), (published(&root), after)]
+            {
+                let values = run_each(&root, standard, &main);
+                assert_eq!(values[0], clang, "{at}: Clang");
+                assert!(values[1..].iter().all(|&value| value == gcc), "{at}: {values:?}");
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG, owner WP-711. The friend names a specialisation, for which
+/// the front end makes no redeclaration and records no attribute. Clang
+/// merges the attribute into the specialisation, GCC does not.
+#[test]
+fn an_attribute_added_to_a_specialisation_is_published_and_known_wrong() {
+    for (name, friend) in
+        [("known-wrong-specialisation", "probe<int>"), ("known-wrong-dependent", "probe<T>")]
+    {
+        let dep = format!(
+            "inline int n = 7;
+template <class U> int probe();
+template <> int probe<int>();
+template <class T> struct K {{ friend __attribute__((constructor)) int {friend}(); }};\n"
+        );
+        let main = "template <> int probe<int>() { n = 50; return 1; }\nint main() { return n; }\n";
+        known_wrong(&program(name, &dep, main), SEVEN, [Some(50), Some(7)]);
+    }
+}
+
+/// KNOWN WRONG, owner Kiln WP-5751. The front end does not link a friend to an
+/// earlier block-scope declaration of the function ([basic.link]/8; pinned in
+/// `slip_digest`, `a_friend_after_a_block_scope_declaration_is_not_linked`).
+/// `K<int>::go` declares `probe` before `Q<int>` is complete, so the friend of
+/// `Q<int>` is another entity, and the unit of neither has what the other
+/// says. `probe` counts its calls in a second file, and with `const` a
+/// compiler may drop one of two. Clang 19 and 22 read the declarations as one
+/// function and change the value, GCC gives 50 on both sides.
+#[test]
+fn a_block_scope_declaration_before_the_friend_is_published_and_known_wrong() {
+    const CONST: &str = "__attribute__((const))";
+    let of = |name, friend: &str, block: &str| {
+        let dep = format!(
+            "inline int n = 7;
+template <class T> struct Q {{ friend {friend} int probe(Q); int v; }};
+template <class T> struct K {{
+  template <class U> static auto go() {{ extern {block} int probe(Q<int>); return 1; }}
+  char c[sizeof(go<T>())];
+}};\n"
+        );
+        let main = "int main() { Q<int> q{}; int s = probe(q); s += probe(q); \
+return n == 9 ? 7 : 50 + 0 * s; }\n";
+        let second = "#include \"dep/dep.h\"\nint probe(Q<int>) { n += 1; return 1; }\n";
+        Program { second: Some(second), ..program(name, &dep, main) }
+    };
+    // The candidate goes when `legacy` does, and the declaration with it.
+    let lost = |name, block: &str| {
+        let mut p = of(name, "", block);
+        p.dep = p.dep.replace("namespace acme {", "namespace acme { }\nnamespace legacy {");
+        p
+    };
+    let (seven, fifty) = ([Some(7), Some(50)], [Some(50), Some(50)]);
+    known_wrong(&of("order-const", "", CONST), seven, fifty);
+    known_wrong(&of("order-const-friend", CONST, ""), fifty, seven);
+    known_wrong(&lost("order-const-lost", CONST), fifty, seven);
+    right(&[of("order-plain", "", ""), lost("order-plain-lost", "")]);
 }
 
 /// A friend with a default argument has to be the only declaration of the
@@ -122,12 +293,67 @@ fn right_programs_whose_friend_adds_nothing_are_published() {
     let again =
         CONSTRUCTOR.replace("\nint probe();", "\n__attribute__((constructor)) int probe();");
     let pure = PURE.replace("\nint probe", "\n__attribute__((const)) int probe");
+    let inline = format!("inline {CALL}");
+    // `K<char>` adds the attribute in both images.
+    let started = "__attribute__((constructor)) int probe();";
+    let mut both = friend("adds-twice", "int probe();", started, CALL);
+    both.dep.push_str("constexpr int z = sizeof(K<char>);\n");
     right(&[
         // The calls that `const` drops are dropped before the move too.
         program("adds-const-again", &pure, &COUNTED.replace("n == 9", "n == 7")),
         program("adds-nothing", &plain, STARTED),
         program("adds-again", &again, &STARTED.replace("return n;", "return n - 43;")),
+        friend("again-inline", "inline int probe();", "inline int probe();", &inline),
+        // Kiln copies the default of the first declaration to the friend.
+        friend(
+            "again-default",
+            "int probe(int = 1);",
+            "int probe(int);",
+            "int probe(int a) { return a; }\nint main() { return probe() + 6; }\n",
+        ),
+        // The two declarations name their parameters.
+        friend(
+            "again-parameter",
+            "int probe(int *a __attribute__((nonnull)), int);",
+            "int probe(int *b __attribute__((nonnull)), int);",
+            "int probe(int *p, int) { return *p; }\nint main() { int v = 7; return probe(&v, 1); }\n",
+        ),
+        program(
+            "plain-template",
+            "template <class U> int probe(U u) { return u; }
+template <class T> struct K { template <class U> friend int probe(U); };\n",
+            "int main() { return probe(7); }\n",
+        ),
+        both,
     ]);
+}
+
+/// A known loss, before WP-696 too: the order unit does not hold a default
+/// argument of an instantiated block-scope declaration
+/// (`digest/instantiation-unheld`). The unit of `probe` has no difference: the
+/// default argument is the declaration's own ([dcl.fct.default]/4).
+#[test]
+fn a_default_argument_at_block_scope_is_refused_for_the_order() {
+    let dep = "int probe(int);
+template <class T> struct K {
+  template <class U> static auto go() { extern int probe(int = 1); return 1; }
+  char c[sizeof(go<T>())];
+};\n";
+    let main = "int probe(int v) { return v; }\nint main() { return probe(7); }\n";
+    let p = program("block-default", dep, main);
+    refused(&p, "<order>", [SEVEN; 2], [Some(LADDERS.2), None]);
+}
+
+/// A block-scope using-declaration names the function (WP-602). What the
+/// friend adds is found in the unit of `probe`.
+#[test]
+fn a_function_that_a_using_declaration_names_is_read() {
+    let main = "int probe() { n = 50; return 1; }
+int read() { using ::probe; return sizeof(probe()) == sizeof(int) ? n : 0; }
+int main() { return read(); }\n";
+    wrong(&program("using-adds", CONSTRUCTOR, main), "probe()", [Some(7), Some(50)]);
+    let plain = CONSTRUCTOR.replace("friend __attribute__((constructor))", "friend");
+    right(&[program("using-plain", &plain, main)]);
 }
 
 /// A known loss, before WP-696 too: the unit of a member of an instantiated
@@ -142,7 +368,7 @@ template <class T> int S<T>::f() {{ return 7; }}
 template <class T> struct K {{ friend {attribute} int S<T>::f(); }};\n"
         );
         let p = program(name, &dep, "int main() { return S<int>().f(); }\n");
-        refused(&p, "S<int>::f()", SEVEN, [Some(LADDERS.2), None]);
+        refused(&p, "S<int>::f()", [SEVEN; 2], [Some(LADDERS.2), None]);
     }
 }
 

@@ -2235,7 +2235,11 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
      declared elsewhere: the class defines it.
    - *By design*: every attribute counts, whether or not a compiler acts
      on it there. g++ 13 and 14 act on a `constructor` and on a `const`
-     that such a friend adds, and clang++ 19 on neither. An attribute that
+     that a friend of an instantiated class adds to a function declared
+     before it. clang++ 19 acts on neither, but it does act on a
+     `constructor` of a friend that names a specialisation and on the
+     `const` of an instantiated block-scope declaration that comes before
+     the function's other declarations. An attribute that
      only warns counts too: `nodiscard` and `deprecated` are in the unit of
      every function (`digest.md` §11), and under `-Werror` one can stop the
      build.
@@ -2243,10 +2247,18 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
      gains such an addition: `inline`, `weak`, `cold`, `noreturn`,
      `nodiscard`, a parameter's `nonnull` in the tests, the value being 7
      on both sides with each compiler. A list of harmless attributes is
-     possible later, if real code needs one. The parses of one program over
-     47 headers of libstdc++ 13 and 14, in C++20 and C++23, had no function
-     to which an instantiation adds anything. That says nothing about other
-     code.
+     possible later, if real code needs one. One program over 45
+     headers of libstdc++ 13 and 14, in C++17, C++20 and C++23 and with the
+     macros of clang 19 and 22, had the same findings with and without the
+     row. That says nothing about other code.
+   - *Known wrong*: two additions are in no unit, so such an image is
+     accepted (`digest-kinds.md` §1.7 "The row `added`"): the attributes of
+     a friend that names a specialisation (WP-711), and those that a friend
+     and an earlier block-scope declaration of the function have, one and
+     not the other (the front end does not link the two, Kiln WP-5751).
+   - *Later*: the record of what a compiler emits for a function (WP-711)
+     will include what an instantiated block-scope declaration adds. That
+     part of this rule is retired there.
    - *Known loss*: a friend that is a member of an instantiated class
      (`friend int S<T>::f();`) is not instantiated outside its class
      (`digest.md` §2.2), so the unit of `S<int>::f()` reads it like any

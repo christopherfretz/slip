@@ -5,17 +5,11 @@
 //! (`spec/verify.md` §4 step 1b, WP-631); the right ones are lost moves, which
 //! WP-711 owns.
 //!
-//! Each program is built and run before and after the move with the compilers
-//! of the machine, in C++17, C++20 and C++23. A wrong form gives 50 where it
-//! gave 7. A right twin gives 7 on both sides.
-use std::io::Write as _;
-use std::path::Path;
-use std::process::Command;
-
-use super::{
-    FindingKind, Shard, Status, Tree, VerdictKind, declared_of, kind, oracle, proc, rename_ns,
-    write,
-};
+//! These tests read verdicts only, in C++17, C++20 and C++23. What the
+//! programs give before and after the move is measured in
+//! `migrate_run/one_image_definition.rs`: a wrong form gives 50 where it gave
+//! 7, a right twin gives 7 on both sides.
+use super::{FindingKind, Shard, Status, Tree, VerdictKind, declared_of, kind, rename_ns, write};
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// The candidate that is lost, and the call that tries it.
@@ -38,11 +32,6 @@ const RUN: &str =
     "template <class T> int run() { return __builtin_constant_p(flag(T{})) ? 50 : 7; }\n";
 const RUNS: &str = "int main() { return run<Tag>(); }\n";
 const SEVEN: &str = "int main() { return 7; }\n";
-
-/// The value of `main` before and after the move.
-pub(super) type Values = [i32; 2];
-pub(super) const WRONG: Values = [7, 50];
-pub(super) const RIGHT: Values = [7, 7];
 
 pub(super) struct Program {
     pub(super) name: &'static str,
@@ -69,56 +58,8 @@ fn candidate(name: &'static str, dep: &str, after: &str, main: &str) -> Program 
     images(name, &format!("{dep}{TOUCH}{after}"), &pre, &pre.replace("legacy", "acme"))
 }
 
-/// The compilers: the Clang oracle, GCC 14 and GCC 13. With
-/// `SLIP_REQUIRE_ALL=1` a missing GCC 14 is a failure; GCC 13 runs where the
-/// machine has it. A GCC that is left out is `None`, and named on stderr.
-fn compilers() -> [Option<Command>; 3] {
-    let gcc = |version: &str, names: &[&str]| {
-        let found = oracle::find_subject(names).filter(|gcc| {
-            let out = gcc.command().arg("-dumpversion").output().unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some(version)
-        });
-        let found = found.map(|gcc| {
-            let mut command = gcc.command();
-            command.env("PATH", std::env::var_os("PATH").unwrap());
-            command
-        });
-        if found.is_none() {
-            let said = format!("\n*** SKIPPED: WP-696, the GCC {version} part. Not on PATH. ***\n");
-            std::io::stderr().write_all(said.as_bytes()).unwrap();
-        }
-        found
-    };
-    let new = gcc("14", &["g++-14", "g++"]);
-    let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-    assert!(new.is_some() || !gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
-    [Some(oracle::oracle().link()), new, gcc("13", &["g++-13"])]
-}
-
-/// The exit code. GCC answers `__builtin_constant_p` in a function that is no
-/// template with `true` only when it optimises.
-fn value(mut compiler: Command, standard: &str, dir: &Path, second: Option<&Path>) -> i32 {
-    let exe = dir.join("prog");
-    compiler.arg(format!("-std={standard}")).args(["-O1", "-w", "-I"]).arg(dir);
-    let out = compiler.arg(dir.join("a.cpp")).args(second).arg("-o").arg(&exe).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    proc::program(&exe).status().unwrap().code().unwrap()
-}
-
-/// Verifies the move of `p` after a check of its values: `clang`, and `gcc`
-/// for both versions of GCC.
-pub(super) fn verify(p: &Program, standard: &str, clang: Values, gcc: Values) -> Shard {
-    verify_with(p, standard, clang, gcc, None)
-}
-
-/// As [`verify`]; `second` is another source file of the program.
-fn verify_with(
-    p: &Program,
-    standard: &str,
-    clang: Values,
-    gcc: Values,
-    second: Option<&str>,
-) -> Shard {
+/// Verifies the move of `p`.
+pub(super) fn verify(p: &Program, standard: &str) -> Shard {
     let at = format!("{} {standard}", p.name);
     let tree = Tree::new(
         &format!("one-image-{}-{standard}", p.name),
@@ -126,23 +67,6 @@ fn verify_with(
     );
     write(&tree.post.join("d.h"), &p.dep);
     write(&tree.post.join("a.cpp"), &p.post);
-    let second = second.map(|text| {
-        let path = tree.post.join("second.cc");
-        write(&path, text);
-        path
-    });
-    for (i, dir) in [&tree.subject, &tree.post].into_iter().enumerate() {
-        for (compiler, wanted) in compilers().into_iter().zip([clang, gcc, gcc]) {
-            if let Some(compiler) = compiler {
-                let name = compiler.get_program().display().to_string();
-                assert_eq!(
-                    value(compiler, standard, dir, second.as_deref()),
-                    wanted[i],
-                    "{at}: {name}, image {i}"
-                );
-            }
-        }
-    }
     let o = tree.observer_of("a.cpp", &[&format!("-std={standard}")]);
     let m = tree.map(&o);
     assert_eq!(m.outcome.status, Status::Ok, "{at}: {:?}", m.outcome);
@@ -166,31 +90,24 @@ fn found(at: &str, v: &Shard, entity: &str, others: &[(FindingKind, &str)]) {
     assert_eq!(findings, wanted, "{at}");
 }
 
-/// Each program, with its value for Clang and for GCC, and the friend.
-type Refused = (Program, Values, Values, &'static str);
-
-fn refused(programs: &[Refused]) {
+/// Each program with the friend that is found.
+fn refused(programs: &[(Program, &str)]) {
     for standard in STANDARDS {
-        for (p, clang, gcc, entity) in programs {
-            let v = verify(p, standard, *clang, *gcc);
-            found(&format!("{} {standard}", p.name), &v, entity, &[]);
+        for (p, entity) in programs {
+            found(&format!("{} {standard}", p.name), &verify(p, standard), entity, &[]);
         }
     }
 }
 
-fn wrong<const N: usize>(programs: [(Program, &'static str); N]) {
-    refused(&programs.map(|(p, entity)| (p, WRONG, WRONG, entity)));
-}
-
 /// Known losses, owner WP-711.
-fn lost_moves<const N: usize>(programs: [(Program, &'static str); N]) {
-    refused(&programs.map(|(p, entity)| (p, RIGHT, RIGHT, entity)));
+fn lost_moves(programs: &[(Program, &str)]) {
+    refused(programs);
 }
 
 fn right(programs: &[Program]) {
     for standard in STANDARDS {
         for p in programs {
-            let v = verify(p, standard, RIGHT, RIGHT);
+            let v = verify(p, standard);
             assert_eq!(kind(&v), VerdictKind::Verified, "{} {standard}: {:?}", p.name, v.verdict);
         }
     }
@@ -202,7 +119,7 @@ const TEMPLATE: &str = "template <class> int flag(type-parameter-0-0)";
 fn a_friend_defined_in_the_post_image_only_is_found() {
     let inline = "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
 int main() { return run(); }\n";
-    wrong([
+    refused(&[
         (program("weak", &format!("{WEAK}{FRIEND}"), ADDRESS), "probe()"),
         (program("flag", &format!("{FLAG}{RUN}"), RUNS), "flag(Tag)"),
         (program("inline", FLAG, inline), "flag(Tag)"),
@@ -218,7 +135,7 @@ template <class T> struct K { template <class U> friend int probe(U) { return 1;
         "template <class T> struct",
         "extern template int flag<Tag>(Tag);\ntemplate <class T> struct",
     );
-    wrong([
+    refused(&[
         (program("template", &format!("{FLAG_TEMPLATE}{RUN}"), RUNS), TEMPLATE),
         (program("template-weak", weak, address), "template <class> int probe(type-parameter-0-0)"),
         // An explicit instantiation declaration is no explicit specialisation.
@@ -255,7 +172,7 @@ namespace acme {{ int touch(const O<int>::K<int> &); }}\n"
         "struct Tag { friend constexpr int flag(Tag); };",
     );
     let after = moved.replace("legacy", "acme");
-    wrong([
+    refused(&[
         (program("block-extern", FRIEND, block), "probe()"),
         (program("plain-class", &format!("{plain}{RUN}"), RUNS), "flag(Tag)"),
         (program("member-class", &format!("{WEAK}{member}"), ADDRESS), "probe()"),
@@ -273,7 +190,7 @@ fn a_definition_that_only_the_pre_image_has_is_found() {
         images(name, &format!("{dep}{touch}"), &pre, &pre.replace("legacy", "acme"))
     };
     let run = RUN.replace("50 : 7", "7 : 50");
-    wrong([
+    refused(&[
         (lost("lost-weak", &format!("{WEAK}{FRIEND}"), ADDRESS), "probe()"),
         (lost("lost-template", &format!("{FLAG_TEMPLATE}{run}"), RUNS), TEMPLATE),
     ]);
@@ -303,7 +220,7 @@ fn a_hidden_friend_is_accepted() {
 fn right_programs_with_a_definition_in_one_image_are_lost_moves() {
     let weak = format!("{WEAK}{FRIEND}");
     let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
-    lost_moves([
+    lost_moves(&[
         (program("unused-weak", &weak, SEVEN), "probe()"),
         (program("unused-flag", FLAG, SEVEN), "flag(Tag)"),
         (program("unused-template", FLAG_TEMPLATE, SEVEN), TEMPLATE),
@@ -330,7 +247,7 @@ template <class T> struct H {{ char c[__builtin_constant_p(ask<T>()) ? 1 : 2]; }
     let flag = "return flag(Tag{});";
     let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
     let weak = format!("{WEAK}{FRIEND}");
-    lost_moves([
+    lost_moves(&[
         (
             asks(
                 "both-weak",
@@ -377,29 +294,22 @@ namespace acme {{ int touch(const {touch}<long> &); }}\n"
         images(name, &dep(touch), &pre, &pre.replace("legacy", "acme"))
     };
     let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
-    lost_moves([(of("one-asks", "H", size), "flag(Tag)")]);
+    lost_moves(&[(of("one-asks", "H", size), "flag(Tag)")]);
     let both = of("both-ask", "K", "int main() { return flag(Tag{}); }\n");
     for standard in STANDARDS {
-        let v = verify(&both, standard, WRONG, WRONG);
+        let v = verify(&both, standard);
         let bodies = (FindingKind::DerivedChanged, "flag(Tag)::<definition>");
         found(&format!("both-ask {standard}"), &v, "flag(Tag)", &[bodies]);
     }
 }
 
 /// `probe` is defined in both images, and only the lost candidate asks for
-/// it, in a constant expression. No compiler emits it for that, so the weak
-/// declaration of the second unit stays null.
+/// it, in a constant expression. No compiler emits it for that.
 #[test]
-fn a_body_asked_for_in_one_image_only_is_not_emitted() {
+fn a_body_asked_for_in_one_image_only_is_accepted() {
     let dep = "extern \"C\" inline int probe() { return 1; }
 template <class T> int (*z)() = probe;
 template <class T> struct K { char c[sizeof(z<T>)]; };
 int value();\n";
-    let second = "extern \"C\" [[gnu::weak]] int probe();
-int value() { int (*volatile p)() = probe; return p ? 50 : 7; }\n";
-    let p = program("second-unit", dep, "int main() { return value(); }\n");
-    for standard in STANDARDS {
-        let v = verify_with(&p, standard, RIGHT, RIGHT, Some(second));
-        assert_eq!(kind(&v), VerdictKind::Verified, "{standard}: {:?}", v.verdict);
-    }
+    right(&[program("second-unit", dep, "int main() { return value(); }\n")]);
 }
