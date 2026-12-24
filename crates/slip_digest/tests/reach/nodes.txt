@@ -456,6 +456,8 @@ read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (B) main.cpp:
 read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-block (A) main.cpp:13:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace (A) main.cpp:9:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace (B) main.cpp:7:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace-dropped (A) main.cpp:13:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace-dropped (B) main.cpp:11:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-argument-source-line-or-value (A) main.cpp:9:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-argument-source-line-or-value (B) main.cpp:7:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (A) main.cpp:12:18 UnresolvedLookupExpr
@@ -1813,8 +1815,6 @@ read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-block-equal (A) main.cpp:13:12 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-dropped (A) main.cpp:13:30 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-dropped (B) main.cpp:11:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-equal (A) main.cpp:9:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-equal (B) main.cpp:7:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/default-argument-source-location-in-two-namespaces (A) main.cpp:9:30 UnresolvedLookupExpr
