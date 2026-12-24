@@ -446,7 +446,7 @@ fn collect_ladder(
         read.insert(observer, files.iter().map(|f| f.path.clone()).collect());
     }
     let bound = sidecars
-        .filter(|s| exact && s.single.get(&observer) == Some(&true))
+        .filter(|s| exact && s.completed.get(&observer) == Some(&true))
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
         let sides = bound
@@ -688,24 +688,24 @@ pub(crate) fn write_report(path: &Path, report: &json::Value) -> Result<()> {
 pub(crate) struct Sidecars<'a> {
     dir: &'a Path,
     plan: Digest,
-    single: HashMap<Digest, bool>,
+    completed: HashMap<Digest, bool>,
 }
 
 impl<'a> Sidecars<'a> {
     pub(crate) fn new(dir: &'a Path, plan: Digest, run: &RunRecord) -> Sidecars<'a> {
-        Sidecars { dir, plan, single: single_completed_jobs(&run.jobs) }
+        Sidecars { dir, plan, completed: last_start_completed(&run.jobs) }
     }
 
     /// The diagnostics of `observer`'s verify `shard`, the one its last
-    /// entry in `last` names; none unless the run gave the observer one
-    /// job, completed at its first attempt (see [`single_completed_jobs`]).
+    /// entry in `last` names; none unless that entry is completed (see
+    /// [`last_start_completed`]).
     pub(crate) fn read(
         &self,
         last: &HashMap<Digest, Option<Digest>>,
         observer: &Digest,
         shard: &Shard,
     ) -> Option<Vec<slip_model::MigrationDiagnostic>> {
-        if self.single.get(observer) != Some(&true) {
+        if self.completed.get(observer) != Some(&true) {
             return None;
         }
         let id = (*last.get(observer)?)?;
@@ -714,11 +714,10 @@ impl<'a> Sidecars<'a> {
 }
 
 /// Whether the worker of `shard`, whose content id is `id`, wrote evidence
-/// that this run cannot use because it was lost on the way. Its observer was
-/// started more than once, so nothing binds a file to the shard, or a file
-/// is not there. A file that is there and does not decode is unusable, not
-/// lost. A `failed` shard has no evidence: the comparison itself is
-/// incomplete.
+/// that this run cannot use because it was lost on the way: a file is not
+/// there, or the observer's last start did not complete. A file that is
+/// there and does not decode is unusable, not lost. A `failed` shard has no
+/// evidence: the comparison itself is incomplete.
 fn lost_evidence(
     sidecars: Option<&Sidecars<'_>>,
     id: Digest,
@@ -737,22 +736,23 @@ fn lost_evidence(
         _ => return false,
     };
     sidecars.is_none_or(|s| {
-        s.single.get(&shard.observer) != Some(&true)
+        s.completed.get(&shard.observer) != Some(&true)
             || expected.iter().flatten().any(|name| !s.dir.join(name).exists())
     })
 }
 
-// Eviction can restart a job with the same attempt number. Only a
-// single completed job can bind a sidecar that has no attempt nonce.
-fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
-    let mut eligible = HashMap::new();
-    for job in jobs {
-        eligible
-            .entry(job.observer)
-            .and_modify(|eligible| *eligible = false)
-            .or_insert(job.attempt == 1 && job.end == End::Completed);
-    }
-    eligible
+/// Whether the last start of each observer completed. Its evidence files are
+/// then that start's, whatever ended the ones before (a crash, a kill for
+/// memory), though their names do not say which start wrote them:
+///
+/// - No earlier start writes any more. The pool starts an observer again once
+///   the worker is reaped, or once it said that it failed. Such a worker can
+///   still be there, but the thread that ran its job, and wrote the files, has
+///   ended: `run_one` in `slip_exec::worker` joins it before the answer is
+///   sent. A worker starts no process of its own.
+/// - A start removes what an earlier one left before it writes.
+fn last_start_completed(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
+    jobs.iter().map(|job| (job.observer, job.end == End::Completed)).collect()
 }
 
 pub(crate) fn diagnostic_dir(
@@ -761,16 +761,31 @@ pub(crate) fn diagnostic_dir(
     enabled: bool,
 ) -> Option<PathBuf> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     if !enabled {
         return None;
     }
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = store.scratch_dir().ok()?.join(format!("verify-diagnostics-{id}"));
-    std::fs::create_dir(&dir).ok()?;
+    let scratch = store.scratch_dir().ok()?;
+    let dir = new_dir(|| {
+        scratch.join(format!("verify-diagnostics-{}", NEXT.fetch_add(1, Ordering::Relaxed)))
+    })?;
     worker_args.extend(["--verify-diagnostics-dir".into(), dir.clone().into_os_string()]);
     Some(dir)
+}
+
+/// Creates the first directory of `names` that is not there. The scratch
+/// directory has the process id in its name, and another run on this store
+/// can have or have had the same one: killed at once, or alive in another
+/// container. Its directory is neither used nor removed.
+fn new_dir(mut names: impl FnMut() -> PathBuf) -> Option<PathBuf> {
+    loop {
+        let dir = names();
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Some(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
 }
 
 /// A temporary file in the directory of `path`: `.<name>.<pid>.tmp`.
@@ -1201,6 +1216,91 @@ mod tests {
         // A reader that never answered left nothing to lose.
         let failed = Shard::from_bytes(&shard(observer, "gone")).unwrap();
         assert!(!lost(twice(), &failed, true) && !lost(twice(), &failed, false));
+    }
+
+    /// WP-762: a second start that cannot write leaves no file of the first.
+    #[test]
+    fn wp762_a_start_that_cannot_write_removes_the_file_of_an_earlier_one() {
+        use crate::verify_diagnostics::{
+            Placement, UnitEvidence, write, write_ladder, write_placement,
+        };
+        use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
+
+        let scratch = case_scratch::Scratch::in_temp("wp762-writers").unwrap();
+        let (dir, plan) = (&*scratch, Digest([9; 32]));
+        let mut diagnosed = Shard::from_bytes(&shard(Digest([1; 32]), "error")).unwrap();
+        diagnosed.outcome.status = Status::Diagnosed;
+        diagnosed.outcome.errors = 1;
+        diagnosed.inputs = Some(vec![]);
+        let mut found = diagnosed.clone();
+        found.outcome =
+            Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() };
+        found.binding =
+            Some(slip_model::Binding { overlay: None, declared: Digest([3; 32]), pre: 1 });
+        found.names = Some(slip_model::names::Names::default());
+        found.digests = Some(slip_model::digests::Digests {
+            scheme: slip_model::digests::SCHEME,
+            tu: slip_model::digests::tu_digest(&[]),
+            groups: vec![],
+            alt: None,
+        });
+        found.verdict = Some(Verdict {
+            kind: VerdictKind::Mismatch,
+            pre: plan,
+            rules: plan,
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: 1,
+            findings: vec![Finding {
+                kind: FindingKind::Changed,
+                key: Some(plan),
+                file: b"/s/a.cpp".to_vec(),
+                name: String::new(),
+                pre: Some(plan),
+                post: Some(Digest([1; 32])),
+                location: None,
+            }],
+        });
+
+        type Writer<'a> = &'a dyn Fn(&Shard) -> std::io::Result<()>;
+        let ladder: Writer<'_> = &|s| write_ladder(dir, plan, s, &UnitEvidence::default());
+        let writers: [(&str, &Shard, Writer<'_>); 4] = [
+            ("", &diagnosed, &|s| write(dir, plan, s, &[])),
+            (".ladder", &diagnosed, ladder),
+            (".points", &found, ladder),
+            (".placement", &found, &|s| write_placement(dir, plan, s, &Placement::default())),
+        ];
+        for (ends, shard, write) in writers {
+            let path = dir.join(format!("{}{ends}", content_id(&shard.to_bytes()).unwrap()));
+            std::fs::write(&path, b"the first start's").unwrap();
+            write(shard).unwrap();
+            assert_ne!(std::fs::read(&path).unwrap(), b"the first start's", "{ends}");
+            std::fs::create_dir(beside(&path)).unwrap();
+            assert!(write(shard).is_err(), "{ends}");
+            assert!(!path.exists(), "{ends}");
+        }
+    }
+
+    /// WP-762: the directory of another run with the same process id is
+    /// passed over as it is.
+    #[test]
+    fn wp762_the_evidence_directory_is_new_and_leaves_an_older_one_alone() {
+        let scratch = case_scratch::Scratch::in_temp("wp762-directory").unwrap();
+        let names = |n: usize| scratch.join(format!("verify-diagnostics-{n}"));
+        for n in [0, 1] {
+            std::fs::create_dir(names(n)).unwrap();
+            std::fs::write(names(n).join("reader"), b"old").unwrap();
+        }
+        let mut next = 0..;
+        let made = new_dir(|| names(next.next().unwrap())).unwrap();
+        assert_eq!(made, names(2));
+        assert_eq!(std::fs::read_dir(&made).unwrap().count(), 0);
+        for n in [0, 1] {
+            assert_eq!(std::fs::read(names(n).join("reader")).unwrap(), b"old");
+        }
+        assert_eq!(new_dir(|| scratch.join("none").join("0")), None);
     }
 
     /// The files that a reader opened are known only from a finished shard of

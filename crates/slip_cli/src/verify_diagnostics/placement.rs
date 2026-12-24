@@ -34,10 +34,7 @@ pub(crate) fn write_placement(
             e.digest(key).digest(other);
         }
     }
-    let path = dir.join(format!("{id}.placement"));
-    let tmp = crate::verify_cmd::beside(&path);
-    std::fs::write(&tmp, e.into_bytes())?;
-    std::fs::rename(tmp, path)
+    super::replace(&dir.join(format!("{id}.placement")), &e.into_bytes())
 }
 
 pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Placement> {

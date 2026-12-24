@@ -27,9 +27,21 @@ pub fn write(
             encode_point(&mut e, candidate);
         }
     }
-    let path = dir.join(id.to_string());
-    let tmp = crate::verify_cmd::beside(&path);
-    std::fs::write(&tmp, e.into_bytes())?;
+    replace(&dir.join(id.to_string()), &e.into_bytes())
+}
+
+/// Writes one evidence file. The file of an earlier start of the reader goes
+/// first: if this write fails, nothing is there, and the evidence is lost
+/// (`lost_evidence` in `verify_cmd`). It is never taken for this start's. If
+/// it cannot be removed, the shard, in the same store and published after
+/// this, cannot be written either, and this start does not answer.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let tmp = crate::verify_cmd::beside(path);
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(tmp, path)
 }
 
@@ -144,10 +156,7 @@ pub(crate) fn write_ladder(
     if let Ok(sites) = &sites {
         bytes.extend_from_slice(sites);
     }
-    let path = dir.join(format!("{id}.ladder"));
-    let tmp = crate::verify_cmd::beside(&path);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, path)?;
+    replace(&dir.join(format!("{id}.ladder")), &bytes)?;
     sites.map(|_| ())
 }
 
@@ -274,10 +283,7 @@ fn write_sources(
             }
         }
     }
-    let path = dir.join(format!("{id}.points"));
-    let tmp = crate::verify_cmd::beside(&path);
-    std::fs::write(&tmp, e.into_bytes())?;
-    std::fs::rename(tmp, path)
+    replace(&dir.join(format!("{id}.points")), &e.into_bytes())
 }
 
 /// Install no points until the complete sidecar has decoded. Missing or

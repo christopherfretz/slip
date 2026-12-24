@@ -973,8 +973,9 @@ record, with its attempt number.
   answer, so while its output is open the coordinator waits for it up to
   `Options::answer_wait`, 30 s by default. The thread that reads the output
   can be that late on a busy machine, and a second start costs more than the
-  wait: it runs the job again, and it loses what the first start wrote
-  beside its shard ([WP-751](landed/migrate/WP-751.md)). A worker that ended
+  wait: it runs the job again ([WP-751](landed/migrate/WP-751.md)). It writes
+  the files beside the shard again too, and the last start's count
+  ([WP-762](landed/migrate/WP-762.md)). A worker that ended
   with another status, by a signal, or killed by the coordinator keeps the
   1 s. The attempt keeps its token and its place under `-j` while the
   coordinator waits, and pressure no longer decides on it. So a job whose
