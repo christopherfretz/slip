@@ -8,8 +8,9 @@ use slip_kiln::kiln::ast::written_refs::AdlSet;
 use super::attempts::failed_match;
 use super::*;
 
+/// Whether the dependency opens `m`.
+const OPENS: [(bool, &str); 2] = [(true, "namespace m { }"), (false, "")];
 const DEP: &str = "
-namespace m { }
 template <class...> using Void = void;
 template <class T, class> constexpr bool result = false;
 template <class T> constexpr bool result<T, Void<decltype(pick(T{}))>> = true;
@@ -32,9 +33,10 @@ enum Recorded {
 
 /// The program with a second failed match, on the primary template, whose
 /// lookup is that of the first one but for `recorded`.
-fn image(ns: &str, rules: &RuleTable, recorded: Recorded) -> Output {
+fn image(opening: &str, ns: &str, rules: &RuleTable, recorded: Recorded) -> Output {
     let main = MAIN.replace("NS", ns);
-    let files = [("main.cpp", main.as_str()), ("dep.h", DEP)];
+    let dep = format!("{opening}{DEP}");
+    let files = [("main.cpp", main.as_str()), ("dep.h", dep.as_str())];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
     let mut out = None;
     parse_with_tables(&snippet, &Extra::default(), |p| {
@@ -110,25 +112,27 @@ fn add_attempt(ast: &mut Ast, recorded: Recorded) {
 }
 
 /// A namespace is written from the class that brings it only if the front end
-/// says which class that is. Without that it is written from its own view,
-/// which the dependency's `m` changes. No program is known in which the front
-/// end leaves it out, so the record is edited.
+/// says which class that is. Without that it is written from its own view:
+/// the dependency's `m` is then a difference, and an `m` that only the edit
+/// makes is none. No program is known in which the front end leaves the class
+/// out, so the record is edited.
 #[test]
 fn a_namespace_without_a_recorded_class_keeps_its_own_view() {
-    let compared = |recorded| {
-        let pre = image("n", &RuleTable::empty(), recorded);
-        compare(&pre, &image("m", &relocate_rule(), recorded))
-    };
-    let pair = compared(Recorded::Bringers);
-    assert_eq!(pair.kind, VerdictKind::Verified, "{pair:?}");
-    for recorded in [Recorded::NoTable, Recorded::EmptyList] {
-        let pair = compared(recorded);
-        assert_eq!(pair.kind, VerdictKind::Mismatch, "{recorded:?}: {pair:?}");
-        assert!(
-            matches!(pair.findings.as_slice(), [(FindingKind::DerivedChanged, name)]
-                if name.starts_with(UNIT_NAME)),
-            "{recorded:?}: {pair:?}"
-        );
+    for (opens, opening) in OPENS {
+        for recorded in [Recorded::Bringers, Recorded::NoTable, Recorded::EmptyList] {
+            let pre = image(opening, "n", &RuleTable::empty(), recorded);
+            let pair = compare(&pre, &image(opening, "m", &relocate_rule(), recorded));
+            if recorded == Recorded::Bringers || !opens {
+                assert_eq!(pair.kind, VerdictKind::Verified, "{recorded:?}, {opens}: {pair:?}");
+                continue;
+            }
+            assert_eq!(pair.kind, VerdictKind::Mismatch, "{recorded:?}: {pair:?}");
+            assert!(
+                matches!(pair.findings.as_slice(), [(FindingKind::DerivedChanged, name)]
+                    if name.starts_with(UNIT_NAME)),
+                "{recorded:?}: {pair:?}"
+            );
+        }
     }
 }
 
