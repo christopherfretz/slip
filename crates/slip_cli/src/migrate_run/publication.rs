@@ -69,7 +69,9 @@ pub(super) enum Decision {
 /// usable pre-image, while the round withholds the claims of `withheld`;
 /// `verdict` is verify's reading once it ran. One decision, made before
 /// verify and again after it: nothing publishes while a reader without a
-/// pre-image still contributes claims.
+/// pre-image still contributes claims. Nor does it once that reader is
+/// withheld: verify then has no verdict for it, which [`Verdict::accepts`]
+/// asks for, and the run stops with `incomplete_verification`.
 pub(super) fn decide(
     no_pre_image: &BTreeSet<Digest>,
     withheld: &BTreeSet<Digest>,
@@ -104,8 +106,8 @@ pub(super) struct Verdict {
     /// files (WP-242).
     pub skipped_includes: Fold,
     pub verify_round: u64,
-    /// Readers with no usable pre-image. Not checked: frozen, never
-    /// published, and left out of every other field.
+    /// Readers with no usable pre-image. Not checked: frozen, and once verify
+    /// read the image they are in `missing` too, which holds the image back.
     pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
     /// a changed, removed or added unit other than a cleared nomination, or
@@ -892,8 +894,8 @@ pub(super) mod tests {
     }
 
     /// One decision before verify and after it: an image publishes only when
-    /// verify read it, rejected no reader, and every reader without a
-    /// pre-image is withheld by the round.
+    /// verify compared every reader and rejected none. A reader without a
+    /// pre-image is withheld first, and then has no verdict (WP-477).
     #[test]
     fn wp250_an_image_publishes_only_when_every_reader_was_checked() {
         let gap = BTreeSet::from([READER]);
@@ -909,9 +911,13 @@ pub(super) mod tests {
         // published, whatever a verdict says.
         assert_eq!(decide(&gap, &none, None), Decision::FreezeFirst);
         assert_eq!(decide(&gap, &none, Some(&clean)), Decision::FreezeFirst);
-        // Withheld: the others are verified, and publish when none is rejected.
+        // Withheld: verify reads the image. It has no verdict for that reader,
+        // so the image is not published, whatever it says of the others.
         assert_eq!(decide(&gap, &gap, None), Decision::Verify);
-        assert_eq!(decide(&gap, &gap, Some(&clean)), Decision::Publish);
+        let missing = gap.clone();
+        let lost = Verdict { checked: true, missing, no_pre_image: gap.clone(), ..clean };
+        assert!(!lost.accepts());
+        assert_eq!(decide(&gap, &gap, Some(&lost)), Decision::Repair);
         assert_eq!(decide(&gap, &gap, Some(&bad)), Decision::Repair);
     }
 
