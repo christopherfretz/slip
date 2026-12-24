@@ -3454,6 +3454,9 @@ mod wp636_rejected_readers;
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 
+#[path = "migrate_run/first_error.rs"]
+mod first_error;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 

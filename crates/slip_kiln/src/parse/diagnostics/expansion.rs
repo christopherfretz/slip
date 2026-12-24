@@ -35,12 +35,13 @@ impl Expansions {
         let sm = fe.sm;
         for exp in pp.exps() {
             // Only an invocation actually written in the buffer can
-            // delimit an argument write. The closing ')' is exclusive.
-            if let Some((file, lo)) = sm.offset_of(exp.name)
-                && let Some((last, hi)) = sm.offset_of(exp.end)
-                && file == last
-                && lo < hi
-            {
+            // delimit an argument write. The closing ')' is exclusive. A
+            // macro without arguments ends where it begins, and so does an
+            // invocation whose end is in another file or differs between
+            // two readings: it has a place and delimits nothing.
+            if let Some((file, lo)) = sm.offset_of(exp.name) {
+                let end = sm.offset_of(exp.end).filter(|end| end.0 == file && lo < end.1);
+                let hi = end.map_or(lo, |end| end.1);
                 index
                     .ends
                     .entry((file, lo))
@@ -86,10 +87,13 @@ impl Expansions {
     ) {
         let key = (at.file, at.offset);
         let Some(&hi) = self.ends.get(&key) else { return };
-        if hi <= at.offset || u64::from(hi) >= file.size {
+        if u64::from(hi) >= file.size {
             return;
         }
         sites.push(Site { file: file.clone(), lo: at.offset, hi, kind: Kind::Expansion });
+        if hi == at.offset {
+            return;
+        }
         let PrimaryRange::Range { begin, end } = &record.range else { return };
         let (Some(lo), Some(hi)) = (begin.spelled_at(), end.spelled_at()) else { return };
         if begin.expansions != record.caret.expansions || end.expansions != begin.expansions {

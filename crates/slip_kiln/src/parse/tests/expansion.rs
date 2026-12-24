@@ -73,13 +73,33 @@ fn wp509_repeated_invocation_needs_one_unambiguous_end() {
                 .map(|s| (s.lo, s.hi as usize))
                 .collect();
             if conflict {
-                assert!(ends.is_empty(), "{ends:?}");
+                // It has a place still, and delimits nothing.
+                assert_eq!(ends, [(0, 0)]);
                 assert!(!d.sites.iter().any(|s| s.kind == Kind::StringizedToken));
             } else {
                 assert_eq!(ends, [(0, header.rfind(')').unwrap())]);
             }
         }
     }
+}
+
+/// A macro without arguments has no `)`, and the invocation is still where the
+/// text of the error came from.
+#[test]
+fn an_object_like_invocation_has_a_place_and_no_extent() {
+    let main = "#include \"call.h\"\n#define OUTER LOST\nLOST a;\nOUTER b;\nmissing c;\n";
+    let (_, evidence) = capture(main, "#define LOST missing\n", true);
+    let places: Vec<_> = evidence
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let sites = d.sites.iter().filter(|s| s.kind == Kind::Expansion);
+            sites.map(|s| (s.lo, s.hi)).collect::<Vec<_>>()
+        })
+        .collect();
+    let at = |text: &str| u32::try_from(main.find(text).unwrap()).unwrap();
+    let [lost, outer] = ["LOST a", "OUTER b"].map(at);
+    assert_eq!(places, [vec![(lost, lost)], vec![(outer, outer)], vec![]]);
 }
 
 #[test]
