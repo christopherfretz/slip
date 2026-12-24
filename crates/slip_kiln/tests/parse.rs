@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use slip_cdb::check::FrontEndCheck;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileOrigin;
-use slip_kiln::{KilnCheck, ParseOptions, Unit, parse_observer, parse_observer_with};
+use slip_kiln::{
+    KilnCheck, ParseFailure, ParseOptions, Unit, parse_observer, parse_observer_typed,
+    parse_observer_with,
+};
 use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard, Status};
 
@@ -860,6 +863,28 @@ fn s8_4_with_panicking_closure_is_err() {
     let (shard, seen) =
         parse_observer_with(&o, Phase::Map, 3, ParseOptions::default(), errors_of).unwrap();
     assert_eq!((shard.outcome.status, seen), (Status::Ok, Some(0)));
+}
+
+// §8.4 the run: the typed error tells a panic from a task that could not run,
+// and a subject that does not parse is no error at all.
+#[test]
+fn wp758_only_a_panic_is_a_panicked_failure() {
+    let f = Fixture::new("typed-failure");
+    f.write("main.cpp", "int x = ;\n");
+    let o = f.observer(".", &["c++", "main.cpp"]);
+    let parse = |o: &Observer, f: fn(&Unit<'_>) -> usize| {
+        parse_observer_typed(o, Phase::Map, 3, ParseOptions::default(), f, None)
+    };
+    let panicked = parse(&o, |_| panic!("boom")).unwrap_err();
+    assert_eq!(panicked, ParseFailure::Panicked("the front end panicked: boom".into()));
+    assert_eq!(panicked.to_string(), "the front end panicked: boom");
+    let (shard, seen) = parse(&o, errors_of).unwrap();
+    assert_eq!((shard.outcome.status, seen), (Status::Diagnosed, Some(1)));
+    let gone = f.observer("gone", &["c++", "main.cpp"]);
+    let ParseFailure::Other(message) = parse(&gone, errors_of).unwrap_err() else {
+        panic!("a missing directory is no panic")
+    };
+    assert_eq!(parse_observer(&gone, Phase::Map, 3).unwrap_err(), message);
 }
 
 // §8.4 inputs: an `#embed` resource that cannot be read here is `Err`

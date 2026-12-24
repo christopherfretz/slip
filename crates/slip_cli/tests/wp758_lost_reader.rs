@@ -1,8 +1,8 @@
 //! One reader's worker never answers: it exits, it hangs until the observer
-//! timeout, or it is stopped at the memory cap. The engine then does what it
-//! does with that reader's files declared read-only. This executable re-execs
-//! itself as the real CLI, coordinator and workers. The shipped binary has no
-//! hook.
+//! timeout, it is stopped at the memory cap, or its task panics. The engine
+//! then does what it does with that reader's files declared read-only. This
+//! executable re-execs itself as the real CLI, coordinator and workers. The
+//! shipped binary has no hook.
 #![forbid(unsafe_code)]
 
 #[path = "../../../tests/common/oracle.rs"]
@@ -21,6 +21,7 @@ use std::time::Duration;
 use std::{env, fs, io, thread};
 
 use slip_exec::worker::{Job, ToWorker, read_frame, write_frame};
+use slip_kiln::ParsePoint;
 use slip_model::Phase;
 use slip_model::json::{self, Value};
 
@@ -28,11 +29,25 @@ use slip_model::json::{self, Value};
 /// `pre` (the unruled pre-image map of an ordinary run), `plan`, or
 /// `verify`; `plan2` and `verify2` name one round, `verify2+` it and all
 /// later ones. An end is `crash`, `hang`, `memory` (it hangs with 400 MB in
-/// use) or `once` (the first start crashes).
+/// use) or `once` (the first start crashes). The job of a panic is run by the
+/// real worker: `panic` is one on the job's thread before the parse, `parse`
+/// one in the front end, `walk` one in our walk of the tree, and `saved` one
+/// in the walk of a pre-image that an earlier job saved. `nodir` is no loss:
+/// the worker cannot start the parse, and says so.
 const LOSE: &str = "WP758_LOSE";
 /// A directory for the marks of `once`, and the list of the jobs seen.
 const MARKS: &str = "WP758_MARKS";
+/// `<n>` or `<n>+`: the nth parse of the coordinator's own process panics, or
+/// it and all later ones. `caller` is a panic outside the front end, before the
+/// first parse.
+const MAIN: &str = "WP758_MAIN";
 const FIRST: u64 = 1 << 63;
+const PANICS: [(&str, &str); 3] = [
+    ("panic", "panicked: wp758 panic"),
+    ("parse", "the front end panicked: wp758 parse"),
+    ("walk", "the front end panicked: wp758 walk"),
+];
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 4] = ["--judged-control", "--judge-rounds", "40", "--closed-world"];
 const PLACED: [&str; 5] =
@@ -263,9 +278,15 @@ stay legacy::later_hold()\n",
     }
 }
 
-const CASES: [(&str, fn()); 15] = [
+const CASES: [(&str, fn()); 21] = [
     ("wp758_the_rest_is_published_as_if_the_reader_was_read_only", published),
     ("wp758_a_timeout_and_a_stop_at_the_memory_cap_lose_a_reader", causes),
+    ("wp758_a_panic_is_lost_as_a_crash_is_at_every_place", panics),
+    ("wp758_a_panic_in_the_second_comparison_blames_no_other_reader", blamed),
+    ("wp758_a_panic_in_the_walk_of_a_saved_unit_is_no_loss", saved_walk),
+    ("wp758_a_parse_that_cannot_start_is_an_answer", ordinary_failure),
+    ("wp758_the_coordinator_reports_a_panic_of_its_own_parse", units_command),
+    ("wp758_a_panic_in_the_recheck_of_definitions_publishes_nothing", recheck),
     ("wp758_a_reader_lost_in_the_survey_is_named", survey),
     ("wp758_a_reader_lost_once_changes_nothing", once),
     ("wp758_what_the_reader_names_elsewhere_still_links", links),
@@ -289,6 +310,11 @@ fn main() -> ExitCode {
         {
             return relay(&args, &losses);
         }
+        slip_kiln::set_parse_probe(if args.first().is_some_and(|a| a == "__worker") {
+            worker_probe
+        } else {
+            main_probe
+        });
         let code = slip_cli::run(&args, &mut io::stdout().lock(), &mut io::stderr());
         return slip_exec::signals::finish(code);
     }
@@ -340,6 +366,18 @@ fn migrate(
     losses: &str,
     readonly: &[&str],
 ) -> Run {
+    migrate_with(options, program, standard, losses, readonly, None)
+}
+
+/// `main` is the value of [`MAIN`].
+fn migrate_with(
+    options: &[&str],
+    program: &Program,
+    standard: &str,
+    losses: &str,
+    readonly: &[&str],
+    main: Option<&str>,
+) -> Run {
     let root = scratch::Scratch::in_test_root_or_temp("wp758").unwrap().canonicalized().unwrap();
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
@@ -350,11 +388,15 @@ fn migrate(
     fs::write(root.join("policy"), program.policy).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
+    // A directory that the relay can remove without a loss to the others.
+    let own = root.join("own-directory");
+    fs::create_dir(&own).unwrap();
     let db: Vec<_> = units(program).map(|file| {
+        let at = if file == "x.cpp" && losses.contains("nodir") { &own } else { &src }.display();
         let flags: Vec<_> = flags(program, file, &src).map(|f| format!(r#""{f}","#)).collect();
         let flags = flags.concat();
         format!(
-            r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}",{flags}"-c","{dir}/{file}"]}}"#
+            r#"{{"directory":"{at}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}",{flags}"-c","{dir}/{file}"]}}"#
         )
     }).collect();
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
@@ -365,6 +407,9 @@ fn migrate(
         .env(MARKS, root.join("marks"))
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(options);
+    if let Some(main) = main {
+        command.env(MAIN, main);
+    }
     if losses.contains("hang") {
         command.args(["--observer-timeout", "3"]);
     }
@@ -636,6 +681,255 @@ fn causes() {
         let stage = place.trim_end_matches('0');
         let first = |j: &&String| j.starts_with(stage) && j.ends_with(":x.cpp");
         assert_eq!(lost.jobs.iter().filter(first).count(), 1, "{losses}: {:?}", lost.jobs);
+    });
+}
+
+/// The log of each start of `unit` that did not answer.
+fn logs(run: &Run, unit: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut dirs = vec![run.root.join("store/logs")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.push(String::from_utf8(fs::read(path).unwrap()).unwrap());
+            }
+        }
+    }
+    found.retain(|log| log.contains(unit));
+    found
+}
+
+/// Before the parse, in the front end and in our walk, against a crash in the
+/// same place, with which it shares everything but the cause.
+fn panics() {
+    let mut cases = Vec::new();
+    for (options, places) in [
+        (&ENGINE[..], &["survey", "plan", "pre", "verify0", "verify1"][..]),
+        // This run starts no job for the pre-image alone.
+        (&PASSES, &["survey", "plan1", "plan2", "verify0", "verify1"]),
+        (&LADDERS, &["survey", "plan", "pre", "verify0"]),
+        (&[], &["survey", "plan", "pre", "verify0"]),
+    ] {
+        cases.extend(places.iter().map(|place| (options, *place)));
+    }
+    each(&cases, |(options, place)| {
+        // The ordinary loop compares no image of the first program.
+        let program = if options.is_empty() { plain(X) } else { cured(X_SHARED) };
+        let crash = migrate(options, &program, "c++20", &format!("{place}:x.cpp:crash"), &[]);
+        assert_eq!(crash.code, Some(4), "{options:?} {place}: {}", crash.err);
+        for (end, message) in PANICS {
+            let lost = migrate(options, &program, "c++20", &format!("{place}:x.cpp:{end}"), &[]);
+            let what = format!("{options:?} {place} {end}\n{}{}", lost.out, lost.err);
+            let stage = match place.trim_end_matches(|c: char| c.is_ascii_digit()) {
+                "plan" => "plan_map",
+                "pre" => "pre_image_map",
+                stage => stage,
+            };
+            named(&lost, &[("x.cpp", stage, "panic")], &what);
+            assert_eq!(lost.patch, crash.patch, "{what}");
+            assert_eq!(lost.out, crash.out, "{what}");
+            // Both start the reader twice, and the other jobs are the same.
+            assert_eq!(lost.jobs, crash.jobs, "{what}");
+            for part in ["stop_reason", "sides", "stayer_census", "changed_files"] {
+                let of = |run: &Run| {
+                    format!("{:?}", run.summary.get(part)).replace(run.root.to_str().unwrap(), "")
+                };
+                assert_eq!(of(&lost), of(&crash), "{part} {what}");
+            }
+            // The log has the place of the panic once.
+            let logs = logs(&lost, "wp758");
+            assert!(!logs.is_empty(), "{what}");
+            for log in logs {
+                assert_eq!(log.matches("panicked at").count(), 1, "{log}\n{what}");
+                assert!(log.contains(message.rsplit(": ").next().unwrap()), "{log}\n{what}");
+            }
+        }
+    });
+}
+
+/// The run was `rejected` with status 0, and its report named the two readers
+/// that had answered.
+fn blamed() {
+    let program = cured(X_SHARED);
+    let cases: Vec<_> =
+        STANDARDS.into_iter().flat_map(|s| PANICS.map(|(end, _)| (s, end))).collect();
+    each(&cases, |(standard, end)| {
+        let good = migrate(&ENGINE, &program, standard, "", &[]);
+        let reference = migrate(&ENGINE, &program, standard, "", &SHARED_FILES);
+        let losses = format!("verify1:x.cpp:{end}");
+        let lost = migrate(&ENGINE, &program, standard, &losses, &[]);
+        let what = format!("{standard} {end}");
+        named(&lost, &[("x.cpp", "verify", "panic")], &what);
+        as_read_only(&lost, &reference, &good, SHARED_FILES.len(), &what);
+        same_value(&lost, &program, standard, &what);
+        // The new plan maps the survey again, and says that of `m.cpp`.
+        let told = lost.err.lines().filter(|l| !l.contains("stale round-0 shard"));
+        for line in told.chain(lost.out.lines()) {
+            assert!(!line.contains("/m.cpp") && !line.contains("/b.cpp"), "{what}: {line}");
+        }
+    });
+}
+
+/// The program is that of `wp483_ordinary_snapshots_start_on_the_second_actual_pass`:
+/// the third comparison reads what the second one saved. The unit is then
+/// parsed again, and that answers.
+fn saved_walk() {
+    let main = "namespace legacy::detail {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+namespace first {
+struct acme {};
+template<class T> int call(T t) { return legacy::detail::pick(t); }
+}
+namespace second {
+namespace acme::detail { inline int pick(int t) { return t + 1; } }
+template<class T> int call(T t) { return legacy::detail::pick(t); }
+}
+int x(); int c();
+int main() { return first::call(21) + second::call(21) - 42 + x() + c(); }\n";
+    // The detailed walk of this unit runs in every comparison.
+    let other = "namespace legacy::support {
+inline int g() { return 1; }
+}
+template<class T> constexpr bool empty_v() { return __is_empty(T); }
+template<class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
+template<class H, bool = is_empty<H>::value> struct Head { H head; };
+struct Y { int n; };
+int use() { Head<Y> h{{1}}; return h.head.n + legacy::support::g(); }\n";
+    let program = program(X, &[("m.cpp", main), ("other.cpp", other)]);
+    each(&STANDARDS, |standard| {
+        let good = migrate(&JUDGE, &program, standard, "", &[]);
+        let run = migrate(&JUDGE, &program, standard, "verify2:other.cpp:saved", &[]);
+        undisturbed(&run, standard);
+        let hit = fs::read_dir(run.root.join("marks")).unwrap();
+        let hit = hit.map(|e| e.unwrap().path());
+        let hit = hit.filter(|p| p.extension().is_some_and(|x| x == "done")).count();
+        assert_eq!(hit, 1, "{standard}: {:?}", run.jobs);
+        assert!(!run.patch.is_empty(), "{standard}");
+        assert_eq!((&run.patch, &run.out, &run.jobs), (&good.patch, &good.out, &good.jobs));
+        same_value(&run, &program, standard, standard);
+    });
+}
+
+/// Such a job ends as it did: its reader is not lost, and its text is the same.
+fn ordinary_failure() {
+    let program = plain(X);
+    let engine = ["fold_error", "rejected", "incomplete_verification", "rejected"];
+    let ladders = ["fold_error", "verify_rejected", "verify_rejected", "incomplete_verification"];
+    let mut ordinary = ["incomplete_verification"; 4];
+    (ordinary[0], ordinary[1]) = ("fold_error", "refusal_free");
+    let mut cases = Vec::new();
+    for (options, stops) in [(&ENGINE[..], engine), (&LADDERS, ladders), (&[], ordinary)] {
+        cases.extend(
+            ["survey", "plan", "pre", "verify0"].into_iter().zip(stops).map(|c| (options, c)),
+        );
+    }
+    each(&cases, |&(options, (place, stop))| {
+        let run = migrate(options, &program, "c++20", &format!("{place}:x.cpp:nodir"), &[]);
+        let what = format!("{options:?} {place}\n{}{}", run.out, run.err);
+        assert_eq!(run.code, Some(i32::from(place == "survey")), "{what}");
+        assert_eq!(text(&run.summary, "stop_reason"), stop, "{what}");
+        assert!(run.summary.get("readers_lost").is_none(), "{what}");
+        assert!(!run.err.contains("reader_lost") && !run.out.contains("lost"), "{what}");
+        // An ordinary run plans without it and compares the image with it.
+        assert_eq!(run.patch.is_empty(), stop != "refusal_free", "{what}");
+        if place == "survey" {
+            let at = run.root.join("own-directory");
+            let told = format!("x.cpp: cannot enter {}: No such file or directory", at.display());
+            assert!(run.err.contains(&told), "{what}");
+        }
+    });
+}
+
+/// `units` alone and `units --diff` parse in the coordinator, each by a way of
+/// its own. `declare` parses as the first one does.
+fn units_command() {
+    let run = migrate(&ENGINE, &plain(X), "c++20", "", &[]);
+    let name = |dir: &Path, start: &str| {
+        let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
+        let mut names = names.map(|n| n.into_string().unwrap()).filter(|n| n.starts_with(start));
+        names.next().unwrap_or_else(|| panic!("{start} in {}", dir.display()))
+    };
+    let shards = run.root.join("store/shards");
+    let plan = name(&shards, "");
+    let round = name(&shards.join(&plan), "verify.");
+    let units = |more: &[&str], main: Option<&str>| {
+        let mut command = proc::program(env::current_exe().unwrap());
+        command.env(MARKS, run.root.join("marks")).current_dir(&*run.root);
+        if let Some(main) = main {
+            command.env(MAIN, main);
+        }
+        command.args(["units", "--plan", &plan, "--store", "store", "--only", "x.cpp"]);
+        let output = command.arg("--fields").args(more).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (output.status.code(), text(output.stdout), text(output.stderr))
+    };
+    let (code, out, err) = units(&[], None);
+    assert_eq!(code, Some(0), "{err}");
+    let key = out.lines().find(|l| l.contains("\tfunction\t")).unwrap();
+    let diff = ["--diff", key.split('\t').nth(1).unwrap(), "--round", &round["verify.".len()..]];
+    let good = units(&diff, None);
+    assert_eq!(good.0, Some(0), "{good:?}");
+    // The first parse of a diff is that of the pre-image.
+    for (more, main) in [(&[][..], "0"), (&diff, "0"), (&diff, "1")] {
+        let (code, out, err) = units(more, Some(main));
+        assert_eq!((code, &*out), (Some(3), ""), "{more:?} {main}: {err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(err.starts_with("slip: units: "), "{err}");
+        assert!(err.contains("the front end panicked: wp758 main"), "{err}");
+    }
+}
+
+/// The program is that of `wp506_reprojects_after_a_named_definition_collision`.
+fn rechecked() -> Program {
+    let bad = "namespace acme { inline int f(int) {return 9;} }
+namespace legacy { inline int f(long x) {return x;} }
+namespace legacy { template<class T> inline int call(T x) { return f(x); } }
+int bad() { return legacy::call(3); }
+namespace legacy { int both(); }
+int x(); int c(); int main(){ return x() + c(); }\n";
+    let good = "namespace acme { inline namespace V { struct A {}; struct B {}; } }
+namespace legacy { int both(){return 0;} }
+namespace legacy { int A() { return 1; } }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int use(T t) { return legacy::pick(t); }\n";
+    let program = program(X, &[("m.cpp", bad), ("good.cpp", good)]);
+    Program { policy: "stay legacy::call\n", ..program }
+}
+
+/// This parse is no worker's, so no reader is lost. The run ends as it did, with
+/// an input error, or an internal one for a panic outside the front end, and
+/// publishes nothing.
+fn recheck() {
+    let program = rechecked();
+    let options = ["--site-ladders", "--judge-rounds", "1"];
+    let places = ["0", "1", "caller"];
+    let cases: Vec<_> = STANDARDS.into_iter().flat_map(|s| places.map(|w| (s, w))).collect();
+    each(&cases, |(standard, which)| {
+        let good = migrate(&options, &program, standard, "", &[]);
+        undisturbed(&good, standard);
+        assert!(!good.patch.is_empty(), "{standard}");
+        let parses = fs::read_to_string(good.root.join("marks/main-parses"));
+        assert_eq!(parses.unwrap(), "2", "{standard}");
+        let run = migrate_with(&options, &program, standard, "", &[], Some(which));
+        let (code, line) = match *which {
+            "caller" => (70, "slip: internal error: wp758 main ("),
+            _ => (3, "slip: the front end panicked: wp758 main"),
+        };
+        assert_eq!(run.code, Some(code), "{standard} {which}: {}", run.err);
+        assert!(
+            run.err.lines().last().unwrap().starts_with(line),
+            "{standard} {which}: {}",
+            run.err
+        );
+        assert!(run.patch.is_empty() && run.summary == Value::Null, "{standard} {which}");
     });
 }
 
@@ -959,11 +1253,25 @@ fn relay(args: &[OsString], losses: &str) -> ExitCode {
     while let Some(frame) = read_frame(&mut from, usize::MAX).unwrap() {
         if let Ok(ToWorker::Job(job)) = ToWorker::decode(&frame) {
             list(&job);
+            if losses.contains("nodir") {
+                fs::create_dir_all(directory(&job)).unwrap();
+            }
         }
         if let Ok(ToWorker::Job(job)) = ToWorker::decode(&frame)
             && let Some(end) =
                 losses.split(',').filter(|i| !i.is_empty()).find_map(|item| chosen(item, &job))
         {
+            if end == "nodir" {
+                // The first start removes it, the second one finds it gone.
+                let _ = fs::remove_dir(directory(&job));
+                write_frame(&mut to, &frame).unwrap();
+                continue;
+            }
+            if let "panic" | "parse" | "walk" | "saved" = end {
+                fs::write(point(worker.id()), end).unwrap();
+                write_frame(&mut to, &frame).unwrap();
+                continue;
+            }
             stop(&mut worker);
             if end == "hang" || end == "memory" {
                 let held = vec![1_u8; if end == "memory" { 400 << 20 } else { 0 }];
@@ -983,6 +1291,48 @@ fn relay(args: &[OsString], losses: &str) -> ExitCode {
         Some(0) => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     }
+}
+
+fn directory(job: &Job) -> PathBuf {
+    PathBuf::from(String::from_utf8(job.observer.command.directory.clone()).unwrap())
+}
+
+/// Where the relay says at which point its worker's next parse panics.
+fn point(worker: u32) -> PathBuf {
+    Path::new(&env::var_os(MARKS).unwrap()).join(format!("panic-{worker}"))
+}
+
+fn worker_probe(at: ParsePoint) {
+    // test-scratch: names the worker to its relay, in the case's own directory.
+    let file = point(std::process::id());
+    let Ok(end) = fs::read_to_string(&file) else { return };
+    let name = match at {
+        ParsePoint::Caller => "panic",
+        ParsePoint::FrontEnd => "parse",
+        ParsePoint::Walk => "walk",
+        ParsePoint::SavedWalk => "saved",
+    };
+    if end == name {
+        fs::rename(&file, file.with_extension("done")).unwrap();
+        panic!("wp758 {name}");
+    }
+}
+
+fn main_probe(at: ParsePoint) {
+    static PARSES: AtomicUsize = AtomicUsize::new(0);
+    assert!(at != ParsePoint::Caller || env::var(MAIN).as_deref() != Ok("caller"), "wp758 main");
+    if at != ParsePoint::FrontEnd {
+        return;
+    }
+    let n = PARSES.fetch_add(1, Ordering::Relaxed);
+    let marks = env::var_os(MARKS).unwrap();
+    fs::write(Path::new(&marks).join("main-parses"), (n + 1).to_string()).unwrap();
+    let Ok(which) = env::var(MAIN) else { return };
+    let hit = match which.strip_suffix('+') {
+        Some(from) => n >= from.parse().unwrap(),
+        None => n == which.parse().unwrap(),
+    };
+    assert!(!hit, "wp758 main");
 }
 
 /// Our own child, which waits for its first job.

@@ -35,6 +35,17 @@ pub fn set_verify_work(work: VerifyWork) {
     VERIFY_WORK.set(Some(work));
 }
 
+/// The payload of [`raise_caught_panic`]: the whole message of the job.
+#[derive(Debug)]
+pub struct CaughtPanic(String);
+
+/// Ends the job as panicked with `message`. It is for a panic in the job's
+/// work that a library caught and returned as an error. The panic hook ran
+/// for that one, and does not run again.
+pub fn raise_caught_panic(message: String) -> ! {
+    std::panic::resume_unwind(Box::new(CaughtPanic(message)))
+}
+
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
 
@@ -511,7 +522,13 @@ fn run_one(
         }
     });
     let (shard, verify) = match joined {
-        Ok(Err(payload)) => return (Err(format!("panicked: {}", panic_message(&*payload))), true),
+        Ok(Err(payload)) => {
+            let message = match payload.downcast::<CaughtPanic>() {
+                Ok(caught) => caught.0,
+                Err(payload) => format!("panicked: {}", panic_message(&*payload)),
+            };
+            return (Err(message), true);
+        }
         Err(message) | Ok(Ok(Err(message))) => return (Err(message), false),
         Ok(Ok(Ok(shard))) => shard,
     };

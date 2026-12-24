@@ -437,6 +437,8 @@ fn target_call_at(toks: &[Token<'_>], i: usize) -> Option<(&'static str, usize)>
             "parse_with" => return Some(("parse_with", open)),
             "parse_with_tables" => return Some(("parse_with_tables", open)),
             "parse_observer_with" => return Some(("parse_observer_with", open)),
+            "parse_observer_typed" => return Some(("parse_observer_typed", open)),
+            "parse_in_job" => return Some(("parse_in_job", open)),
             _ => {}
         }
     }

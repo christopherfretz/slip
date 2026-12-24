@@ -932,7 +932,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `doc-links` | Every relative Markdown link in `docs/`, `spec/` and `README.md` points at an existing file. |
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
-| `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `parse_observer_typed`, `parse_in_job`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
 | `oracle-spawn` | Protects Clippy's process rule against test attributes, Cargo manifest lint levels and extra Clippy configuration. It also checks test-tree scripts and the sole use of `user_config_premise` (§3.2, WP-283, Design 283r). |
@@ -1047,7 +1047,8 @@ in both places.
   with the textual Rust tokeniser (`xtask/src/lint/rust_tokens.rs`,
   comments and string literals skipped) for calls to
   `snippet::parse`, `snippet::preprocess`, `parse_with`,
-  `parse_with_tables`, `parse_observer_with`, `common::with_side`,
+  `parse_with_tables`, `parse_observer_with`, `parse_observer_typed`,
+  `parse_in_job`, `common::with_side`,
   `common::digest_side`, `common::digest_side_with`, and
   `common::skip_unparsed` (a callback panic in these helpers comes back
   as `Err`, so discarding it silently swallows test assertions). Tracks

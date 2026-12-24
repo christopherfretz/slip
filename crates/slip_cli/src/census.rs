@@ -27,9 +27,7 @@ use slip_exec::pool::{self, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::Access;
-use slip_kiln::{
-    CompilerDoubt, CxxLibrary, ParseOptions, clang_level, cxx_library, parse_observer_with,
-};
+use slip_kiln::{CompilerDoubt, CxxLibrary, ParseOptions, clang_level, cxx_library};
 use slip_model::json::{Value, write_compact};
 use slip_model::keys::RuleTable;
 use slip_model::wire::{Decoder, Encoder};
@@ -128,9 +126,10 @@ pub(crate) fn job(
     let rules = RuleTable::new(Vec::new()).map_err(|e| format!("rule table: {e}"))?;
     let mut options = ParseOptions::default();
     options.start_up = true;
-    let (mut shard, read) = parse_observer_with(observer, Phase::Map, round, options, |unit| {
-        with_input(unit, &<[u8]>::to_vec, |input| start_up(input, &rules))
-    })?;
+    let (mut shard, read) =
+        crate::worker::parse_in_job(observer, Phase::Map, round, options, |unit| {
+            with_input(unit, &<[u8]>::to_vec, |input| start_up(input, &rules))
+        })?;
     let parse = match (shard.outcome.status, read) {
         (Status::Ok, Some(read)) => Parse::Read(read??),
         (Status::Diagnosed | Status::Rejected, _) => Parse::Unread {

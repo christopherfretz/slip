@@ -1234,6 +1234,89 @@ pub fn parse_observer_with<R: Send>(
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
 }
 
+/// Why the parse task failed, which is not about the subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseFailure {
+    /// The front end or the callback panicked, and Kiln caught it.
+    Panicked(String),
+    Other(String),
+}
+
+impl From<String> for ParseFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<FrontEndError> for ParseFailure {
+    fn from(error: FrontEndError) -> Self {
+        let message = error.to_string();
+        match error {
+            FrontEndError::Panicked(_) => Self::Panicked(message),
+            _ => Self::Other(message),
+        }
+    }
+}
+
+impl std::fmt::Display for ParseFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Panicked(message) | Self::Other(message)) = self;
+        f.write_str(message)
+    }
+}
+
+impl From<ParseFailure> for String {
+    fn from(failure: ParseFailure) -> Self {
+        failure.to_string()
+    }
+}
+
+/// Where a parse calls the function of [`set_parse_probe`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParsePoint {
+    /// On the caller's thread, before the front end starts.
+    Caller,
+    /// On the front end's thread, once the unit is parsed.
+    FrontEnd,
+    /// On the front end's thread, before the callback walks the unit.
+    Walk,
+    /// Before the walk of a unit read from [`with_verify_snapshot`]'s bytes.
+    SavedWalk,
+}
+
+static PARSE_PROBE: std::sync::OnceLock<fn(ParsePoint)> = std::sync::OnceLock::new();
+
+/// For a test executable that makes a parse of its own process panic. No
+/// argument or variable of a shipped program sets it. The first call of a
+/// process counts.
+#[doc(hidden)]
+pub fn set_parse_probe(probe: fn(ParsePoint)) {
+    PARSE_PROBE.get_or_init(|| probe);
+}
+
+fn probe_parse(point: ParsePoint) {
+    if let Some(probe) = PARSE_PROBE.get() {
+        probe(point);
+    }
+}
+
+/// [`parse_with_diagnostics`], whose error says whether something panicked.
+///
+/// # Errors
+///
+/// As [`parse_observer_with`].
+pub fn parse_observer_typed<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    capture: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), ParseFailure> {
+    parse_hooked(observer, phase, round, options, f, |_| {}, capture)
+}
+
 /// As [`parse_observer_with`], with optional physical error carets and typed
 /// ambiguity candidate notes from Kiln. The shard's error count also includes
 /// errors whose physical locations are unavailable.
@@ -1326,8 +1409,21 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
-    mut points: Option<&mut Capture>,
+    points: Option<&mut Capture>,
 ) -> Result<(Shard, Option<R>), String> {
+    Ok(parse_hooked(observer, phase, round, options, f, before_collect, points)?)
+}
+
+fn parse_hooked<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    mut points: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), ParseFailure> {
+    probe_parse(ParsePoint::Caller);
     if let Some(out) = &mut points {
         out.clear();
     }
@@ -1365,6 +1461,7 @@ fn parse_observer_hooked<R: Send>(
     let overlay_ref = overlay.as_deref();
     let overlaid_real_ref: &[(Vec<u8>, Arc<[u8]>)] = &overlaid_real;
     let see = move |fe: &FrontEnd<'_, '_>| -> Result<Seen<R>, String> {
+        probe_parse(ParsePoint::FrontEnd);
         before_collect(fe);
         let effective_dir = fe.sm.work_dir().dir().unwrap_or(dir);
         let (inputs, buffers, respelled) =
@@ -1410,6 +1507,7 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
         };
+        probe_parse(ParsePoint::Walk);
         let value = Some(f(&unit));
         let diagnostic_inputs =
             capture.then(|| DiagnosticInputs::collect(fe, buffers, ladder)).flatten();
@@ -1430,9 +1528,9 @@ fn parse_observer_hooked<R: Send>(
         // `Panicked`, `Thread`, and any reason Kiln adds (`FrontEndError`
         // is `#[non_exhaustive]` at Kiln `4a83f6e3c`): a failure of the
         // worker until it is classified here.
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(e.into()),
     };
-    finish_parse(observer, phase, round, report, points)
+    Ok(finish_parse(observer, phase, round, report, points)?)
 }
 
 fn finish_parse<R>(

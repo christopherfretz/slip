@@ -158,6 +158,7 @@ pub fn with_verify_snapshot<T: Send>(
                     crate::inclusions::Inclusions::from_record(rec, &sm, interner, main_file)
                 });
                 let main_exposure = main_exposure_of(&given, main_file, &ast, &buffers, inputs);
+                super::probe_parse(super::ParsePoint::SavedWalk);
                 Some(f(&Unit {
                     ast: &ast,
                     sm: &sm,

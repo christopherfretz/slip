@@ -140,7 +140,7 @@ pub(super) fn run(
         work.pre_cached = true;
         return Ok(Ok(parsed.ok_or("the saved pre-image walk did not run")??));
     }
-    let (shard, ran) = params.image.parse_unit(
+    let (shard, ran) = crate::worker::answered(params.image.parse_unit(
         observer,
         Side::Pre,
         Phase::Map,
@@ -150,7 +150,7 @@ pub(super) fn run(
         |unit, subject| {
             (walk(unit, subject), entry.as_ref().and_then(|_| capture(unit, observer, pre)))
         },
-    )?;
+    ))?;
     let (ran, bytes) = ran.unwrap_or_default();
     let parsed = ran.transpose()?;
     if shard.outcome.status != Status::Ok {

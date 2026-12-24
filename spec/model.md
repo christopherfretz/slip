@@ -947,6 +947,15 @@ pub fn parse_observer_with<R: Send>(
     options: ParseOptions,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String>;
+/// `parse_observer_with`, whose error says whether the front end or `f` panicked.
+/// `capture` as for `parse_with_diagnostics`.
+pub fn parse_observer_typed<R: Send>(
+    observer: &Observer, phase: Phase, round: u64,
+    options: ParseOptions,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    capture: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), ParseFailure>;
+pub enum ParseFailure { Panicked(String), Other(String) }   // Display: the text alone
 
 /// What the front end keeps beyond what the parse task needs. Every option
 /// is off by default, and the shard is the same whatever they are.
@@ -1098,8 +1107,10 @@ coordinator records `failed` (`spec/exec.md`). `parse_observer` is
   `f` is not called. No parse, no call: `f`'s result is `None`.
 - `FrontEndError::Panicked(text)` (a panic of the front end or of `f`) is
   `Err("the front end panicked: <text>")`; `FrontEndError::Thread` is `Err`
-  with the error's text. The worker answers `Failed`; the coordinator
-  retries once (`spec/exec.md` §5.4).
+  with the error's text. `parse_observer_typed` gives `ParseFailure::Panicked`
+  for the first and `Other` for every other `Err`. The worker answers `Failed`,
+  as panicked for the first (`spec/exec.md` §5.5); the coordinator retries once
+  (`spec/exec.md` §5.4).
 
 **Outcome**, from the entry's `FrontEndReport`:
 

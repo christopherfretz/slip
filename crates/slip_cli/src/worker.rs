@@ -19,11 +19,13 @@ use std::sync::Arc;
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Object, Store};
-use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_exec::worker::{
+    ImageIdentity, Job, Post, PostImage, ServeOptions, Task, raise_caught_panic, serve,
+};
 use slip_kiln::diagnostics::{Capture, UnitEvidence};
 use slip_kiln::openings::PlacementOptions;
 use slip_kiln::placement_checks::Policy;
-use slip_kiln::{ParseOptions, parse_observer_with};
+use slip_kiln::{ParseFailure, ParseOptions, Unit, parse_observer_typed};
 use slip_model::declared::Declared;
 use slip_model::edits::Edits;
 use slip_model::formats::content_id;
@@ -46,6 +48,27 @@ use crate::verify_sites::Sites;
 
 pub mod post;
 pub mod transform;
+
+/// The answer of a job's parse. A panic that Kiln caught is raised again on
+/// the job's thread: such a job has no answer (`spec/exec.md` §5.5). Only for
+/// a worker's job: the coordinator reports the text of the error.
+pub(crate) fn answered<T>(parsed: Result<T, ParseFailure>) -> Result<T, String> {
+    parsed.map_err(|failure| match failure {
+        ParseFailure::Panicked(message) => raise_caught_panic(message),
+        ParseFailure::Other(message) => message,
+    })
+}
+
+/// `slip_kiln::parse_observer_with` for a worker's job.
+pub(crate) fn parse_in_job<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+) -> Result<(Shard, Option<R>), String> {
+    answered(parse_observer_typed(observer, phase, round, options, f, None))
+}
 
 /// Opens the job's store shared into `slot`, unless `slot` holds that
 /// store already (`spec/exec.md` §8.4: kept for the task's lifetime; a
@@ -724,7 +747,7 @@ fn map_shard_with_reach_net(
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
     let (mut shard, ran) = match base_image {
-        None => parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+        None => parse_in_job(observer, Phase::Map, round, parse, |unit| {
             let places = unit.lookups().map(|l| {
                 (
                     crate::negatives::places(directory, l),
@@ -759,39 +782,32 @@ fn map_shard_with_reach_net(
                     opts.overlay = &[];
                 }
                 let l = &loaded;
-                let (mut sh, step) =
-                    parse_observer_with(observer, Phase::Map, round, opts, |unit| {
-                        let read = post::reads(unit);
-                        let missing = l.missing(unit.inputs(), &read);
-                        if !missing.is_empty() {
-                            return (read, missing, None);
+                let (mut sh, step) = parse_in_job(observer, Phase::Map, round, opts, |unit| {
+                    let read = post::reads(unit);
+                    let missing = l.missing(unit.inputs(), &read);
+                    if !missing.is_empty() {
+                        return (read, missing, None);
+                    }
+                    let places = unit.lookups().map(|lk| {
+                        (
+                            crate::negatives::places(directory, lk),
+                            crate::negatives::found_places(directory, lk),
+                        )
+                    });
+                    let walked = match ownership {
+                        Some(o) => map_unit_owned(unit, o, &identity),
+                        None => map_unit(unit, &options, &identity),
+                    };
+                    let edits = match (transform, &walked) {
+                        (Some((t, id)), Some(Ok(_))) => {
+                            Some(with_input(unit, &identity, |input| {
+                                transform::run_transform(t, id, unit, input, script.as_deref_mut())
+                            }))
                         }
-                        let places = unit.lookups().map(|lk| {
-                            (
-                                crate::negatives::places(directory, lk),
-                                crate::negatives::found_places(directory, lk),
-                            )
-                        });
-                        let walked = match ownership {
-                            Some(o) => map_unit_owned(unit, o, &identity),
-                            None => map_unit(unit, &options, &identity),
-                        };
-                        let edits = match (transform, &walked) {
-                            (Some((t, id)), Some(Ok(_))) => {
-                                Some(with_input(unit, &identity, |input| {
-                                    transform::run_transform(
-                                        t,
-                                        id,
-                                        unit,
-                                        input,
-                                        script.as_deref_mut(),
-                                    )
-                                }))
-                            }
-                            _ => None,
-                        };
-                        (read, missing, Some((walked, places, edits)))
-                    })?;
+                        _ => None,
+                    };
+                    (read, missing, Some((walked, places, edits)))
+                })?;
                 let Some((read, missing, ran)) = step else {
                     sh.base_image = Some(img_id);
                     break (sh, None);
@@ -944,7 +960,7 @@ fn map_survey_discover(
     let options = pass.options();
     let checks = pass.policy();
     let parse = survey_discover_parse_options(&options, checks.as_ref());
-    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (shard, ran) = parse_in_job(observer, Phase::Map, round, parse, |unit| {
         let discovered = (unit.errors() == 0).then(|| {
             let classify_path = |file| -> Vec<u8> {
                 if let Some(real) = unit.real_path(file) {
@@ -1007,7 +1023,7 @@ fn map_shard_survey(
     let checks = placement.and_then(|(_, pass)| pass.policy());
     let parse = survey_plan_parse_options(options.as_ref(), checks.as_ref());
     let directory = &observer.command.directory;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (mut shard, ran) = parse_in_job(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
@@ -1034,7 +1050,7 @@ fn map_shard_survey(
 type SurveyWalk = (slip_digest::Output, ObserverFacts, Option<Vec<u8>>);
 
 fn survey_walk(
-    unit: &slip_kiln::Unit<'_>,
+    unit: &Unit<'_>,
     rule: &MigrateRule,
     ownership: &Ownership,
     cover_records: bool,
@@ -1147,7 +1163,7 @@ pub(crate) struct Observation<'a> {
 }
 
 impl Observation<'_> {
-    pub fn observe(&mut self, unit: &slip_kiln::Unit<'_>, ownership: &Ownership) {
+    pub fn observe(&mut self, unit: &Unit<'_>, ownership: &Ownership) {
         self.walked = Some(survey_walk(unit, self.rule, ownership, true));
     }
 
@@ -1345,7 +1361,7 @@ fn map_placement_check(
 ) -> Result<Shard, String> {
     let parse = placement_check_parse_options();
     let (shard, evidence) =
-        parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
+        parse_in_job(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
     if shard.outcome.status == Status::Ok
         && let Some((dir, evidence)) = dir.zip(evidence)
     {
@@ -1373,7 +1389,7 @@ fn map_migrate_plan_discover(
     let placement_options = pass.options();
     let placement_checks = pass.policy();
     let parse = round_discover_parse_options(&placement_options, placement_checks.as_ref());
-    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (shard, ran) = parse_in_job(observer, Phase::Map, round, parse, |unit| {
         let discovered = (unit.errors() == 0).then(|| {
             let classify_path = |file| -> Vec<u8> {
                 if let Some(real) = unit.real_path(file) {
@@ -1479,7 +1495,7 @@ fn map_shard_migrate_plan(
     }
     let mut read = Vec::new();
     let mut pre = None;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (mut shard, ran) = parse_in_job(observer, Phase::Map, round, parse, |unit| {
         if base.is_some() {
             read = post::reads(unit);
         }
@@ -2925,7 +2941,7 @@ int use() { return hdr_a() + hdr_b(); }
                 let checks = pass.policy();
                 let parse = super::survey_plan_parse_options(Some(&opts), checks.as_ref());
                 let (full_shard, full_ev) =
-                    super::parse_observer_with(&observer, Phase::Map, 1 << 62, parse, |unit| {
+                    slip_kiln::parse_observer_with(&observer, Phase::Map, 1 << 62, parse, |unit| {
                         assert_eq!(unit.errors(), 0);
                         let classify_path = |file| -> Vec<u8> {
                             unit.real_path(file).map_or_else(Vec::new, <[u8]>::to_vec)

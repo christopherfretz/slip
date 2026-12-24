@@ -941,7 +941,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     let named = params.skipped_includes.owned_named(files, &params.image);
     let policy = params.skipped_includes.policy(&named);
     let parse_opts = post_walk_parse_options(&params.declared);
-    let (mut shard, walked) = params.image.parse_unit(
+    let (mut shard, walked) = crate::worker::answered(params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
@@ -975,7 +975,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                 })?
             })
         },
-    )?;
+    ))?;
     if shard.outcome.status != Status::Failed {
         shard.binding = Some(binding(params));
     }
@@ -1109,121 +1109,123 @@ fn overlay_walk(
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         directive_recording(&mut options, ladder, Side::Post)?;
         let mut openings = BTreeMap::new();
-        let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
-            observer,
-            Side::Post,
-            Phase::Verify,
-            round,
-            options,
-            diagnostics.as_deref_mut(),
-            |unit, subject| {
-                let read = reads(unit);
-                let missing = l.missing(unit.inputs(), &read);
-                if ladder && missing.is_empty() && unit.errors() != 0 {
-                    openings = slip_kiln::diagnostics::namespace_openings(unit);
-                }
-                if (!missing.is_empty() && !stop) || unit.errors() != 0 {
-                    return (missing, None);
-                }
-                if let (Some(observe), Some(files)) = (&mut observation, files) {
-                    observe.observe(unit, files);
-                }
-                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
-                // A diagnosed parse discards even a stack error below. Check
-                // entry here, where a skipped and a discarded walk differ.
-                #[cfg(test)]
-                assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
-                let walked = with_input(unit, subject, |input| {
-                    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
-                    let options = Options {
-                        rules,
-                        read_only: ReadOnly::files(&read_only).with_skipped_includes(&policy),
-                        existing,
-                        existing_local,
-                        existing_openings,
-                        detail,
-                        names: false,
-                        rule_use: !rules.is_empty(),
-                        reach_net: false,
-                        tokens: params.declared.tokens(),
-                        owned_lists: false,
-                    };
-                    let relax = tables.map(|t| {
-                        Relax::for_strings(t, RelaxSide::Post, &edits)
-                            .with_main(unit.private_main_file())
-                    });
-                    let output = match placement.as_deref_mut() {
-                        Some(rows) => slip_digest::records::digest_with_creations(
-                            input,
-                            &options,
-                            kept,
-                            relax,
-                            unit.pp_record(),
-                            &mut rows.sides,
-                            (
-                                params.declared.created(),
-                                &mut rows.created,
-                                // Only a later pass needs these.
-                                observation.is_some().then_some(&mut rows.renamed),
-                            ),
-                        ),
-                        None => digest_post(input, &options, kept, relax, unit.pp_record()),
-                    };
-                    let checked = obligated.then(|| {
-                        let (obligations, mut indices) = l.obligations(unit.inputs())?;
-                        let (heads, head_indices) = l.heads(unit.inputs())?;
-                        let walk_inputs = WalkInputs {
+        let (mut shard, ran): (Shard, Option<LoopParse>) =
+            crate::worker::answered(params.image.parse_unit(
+                observer,
+                Side::Post,
+                Phase::Verify,
+                round,
+                options,
+                diagnostics.as_deref_mut(),
+                |unit, subject| {
+                    let read = reads(unit);
+                    let missing = l.missing(unit.inputs(), &read);
+                    if ladder && missing.is_empty() && unit.errors() != 0 {
+                        openings = slip_kiln::diagnostics::namespace_openings(unit);
+                    }
+                    if (!missing.is_empty() && !stop) || unit.errors() != 0 {
+                        return (missing, None);
+                    }
+                    if let (Some(observe), Some(files)) = (&mut observation, files) {
+                        observe.observe(unit, files);
+                    }
+                    let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                    // A diagnosed parse discards even a stack error below. Check
+                    // entry here, where a skipped and a discarded walk differ.
+                    #[cfg(test)]
+                    assert_eq!(unit.errors(), 0, "diagnosed overlay entered the digest");
+                    let walked = with_input(unit, subject, |input| {
+                        let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                        let options = Options {
                             rules,
                             read_only: ReadOnly::files(&read_only).with_skipped_includes(&policy),
                             existing,
                             existing_local,
                             existing_openings,
+                            detail,
+                            names: false,
+                            rule_use: !rules.is_empty(),
+                            reach_net: false,
+                            tokens: params.declared.tokens(),
+                            owned_lists: false,
                         };
-                        let requirements =
-                            candidate_requirements(l.overlay(), observer.id, &indices)?;
-                        let (mut res, by_head) = check_spellings_and_heads_with_requirements(
-                            unit,
-                            input,
-                            &walk_inputs,
-                            &obligations,
-                            &heads,
-                            &requirements,
-                        );
-                        // The members after the spellings, head by head:
-                        // the numbering of `Overlay::obligation`.
-                        let body = if has_namespace_rule(&params.declared) {
-                            expansions::BodyChecks::capture(
+                        let relax = tables.map(|t| {
+                            Relax::for_strings(t, RelaxSide::Post, &edits)
+                                .with_main(unit.private_main_file())
+                        });
+                        let output = match placement.as_deref_mut() {
+                            Some(rows) => slip_digest::records::digest_with_creations(
+                                input,
+                                &options,
+                                kept,
+                                relax,
+                                unit.pp_record(),
+                                &mut rows.sides,
+                                (
+                                    params.declared.created(),
+                                    &mut rows.created,
+                                    // Only a later pass needs these.
+                                    observation.is_some().then_some(&mut rows.renamed),
+                                ),
+                            ),
+                            None => digest_post(input, &options, kept, relax, unit.pp_record()),
+                        };
+                        let checked = obligated.then(|| {
+                            let (obligations, mut indices) = l.obligations(unit.inputs())?;
+                            let (heads, head_indices) = l.heads(unit.inputs())?;
+                            let walk_inputs = WalkInputs {
+                                rules,
+                                read_only: ReadOnly::files(&read_only)
+                                    .with_skipped_includes(&policy),
+                                existing,
+                                existing_local,
+                                existing_openings,
+                            };
+                            let requirements =
+                                candidate_requirements(l.overlay(), observer.id, &indices)?;
+                            let (mut res, by_head) = check_spellings_and_heads_with_requirements(
                                 unit,
                                 input,
                                 &walk_inputs,
-                                &edits,
-                                &indices,
+                                &obligations,
+                                &heads,
                                 &requirements,
-                            )
-                        } else {
-                            expansions::BodyChecks::default()
+                            );
+                            // The members after the spellings, head by head:
+                            // the numbering of `Overlay::obligation`.
+                            let body = if has_namespace_rule(&params.declared) {
+                                expansions::BodyChecks::capture(
+                                    unit,
+                                    input,
+                                    &walk_inputs,
+                                    &edits,
+                                    &indices,
+                                    &requirements,
+                                )
+                            } else {
+                                expansions::BodyChecks::default()
+                            };
+                            res.extend(by_head.into_iter().flatten());
+                            indices.extend(head_indices);
+                            Ok::<_, String>((res, indices, body))
+                        });
+                        let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
+                            .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
+                        let (spellings, body) = match checked.transpose()? {
+                            Some((results, indices, mut body)) => {
+                                let slots = l.overlay().spellings.len() as u64;
+                                let section = spellings_section(&results, &indices, slots)?;
+                                body.remember(results, indices);
+                                (Some(section), body)
+                            }
+                            None => (None, expansions::BodyChecks::default()),
                         };
-                        res.extend(by_head.into_iter().flatten());
-                        indices.extend(head_indices);
-                        Ok::<_, String>((res, indices, body))
+                        let through = Through { round, loaded: l, read, spellings, exact, body };
+                        walk.judge(unit, input, output, Some(through))
                     });
-                    let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
-                        .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
-                    let (spellings, body) = match checked.transpose()? {
-                        Some((results, indices, mut body)) => {
-                            let slots = l.overlay().spellings.len() as u64;
-                            let section = spellings_section(&results, &indices, slots)?;
-                            body.remember(results, indices);
-                            (Some(section), body)
-                        }
-                        None => (None, expansions::BodyChecks::default()),
-                    };
-                    let through = Through { round, loaded: l, read, spellings, exact, body };
-                    walk.judge(unit, input, output, Some(through))
-                });
-                (missing, Some(walked.flatten()))
-            },
-        )?;
+                    (missing, Some(walked.flatten()))
+                },
+            ))?;
         if let (Some(observe), Some(files)) = (&mut observation, files)
             && observe.walked.is_some()
             && shard.outcome.status == Status::Ok
@@ -1390,7 +1392,7 @@ fn overlay_tokens<R: Send>(
     let mut options = loaded.parse_options();
     options.decl_extents_only = true;
     options.pp_record |= !params.declared.rules().is_empty();
-    let (shard, ran) = params.image.parse_unit(
+    let (shard, ran) = crate::worker::answered(params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
@@ -1400,7 +1402,7 @@ fn overlay_tokens<R: Send>(
         |unit, subject| {
             (unit.errors() == 0).then(|| with_input(unit, subject, |input| f(input, unit.tokens())))
         },
-    )?;
+    ))?;
     let value = ran.flatten().transpose()?;
     let ok = shard.outcome.status == Status::Ok;
     Ok((shard, value.filter(|_| ok)))

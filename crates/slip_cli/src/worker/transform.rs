@@ -11,6 +11,7 @@
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStringExt as _;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
@@ -19,7 +20,7 @@ use std::time::Instant;
 use slip_digest::Input;
 use slip_digest::query::Keys;
 use slip_exec::store::{Object, Store};
-use slip_exec::worker::Job;
+use slip_exec::worker::{CaughtPanic, Job};
 use slip_model::edits::Edits;
 use slip_model::formats::content_id;
 use slip_model::transform::{Script, TransformKind};
@@ -276,10 +277,14 @@ impl ScriptThread {
             unreachable!("the thread was just started")
         };
         let answer = running.jobs.send(job.clone()).ok().and_then(|()| running.shards.recv().ok());
-        if let Some(shard) = answer {
-            return shard;
-        }
+        answer.unwrap_or_else(|| self.pass_panic_on())
+    }
+
+    /// The transform thread ended without a shard: panics as it did.
+    fn pass_panic_on(&mut self) -> ! {
         let message = match self.running.take().map(|r| r.handle.join()) {
+            // The job's own thread raises it again as what it is.
+            Some(Err(payload)) if payload.is::<CaughtPanic>() => resume_unwind(payload),
             Some(Err(payload)) => panic_text(&*payload),
             _ => "it ended without a shard".to_owned(),
         };
@@ -442,5 +447,32 @@ fn record_times(observer: &Digest, t: &Times, job_wall: u64, job_cpu: u64) {
     );
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::AssertUnwindSafe;
+
+    use super::*;
+
+    // `spec/exec.md` §5.5: a parse panic on the transform thread reaches the job's
+    // thread as the parse panic it is, and any other panic by its text.
+    #[test]
+    fn wp758_the_transform_thread_passes_a_caught_panic_on() {
+        let ended = |body: fn()| {
+            let (jobs, _) = channel();
+            let (_, shards) = channel();
+            let handle = std::thread::spawn(body);
+            let request = Digest([0; 32]);
+            let mut thread =
+                ScriptThread { running: Some(Running { request, jobs, shards, handle }) };
+            let caught = AssertUnwindSafe(|| thread.pass_panic_on());
+            std::panic::catch_unwind(caught).unwrap_err()
+        };
+        let caught = ended(|| slip_exec::worker::raise_caught_panic("in the parse".into()));
+        assert!(caught.is::<CaughtPanic>());
+        let other = ended(|| panic!("in the script"));
+        assert_eq!(panic_text(&*other), "the transform thread panicked: in the script");
     }
 }

@@ -23,7 +23,7 @@ use slip_digest::Input;
 use slip_digest::map::with_input;
 use slip_exec::store::{Object, Store};
 use slip_exec::worker::PostImage;
-use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_diagnostics};
+use slip_kiln::{Lookups, ParseFailure, ParseOptions, Unit, parse_observer_typed};
 use slip_model::formats::content_id;
 use slip_model::{Command, Digest, Observer, Overlay, Phase, Shard, Status};
 
@@ -646,7 +646,8 @@ impl Image {
     ///
     /// # Errors
     ///
-    /// `slip_kiln::parse_observer_with`'s.
+    /// `slip_kiln::parse_observer_with`'s. A worker's job passes them through
+    /// `crate::worker::answered`; the coordinator reports their text.
     #[allow(clippy::too_many_arguments, reason = "forwards the parse options and evidence sink")]
     pub(crate) fn parse_unit<R: Send>(
         &self,
@@ -657,7 +658,7 @@ impl Image {
         options: ParseOptions<'_>,
         diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
         f: impl FnOnce(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> R + Send,
-    ) -> Result<(Shard, Option<R>), String> {
+    ) -> Result<(Shard, Option<R>), ParseFailure> {
         let post;
         let parsed = match side {
             Side::Pre => observer,
@@ -670,7 +671,7 @@ impl Image {
             Side::Pre => real.to_vec(),
             Side::Post => self.to_subject(real),
         };
-        parse_with_diagnostics(parsed, phase, round, options, |unit| f(unit, &subject), diagnostics)
+        parse_observer_typed(parsed, phase, round, options, |unit| f(unit, &subject), diagnostics)
     }
 }
 

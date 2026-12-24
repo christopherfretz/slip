@@ -2306,13 +2306,9 @@ to standard output, exiting with status 0.
   recent run record even when that run was cancelled; idle workers kept
   for reuse hold memory that admission does not count; while a worker is
   ending the loop polls every 5 ms.
-- A panic of the front end is caught by Kiln's entry and returned to the
-  parse task (`spec/model.md` §8.4), so the job answers `Failed` and the
-  worker goes on serving: the next observer runs in the same process, and
-  the coordinator retries the failed one once, although a front-end panic
-  on a given unit is deterministic. Answering "do not retry, and end this
-  worker" needs a field in the protocol's `Failed` (§5.2); until then a
-  panic costs one retry and no fresh process.
+- The coordinator retries a panicked observer once, although a panic of the
+  front end on a given unit is deterministic. `Failed` says that the task
+  panicked (§5.2), so the pool could skip the retry.
 - A job that must run alone blocks the jobs behind it instead of letting
   them start around it. Simple and never over budget; costs throughput when
   a large job waits for the running ones to drain.

@@ -103,7 +103,7 @@ impl BodyChecks {
         options.overlay = &entries;
         options.written = true;
         options.pp_record = true;
-        let (shard, answers) = params.image.parse_unit(
+        let (shard, answers) = crate::worker::answered(params.image.parse_unit(
             observer,
             Side::Pre,
             Phase::Map,
@@ -115,7 +115,7 @@ impl BodyChecks {
                 (unit.errors() == 0)
                     .then(|| with_input(unit, subject, |input| self.compare(unit, input, overlay)))
             },
-        )?;
+        ))?;
         if shard.outcome.status != Status::Ok
             || first_difference(
                 shard.inputs.as_deref().unwrap_or_default(),
