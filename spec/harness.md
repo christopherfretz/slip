@@ -1997,7 +1997,12 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `rounds_run: 0` (never `verify_rejected` and never a `0 judgment(s)`
     verdict) in the summary. Complete selections written with `--only` matching
     every command, multiple `--db` files, duplicate commands for one file, or
-    `--owned` alone proceed as usual.
+    `--owned` alone proceed as usual. Likewise, `cargo xtask corpus migrate`
+    refuses `--judged-control` or `--site-ladders` at argument parsing with
+    exit status `2` whenever a corpus's own default `--only` filter would
+    select only part of its database (such as `llvm` without `--only`),
+    directing the caller to a closed target (`cargo xtask corpus target run
+    lib-support-slice`).
 
   The target registry can supply an inherited integer `residue_budget`,
   including explicit zero. An absent budget leaves the flag omitted and

@@ -68,7 +68,7 @@ fn assert_no_survey_ran(root: &Path) {
         );
     }
     assert!(
-        fs::read_to_string(root.join("final.patch")).unwrap_or_default().is_empty(),
+        fs::read_to_string(root.join("final.patch")).unwrap().is_empty(),
         "partial selection must leave an empty patch"
     );
     assert!(!root.join("vfs.json").exists(), "partial selection must not write a VFS");
@@ -338,8 +338,8 @@ fn the_refusal_says_why_and_names_the_way_out() {
 }
 
 /// A refused partial selection overwrites any previous `--patch` with empty
-/// bytes and removes any previous `--vfs`, so the outputs never disagree with
-/// the new `overlay: null` summary.
+/// bytes and removes any previous `--vfs`, so `--patch` and `--vfs` never
+/// disagree with the new `overlay: null` summary.
 #[test]
 fn refused_partial_selection_clears_previous_patch_and_vfs() {
     let root = test_root("partial-clears-outputs");
