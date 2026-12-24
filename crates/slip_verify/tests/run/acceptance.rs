@@ -309,6 +309,17 @@ fn premise_run(migration: bool, first: Shard, flags: u64, last: Shard) -> Report
     r
 }
 
+/// Bit 2 says that the comparison had the closed world, for a read-only
+/// template too: no line about a site with it calls the template owned.
+#[test]
+fn wp730_the_report_does_not_call_a_template_owned() {
+    let text = pattern_run(true, false, 0, CHANGED_OWNED | CHANGED_PREMISE).to_text();
+    let lines: Vec<_> = text.lines().filter(|l| l.contains("pattern")).collect();
+    assert!(lines.iter().any(|l| l.starts_with("  unwitnessed pattern: ")), "{text}");
+    assert!(lines.contains(&"  waived pattern_unwitnessed 1"), "{text}");
+    assert!(lines.iter().all(|l| !l.contains("owned")), "{text}");
+}
+
 /// §7.4 `provisional` (WP-730): an observer with a site that only the closed
 /// world lets pass, while another observer was not compared, is neither
 /// accepted nor refused, whatever its state. Its reason names the other one.

@@ -171,9 +171,12 @@ impl Ran {
 }
 
 /// The name of a reader's main file.
+fn main(reader: &Value) -> &str {
+    get_str(reader, "main").unwrap()
+}
+
 fn file(reader: &Value) -> String {
-    let main = get_str(reader, "main").unwrap();
-    main.rsplit('/').next().unwrap().to_owned()
+    main(reader).rsplit('/').next().unwrap().to_owned()
 }
 
 /// `b.cpp` reads another function by the first spelling, does not parse with
@@ -248,34 +251,51 @@ inline os &operator<<(os &o, int v) { o.n += v; return o; }
 /// parses. `wp477_worker_loss` has a reader that is lost.
 #[test]
 fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
-    let files = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
+    let one = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
+    let another = "#include \"b.h\"
+namespace legacy { int title() { return B::name(); } }
+int h() { return legacy::title(); }
+";
+    let two = [&one[..], &[("c.cpp", another)]].concat();
     for standard in STANDARDS {
-        for mode in MODES {
-            let ran = migrate("left", standard, &files, mode);
-            if mode != ENGINE {
-                ran.publishes(14);
-                continue;
+        for (files, broken) in [(&one, &["b.cpp"][..]), (&two, &["b.cpp", "c.cpp"])] {
+            let name = format!("left-{}", broken.len());
+            for mode in MODES {
+                let ran = migrate(&name, standard, files, mode);
+                if mode != ENGINE {
+                    ran.publishes(14);
+                    continue;
+                }
+                ran.withholds("rejected");
+                assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
+                let round = rows(&ran.summary, "rounds").last().unwrap();
+                assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
+                let refused = broken.iter();
+                let refused: Vec<_> =
+                    refused.map(|b| ((*b).to_owned(), BTreeSet::from(["diagnostic"]))).collect();
+                assert_eq!(ran.refused(), refused);
+                let provisional = ran.provisional().unwrap();
+                let [reader] = rows(provisional, "readers") else { panic!("{provisional:?}") };
+                assert_eq!(file(reader), "m.cpp");
+                assert_eq!(get_u64(provisional, "count"), Some(1));
+                let count = broken.len();
+                assert_eq!(get_u64(provisional, "tier_not_accepted"), Some(count as u64));
+                let others = rows(provisional, "not_compared");
+                // The order is that of the plan, which the paths decide.
+                assert_eq!(others.iter().map(file).collect::<BTreeSet<_>>().len(), count);
+                assert!(others.iter().all(|r| broken.contains(&file(r).as_str())), "{others:?}");
+                assert!(others.iter().all(|r| get_str(r, "state") == Some("not_parsed")));
+                let line = ran.stdout.lines().find(|l| l.starts_with("provisional: ")).unwrap();
+                assert!(line.starts_with("provisional: 1 reader(s), the first "), "{line}");
+                let waits = format!(
+                    "/m.cpp, accepted only once every command is compared; \
+                     {count} reader(s) not accepted; not compared: "
+                );
+                let (_, named) = line.split_once(&waits).unwrap_or_else(|| panic!("{line}"));
+                let named: Vec<_> = named.split(", ").collect();
+                let others = others.iter().map(|r| format!("{} (not_parsed)", main(r)));
+                assert_eq!(named, others.collect::<Vec<_>>(), "{line}");
             }
-            ran.withholds("rejected");
-            assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
-            let round = rows(&ran.summary, "rounds").last().unwrap();
-            assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
-            assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
-            let provisional = ran.provisional().unwrap();
-            let [reader] = rows(provisional, "readers") else { panic!("{provisional:?}") };
-            assert_eq!(file(reader), "m.cpp");
-            assert_eq!(get_u64(provisional, "count"), Some(1));
-            assert_eq!(get_u64(provisional, "tier_not_accepted"), Some(1));
-            let [other] = rows(provisional, "not_compared") else { panic!("{provisional:?}") };
-            assert_eq!(file(other), "b.cpp");
-            assert_eq!(get_str(other, "state"), Some("not_parsed"));
-            let line = ran.stdout.lines().find(|l| l.starts_with("provisional: ")).unwrap();
-            assert!(line.starts_with("provisional: 1 reader(s), the first "), "{line}");
-            let waits = "/m.cpp, accepted only once every command is compared; \
-                         1 reader(s) not accepted; not compared: ";
-            let (_, others) = line.split_once(waits).unwrap_or_else(|| panic!("{line}"));
-            assert!(others.ends_with("/b.cpp (not_parsed)"), "{line}");
-            assert!(!others.contains(", "), "{line}");
         }
     }
 }

@@ -1189,7 +1189,7 @@ struct PatternSite {
     name: String,
     index: u64,
     witnessed: bool,
-    all_owned: bool,
+    all_closed_world: bool,
     participants: BTreeSet<u64>,
     first_at: u64,
 }
@@ -1237,7 +1237,7 @@ struct PatternsFold {
     /// Some folded changed site, a set site or a deferred string site, has
     /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
     /// §7.4; WP-284).
-    any_owned: bool,
+    any_closed_world: bool,
     /// The observers with a site that passes only under the closed world
     /// (`CHANGED_PREMISE`), when the comparison requested it.
     on_premise: BTreeSet<u64>,
@@ -1672,7 +1672,9 @@ impl Report {
     /// only beside one that was not, and that one is never accepted: where all
     /// are selected it holds the run back by itself. `spec/verify.md` §7.4
     /// says so, and `migrate run` has no stop reason for provisional readers
-    /// because of it.
+    /// because of it. A run that selects fewer than the plan has does not
+    /// request the closed world; only the repeated comparison of one reader
+    /// does, inside a run that selects all, and nothing is published from it.
     fn closed_world_complete(&self) -> bool {
         self.pattern_premise.requested
             && self.selected > 0
@@ -1703,7 +1705,7 @@ impl Report {
                 for &observer in &site.participants {
                     let row = residue.entry(observer).or_default();
                     row.sites += 1;
-                    row.cannot_waive |= !site.all_owned;
+                    row.cannot_waive |= !site.all_closed_world;
                 }
             }
             residue
@@ -3332,8 +3334,8 @@ impl Report {
             self.patterns.sites = self.patterns.sites.saturating_add(site_count);
             for cs in &a.changed {
                 let witnessed = cs.rows > 0;
-                let owned = cs.flags & CHANGED_OWNED != 0;
-                self.patterns.any_owned |= owned;
+                let closed_world = cs.flags & CHANGED_OWNED != 0;
+                self.patterns.any_closed_world |= closed_world;
                 let track = self.pattern_premise.requested;
                 if track && cs.flags & CHANGED_PREMISE != 0 {
                     self.patterns.on_premise.insert(index);
@@ -3341,7 +3343,7 @@ impl Report {
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
                         entry.witnessed |= witnessed;
-                        entry.all_owned &= owned;
+                        entry.all_closed_world &= closed_world;
                         if track {
                             entry.participants.insert(index);
                         }
@@ -3361,7 +3363,7 @@ impl Report {
                                 name: a.name.clone(),
                                 index: cs.index,
                                 witnessed,
-                                all_owned: owned,
+                                all_closed_world: closed_world,
                                 participants: track.then_some(index).into_iter().collect(),
                                 first_at: index,
                             },

@@ -531,7 +531,7 @@ impl Report {
             reasons.push(RunReason::OwnershipPending);
         }
         if !self.closed_world_complete()
-            && (self.pattern_premise.requested || self.patterns.any_owned)
+            && (self.pattern_premise.requested || self.patterns.any_closed_world)
         {
             reasons.push(RunReason::PatternPremiseIncomplete);
         }
