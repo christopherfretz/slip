@@ -109,6 +109,30 @@ world and is no gap. An `.S` file can include a C header that the change edits,
 so `migrate run` names it with the owned files and macros that it reads
 (`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
 
+**The judges of a migration** (WP-730). `migrate run` compares its images
+under the premise when it holds for the run and every selected reader has a
+pre-image to be compared with. In any other run the comparison is that of
+the open world. That one of the readers does not parse *after* the change is
+known only once the image has been compared. The premise then does not hold
+for that image, and a reader that is accepted only by it is **provisional**
+(`spec/verify.md` §7.4): not accepted, and not rejected either. A template of
+it changed what it finds, all its own instantiations agree, and the reader
+that does not parse may hold another. The search repairs the reader that does
+not parse and compares again.
+
+- An image with a provisional reader is published in no mode.
+- A run whose last image was refused and has one stops with
+  `provisional_readers`. A limit or a fault that ended the run keeps its own
+  name.
+- `publication.provisional` of the round has the `readers` and the `cause`:
+  the reason `closed_world_incomplete` with the number `n` of readers that
+  were not compared, and the `observer`, `main` and `state` of the first. The
+  run prints the same:
+
+```
+provisional: <n> reader(s), the first <main file>, accepted only once every command is compared; <n> not compared, the first <main file> (<state>)
+```
+
 An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.

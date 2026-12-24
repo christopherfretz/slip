@@ -22,6 +22,7 @@ use slip_refactor::relocate::harness::{
 use slip_verify::run::migration::{
     CandidateSite, JudgeInput, MigrationReason, MigrationReport, MigrationVerdict, SiteAnswer,
 };
+use slip_verify::run::world::World;
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
@@ -46,6 +47,10 @@ pub(super) struct Driver {
     gate_rounds: u64,
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
+    /// No reader lacked a usable pre-image when this was last asked. Verify
+    /// can then compare every reader, and the run's closed world is the
+    /// premise of the comparison ([`Basis::closed_world`]).
+    whole_pre_image: bool,
     pending_pairs: judge_pairs::Pairs,
     /// Whether the run publishes only an image of which verify accepts every
     /// reader: with ladders always, else once some image split a mover.
@@ -62,6 +67,7 @@ impl Default for Driver {
             next_round: FIRST_JUDGE_ROUND,
             gate_rounds: 0,
             pre_unpublished: None,
+            whole_pre_image: false,
             pending_pairs: BTreeMap::new(),
             every_reader: false,
             accepted: BTreeSet::new(),
@@ -281,6 +287,8 @@ pub(super) struct Basis<'a> {
     pub plan: &'a Plan,
     pub plan_id: Digest,
     pub selected: &'a [Observer],
+    /// The world of the run, also where `selected` is one reader of it.
+    pub world: &'a World,
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
@@ -563,6 +571,15 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    /// Whether a comparison may read a template by the instantiations of the
+    /// whole database (`spec/verify.md` §7.4): the run's closed world holds
+    /// and every reader can be compared. A reader whose post-image does not
+    /// parse is known only to the report, which then calls provisional the
+    /// readers that needed this.
+    pub(super) fn closed_world(&self, driver: &Driver) -> bool {
+        self.world.holds() && driver.whole_pre_image
+    }
+
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -588,7 +605,7 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
-            strict_patterns: true,
+            strict_patterns: !self.closed_world(driver),
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -598,7 +615,7 @@ impl Basis<'_> {
             (self.plan, self.plan_id),
             (declared, declared_id),
             image,
-            self.selected,
+            (self.selected, self.world.clone()),
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             true,
             evidence,
@@ -721,6 +738,7 @@ impl Basis<'_> {
                 gaps.insert(observer.id);
             }
         }
+        driver.whole_pre_image = gaps.is_empty();
         Ok(gaps)
     }
 }
@@ -1165,6 +1183,7 @@ pub(super) mod tests {
             plan: &plan,
             plan_id: ordinary.plan,
             selected: &[],
+            world: &World::default(),
             selection: &[],
             withheld: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
-use slip_verify::run::acceptance::Tier;
+use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
 use slip_verify::run::skipped_includes::Fold;
 
@@ -127,9 +128,70 @@ pub(super) struct Verdict {
     /// The readers verify accepts once every reader is compared, which was
     /// not so for this image. They bar it from being published and are not
     /// charged with anything: the reader that was not compared is.
-    pub provisional: BTreeSet<Digest>,
+    pub provisional: Provisional,
     /// Both of these sets, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
+}
+
+/// The readers of tier `provisional` (`spec/verify.md` §7.4) with their main
+/// files, and why they are: the first reader that was not compared.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Provisional {
+    pub readers: BTreeMap<Digest, Vec<u8>>,
+    cause: Option<Reason>,
+}
+
+impl Provisional {
+    /// How a run stops whose last image was refused and has such readers.
+    pub const STOP: &str = "provisional_readers";
+
+    /// Whether `stop` says no more than that the last image was refused.
+    pub fn explains(stop: &str) -> bool {
+        const REFUSED: [&str; 5] = [
+            "rejected",
+            "gate_rejected",
+            "verify_rejected",
+            "reader_not_accepted",
+            "incomplete_verification",
+        ];
+        REFUSED.contains(&stop)
+    }
+
+    fn of(acceptance: &Acceptance) -> Self {
+        let mut out = Self::default();
+        for o in acceptance.observers.iter().filter(|o| o.tier == Tier::Provisional) {
+            out.readers.insert(o.observer, o.main.clone());
+            out.cause = out.cause.or_else(|| o.reasons.last().cloned());
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.readers.is_empty()
+    }
+
+    pub fn json(&self) -> super::Value {
+        super::json_obj(vec![
+            ("readers", super::main_rows(&self.readers)),
+            ("cause", self.cause.as_ref().map_or(super::Value::Null, Reason::to_json)),
+        ])
+    }
+
+    /// The line printed for a run that stops with [`Self::STOP`].
+    pub fn line(&self) -> String {
+        let text = String::from_utf8_lossy;
+        let first = self.readers.values().min().map(|main| text(main));
+        let mut line = format!(
+            "provisional: {} reader(s), the first {}, accepted only once every command is compared",
+            self.readers.len(),
+            first.unwrap_or_default()
+        );
+        if let Some(Reason::ClosedWorldIncomplete { n, first: Some(first) }) = &self.cause {
+            let (main, state) = (text(&first.main), first.state.name());
+            let _ = write!(line, "; {n} not compared, the first {main} ({state})");
+        }
+        line
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -250,7 +312,7 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
-            strict_patterns: true,
+            strict_patterns: !self.closed_world(driver),
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -260,7 +322,7 @@ impl Basis<'_> {
             (self.plan, self.plan_id),
             (&declared, declared_id),
             &Image::overlay(overlay_id, Arc::clone(&overlay)),
-            self.selected,
+            (self.selected, self.world.clone()),
             FIRST_JUDGE_ROUND,
             true,
             None,
@@ -325,18 +387,16 @@ pub(super) fn verdict_of(
         .collect();
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
-    let of = |tier| {
-        let rows = acceptance.observers.iter().filter(move |o| o.tier == tier);
-        rows.map(|o| o.observer).collect::<BTreeSet<_>>()
-    };
-    let (unaccepted, provisional) = (of(Tier::NotAccepted), of(Tier::Provisional));
+    let provisional = Provisional::of(&acceptance);
+    let unaccepted = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+    let unaccepted = unaccepted.map(|o| o.observer).collect();
     let unverified = checked
         .observers
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
-        .filter(|row| !provisional.contains(&row.observer))
+        .filter(|row| !provisional.readers.contains_key(&row.observer))
         .map(|row| row.observer)
         .collect();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));

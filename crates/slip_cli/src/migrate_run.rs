@@ -226,6 +226,7 @@ struct GateRecord {
     /// directive witnesses clear (WP-255): published unverified.
     nomination_only: u64,
     unverified: u64,
+    provisional: publication::Provisional,
     pins_added: u64,
     pins_withdrawn: BTreeSet<Digest>,
     frozen_added: u64,
@@ -1076,6 +1077,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 plan: &plan,
                 plan_id,
                 selected: &selected,
+                world: &world,
                 selection: &sel_indices,
                 withheld: &withheld,
                 rollback: &rollback,
@@ -1459,6 +1461,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 plan: &plan,
                 plan_id,
                 selected: &selected,
+                world: &world,
                 selection: &sel_indices,
                 withheld: &withheld,
                 rollback: &rollback,
@@ -1715,6 +1718,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 plan: &plan,
                 plan_id,
                 selected: &selected,
+                world: &world,
                 selection: &sel_indices,
                 withheld: &withheld,
                 rollback: &rollback,
@@ -2001,6 +2005,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             plan: &plan,
             plan_id,
             selected: &selected,
+            world: &world,
             selection: &sel_indices,
             withheld: &BTreeSet::new(),
             request: (transform_id, &transform),
@@ -2126,6 +2131,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 );
             }
         }
+    }
+    // The last image waits for a reader that was not compared. A stop that
+    // only says the image was refused becomes that one; a limit or a fault
+    // that ended the search stays, and the record names the readers.
+    let published = final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted);
+    let provisional = |r: &RoundSummary| r.publication.as_ref().map(|g| g.provisional.clone());
+    let provisional = rounds.last().and_then(provisional).filter(|p| !published && !p.is_empty());
+    if provisional.is_some()
+        && publication::Provisional::explains(&final_stop_reason)
+        && let Some(last) = rounds.last_mut()
+    {
+        publication::Provisional::STOP.clone_into(&mut final_stop_reason);
+        last.stop_reason.clone_from(&final_stop_reason);
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
@@ -2381,6 +2399,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan.closed_world,
     );
     let _ = write!(out, "{}", world.lines());
+    if let Some(provisional) = provisional {
+        let _ = writeln!(out, "{}", provisional.line());
+    }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&world, &mut lines);
@@ -2656,6 +2677,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         skipped_includes: verdict.skipped_includes.clone(),
         verify_round: verdict.verify_round,
         unverified: verdict.unverified.len() as u64,
+        provisional: verdict.provisional.clone(),
         nomination_only: verdict.nomination_only.len() as u64,
         ..GateRecord::default()
     };
@@ -4015,22 +4037,24 @@ fn refutations_json(rounds: &[RoundSummary]) -> Value {
     )
 }
 
+/// Readers with their main files.
+fn main_rows(rows: &BTreeMap<Digest, Vec<u8>>) -> Value {
+    let rows = rows.iter().map(|(observer, main)| {
+        json_obj(vec![
+            ("observer", Value::Str(observer.to_string())),
+            ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+        ])
+    });
+    Value::Array(rows.collect())
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
-    let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
-        let rows = rows.iter().map(|(observer, main)| {
-            json_obj(vec![
-                ("observer", Value::Str(observer.to_string())),
-                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
-            ])
-        });
-        Value::Array(rows.collect())
-    };
     let mut fields = vec![
         ("checked", Value::Bool(gate.checked)),
-        ("missing", readers(&gate.missing)),
+        ("missing", main_rows(&gate.missing)),
         ("verify_round", json_u64(gate.verify_round)),
-        ("rejected", readers(&gate.rejected)),
-        ("no_pre_image", readers(&gate.no_pre_image)),
+        ("rejected", main_rows(&gate.rejected)),
+        ("no_pre_image", main_rows(&gate.no_pre_image)),
         ("nomination_only", json_u64(gate.nomination_only)),
         ("unverified", json_u64(gate.unverified)),
         ("pins_added", json_u64(gate.pins_added)),
@@ -4045,6 +4069,9 @@ fn publication_json(gate: &GateRecord) -> Value {
     ];
     if !gate.unplaced.is_empty() {
         fields.push(("unplaced", Value::Array(gate.unplaced.clone())));
+    }
+    if !gate.provisional.is_empty() {
+        fields.push(("provisional", gate.provisional.json()));
     }
     json_obj(fields)
 }

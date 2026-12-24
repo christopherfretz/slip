@@ -41,6 +41,26 @@ fn wp471_unchecked_or_missing_verdict_vetoes_confirmed_slots() {
     assert!(!publishable(&result, &verdict, 1, 1));
 }
 
+/// A provisional reader alone holds the image back at each gate: those of the
+/// two judged modes and that of the ordinary one.
+#[test]
+fn wp730_a_provisional_reader_bars_every_gate() {
+    let mut verdict = publication::Verdict { checked: true, ..publication::Verdict::default() };
+    let publish = publication::Decision::Publish;
+    let gates = |verdict: &publication::Verdict| {
+        let ordinary = publication::decide(&BTreeSet::new(), &BTreeSet::new(), Some(verdict));
+        [
+            publishable(&checked(), verdict, 1, 1),
+            verdict.accepts(),
+            verdict.accepts_all(),
+            ordinary == publish,
+        ]
+    };
+    assert_eq!(gates(&verdict), [true; 4]);
+    verdict.provisional.readers.insert(READER, b"/m.cpp".to_vec());
+    assert_eq!(gates(&verdict), [false; 4]);
+}
+
 /// A slot or a reader without an answer is no answer, however good the
 /// others are.
 #[test]

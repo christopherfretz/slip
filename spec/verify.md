@@ -81,6 +81,11 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+The judges of `migrate run` use the same premise and the same rules
+(`migrate.md` §1.1), and compare as in the open world when a reader has no
+pre-image. A repeated comparison of one reader has the premise of its run,
+although it selects one observer: it does not decide what is published.
+
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
 what that unit does, with no error from a compiler and no finding here.

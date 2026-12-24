@@ -432,13 +432,16 @@ const CALL: &str = "namespace legacy { template <class T> int call(T x) { return
 const LATER: &str = "namespace legacy { inline int f(A) { return 9; } }\n";
 const STAY: &str = "stay legacy::call\nstay legacy::A\n";
 
-fn lookup(name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
-    let main = format!(
+fn lookups(parts: &[&str]) -> String {
+    format!(
         "#include \"dep/dep.h\"\n{TYPE}{}int main() {{ return legacy::call(legacy::A{{}}); }}\n",
         parts.concat()
-    );
+    )
+}
+
+fn lookup(name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
     let tag = format!("wp584-lookup-{name}");
-    migrate(&tag, &main, &[("dep/dep.h", dep)], policy, JUDGED, None)
+    migrate(&tag, &lookups(parts), &[("dep/dep.h", dep)], policy, JUDGED, None)
 }
 
 /// Only the argument's namespace leads the kept call to the later overload.
@@ -455,19 +458,39 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
 }
 
-/// A STATED LIMIT, not wanted behaviour. Both programs have a right image,
-/// which returns 9 as they do. It needs a `using` declaration that lets the
-/// kept call find the moved template. The ladder loop adds one as a repair.
-/// The control only chooses among the steps of the sites, and has none here.
+/// A STATED LIMIT, not wanted behaviour. The program has a right image, which
+/// returns 9 as it does. It needs a `using` declaration that lets the kept
+/// call find the moved template. The ladder loop adds one as a repair. The
+/// control only chooses among the steps of the sites, and has none here.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
-    let run = lookup("type-moves", &[GENERIC, CALL, LATER], "", "stay legacy::call\n");
-    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
     let run = lookup("earlier", &[GENERIC, LATER, CALL], "", STAY);
     let left = unpublished(&run.summary, &run.patch, "/m.cpp");
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
+}
+
+/// The kept template no longer finds the generic one by itself. Its only call
+/// finds both by the argument, which moves too, and selects the same one: 9
+/// before and after. The open world cannot know that no other call is there.
+#[test]
+fn wp730_a_kept_call_is_judged_by_its_instantiations_in_the_closed_world() {
+    let parts = [GENERIC, CALL, LATER];
+    let run = lookup("type-moves", &parts, "", "stay legacy::call\n");
+    assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+    assert!(run.patch.contains("+int main() { return legacy::call(acme::A{}); }"), "{}", run.patch);
+    assert_eq!(run.code, 9);
+
+    let open = [JUDGED, &["--open-world"]].concat();
+    let run = migrate(
+        "wp584-lookup-type-moves-open",
+        &lookups(&parts),
+        &[("dep/dep.h", "")],
+        "stay legacy::call\n",
+        &open,
+        None,
+    );
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
 }
 
 /// The type moves together with its overload, and the kept call still

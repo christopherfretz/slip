@@ -200,6 +200,43 @@ fn wp250_unparsable_reader_is_frozen_and_the_rest_publishes() {
     assert!(gates.iter().any(|g| get_u64(g, "pins_added").unwrap_or(0) > 0), "{summary:?}");
 }
 
+/// `main.cpp` is frozen, and the others are published beside it. The lookup of
+/// `<<` in the template of `stream.cpp` loses the operator of `dep/os.h`. In
+/// the main file the open world accepts that, in `own.h` only the closed one.
+#[test]
+fn wp730_a_frozen_reader_holds_back_no_reader_of_a_changed_template() {
+    let template = "namespace legacy {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+}
+";
+    let os = "#pragma once
+namespace legacy {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+}
+";
+    let user = "namespace legacy { int run() { os o; return P::put(o); } }\n";
+    for in_main in [true, false] {
+        let (own, main) = if in_main { ("", template) } else { (template, "") };
+        let own = format!("#pragma once\n#include \"dep/os.h\"\n{own}");
+        let main = format!("#include \"own.h\"\n{main}{user}");
+        let files = unparsable_reader();
+        let mut files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        files.extend([("dep/os.h", os), ("own.h", &*own), ("stream.cpp", &*main)]);
+        for world in ["--closed-world", "--open-world"] {
+            let tag = format!("frozen-{in_main}{world}");
+            let units = ["main.cpp", "other.cpp", "stream.cpp"];
+            let (patch, summary) = run(&tag, &files, &units, &["--site-ladders", world]);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+            let frozen = get_field(&summary, "frozen_observers").and_then(Value::as_array);
+            assert_eq!(frozen.unwrap().len(), 1, "{tag}: {summary:?}");
+            assert!(patch.contains("+int z() { return acme::tools::tool()"), "{tag}: {patch}");
+            assert!(patch.contains("P::put(o)"), "{tag}: {patch}");
+        }
+    }
+}
+
 #[test]
 fn wp250_last_round_rejection_freezes_and_never_publishes_it() {
     // One round: the gate's first rejection is in the last planned round.

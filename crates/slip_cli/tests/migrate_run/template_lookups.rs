@@ -1,0 +1,344 @@
+//! WP-730. A template whose own lookup loses an operator, in the closed world
+//! (`spec/verify.md` §4 step 2r, §7.4): the definition is accepted by its
+//! instantiations, once every command of the database has been compared.
+//! Until then its reader is provisional, and an image with such a reader is
+//! published in no mode.
+use super::built::{gcc, with_linker};
+use super::skipped_includes::image_tree;
+use super::wp438_judge::run_with_standard;
+use super::wp463_ladders::{report, rows};
+use super::*;
+use std::collections::BTreeSet;
+
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+const ENGINE: &[&str] = &["--judged-control"];
+const LADDERS: &[&str] = &["--site-ladders"];
+const MODES: [&[&str]; 3] = [ENGINE, LADDERS, &[]];
+
+/// The files of a program, `m.cpp` first. `dep/` is read-only.
+type Files = [(&'static str, &'static str)];
+
+const OS: (&str, &str) = (
+    "dep/os.h",
+    "#pragma once
+namespace legacy {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+}
+",
+);
+/// The lookup of `<<` in the template no longer finds the operator of
+/// `dep/os.h`, and the argument `o` still does: 7 before and after.
+const OWN: (&str, &str) = (
+    "own.h",
+    "#pragma once
+#include \"dep/os.h\"
+namespace legacy {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+}
+",
+);
+const USER: &str = "#include \"own.h\"
+int g();
+namespace legacy { int run() { os o; return P::put(o); } }
+int main() { return legacy::run() + g(); }
+";
+/// A template of `b.cpp` calls a function that stays, with no argument that
+/// would find it: the image does not parse, and no step of the engine helps.
+const LOST: [(&str, &str); 3] = [
+    (
+        "b.cpp",
+        "#include \"b.h\"
+namespace legacy { int name() { return B::name(); } }
+int g() { return legacy::name(); }
+",
+    ),
+    (
+        "b.h",
+        "#pragma once
+#include \"dep/size.h\"
+namespace legacy {
+template <class D> struct Info { static int name() { return type_size<D>(); } };
+struct B : Info<B> { char c[4]; };
+}
+",
+    ),
+    (
+        "dep/size.h",
+        "#pragma once
+namespace legacy { template <class T> int type_size() { return (int)sizeof(T) + 3; } }
+",
+    ),
+];
+
+struct Ran {
+    summary: Value,
+    stdout: String,
+    patch: String,
+    /// What the program returns, by clang and by g++ where there is one.
+    before: Vec<i32>,
+    /// The same of the published image.
+    after: Option<Vec<i32>>,
+}
+
+/// The exit code of the program in `tree` by each compiler.
+fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
+    let mut compilers = vec![oracle::oracle().link()];
+    compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
+    let value = |mut compiler: std::process::Command| {
+        let program = root.join("program");
+        compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(tree);
+        compiler.args(units.iter().map(|u| tree.join(u))).arg("-o").arg(&program);
+        let out = compiler.output().unwrap();
+        assert!(out.status.success(), "{standard}: {}", String::from_utf8_lossy(&out.stderr));
+        proc::program(program).status().unwrap().code().unwrap()
+    };
+    compilers.into_iter().map(value).collect()
+}
+
+fn migrate(name: &str, standard: &str, files: &Files, options: &[&str]) -> Ran {
+    let tag = format!("template-lookups-{name}-{standard}{}", options.concat());
+    let root = test_root(&tag);
+    let [("m.cpp", main), others @ ..] = files else { panic!("{name}") };
+    let summary = run_with_standard(&root, "40", main, "", others, options, standard);
+    let units: Vec<_> =
+        files.iter().map(|(file, _)| *file).filter(|f| f.split_once(".cpp").is_some()).collect();
+    let src = root.join("src");
+    let before = values(&root, &src, &units, standard);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let after = (!patch.is_empty()).then(|| {
+        let image = root.join("image");
+        image_tree(&src, &root.join("vfs.json"), &image);
+        values(&root, &image, &units, standard)
+    });
+    let stdout = fs::read_to_string(root.join("stdout")).unwrap();
+    Ran { summary, stdout, patch, before, after }
+}
+
+impl Ran {
+    fn stop(&self) -> &str {
+        get_str(&self.summary, "stop_reason").unwrap()
+    }
+
+    /// Published, and every compiler gives `value` before and after.
+    fn publishes(&self, value: i32) {
+        assert_eq!(self.stop(), "refusal_free", "{:?}", self.summary);
+        assert!(self.before.iter().all(|v| *v == value), "{:?}", self.before);
+        assert_eq!(self.after.as_ref(), Some(&self.before), "{}", self.patch);
+        assert!(!self.stdout.contains("provisional"), "{}", self.stdout);
+    }
+
+    /// Nothing is published, and the run ends with `stop`.
+    fn withholds(&self, stop: &str) {
+        assert_eq!(self.stop(), stop, "{:?}", self.summary);
+        assert!(self.patch.is_empty(), "{}", self.patch);
+        assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
+    }
+
+    fn control(&self) -> &Value {
+        report(&self.summary).get("judged_control").unwrap()
+    }
+
+    /// The file and the reasons of each reader that the last image lost.
+    fn refused(&self) -> Vec<(String, BTreeSet<&str>)> {
+        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        let mut readers: Vec<_> = readers
+            .map(|r| {
+                (file(r), rows(r, "rows").iter().map(|r| get_str(r, "reason").unwrap()).collect())
+            })
+            .collect();
+        readers.sort();
+        readers
+    }
+
+    fn provisional(&self) -> Option<&Value> {
+        rows(&self.summary, "rounds").last()?.get("publication")?.get("provisional")
+    }
+}
+
+/// The name of a reader's main file.
+fn file(reader: &Value) -> String {
+    let main = get_str(reader, "main").unwrap();
+    main.rsplit('/').next().unwrap().to_owned()
+}
+
+/// `b.cpp` reads another function by the first spelling, does not parse with
+/// the second and is right with the third. `m.cpp` needs the closed world and
+/// was accepted before `b.cpp` broke. It has nothing of the step: if the
+/// engine rejected it there, it would ask it again and end the search.
+#[test]
+fn wp730_a_provisional_reader_waits_for_the_repair_of_another() {
+    let files = [
+        (
+            "m.cpp",
+            "#include \"own.h\"
+int g();
+namespace legacy { namespace sys { int run() { os o; return P::put(o); } } }
+int main() { return legacy::sys::run() + g(); }
+",
+        ),
+        (
+            "b.cpp",
+            "namespace legacy { namespace sys { int f() { return 7; } } }
+using namespace legacy;
+namespace app {
+namespace msys { int f(); }
+namespace legacy { int other(); }
+int q() { return sys::f(); }
+}
+int g() { return app::q(); }
+",
+        ),
+        (
+            "own.h",
+            "#pragma once
+#include \"dep/os.h\"
+namespace legacy { namespace sys {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+} }
+",
+        ),
+        (
+            "dep/os.h",
+            "#pragma once
+namespace legacy { namespace sys {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+} }
+",
+        ),
+    ];
+    for standard in STANDARDS {
+        for mode in [ENGINE, LADDERS] {
+            let options = [mode, &["--from", "legacy::sys", "--to", "legacy::msys"]].concat();
+            let ran = migrate("repaired", standard, &files, &options);
+            ran.publishes(14);
+            assert!(
+                ran.patch.contains("+int q() { return ::legacy::msys::f(); }"),
+                "{}",
+                ran.patch
+            );
+            assert!(!ran.patch.contains("Mixin<P> {\n+"), "{}", ran.patch);
+            if mode == ENGINE {
+                assert_eq!(get_u64(ran.control(), "judgments"), Some(3), "{standard}");
+                assert_eq!(get_u64(ran.control(), "reader_retries"), Some(0), "{standard}");
+            }
+        }
+    }
+}
+
+/// The reader that breaks cannot be repaired. The engine publishes nothing
+/// and names the provisional reader and the one it waits for. The other modes
+/// leave a template in the old namespace, after which every reader parses.
+#[test]
+fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
+    let files = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
+    for standard in STANDARDS {
+        for mode in MODES {
+            let ran = migrate("left", standard, &files, mode);
+            if mode != ENGINE {
+                ran.publishes(14);
+                continue;
+            }
+            ran.withholds("provisional_readers");
+            assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
+            let round = rows(&ran.summary, "rounds").last().unwrap();
+            assert_eq!(get_str(round, "stop_reason"), Some("provisional_readers"));
+            assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
+            let provisional = ran.provisional().unwrap();
+            let [reader] = rows(provisional, "readers") else { panic!("{provisional:?}") };
+            assert_eq!(file(reader), "m.cpp");
+            let cause = provisional.get("cause").unwrap();
+            assert_eq!(get_str(cause, "reason"), Some("closed_world_incomplete"));
+            assert_eq!((file(cause), get_u64(cause, "n")), ("b.cpp".to_owned(), Some(1)));
+            assert_eq!(get_str(cause, "state"), Some("not_parsed"));
+            let line = ran.stdout.lines().find(|l| l.starts_with("provisional: ")).unwrap();
+            assert!(line.starts_with("provisional: 1 reader(s), the first "), "{line}");
+            assert!(
+                line.contains("/m.cpp, accepted only once every command is compared"),
+                "{line}"
+            );
+            assert!(line.ends_with("/b.cpp (not_parsed)"), "{line}");
+        }
+    }
+}
+
+/// The reader beside the broken one is wrong under either comparison: its
+/// template selected the operator that left (11), and another one takes its
+/// place (5). It is rejected, not provisional.
+#[test]
+fn wp730_a_changed_selection_is_rejected_beside_a_broken_reader() {
+    let files = [
+        &[
+            (
+                "m.cpp",
+                "#include \"own.h\"
+int g();
+namespace legacy { int run() { return use(other::W()); } }
+int main() { return legacy::run() + g(); }
+",
+            ),
+            (
+                "own.h",
+                "#pragma once
+#include \"dep/op.h\"
+namespace legacy { template <class T> int use(T t) { return t % 1; } }
+",
+            ),
+            (
+                "dep/op.h",
+                "#pragma once
+namespace other {
+struct W { int w = 1; };
+template <class T> int operator%(W, T) { return 5; }
+}
+namespace legacy { inline int operator%(other::W, int) { return 11; } }
+",
+            ),
+        ][..],
+        &LOST,
+    ]
+    .concat();
+    for standard in STANDARDS {
+        let ran = migrate("wrong", standard, &files, ENGINE);
+        ran.withholds("rejected");
+        let row = |file: &str, reason| (file.to_owned(), BTreeSet::from([reason]));
+        assert_eq!(ran.refused(), [row("b.cpp", "diagnostic"), row("m.cpp", "finding")]);
+        assert!(ran.provisional().is_none(), "{:?}", ran.summary);
+        assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
+        for mode in [LADDERS, &[]] {
+            migrate("wrong", standard, &files, mode).publishes(18);
+        }
+    }
+}
+
+/// The template is in the main file, where no other command can instantiate
+/// it. Its reader is accepted in the open world too, so it does not wait for
+/// the broken one, and the run ends as it would without the closed world.
+#[test]
+fn wp730_a_reader_that_does_not_need_the_closed_world_is_not_provisional() {
+    let main = "#include \"dep/os.h\"
+int g();
+namespace legacy {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+int run() { os o; return P::put(o); }
+}
+int main() { return legacy::run() + g(); }
+";
+    let files = [&[("m.cpp", main), OS][..], &LOST].concat();
+    for world in ["--closed-world", "--open-world"] {
+        for mode in MODES {
+            let ran = migrate("main-file", "c++20", &files, &[mode, &[world]].concat());
+            if mode != ENGINE {
+                ran.publishes(14);
+                continue;
+            }
+            ran.withholds("rejected");
+            assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
+            assert!(ran.provisional().is_none(), "{:?}", ran.summary);
+        }
+    }
+}

@@ -195,6 +195,19 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Writes the image that `vfs` lays over the sources `src` to `to`.
+pub(super) fn image_tree(src: &Path, vfs: &Path, to: &Path) {
+    copy_tree(src, to);
+    let vfs = json::parse(&fs::read(vfs).unwrap()).unwrap();
+    for dir in vfs.get("roots").and_then(Value::as_array).unwrap() {
+        let at = Path::new(get_str(dir, "name").unwrap()).strip_prefix(src).unwrap();
+        for file in dir.get("contents").and_then(Value::as_array).unwrap() {
+            let at = to.join(at).join(get_str(file, "name").unwrap());
+            fs::copy(get_str(file, "external-contents").unwrap(), at).unwrap();
+        }
+    }
+}
+
 impl Program<'_> {
     fn with(mut self, file: &'static str, text: &str) -> Self {
         self.files.retain(|(f, _)| *f != file);
@@ -304,15 +317,7 @@ impl Program<'_> {
         let patch = fs::read_to_string(patch).unwrap_or_default();
         let published = (!patch.is_empty()).then(|| {
             let post = root.join("post");
-            copy_tree(&src, &post);
-            let vfs = json::parse(&fs::read(&vfs).unwrap()).unwrap();
-            for dir in vfs.get("roots").and_then(Value::as_array).unwrap() {
-                let to = Path::new(get_str(dir, "name").unwrap()).strip_prefix(&src).unwrap();
-                for file in dir.get("contents").and_then(Value::as_array).unwrap() {
-                    let to = post.join(to).join(get_str(file, "name").unwrap());
-                    fs::copy(get_str(file, "external-contents").unwrap(), to).unwrap();
-                }
-            }
+            image_tree(&src, &vfs, &post);
             both(&post)
         });
         let (after, other_after) = published.unzip();
