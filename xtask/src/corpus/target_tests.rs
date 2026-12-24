@@ -21,6 +21,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use slip_exec::jobserver::Pool;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 
@@ -858,6 +859,30 @@ struct BaselineOutcome {
     source: &'static str,
 }
 
+/// Runs `first` on this thread and `second` beside it, each on a slot of its
+/// own (`spec/exec.md` §3): their children are jobserver clients that run one
+/// job without a byte, which their parent has to hold a slot for. `first` has
+/// this process's implicit one. `second` waits for one of the pool's, or for
+/// `first` to end.
+fn beside<A, B: Send>(
+    pool: &Pool,
+    second: Option<impl FnOnce() -> B + Send>,
+    first: impl FnOnce() -> A,
+) -> (Option<std::thread::Result<B>>, A) {
+    let slot = pool.acquire();
+    std::thread::scope(|s| {
+        let worker = second.map(|second| {
+            s.spawn(|| {
+                let _slot = pool.acquire();
+                second()
+            })
+        });
+        let a = first();
+        drop(slot);
+        (worker.map(std::thread::ScopedJoinHandle::join), a)
+    })
+}
+
 /// The baseline of every binary and extra closure target, built one after
 /// another; each test binary is run twice when it built, and each extra
 /// `STATIC_LIBRARY` target is linked whole-archive with `-Wl,--no-undefined`.
@@ -1606,18 +1631,16 @@ pub fn run(
         witnesses: targets::witnesses(t),
         defer_history: true,
     }));
-    let (built_baseline, migrated) = std::thread::scope(|s| {
-        let worker = (cached.is_none()).then(|| {
-            s.spawn(|| {
-                let mut o = Lines { out: &out, buf: Vec::new() };
-                build_baseline(&run, &base, &closures_list, &extra_list, &extra_links, &mut o)
-            })
-        });
-        let m = migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out);
-        let b = worker
-            .map(|w| w.join().unwrap_or_else(|_| Err("the baseline thread panicked".to_owned())));
-        (b, m)
-    });
+    let (built_baseline, migrated) = beside(
+        &Pool::from_env(),
+        cached.is_none().then_some(|| {
+            let mut o = Lines { out: &out, buf: Vec::new() };
+            build_baseline(&run, &base, &closures_list, &extra_list, &extra_links, &mut o)
+        }),
+        || migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out),
+    );
+    let built_baseline = built_baseline
+        .map(|b| b.unwrap_or_else(|_| Err("the baseline thread panicked".to_owned())));
     let migrated = migrated?;
     reaper.kept.clone_from(&migrated.kept);
 
@@ -2202,6 +2225,46 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// `spec/exec.md` §3: under a jobserver of `k` slots the migration and
+    /// the baseline build beside it are at most `k` + 1 jobs, both run, and
+    /// every slot is back; the baseline's failure leaves the migration's
+    /// result alone. Without a jobserver both run at once.
+    #[test]
+    fn migration_and_baseline_hold_a_slot_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::time::Duration;
+        let dir = scratch("beside");
+        let (now, high) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let job = || {
+            high.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            // Long enough for the other job to start if nothing stops it.
+            std::thread::sleep(Duration::from_millis(200));
+            now.fetch_sub(1, SeqCst);
+        };
+        for k in 0..3usize {
+            let fifo = dir.path().join(format!("fifo-{k}"));
+            assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+            let pool = Pool::from_fifo(&fifo).unwrap();
+            slip_exec::jobserver::refill(&fifo, k).unwrap();
+            high.store(0, SeqCst);
+            let (second, first) = beside(&pool, Some(|| (job(), "baseline").1), || {
+                job();
+                "migration"
+            });
+            assert_eq!((second.unwrap().unwrap(), first), ("baseline", "migration"));
+            assert_eq!(high.load(SeqCst), 2.min(k + 1), "{k} slots");
+            assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), k);
+        }
+        high.store(0, SeqCst);
+        beside(&Pool::none(), Some(job), job);
+        assert_eq!(high.load(SeqCst), 2, "no jobserver");
+
+        let (second, first) = beside(&Pool::none(), Some(|| panic!("the baseline")), || 1);
+        assert!(second.unwrap().is_err());
+        assert_eq!(first, 1);
+        assert_eq!(beside(&Pool::none(), None::<fn()>, || 2).1, 2);
     }
 
     fn key(stamp: &str, kiln: &str, make: &str, compiler: &str, tests: &[&str]) -> CacheKey {

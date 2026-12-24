@@ -11,6 +11,8 @@ mod executable;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "../../../tests/common/slot_server.rs"]
+pub mod slot_server;
 
 #[allow(unused_imports, reason = "fixture binaries import the operations they need")]
 pub use executable::{copy_executable, write_executable, write_new_executable};
