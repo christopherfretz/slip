@@ -3,6 +3,7 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
+use super::wp636_stays::{causes, control, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -70,6 +71,21 @@ fn rejected(name: &str, run: &Run) {
     assert!(run.patch.is_empty(), "{name}: {}", run.patch);
 }
 
+/// The reader `b.cpp` rejects the first image. Then `Take(int)` stays.
+fn first_is_rejected(standard: &str, run: &Run) {
+    let stay = "found_after_the_move: legacy::detail::Take(int)";
+    assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
+    let [stay] = rows(control(&run.summary), "stays") else { panic!("{:?}", run.summary) };
+    let [reader] = rows(stay.get("unpublished").unwrap(), "readers") else { panic!("{stay:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
+    let reasons: Vec<_> =
+        rows(reader, "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
+    assert_eq!(reasons, ["finding"], "{standard}");
+    assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
+    assert_eq!(run.side("movers").len(), 2, "{standard}: {:?}", run.summary);
+    same_value(standard, &run.root, &run.summary, 0);
+}
+
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
     let lvalue = "int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + ";
@@ -123,8 +139,10 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
 }
 
 /// The new text gives one reader another overload, or none. The ladder loop
-/// keeps the overloads that the macro names, the judged control publishes
-/// nothing.
+/// keeps the overloads that the macro names. The judged control rejects each
+/// first image. In `stays` the other overload is of the source namespace, so
+/// `Take(int)` stays after that (WP-702), and two others move. In the others
+/// no stay is found and nothing is published.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
@@ -148,7 +166,12 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
         ),
     ] {
         for standard in STANDARDS {
-            rejected(name, &run(name, standard, &header, units, true));
+            let engine = run(name, standard, &header, units, true);
+            if name == "stays" {
+                first_is_rejected(standard, &engine);
+            } else {
+                rejected(name, &engine);
+            }
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
             assert!(!run.patch.contains("+#define"), "{name} {standard}: {}", run.patch);

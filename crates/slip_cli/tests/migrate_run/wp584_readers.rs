@@ -152,7 +152,8 @@ const PRINT: &str = " void print() const;";
 const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 
 /// The library has a `swap` of its own, so the image builds and returns 50.
-/// The one row is verify's `DerivedChanged`. No other rule sees it.
+/// The one row is verify's `DerivedChanged`. No other rule sees it. After it
+/// the `swap` stays with its class, and that image is published.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let main = format!(
@@ -162,11 +163,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let then = (
-        "rejected",
-        &["unverified: DerivedChanged: \
-           all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)"][..],
-    );
+    let then = ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"][..]);
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
     let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
     assert_eq!(split.stopped("budget_exhausted"), wanted);
@@ -178,6 +175,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
 /// `b.cpp` does not build after the move, so nobody answers for its reading
 /// of the shared site in `text`: `site_blinded`, in `m.cpp` too. That alone
 /// does not reject `m.cpp`. A changed answer in the same reader still does.
+/// Each run ends with the lost function staying, and the rest moves.
 #[test]
 fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let programs = |swap: &str, equal: &str| {
@@ -203,12 +201,9 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         changes,
         breaks,
         (
-            "rejected",
-            &[
-                "diagnostic: legacy::eq()",
-                "unverified: DerivedChanged: \
-                 all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
-            ],
+            "refusal_free",
+            &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
+               lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"],
         ),
     );
     let rejected = both.stopped("budget_exhausted");
@@ -217,8 +212,15 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
-    let blind =
-        run("blind-only", "swap(a, b)", breaks, ("rejected", &["diagnostic: legacy::eq()"]));
+    let blind = run(
+        "blind-only",
+        "swap(a, b)",
+        breaks,
+        (
+            "refusal_free",
+            &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &)"],
+        ),
+    );
     let rejected = blind.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
@@ -228,11 +230,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         "changed-only",
         changes,
         "a == b",
-        (
-            "rejected",
-            &["unverified: DerivedChanged: \
-               all of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"],
-        ),
+        ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"]),
     );
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
@@ -282,7 +280,8 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
 
 /// `h(A)` stays, by the policy or because the second half of its macro is
 /// also made a string. `A` and the generic `h` move, so the call no longer
-/// finds `h(A)`. The image builds and returns 50, and nothing is published.
+/// finds `h(A)`. The image builds and returns 50, and is not published. Then
+/// `A` stays too, and the generic `h` moves.
 #[test]
 fn wp584_a_moved_type_that_loses_its_kept_overload_is_not_published() {
     let start = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
@@ -305,13 +304,7 @@ int main() { return c(legacy::A{1}); }
             judge(name, &main, &[]).published();
             continue;
         }
-        let run = first(
-            name,
-            &main,
-            &[],
-            policy,
-            ("base_verified", &["unverified: DerivedChanged: all of m.cpp: legacy::A; legacy::h"]),
-        );
+        let run = first(name, &main, &[], policy, ("refusal_free", &["lookup_apart: legacy::A"]));
         let row = ("unverified", "DerivedChanged");
         assert_eq!(
             run.stopped("budget_exhausted"),

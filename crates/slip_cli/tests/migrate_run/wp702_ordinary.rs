@@ -14,7 +14,7 @@ struct Case {
     value: i32,
 }
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 14] = [
     // The caller `g` of both overloads sees one half only, and the other fits too.
     // `pick(long)`, which no lookup at the place finds, moves.
     Case {
@@ -376,6 +376,148 @@ namespace legacy { inline int pick(long) { return 1; } }
         stays: &["lookup_apart: legacy::pick(int)", "finding: Changed: all of m.cpp: legacy::k"],
         movers: 1,
         value: 5,
+    },
+    // The same split as in `ordinary-split-owned`. The caller of the other half has
+    // arguments that need a promotion.
+    Case {
+        program: Program {
+            name: "ordinary-split-char",
+            policy: "stay legacy::f()\n",
+            main: r#"#include "t.h"
+namespace legacy { int g() { return pick('a') * 10 + pick(0.0f); } }
+int main() { return legacy::f() + legacy::g(); }
+"#,
+            files: &[
+                (
+                    "dep/dep.h",
+                    "#pragma once
+#define PICK() pick(0)
+",
+                ),
+                (
+                    "t.h",
+                    r#"#pragma once
+#include "dep/dep.h"
+namespace legacy {
+inline int pick(int) { return 5; }
+inline int pick(long) { return 2; }
+inline int pick(double) { return 3; }
+inline int f() { return PICK(); }
+}
+"#,
+                ),
+                ("b.cpp", BESIDE),
+            ],
+        },
+        stays: &["lookup_apart: legacy::pick(int)"],
+        movers: 4,
+        value: 58,
+    },
+    // Like `ordinary-using-inner`, but the caller that stays finds the function by
+    // the using-declaration. That stays, and the function moves.
+    Case {
+        program: Program {
+            name: "ordinary-using-found",
+            policy: "stay legacy::f()\n",
+            main: r#"#include "t.h"
+int main() { return legacy::f() + legacy::g() * 10; }
+"#,
+            files: &[
+                (
+                    "dep/dep.h",
+                    "#pragma once
+namespace legacy { inline int pick(double) { return 1; } }
+#define PICK() pick(0)
+",
+                ),
+                (
+                    "t.h",
+                    r#"#pragma once
+#include "dep/dep.h"
+namespace legacy {
+namespace in { inline int pick(int) { return 5; } }
+using in::pick;
+inline int f() { return PICK(); }
+inline int g() { return pick(0); }
+}
+"#,
+                ),
+                ("b.cpp", BESIDE),
+            ],
+        },
+        stays: &["lookup_apart: legacy::pick"],
+        movers: 3,
+        value: 55,
+    },
+    // Ends with the whole file like `ordinary-file-takes-over`, and at once: the
+    // class and its function move together, so no lookup is broken. The call takes
+    // a better overload of the destination.
+    Case {
+        program: Program {
+            name: "ordinary-dest-better-ordinary",
+            policy: "stay legacy::f()\n",
+            main: r#"#include "dep/dep.h"
+namespace legacy { struct Base { int v; }; struct S; }
+namespace acme { inline int pick(const legacy::S &) { return 1; } }
+namespace legacy {
+struct S : Base {};
+inline int pick(const Base &) { return 5; }
+inline int f() { return PICKS(S{}); }
+}
+int main() { return legacy::f(); }
+"#,
+            files: &[
+                (
+                    "dep/dep.h",
+                    "#pragma once
+#define PICKS(X) pick(X)
+",
+                ),
+                ("b.cpp", BESIDE),
+            ],
+        },
+        stays: &[
+            "finding: Changed: all of m.cpp: legacy::Base; legacy::S; legacy::pick(const legacy::Base &)",
+        ],
+        movers: 1,
+        value: 5,
+    },
+    // Like `ordinary-moved-param`, but the call finds the function by its argument,
+    // and both move. The first image is right, and nothing else stays.
+    Case {
+        program: Program {
+            name: "ordinary-better-by-type",
+            policy: "stay legacy::f()\n",
+            main: r#"#include "t.h"
+int main() { return legacy::f() + legacy::g() * 10; }
+"#,
+            files: &[
+                (
+                    "dep/dep.h",
+                    "#pragma once
+#define PICKS(X) pick(X)
+",
+                ),
+                (
+                    "t.h",
+                    r#"#pragma once
+#include "dep/dep.h"
+namespace own { struct K { int v; }; inline int pick(const K &) { return 3; } }
+namespace legacy {
+struct S { int v; operator own::K() const { return own::K{v}; } };
+inline int pick(const S &s) { return s.v; }
+inline int pick(const own::K &, int = 0) { return 9; }
+inline int f() { return PICKS(S{5}); }
+inline int g() { return PICKS(S{4}); }
+}
+"#,
+                ),
+                ("b.cpp", BESIDE),
+            ],
+        },
+        stays: &[],
+        movers: 5,
+        value: 45,
     },
 ];
 
