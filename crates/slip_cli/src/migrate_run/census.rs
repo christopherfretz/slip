@@ -201,6 +201,24 @@ pub(super) fn recount(fold: &mut FoldOutput, evidence: &crate::verify_diagnostic
     }
 }
 
+/// The units that a new plan keeps beside those it was made for: the name of
+/// each and the unit that it is tied to.
+pub(super) type Follows = BTreeMap<Digest, (String, Option<Digest>)>;
+
+/// What moves in this fold and stays in the next beside the units pinned for
+/// it, with its name and the unit it is tied to.
+pub(super) fn follows(fold: &FoldOutput, next: &FoldOutput, pins: &BTreeSet<Digest>) -> Follows {
+    let why: BTreeMap<_, _> = next.stay_why.iter().map(|w| (w.key, w)).collect();
+    let stays =
+        |key: &&Digest| !pins.contains(*key) && next.mover_units.binary_search(key).is_err();
+    let tied = fold.mover_units.iter().filter(stays).map(|key| {
+        let why = why.get(key);
+        let name = why.map_or_else(String::new, |w| w.name.clone());
+        (*key, (name, why.and_then(|w| w.via.first()).map(|(of, _)| *of)))
+    });
+    tied.collect()
+}
+
 /// Same label for the aggregate and each individual key. A bracketed
 /// member detail belongs to its own explanation, not the histogram.
 pub(super) fn label(why: Option<&slip_reduce::fold::StayWhy>, ladder: bool) -> String {
@@ -225,6 +243,7 @@ pub(super) fn summary(
     fold: Option<&FoldOutput>,
     unpublished: Option<&Unpublished<'_>>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    follows: &BTreeMap<Digest, Option<Digest>>,
     rounds: &[RoundSummary],
     ladder: bool,
 ) -> Value {
@@ -235,7 +254,7 @@ pub(super) fn summary(
     let mut value = super::stayer_census(fold, pinned_by).json();
     let Value::Object(fields) = &mut value else { return value };
     if ladder {
-        list(fields, fold, rounds);
+        list(fields, fold, (pinned_by, follows), rounds);
     }
     value
 }
@@ -255,9 +274,17 @@ fn finding_id(rounds: &[RoundSummary], key: &Digest) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn list(fields: &mut Vec<(String, Value)>, fold: &FoldOutput, rounds: &[RoundSummary]) {
+type Causes<'a> = (&'a BTreeMap<Digest, BTreeSet<String>>, &'a BTreeMap<Digest, Option<Digest>>);
+
+fn list(
+    fields: &mut Vec<(String, Value)>,
+    fold: &FoldOutput,
+    (pinned_by, follows): Causes<'_>,
+    rounds: &[RoundSummary],
+) {
     let why: BTreeMap<_, _> = fold.stay_why.iter().map(|w| (w.key, w)).collect();
     let mut unexplained = 0;
+    let mut followers = 0;
     let rows = fold
         .stayer_units
         .iter()
@@ -272,10 +299,23 @@ fn list(fields: &mut Vec<(String, Value)>, fold: &FoldOutput, rounds: &[RoundSum
             unexplained += u64::from(rule == "-:unexplained");
             let finding =
                 if rule == "-:rung_zero" { finding_id(rounds, &key) } else { Value::Null };
-            row(key, name, rule, finding)
+            let pinned = (rule == "S6:pin").then(|| pinned_by.get(&key)).flatten();
+            let mut row = row(key, name, rule, finding);
+            if let Value::Object(fields) = &mut row {
+                if let Some(causes) = pinned {
+                    let causes: Vec<_> = causes.iter().map(String::as_str).collect();
+                    fields.push(("cause".into(), Value::Str(causes.join(","))));
+                } else if let Some(of) = follows.get(&key) {
+                    followers += 1;
+                    let of = of.map_or(Value::Null, |of| Value::Str(of.to_string()));
+                    fields.push(("follows".into(), of));
+                }
+            }
+            row
         })
         .collect();
     fields.push(("rows".into(), Value::Array(rows)));
+    fields.push(("followers".into(), json_u64(followers)));
     fields.push(("unexplained".into(), json_u64(unexplained)));
 }
 

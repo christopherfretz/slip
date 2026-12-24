@@ -1,5 +1,6 @@
 //! WP-489. Reuse a map for spelling choices only while the same units move.
-//! No ordinary refusal, retry or publication pin feeds back into planning.
+//! No ordinary retry or publication pin feeds back into planning. One refusal
+//! does: a mover whose opening is not written stays (`unwritten`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use slip_apply::{Blobs as _, Files as _, LineCounts};
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
-use slip_model::edits::Reason;
+use slip_model::edits::{Reason, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
@@ -30,6 +31,7 @@ mod gate;
 mod image;
 pub(super) mod ledger;
 mod transition;
+pub(super) mod unwritten;
 mod withdraw;
 use image::Built;
 use transition::{Batch, Impact, Source, Transition};
@@ -58,6 +60,7 @@ pub(super) struct Sweep {
     survey: blame::Survey,
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
+    refusals: unwritten::Refusals,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -83,6 +86,7 @@ impl Sweep {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+        self.refusals.observe(shard);
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
@@ -278,6 +282,7 @@ impl Sweep {
             definitions: self.definitions,
             survey: self.survey,
             stringized: self.stringized,
+            refusals: self.refusals,
             contested,
             ..Projection::default()
         }
@@ -340,6 +345,11 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
+    /// The movers that stay since their opening was not written, for each plan.
+    unwritten: Vec<Value>,
+    /// Why each of them stays, and what each unit that stays with them is tied to.
+    pub causes: BTreeMap<Digest, String>,
+    pub follows: BTreeMap<Digest, Option<Digest>>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
@@ -455,6 +465,7 @@ pub(super) struct Projection {
     exhausted_units: BTreeSet<Digest>,
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
+    refusals: unwritten::Refusals,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
@@ -1244,6 +1255,7 @@ impl Projection {
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
+            ("unwritten_openings", Value::Array(self.trace.unwritten.clone())),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
@@ -1303,6 +1315,10 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
+        if complete && self.keep_unwritten(basis, first_id, plan, context.table, driver)? {
+            self.trace.refutations = refutations;
+            return Ok(self.plan_again(basis.round, basis_id, 0, counts, judges));
+        }
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
