@@ -565,6 +565,8 @@ pub(super) fn no_session_offer(
     group: &str,
 ) -> Option<Replacement> {
     let waits = match why {
+        // [`refused_spellings`] writes the offers of a name in a file.
+        _ if ask.tier == Tier::File && !ask.head => false,
         Why::Spell(R::AdmitImageLookupFailed) => split_lookup_site(ask),
         Why::Spell(R::MacroSplitNoSession) => true,
         Why::Other(Reason::DeclaratorPlacementUnknown | Reason::MacroBody) => true,
@@ -572,24 +574,32 @@ pub(super) fn no_session_offer(
     };
     let ast = ask.unit.ast();
     let terminal = ast.written_refs.get(ask.terminal);
+    // A leading `::` before a declarator can continue its type's name.
+    let rooted = !function_or_variable_declarator(ast, ask.terminal);
+    let mut stage = String::new();
     let mut path = || -> Option<Replacement> {
+        let mut no = |at: &str, why: String| stage = format!("{at}:{why}");
         let path = match target {
             Some((side, view)) => {
-                let image = image_path(ask, side, view).ok()?;
-                if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
-                    return None;
-                }
-                image_spelling(ask, Form::FullRooted, false, &image.components).ok()?.1
+                let image =
+                    image_path(ask, side, view).map_err(|w| no("image", format!("{w:?}"))).ok()?;
+                image_spelling(ask, Form::FullRooted, false, &image.components)
+                    .map_err(|w| no("spelling", format!("{w:?}")))
+                    .ok()?
+                    .1
             }
-            None => reroot(ask, true).ok()?.1,
+            None => reroot(ask, true).map_err(|w| no("reroot", format!("{w:?}"))).ok()?.1,
         };
         let replacement = if ask.head {
             head_replacement(path)
         } else {
             let dependent = terminal.flags & REF_DEPENDENT != 0;
-            spelled(true, path, anchor_piece(ask, keys, dependent).ok()?, 3)
+            let anchor = anchor_piece(ask, keys, dependent)
+                .map_err(|w| no("anchor", format!("{w:?}")))
+                .ok()?;
+            spelled(rooted, path, anchor, if rooted { 3 } else { 1 })
         };
-        writable(ask, &replacement).ok()?;
+        writable(ask, &replacement).map_err(|w| no("writable", format!("{w:?}"))).ok()?;
         Some(replacement)
     };
     let dir = std::path::Path::new("/build/755-scratch/offers");
@@ -602,7 +612,7 @@ pub(super) fn no_session_offer(
         let (file, lo, hi) = ask.site;
         let _ = log.write_all(
             format!(
-                "{group}\t{}\t{why:?}\t{:?}{}{}\t{:?}\t{}:{lo}-{hi}\t{}\n",
+                "{group}\t{}\t{why:?}\t{:?}{}{}\t{:?}\t{}:{lo}-{hi}\t{}\t{stage}\t{}\n",
                 if write.is_some() {
                     "offered"
                 } else if !waits {
@@ -618,6 +628,10 @@ pub(super) fn no_session_offer(
                 ask.tier,
                 ask.unit.sm().file_name(file),
                 std::process::id(),
+                match target {
+                    Some((side, _)) => format!("spell {side:?}"),
+                    None => "reroot".into(),
+                },
             )
             .as_bytes(),
         );
