@@ -3234,11 +3234,16 @@ five conditions hold (any failure keeps byte `0`, strict):
    the initializer of a `constexpr` pointer stay strict. The argument of a
    compiler builtin that takes a pointer does not: with
    `__builtin_object_size` or `__builtin_strlen` it has the conversion in
-   its own stream. It is accepted although its value changes when the call
-   is evaluated at run time or initializes a local `const` or a `constinit`
-   variable. As an enumerator, a case label, an array bound or the value of
-   a `constexpr` variable, the changed value is a finding (`verify.md`
-   §4.4).
+   its own stream. It is accepted although its value changes when the
+   call is evaluated at run time, or initializes a variable that is not a
+   constant. A constant here is a `constexpr` variable, or a `static` or
+   namespace-scope `const` variable of integral or enumeration type that
+   is neither `volatile` nor `thread_local` and whose initializer is a
+   constant expression (one that calls `__builtin_object_size` with type 0
+   or 2 on the literal is not). As an enumerator, a case label, an array bound or the
+   value of a constant, the changed value is a finding, in a template for
+   each instantiation. In a template that no unit of the run instantiates
+   it can be accepted, and is not listed.
 2. **Stringise origin.** Ordinary `StringKind`; walking zero or more plain
    `Origin::Arg` hops from `loc` (each with `ParamUse::Plain` at `use_tok` and
    not `ExpFlags::REGROUPED`, cycle-checked and bounded at 256 hops) reaches

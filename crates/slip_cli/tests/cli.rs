@@ -1523,6 +1523,15 @@ fn non_parsing_commands_run_with_kiln_verify_written_refs() {
         &sw,
     );
     assert_eq!(apply_out.code(), Some(0), "apply must run with switch set: {apply_out:?}");
+
+    for (name, args) in [
+        ("resource", &["resource", "--write", "resources"][..]),
+        ("--version", &["--version"][..]),
+        ("--help", &["--help"][..]),
+    ] {
+        let out = run_with_switch_env(&f.root, args, &sw);
+        assert_eq!(out.code(), Some(0), "{name} must run with switch set: {out:?}");
+    }
 }
 
 #[path = "../../../tests/common/scratch.rs"]
