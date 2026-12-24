@@ -310,6 +310,7 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
+    verify_cmd::push_declared_world(&mut worker.args, input.plan);
     let diagnostics = verify_cmd::diagnostic_dir(
         store,
         &mut worker.args,
@@ -360,6 +361,7 @@ fn verify(
     };
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
+    crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());

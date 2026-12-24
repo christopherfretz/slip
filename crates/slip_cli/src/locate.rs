@@ -18,7 +18,7 @@
 //! its trace has no `location`.
 
 use slip_digest::trace::{Trace, trace};
-use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
@@ -127,7 +127,8 @@ impl Side {
 /// decides them), tracing the units whose key is in `keys` (sorted, no
 /// duplicates). Detail `all`: the unit lists say which units a wanted
 /// key has, in which class of group, and which are indeterminate; the
-/// `tu` digest does not depend on detail.
+/// `tu` digest does not depend on detail. `skipped` is what that walk was
+/// told of skipped includes: without it the two walks' `tu` digests differ.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -137,16 +138,18 @@ pub fn take(
     input: &Input<'_>,
     rules: &RuleTable,
     files: Option<&Ownership>,
+    skipped: Option<&SkippedIncludePolicy<'_>>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
     tokens: &[slip_model::declared::Token],
     keys: &[Digest],
 ) -> Side {
-    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+    let files = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+    let read_only = ReadOnly::files(&files);
     let options = Options {
         rules,
-        read_only: ReadOnly::files(&read_only),
+        read_only: skipped.map_or(read_only, |policy| read_only.with_skipped_includes(policy)),
         existing,
         existing_local,
         existing_openings,
@@ -197,13 +200,27 @@ pub fn take(
         output.names.into_iter().filter(|(k, _)| shown.binary_search(k).is_ok()).collect();
     names.sort();
     let skipped_group_opener = output.skipped_group_opener.clone();
-    let shown = |c: &slip_digest::Cause| match (c, &skipped_group_opener) {
+    // Each cause with a place of its own: the first group's when that has the
+    // cause, else that of the least opener that has it.
+    let groups = output.applied_pending.as_ref().map_or(&[][..], |p| &p.groups[..]);
+    let place_of = |c: &slip_digest::Cause| {
+        let (file, line, column) = skipped_group_opener.as_ref()?;
+        let first = (file, *line);
+        let mut places = groups.iter().filter(|g| g.causes.contains(c)).filter_map(|g| {
+            let (f, l, col, _) = g.opener.as_ref()?;
+            Some(((f, *l), *col))
+        });
+        let least = places.clone().next().map(|(at, _)| at);
+        let is_first = places.any(|at| at == (first, *column));
+        Some(least.filter(|_| !is_first).unwrap_or(first))
+    };
+    let shown = |c: &slip_digest::Cause| match (c, place_of(c)) {
         (
             slip_digest::Cause::Unsupported(
                 "ownership/skipped-group-in-tainted-file"
                 | "ownership/skipped-group-reads-owned-macro",
             ),
-            Some((file, line, _)),
+            Some((file, line)),
         ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
         _ => c.to_string(),
     };

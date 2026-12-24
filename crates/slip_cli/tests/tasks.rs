@@ -309,6 +309,7 @@ impl Tree {
         }
         let params = Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: ROUND,
             declared: decl,
             declared_id: declared,
@@ -734,6 +735,7 @@ fn s5_3_o1_and_o2() {
     let image = Image::from_post(&tree.store, &PostImage::Overlay(ovly)).unwrap();
     let params = |image: Image| Params {
         closed_world: false,
+        skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
         pre: ROUND,
         declared: decl.clone(),
         declared_id: declared,
@@ -923,6 +925,7 @@ fn s5_1_loading_an_overlay_file_by_identity() {
     let image = Image::from_post(&tree.store, &PostImage::Overlay(ovly)).unwrap();
     let params = Params {
         closed_world: false,
+        skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
         pre: ROUND,
         declared: decl,
         declared_id: declared,
