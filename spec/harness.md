@@ -2516,10 +2516,10 @@ over its slice's database. Path targets filter by the observers' real
 main-file paths. Test targets use their link closure's filtered database.
 An explicit target exclusion or a closure unit without a database entry
 withholds the premise, and the harness then passes `--open-world` to every
-command that takes the database. `corpus migrate --only` filters the corpus
-database only with `--closed-world`. Without it the run gets the whole
-database and selects a part, so the judged modes judge nothing
-(`spec/migrate.md` §1.1). The run summary names each explicit exclusion
+command that takes the database. `corpus migrate` always passes
+`--open-world`, and with `--only` it gives the whole database and selects a
+part, so the judged modes judge nothing there (`spec/migrate.md` §1.1). A
+target in the closed world gets the filtered database. The run summary names each explicit exclusion
 and its reason alongside the premise flag.
 For a closed-world plan the verify judge reads that same plan and
 compares every observer in the slice. Clang judges the same affected
