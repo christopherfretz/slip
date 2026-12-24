@@ -527,7 +527,7 @@ fn wp630_known_wrong_a_specialization_rebinds_an_alias_in_the_ordinary_mode() {
                 if argument == "int" && mode != "ordinary" {
                     let calls = &["legacy::OB::m()", "legacy::Base::m()", "acme::Q<int>::g("];
                     refused_after_a_compile(&tag, &summary, &patch, options, calls);
-                    assert_eq!(values, [before.clone(), before], "{tag}");
+                    assert_eq!(values, [before, before], "{tag}");
                     continue;
                 }
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
