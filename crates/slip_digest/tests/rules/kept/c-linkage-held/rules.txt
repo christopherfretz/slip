@@ -1,0 +1,2 @@
+# WP-622: a kept key with C language linkage, whose one owned declaration keeps its namespace: held.
+relocate legacy => :: acme

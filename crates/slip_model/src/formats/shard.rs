@@ -14,10 +14,10 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
-    cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
-    names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
-    read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, c_homes,
+    causes, cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions,
+    made_by, names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending,
+    pins, read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
     token_homes, token_use, verdict, watched,
 };
 
@@ -40,6 +40,7 @@ const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
 const TOKEN_HOMES: u64 = token_homes::ID;
+const C_HOMES: u64 = c_homes::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
 const FACTS: u64 = facts::ID;
@@ -90,6 +91,7 @@ enum Loc {
     Ownership(ownership::Loc),
     TokenUse(token_use::Loc),
     TokenHomes(token_homes::Loc),
+    CHomes(c_homes::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
     Facts(facts::Loc),
@@ -134,6 +136,7 @@ impl Loc {
             Loc::Ownership(l) => l.path(),
             Loc::TokenUse(l) => l.path(),
             Loc::TokenHomes(l) => l.path(),
+            Loc::CHomes(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
             Loc::Facts(l) => l.path(),
@@ -292,6 +295,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         && let Some((l, what)) = token_homes::violation(t, phase, status)
     {
         return Some((Loc::TokenHomes(l), what));
+    }
+    // WP-622: section 53 (`c_homes`).
+    if let Some(c) = &s.c_homes
+        && let Some((l, what)) = c_homes::violation(c, phase, status)
+    {
+        return Some((Loc::CHomes(l), what));
     }
     if let Some(w) = &s.watched_rows
         && let Some((l, what)) = watched::violation(w, phase, status)
@@ -505,6 +514,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (C_HOMES, section(s.c_homes.as_ref(), c_homes::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -572,6 +582,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             BASE_IMAGE,
             PENDING_SITES,
+            C_HOMES,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -617,6 +628,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        c_homes,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -811,6 +823,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (c_homes, c_homes_at) = match c_homes {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = c_homes::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (watched_rows, watched_rows_at) = match watched_rows {
         None => (None, None),
         Some(mut d) => {
@@ -975,6 +995,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         ownership,
         token_use,
         token_homes,
+        c_homes,
         watched_rows,
         facts,
         consulted,
@@ -1055,6 +1076,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a token_homes violation without token_homes"),
                 |o| o.of(l),
             ),
+            Loc::CHomes(l) => c_homes_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a c_homes violation without c_homes"), |o| o.of(l)),
             Loc::WatchedRows(l) => watched_rows_at.as_ref().map_or_else(
                 || unreachable!("a watched_rows violation without watched_rows"),
                 |o| o.of(l),
@@ -1124,7 +1148,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1157,6 +1181,7 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: C_HOMES, name: "c_homes", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1284,6 +1309,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
     }
+    if let Some(x) = &s.c_homes {
+        sections.push(("c_homes", c_homes::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1345,6 +1373,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        c_homes,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1433,6 +1462,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
     let token_homes =
         token_homes.map(|v| token_homes::read(v, &sections.key("token_homes"))).transpose()?;
+    let c_homes = c_homes.map(|v| c_homes::read(v, &sections.key("c_homes"))).transpose()?;
     let watched_rows =
         watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
     let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
@@ -1496,6 +1526,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         ownership,
         token_use,
         token_homes,
+        c_homes,
         watched_rows,
         facts,
         consulted,

@@ -1,0 +1,1 @@
+The limit: the definition moves in one file, the read-only declaration is read in another, and no reader has the pair. Right with clang 19 and g++ 14: a function (or variable) with C language linkage is one symbol, and each file has one name for it.

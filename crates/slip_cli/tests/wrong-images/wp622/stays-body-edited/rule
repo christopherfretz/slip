@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+stayer legacy::cs1()
+stayer legacy::cs2(int)

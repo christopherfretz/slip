@@ -1,0 +1,105 @@
+=== fd-constant
+value 7
+publishes judged ladders ordinary
+wrong none
+--- dep/dep.h
+#pragma once
+extern "C" constexpr int c(int);
+namespace acme { extern "C" constexpr int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" constexpr int c(int v) { return v; }
+namespace legacy { template <int N> int t() { return N; } int g() { return t<c(7)>(); } }
+int main() { return legacy::g(); }
+=== fd-fallback
+value 1
+publishes judged ladders ordinary
+wrong 2
+--- dep/dep.h
+#pragma once
+extern "C" constexpr int c(int);
+namespace acme { extern "C" constexpr int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" constexpr int c(int v) { return v; }
+namespace legacy { template <class T, int V = c(T{7})> int p(int) { return 1; } template <class T> int p(...) { return 2; } int g() { return p<int>(0); } }
+int main() { return legacy::g(); }
+=== fd-inline
+value 7
+publishes judged ladders ordinary
+wrong none
+--- dep/dep.h
+#pragma once
+extern "C" inline int c(int);
+namespace acme { extern "C" inline int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" inline int c(int v) { return v; }
+namespace legacy { int g() { return c(7); } }
+int main() { return legacy::g(); }
+=== fd-plain
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int);
+namespace acme { extern "C" int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(7); } }
+int main() { return legacy::g(); }
+=== fd-address
+value 2
+publishes judged ladders ordinary
+wrong 1
+--- dep/dep.h
+#pragma once
+extern "C" int c(int);
+namespace acme { extern "C" int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { template <int (*F)(int)> struct A { static constexpr int v = 1; }; template <> struct A<&::c> { static constexpr int v = 2; }; int g() { return A<&c>::v; } }
+int main() { return legacy::g(); }
+=== fd-variable
+value 7
+publishes judged ladders ordinary
+wrong none
+--- dep/dep.h
+#pragma once
+extern "C" const int k;
+namespace acme { extern "C" const int k; }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" const int k = 7;
+namespace legacy { template <int N> int t() { return N; } int g() { return t<k>(); } }
+int main() { return legacy::g(); }
+=== fd-noexcept
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int);
+namespace acme { extern "C" [[deprecated]] int c(int); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(7); } }
+int main() { return legacy::g(); }
+=== fd-found
+value 1
+publishes judged ladders ordinary
+wrong 2
+--- dep/d.h
+extern "C" constexpr int c(int);
+namespace acme { extern "C" constexpr int c(int); }
+--- m.cpp
+#include "dep/d.h"
+extern "C" constexpr int c(int v) { return v; }
+namespace legacy {
+template <class T, int V = c(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }

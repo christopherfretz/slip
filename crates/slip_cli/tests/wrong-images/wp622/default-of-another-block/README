@@ -1,0 +1,1 @@
+No C language linkage. The call finds the block-scope declaration, which has a default argument of its own, where it named the one of the namespace: 7 before and 5 after.

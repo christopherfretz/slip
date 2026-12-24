@@ -693,7 +693,7 @@ struct Differential {
 /// `slip verify`; the owned twin, the reference the key sets are compared with, by clang
 /// only, and every opening of the owned header stays. (The owned twin's verify verdict is
 /// the owned path's, outside WP-254: `not_verified` by the known classes
-/// `using_enum_unkept` (ledger row 73) and `c_linkage_stayer`, and by the TU-local
+/// `using_enum_unkept` (ledger row 73), and by the TU-local
 /// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
 /// reported with fix round 2.)
 fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> (Done, Done, Differential) {

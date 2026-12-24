@@ -3113,6 +3113,64 @@ language linkage (a class member has not, nor has an entity with internal
 linkage) follows from the rest of its stream; the key's parent uses the
 rule of §5.2.
 
+**C language linkage in more than one namespace** (WP-622). The key of a
+C-linkage entity names no namespace (§5.2), and each of its declarations is
+a member of the namespace around it. When these are more than one, the
+stream holds, in front of the `LinkageLang?`, `uv(2)`, then the count of
+the declarations a unit reads (§2.1) and for each, in declaration order:
+
+- `uv`: how many other namespaces were met before the first declaration of
+  its own;
+- `bool`: the declaration says `inline`;
+- `type?`: a variable's declared type, absent for a function.
+
+Then come the default arguments of these declarations, those at block scope
+and those made by instantiation left out: the count, and for each, in
+declaration and parameter order,
+
+- `uv`: the number of its namespace, as above;
+- `uv`: the position of its parameter;
+- `bool`: the parameter's row (§5.4 `ParamData`) does not hold this
+  expression.
+
+After the `LinkageLang?`, the expressions with `bool` set follow in that
+order, a `child` each.
+
+The global namespace is one of them; an inline or unnamed
+namespace is one of its own. A declaration at block scope counts for the
+namespace around the function, where the front end links it to the others.
+Of the numbers, `0, 0` are two declarations of one namespace, `0, 1` one
+each in two, `0, 1, 0` a third that is back in the first. An entity all of whose
+declarations share a namespace writes nothing here (its stream begins with
+the `LinkageLang?`, whose first byte is 0 or 1).
+
+The row names no namespace, so an edit that moves all declarations of one
+namespace together keeps it, and needs no rule for that. One that parts
+declarations which shared a namespace, or joins declarations which did not,
+changes it, and verify reports `changed`. [dcl.link]/7 makes the
+declarations one entity in either image, and clang 19 builds both to the
+same value. GCC 14 and 16 do not: each namespace has a declaration of its
+own there, which has no definition, no friends, no constant value and
+another address (`crates/slip_cli/tests/wrong-images/wp622`,
+`crates/slip_cli/tests/migrate_run/wp622_c_linkage.rs`). Which of them
+defines the entity is not in the unit: `verify.md` §4.6 compares it.
+
+The `bool` and the type are what a compiler reads of the declaration that
+name lookup finds, and not of the entity. GCC emits an `inline` function's
+definition for a use of the declaration that says `inline`, and a reference
+to a symbol for a use of the other. An array bound ([dcl.array]) and the
+alignment of a `typedef` belong to one declaration with Clang as well.
+Without them two declarations could change places. Attributes keep their
+places by §10.1. What else a declaration can say of itself either has to
+agree in all of them or has no meaning for a use; `docs/wp/WP-622.md` lists
+it.
+
+Default arguments belong to their namespace too ([dcl.fct.default]/4). The
+unit of the function holds the expression of every one, also of one that no
+call takes, and says which namespace gives it: else a default that changes
+places or gets another value would be seen only where a call takes it. A
+closure in one is numbered here (digest §4.3).
+
 ### `kiln_ast::decl::LinkageLang`
 
 `kind=enum; pin=extra`
@@ -3895,6 +3953,21 @@ Rules the rows refer to:
   (`ParamData` `default_arg`, `FieldData` `init`). The use writes its own
   node and, when Kiln rebuilt the initialiser for the use, the rebuilt
   expression (`ColdExprData` `default_arg_rewritten`).
+- **Which default a call uses** (WP-622). Declarations of one function in
+  different scopes have default arguments of their own
+  ([dcl.fct.default]/4): at block scope, or with C language linkage in two
+  namespaces. The function's unit writes one per parameter (§5.4
+  `ParamData`), and a call can take another. The parameter Kiln keeps in
+  the `CXXDefaultArgExpr` is that of the declaration lookup found and holds
+  its expression. If that expression is not the one the function's unit
+  writes, and its digest `H("slip.default.v1", expression)`, written with a
+  unit state of its own, is not the digest of that one either, the use
+  writes after its position `uv 1` and the digest. Else it writes nothing,
+  so equal defaults are not told apart. Two closures are, by their numbers,
+  whatever they return: each has objects of its own. The function's unit
+  holds the expression as well (§5.6), and so any cause in it. A call through an instantiated
+  declaration writes nothing: its default is the `default_argument` unit's
+  (§11.4).
 - **Opaque values.** An `OpaqueValueExpr` stands for the value of its
   source, which is evaluated once elsewhere. The walk numbers sources from
   0 in the order it first reaches them through an `OpaqueValueExpr` of the
@@ -4159,7 +4232,7 @@ Rules the rows refer to:
 | `CXXInheritedCtorInitExpr.aux-kind` | flag | in | enum ConstructionKind | bits 0-1 |
 | `CXXInheritedCtorInitExpr.aux-virtual-base` | flag | in | bit | bit 2 |
 | `CXXInheritedCtorInitExpr.a` | entity | in | ref | the inherited constructor |
-| `CXXDefaultArgExpr.a` | entity | in | uv | the parameter, by its position (`ParamData` `index`). The callee or constructor of the enclosing call names the function; the default is that of the declaration name lookup found at the call (`kiln_sema` expr.rs:6189), which a block-scope redeclaration with defaults of its own is, and that declaration writes it (in its unit, or for a block-scope redeclaration where `local::write_decl` meets it) |
+| `CXXDefaultArgExpr.a` | entity | in | uv | the parameter, by its position (`ParamData` `index`). The callee or constructor of the enclosing call names the function; the default is that of the declaration name lookup found at the call (`kiln_sema` expr.rs:6189), which a block-scope redeclaration with defaults of its own is, and that declaration writes it (in its unit, or for a block-scope redeclaration where `local::write_decl` meets it). Where the used expression is not the one the unit of the function writes (`written_default` of the declaration §2.3 reads it from), "Which default a call uses" below adds two rows |
 | `CXXDefaultArgExpr.b` | bookkeeping | out | - | the context of the use, which follows from where the expression is |
 | `CXXDefaultInitExpr.aux` | bookkeeping | out | - | always 1 |
 | `CXXDefaultInitExpr.a` | entity | in | ref | the field |
@@ -5850,6 +5923,11 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   when there is none), empty lists left out, preceded by their count;
   `opt`, present when there is a defining declaration, with its own
   list; the own lists of the declarations after it, as those before.
+  Of an entity with C language linkage that more than one namespace
+  declares (§5.6), empty lists are not left out when some list is not
+  empty (WP-622): GCC reads `const`, `weak`, `aligned`, `nonnull` or
+  `visibility` from the declaration that name lookup finds, so a node that
+  changes places with nothing is another program.
   Which declaration holds a node is kept because Kiln's code generation
   reads it:
   - `annotate` with its multiplicity: `ann_attrs` (kiln_codegen
@@ -5914,7 +5992,7 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   parts: `opt`, present when the function has a defining declaration,
   with the own list of its parameter *i*; then the own lists of the
   other declarations' parameters *i*, in chain order, empty lists left
-  out, preceded by their count. The definition's is apart because Kiln's
+  out (as above), preceded by their count. The definition's is apart because Kiln's
   function prolog reads `nonnull`, `align_value` and the parameter's
   `annotate` on the definition's own parameter only (kiln_codegen
   `class_b.rs:715`, `:718`, `annotate.rs:327`), while `noescape` and the
