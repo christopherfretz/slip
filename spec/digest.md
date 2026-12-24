@@ -1835,7 +1835,9 @@ The keys are sorted and duplicates removed. One key is written as
 named namespace has two view keys.
 
 *Named whole*: the namespace a using-directive at namespace scope
-nominates, and the target of a namespace alias. In a read-only file
+nominates, and the target of a namespace alias at namespace scope. (In a
+function each is a plain `Ref::unit` with the namespace's own key,
+`digest-kinds.md` §2.4.) In a read-only file
 (by the path of the file the declaration is written in) it is written
 with its key in the unmapped view (its one view key if it has no unmapped
 part), never `Ref::part`, and offers no alternate; a declaration entered
@@ -1863,7 +1865,10 @@ the same mapped key). The reading for `k` is `Ref::unit(k)` if the
 reference is whole for `k`, else `Ref::part(k, view)`, `view` the own
 view of the named namespace's own unit. The unit is written with the
 reading of the namespace's own key. A directive or an alias at block
-scope is written as before.
+scope writes one plain reference (`digest-kinds.md` §2.4), with the
+namespace's own key, and has no alternate (WP-602; `verify.md` §8). The
+namespace is the one it resolves to, so an alias it is written through does
+not count.
 
 **Alternates** (WP-143). For an owned whole-namespace reference
 (using-directive or namespace alias at namespace scope, `Walk::owned`,

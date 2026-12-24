@@ -37,6 +37,7 @@ use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
 use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, WitnessResult};
+use crate::corpus::generated::{GeneratedRun, Owned};
 use crate::corpus::iteration::{
     self, AUDIT_SKIPPED, SurveyReuse, SurveySnapshot, VERIFY_SOURCE_TOOL_JUDGE,
 };
@@ -105,6 +106,8 @@ pub struct Options {
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
     pub unobserved: Vec<PathBuf>,
+    /// A registry target's own generated files (WP-586); no command line has it.
+    pub generated: Vec<String>,
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
@@ -635,6 +638,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             readonly,
             rebuilt,
             unobserved,
+            generated: Vec::new(),
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget,
@@ -840,6 +844,8 @@ pub struct Migrated {
     pub kept: Option<(PathBuf, PathBuf)>,
     /// The run's history point, whether or not a history file got it.
     pub point: Value,
+    /// What the run read and wrote of the target's own generated files (WP-586).
+    pub generated: Option<GeneratedRun>,
 }
 
 /// [`run`] with parsed options, recording as `record` says.
@@ -866,8 +872,12 @@ pub fn run_recorded(
         )));
     }
     rename::check_database(&layout.database()).map_err(e)?;
-    let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
+    let (mut owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
+    let generated = Owned::take(c, &layout, &opts.generated, &readonly).map_err(e)?;
+    if let Some(g) = &generated {
+        owned.extend(g.paths(&layout));
+    }
     let slip = env.find_slip(repo, opts.slip.as_deref()).map_err(e)?;
     let slip_bytes =
         fs::read(&slip).map_err(|err| Failure::Error(format!("{}: {err}", slip.display())))?;
@@ -961,6 +971,7 @@ pub fn run_recorded(
         &readonly,
         &rebuilt,
         &unobserved,
+        generated.as_ref(),
         &slip,
         &slip_digest,
         &selection,
@@ -989,7 +1000,7 @@ pub fn run_recorded(
         None
     };
 
-    let (passed, run_fields) = match exec_result {
+    let (passed, run_fields, generated) = match exec_result {
         Ok(result) => result,
         Err(ExecuteFailure::UnlistedFiles(message)) => return Err(Failure::Error(message)),
         Err(ExecuteFailure::Run(message)) => {
@@ -1040,7 +1051,7 @@ pub fn run_recorded(
     } else if opts.iteration && !target.is_some_and(|t| t.defer_history) {
         say(out, &format!("history skipped (audit={AUDIT_SKIPPED})"));
     }
-    Ok(Migrated { passed, result, kept, point })
+    Ok(Migrated { passed, result, kept, point, generated })
 }
 
 enum ExecuteFailure {
@@ -1193,6 +1204,7 @@ fn execute_run(
     readonly: &[PathBuf],
     rebuilt: &[PathBuf],
     unobserved: &[PathBuf],
+    generated: Option<&Owned>,
     slip: &Path,
     slip_digest: &str,
     selection: &Value,
@@ -1203,7 +1215,7 @@ fn execute_run(
     env: &Env,
     total_start: Instant,
     out: &mut dyn Write,
-) -> Result<(bool, RunFields), ExecuteFailure> {
+) -> Result<(bool, RunFields, Option<GeneratedRun>), ExecuteFailure> {
     let verify_store_dir = work_dir.join("verify-store");
     let rounds_dir = work_dir.join("rounds");
     let patch_path = work_dir.join("final.patch");
@@ -1239,7 +1251,8 @@ fn execute_run(
         "--summary".into(),
         summary_path.clone().into(),
         "--relative-to".into(),
-        layout.src.clone().into(),
+        // The patch of a target with generated files reaches outside `src/`.
+        if generated.is_some() { &layout.dir } else { &layout.src }.into(),
     ];
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
@@ -1428,6 +1441,37 @@ fn execute_run(
             .to_owned()
             .into());
     }
+
+    let generated = generated
+        .map(|g| -> Result<_, String> {
+            let store = Store::open(migrate_store_dir, Access::Shared)
+                .map_err(|e| format!("cannot open the migrate store: {e}"))?;
+            let overlay = match summary.overlay_id.as_deref() {
+                None => None,
+                Some(id) => Some(
+                    Digest::from_hex(id).ok_or_else(|| format!("invalid overlay digest {id}"))?,
+                ),
+            };
+            let run = g.audit(&store, &plan_id, selected_observers(&plan, &opts.only), overlay)?;
+            // A failed fold gives the units no side, and its status is `error`.
+            let census = if fold_failed {
+                Value::Null
+            } else {
+                let sides = Sides::from_summary(&summary_val)?
+                    .ok_or("the migration summary has no `sides` for the generated census")?;
+                run.census(&store, &sides, (summary.pins.movers, summary.pins.stayers))?
+            };
+            say(out, &format!("generated: {} owned file(s) read by the units", run.inputs.len()));
+            for name in run.inputs.keys() {
+                let change = if run.rewritten.contains(name) { " (rewritten)" } else { "" };
+                say(out, &format!("  {name}{change}"));
+            }
+            Ok((run, census))
+        })
+        .transpose()?;
+    let generated_fields = generated.as_ref().map_or_else(Vec::new, |(run, census)| {
+        vec![("generated_census", census.clone()), ("generated_inventory", run.inventory())]
+    });
 
     // What was asked against what was achieved (§6.6.2): the fold's policy report,
     // and each witness bound by `slip units --name` and looked up in the run's sides.
@@ -2196,6 +2240,7 @@ fn execute_run(
         fields.extend(measurement.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
+        fields.extend(generated_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(reuse) = survey_reuse {
             fields.push((
@@ -2255,6 +2300,7 @@ fn execute_run(
     ];
     history.extend(measurement);
     history.extend(judge_fields(opts, used));
+    history.extend(generated_fields);
     history.extend(aliases);
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
@@ -2308,7 +2354,7 @@ fn execute_run(
     } else {
         say(out, &format!("corpus migrate: ok{iter_suffix}"));
     }
-    Ok((!matches!(status, "error" | "vacuous"), history))
+    Ok((!matches!(status, "error" | "vacuous"), history, generated.map(|(run, _)| run)))
 }
 
 /// One line of the verify report's `causes` table (`spec/verify.md` §7.1,
@@ -4433,7 +4479,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn say(out: &mut dyn Write, line: &str) {
+pub(crate) fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
 }
