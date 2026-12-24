@@ -437,8 +437,9 @@ fn wp709_a_macro_name_made_by_pasting_has_no_place() {
 /// Rule 6 (e). Only the original includes `h.h`, which changes between the map
 /// phase and the verify job. The observer is unverifiable and keeps the answer
 /// of rule 5: the key of the first expansion that has another than `K`. The
-/// changed file is found before any parse of the original. In the rows with
-/// `known` the map names the new file, so only that parse can fail.
+/// changed file is found by a guard before any parse of the original. In the
+/// rows with `known` the map names the new file, so only that parse can fail:
+/// guard R1, guard R2, and the parse for equal sums. The next test has G2.
 #[test]
 fn wp709_without_a_parse_of_the_original_rule_5_stays() {
     const CHANGED: &str = "struct New;\n";
@@ -499,5 +500,36 @@ int other() { return 5; }
             assert_eq!(failed.found, Some(sibling), "{std}: {failed:?}");
             assert!(!failed.name.contains("expansion"), "{std}: {failed:?}");
         }
+    }
+}
+
+/// Rule 6 (e), guard G2: the map shard lists `z.h`, which the parse of the
+/// original does not read.
+#[test]
+fn wp709_an_original_with_other_inputs_keeps_rule_5() {
+    let src = "int other() { return 5; }\n".to_owned() + OVERLOADS;
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        let fx = Fx::new("wp709-inputs", &[("a.cpp", &src), ("z.h", "")]);
+        let o = fx.observer("a.cpp", &[std], 0);
+        let mut map = MapTask::new().run(&fx.job(&o, Phase::Map, None)).unwrap();
+        let names = ["legacy::f(int)", "legacy::f(long)"];
+        let [key, sibling] = names.map(|name| fx.pre_key(&o, name));
+        let extra = FileRef { path: fx.path("z.h"), size: 0, content: content_digest(b"") };
+        map.inputs.as_mut().unwrap().push(extra);
+        fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
+        let edits = vec![
+            ("return 5", 0, lit("return 6")),
+            ("legacy", 0, lit("acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ];
+        let (overlay, id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
+        let declared = ns_declared("acme", "legacy", vec![]);
+        let shard = fx.verify_overlay(&o, id, &overlay, declared).0;
+        let verdict = shard.verdict.as_ref().unwrap();
+        assert_eq!(verdict.kind, VerdictKind::Unverifiable, "{std}: {verdict:?}");
+        assert!(verdict.reason.contains("z.h changed since the map phase"), "{std}: {verdict:?}");
+        let count = shard.counters.iter().find(|c| c.name == "verify.reparsed").unwrap();
+        assert_eq!(count.value, 1, "{std}");
+        assert_eq!(failed(&shard).found, Some(sibling), "{std}");
     }
 }

@@ -355,7 +355,7 @@ int b() { return legacy::second(); }\n";
     }
 }
 
-/// No edit may touch the macro.
+/// No edit may touch the macro, and with the old text the image does not parse.
 #[test]
 fn wp610_a_macro_in_a_read_only_header_stays() {
     let (overloads, own) = TWO.split_at(TWO.find("#define").unwrap());
@@ -371,6 +371,7 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
             let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
             assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            assert_eq!(reasons(&run, &header), BTreeSet::from(["diagnostic"]), "{tag}");
         }
     }
 }
