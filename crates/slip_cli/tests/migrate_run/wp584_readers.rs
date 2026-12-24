@@ -1,9 +1,10 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
 use super::*;
 use std::collections::BTreeMap;
@@ -328,7 +329,7 @@ fn wp584_an_enumerator_by_a_using_declaration_is_published() {
         ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
         ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
     ];
-    let gcc = gcc();
+    let gcc = gcc("an enumerator by a using-declaration");
     for (name, declared, used) in programs {
         let main =
             format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");

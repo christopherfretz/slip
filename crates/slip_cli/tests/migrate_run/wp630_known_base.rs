@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
-use super::wp584_compilers::{code_at, gcc, with_linker};
+use super::built::{gcc, with_linker};
+use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::*;
 use std::io::Write as _;
@@ -266,7 +267,7 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
         let said = "\nskipped: g++-13: not on PATH\n";
         std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
-    gcc13.into_iter().chain(gcc()).collect()
+    gcc13.into_iter().chain(gcc("a qualifier after a member access")).collect()
 }
 
 /// The class behind the dependent base has a member class with the name of a namespace,

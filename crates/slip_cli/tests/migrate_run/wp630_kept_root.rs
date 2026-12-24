@@ -3,8 +3,9 @@
 //! values are those of GCC 13, GCC 14 and Clang. The two programs of this kind that end
 //! wrong are in `wp630_flipped_value.rs`
 //! (`wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`).
+use super::built::with_linker;
 use super::wp463_ladders;
-use super::wp584_compilers::{code_at, with_linker};
+use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected};
 use super::wp630_known_base::both_gcc;
 use super::*;

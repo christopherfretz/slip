@@ -7,7 +7,8 @@
 //! and Clang. The judged engine and the site ladders publish nothing for any of them but
 //! one, and `slip verify` refuses the image that a person would write. The one that is
 //! published is `wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`.
-use super::wp584_compilers::{code_at, with_linker};
+use super::built::with_linker;
+use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
