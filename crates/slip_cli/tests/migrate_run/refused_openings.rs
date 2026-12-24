@@ -11,7 +11,7 @@ use super::built::{gcc, with_linker};
 use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-const ORDINARY: &[&str] = &[];
+pub(super) const ORDINARY: &[&str] = &[];
 pub(super) const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
 pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 pub(super) const ASSUME: &str = "--placement-assumptions";
@@ -24,6 +24,7 @@ namespace legacy {
 class Fn;
 template <class T> struct Info { static int id() { return 1; } };
 template <class T> int tell(const T &t) { return t.bits; }
+template <class T> bool same(const T &a, const T &b) { return a == b; }
 inline int put(long) { return 2; }
 }
 #define WRAP(ty, ref) inline ty *unwrap(ref p) { return reinterpret_cast<ty *>(p); }
@@ -116,7 +117,7 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 
 pub(super) struct Ran {
     root: case_scratch::Scratch,
-    summary: Value,
+    pub(super) summary: Value,
     pub(super) out: String,
 }
 
@@ -134,12 +135,12 @@ impl Ran {
         (text != fs::read(path).unwrap()).then(|| String::from_utf8(text).unwrap())
     }
 
-    fn stop(&self) -> &str {
+    pub(super) fn stop(&self) -> &str {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
     /// The files that the published image changes.
-    fn published(&self, files: &Files) -> Vec<&'static str> {
+    pub(super) fn published(&self, files: &Files) -> Vec<&'static str> {
         let Some(overlay) = get_str(&self.summary, "overlay") else { return Vec::new() };
         let mut names: Vec<_> =
             files.iter().map(|f| f.0).filter(|name| self.text(overlay, name).is_some()).collect();
@@ -150,7 +151,7 @@ impl Ran {
     /// Each plan that was made again for an opening that is not written, as
     /// `file: units (reason)`, with `named` if the refusal names the unit and
     /// not all of its opening stays, and `+ units` for those tied to them.
-    fn kept(&self) -> Vec<String> {
+    pub(super) fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
         let ladders = rows(&self.summary, "rounds")[0].get("site_ladders").unwrap();
         let short = |v: &Value| get_str(v, "name").unwrap().replace("legacy::", "");
@@ -185,7 +186,8 @@ pub(super) fn run(
     options: &[&str],
     gcc: Option<&oracle::Subject>,
 ) -> Ran {
-    let root = test_root(&format!("refused-opening-{tag}-{standard}{}", options.concat()));
+    let options_name = options.concat().replace('/', "-");
+    let root = test_root(&format!("refused-opening-{tag}-{standard}{options_name}"));
     let (src, dep) = (root.join("src"), root.join("dep"));
     fs::create_dir(&src).unwrap();
     fs::create_dir(&dep).unwrap();
@@ -194,7 +196,8 @@ pub(super) fn run(
         fs::write(src.join(name), text).unwrap();
     }
     let include = format!("-I{}", dep.display());
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["m.cpp"], standard);
+    let units: Vec<_> = files.iter().map(|f| f.0).filter(|name| name.ends_with(".cpp")).collect();
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     let commands = fs::read_to_string(&cdb).unwrap();
     fs::write(&cdb, commands.replace("\"-c\"", &format!("\"{include}\", \"-c\""))).unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
@@ -239,8 +242,8 @@ pub(super) type End = (&'static str, &'static [&'static str]);
 /// Some opening cannot be cut at its stayer. The engine and the ladders make
 /// `kept` stay, plan again and publish `changed` at the first judgment, or end
 /// with the sources if nothing is left to move. The ordinary mode learns of the
-/// refusal after its first round and keeps every mover of the file then. It
-/// ends with `ordinary`.
+/// refusal after its first round and keeps what its refusals name then. It ends
+/// with `ordinary`.
 pub(super) fn kept(
     tag: &str,
     files: &Files,

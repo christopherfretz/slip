@@ -1126,8 +1126,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )? {
                 sweep::Outcome::Done(result) => *result,
                 sweep::Outcome::Replan(next) => {
-                    // These are keys of current movers. Each return to fold
-                    // strictly grows its input. No planner refusal can do so.
+                    // These are keys of current movers, so each return to fold
+                    // strictly grows its input. A judgment names them, or a
+                    // refusal of the planner (`sweep::unwritten`).
                     for key in next.pins {
                         if !pins.adopted.insert(key) {
                             return Err(Failure::Input(format!(

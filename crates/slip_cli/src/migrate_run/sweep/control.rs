@@ -57,6 +57,7 @@ impl Frame {
             definitions: _,
             stringized: _,
             refusals: _,
+            refused: _,
             contested: _,
             // The same, but for `directive_sites` and `alias_slots`, which each
             // comparison fills afresh before it reads them.

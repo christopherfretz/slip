@@ -473,6 +473,7 @@ pub(super) struct Projection {
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
     refusals: unwritten::Refusals,
+    refused: unwritten::Movers,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
@@ -1672,6 +1673,7 @@ impl Projection {
         if winner.is_some() && stop != "base_verified" {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
+        census.refused = self.refused;
         census.report(&mut report);
         let aliases = winner.as_ref().map(|w| self.trials.live_aliases(&w.set)).unwrap_or_default();
         if let Value::Object(fields) = &mut report {
@@ -1951,6 +1953,13 @@ pub(super) fn record_sides(
         let frozen = withdrawn.contains(&key);
         let cause = result.held.get(&key);
         let held = result.census.held.get(&key);
+        let mut at = cause.map(|h| &h.site);
+        // A refused opening is why the unit has its old text, and where.
+        let mut base = || {
+            let Some((why, opening)) = result.census.refused.get(&key) else { return "base" };
+            at = Some(opening);
+            why.as_str()
+        };
         if reported.contains(&key) {
             continue;
         }
@@ -1968,12 +1977,9 @@ pub(super) fn record_sides(
             },
             arm: if let Some(h) = cause {
                 // Refine only the label. Preserve the recorded hold and its provenance.
-                if h.reason == "base"
-                    && h.pin.is_none()
-                    && !pinned
-                    && result.census.findings.contains_key(&key)
-                {
-                    "rung_zero"
+                if h.reason == "base" && h.pin.is_none() && !pinned {
+                    let found = result.census.findings.contains_key(&key);
+                    if found { "rung_zero" } else { base() }
                 } else {
                     h.reason
                 }
@@ -1986,15 +1992,15 @@ pub(super) fn record_sides(
             } else if result.winner.is_none() {
                 "abandoned"
             } else if identity {
-                "base"
+                base()
             } else {
                 held.expect("unselected declaration")
             }
             .into(),
             via: cause.and_then(|h| h.pin).map(|pin| (pin, label(&pin))).into_iter().collect(),
             via_count: u64::from(cause.is_some_and(|h| h.pin.is_some())),
-            at: cause.map(|h| {
-                let (path, lo, _, _) = coordinates(&h.site);
+            at: at.map(|site| {
+                let (path, lo, _, _) = coordinates(site);
                 (path.to_vec(), lo)
             }),
         });

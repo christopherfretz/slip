@@ -351,6 +351,36 @@ mod tests {
         assert_eq!(finding_id(&rounds, &Digest([9; 32])), Value::Null);
     }
 
+    /// Spec §9, WP-726. A unit can have a pin and stay for another rule. Its
+    /// row has no `cause` then, as `pinned_by_class` counts it nowhere.
+    #[test]
+    fn only_a_row_of_a_pin_has_the_cause_of_the_pin() {
+        use slip_model::migrate::StayReason::{S6Pin, S8Frozen};
+        let keys = [Digest([1; 32]), Digest([2; 32])];
+        let mut fold = crate::migrate_run::issues::tests::fold_with_movers(&[]);
+        for (key, rule, arm) in [(keys[0], S6Pin, "pin"), (keys[1], S8Frozen, "failed_reader")] {
+            fold.stayer_units.push(key);
+            let (name, arm) = (String::new(), arm.to_owned());
+            let why = slip_reduce::fold::StayWhy {
+                key,
+                rule: Some(rule),
+                arm,
+                name,
+                via: vec![],
+                via_count: 0,
+                at: None,
+            };
+            fold.stay_why.push(why);
+        }
+        let pinned = keys.map(|key| (key, BTreeSet::from(["judge".to_owned()]))).into();
+        let census = summary(Some(&fold), None, &pinned, &BTreeMap::new(), &[], true);
+        let Some(Value::Array(rows)) = census.get("rows") else { panic!("{census:?}") };
+        let causes: Vec<_> = rows.iter().map(|row| row.get("cause")).collect();
+        assert_eq!(causes, [Some(&Value::Str("judge".into())), None]);
+        let classes = census.get("pinned_by_class").unwrap();
+        assert_eq!(classes.get("judge"), Some(&json_u64(1)));
+    }
+
     #[test]
     fn wp501_unexplained_is_a_visible_defect() {
         let mut report = Vec::new();
