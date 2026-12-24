@@ -696,7 +696,9 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   instance rows carry the bindings, and the fold unions their edges across
   observers. An unresolved friend with neither a dependent `FriendForm`
   nor a dependent friend type refuses with `unit_unknown`.
-  A qualified friend is an ordinary reference.
+  A qualified friend is an ordinary reference. So is an unqualified one
+  whose entity a read-only file declares, if its name can take a path
+  (WP-718, `spec/landed/migrate/WP-718.md`).
   A hidden declaration written by the class still contributes its member
   span there. A friend definition whose recorded extent lies inside its
   lexical class's body shares that class's disposition through a physical
@@ -860,7 +862,10 @@ of these ways, or the extract fails closed:
 The check runs after the members of every opening are collected: every
 declaration row of `decl_extents` under `from` in an owned file that is its
 own namespace-scope unit and has a unit key must have that key among the
-TU's recorded members or `outside`. It catches, for example, an owned header
+TU's recorded members or `outside`. A friend declaration of an entity
+that a read-only file declares is excepted: the entity stays, and the friend
+is a part of its class (WP-718). The other owned declarations of the entity
+are checked, whether they come before the friend or after it. It catches, for example, an owned header
 included inside a read-only file's `namespace legacy { #include "y.h" }`:
 `y.h`'s units are under `from`, written in an owned file, and inside no
 opening of an owned file. The fold's mover check (§4.3) stays as the second
@@ -3959,10 +3964,10 @@ round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
 claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
 proposed spelling that adds leading `::` to a function or variable, moving
-or retained, requires the exact-site certificate in §11.5 (WP-252). Clang 19 and verify reject the image of
-a moved `inline int cf(int)` that redeclares a dependency's retained
-`extern "C"` `legacy::cf`. The image is `inline int ::legacy::cf(int)`
-inside `namespace acme` (`rq_c1b_clinkage_unqualified_redecl_rejected`).
+or retained, requires the exact-site certificate in §11.5 (WP-252). An owned
+`inline int cf(int)` that redeclares a dependency's `extern "C"` `legacy::cf`
+stays beside it (WP-622), so no such spelling is proposed for it
+(`rq_c1b_clinkage_unqualified_redecl_kept`).
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
@@ -4304,16 +4309,16 @@ the bar, or `contested_unseen` not 0 from another cause, stops the unit.
 
 P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
 function declared in the old root by a read-only dependency and called
-unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`); when lookup finds
-a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
+unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`), and so is one
+that finds an owned declaration of the same C entity, which stays with the
+dependency's (`c1b`, WP-622); a using-shadow
 in a moving opening found through `legacy::x` is `reroot` although its entity
 is `Out` (`rq_row_found_side_using_shadow`).
 
 Since WP-234 holds the caller of a read-only dependency's declaration in the
 old root, `c1` and `c1b` as written above (no other declaration in `g`'s
-opening) plan `g` as staying: `c1` keeps (found `S`, holder `S`) and `c1b`
-spells toward the `M` view (found `M`, holder `S`), both in a basis the census
-accepts (`rq_row_class_c_linkage_held_caller`). The outcomes above are reached
+opening) plan `g` as staying: both keep (found `S`, holder `S`), in a basis
+the census accepts (`rq_row_class_c_linkage_held_caller`). The outcomes above are reached
 only when the opening also holds a mover, so that it is renamed whole and `g`
 breaks H (a broken basis; `rq_row_class_c_linkage_found_decl_side`). Their
 fixtures need that mover to stay reachable after WP-234 until a basis exists in

@@ -4,6 +4,7 @@
 //! (work package WP-006).
 
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
+use crate::c_homes::CEntity;
 use crate::digests::Digests;
 use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
@@ -141,6 +142,10 @@ pub struct Shard {
     /// `spec/digest.md` §8.2; WP-294); only for phase `Verify` and status
     /// `Ok`, and absent when it would be empty.
     pub token_homes: Option<Vec<TokenHomes>>,
+    /// Section 53: the namespaces that declare each entity with C language
+    /// linkage (`spec/verify.md` §4.6, WP-622); only for phase `Map` and
+    /// status `Ok`, and absent when it would be empty.
+    pub c_homes: Option<Vec<CEntity>>,
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,

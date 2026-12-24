@@ -1777,10 +1777,10 @@ const C1_PRE: &str = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\"
 /// into `acme`. clang 19: a dependency's `legacy::f(1.5)` returns 1 before and 0 after
 /// (`probes/clang.txt` of re-check d), nothing diagnosed. Fix round 3 wrote no line for
 /// the C-linkage key and verify accepted it. Now the harness writes `stayer @<key>` for
-/// it, `slip declare` covers it with itself and verify finds it `unfit`: rejected, with
-/// the planner's own keys (no policy line is given to the hook).
+/// it, `slip declare` covers it with itself and verify finds that it moved (WP-622):
+/// rejected, with the planner's own keys (no policy line is given to the hook).
 #[test]
-fn planner_c_linkage_stayer_is_rejected() {
+fn planner_c_linkage_stayer_moved_is_rejected() {
     let (_fixture, kept) = cases::planner_kept(
         "fr4_c1_planner",
         &[("a.cpp", C1_PRE)],
@@ -1797,40 +1797,19 @@ fn planner_c_linkage_stayer_is_rejected() {
     let r = rejected(verify_cli::verify_image(&work, &img));
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
     assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
-    let unfit: Vec<&String> = r.lines.iter().filter(|l| l.starts_with("kept unfit ")).collect();
-    assert_eq!(unfit.len(), 1, "{}\n{declared}", r.text);
-    let key = &unfit[0]["kept unfit ".len()..][..16];
-    assert_eq!(
-        r.lines,
-        [
-            format!("kept unfit {key} acme::f(double)"),
-            format!("kept unheld {key} acme::f(double)"),
-            "observers verified=1".to_owned(),
-            "verdict not_verified".to_owned(),
-        ],
-        "{}",
-        r.text
-    );
-    // The right image (both stay, `m` moves) is rejected the same way: a known
-    // over-rejection until the C-linkage package (design 220r2 §1, O1), never accepted.
+    let changed = "finding changed 1 legacy::f(double)";
+    assert!(r.lines.iter().any(|l| l == changed), "{}\n{declared}", r.text);
+    assert!(r.lines.iter().all(|l| !l.starts_with("kept unfit ")), "{}", r.text);
+    assert_eq!(r.lines.last().map(String::as_str), Some("verdict not_verified"), "{}", r.text);
+    // The right image (both stay, `m` moves) is accepted.
     let right = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\" int f(double) { return 1; }\n}\n\
                  namespace acme {\nint m() { return 2; }\n}\n\
                  int u() { return legacy::f(1) + legacy::f(1.5) + acme::m(); }\n";
     let root2 = tree("fr4-c1-right", C1_PRE, right);
     let (p2, q2, work2) = (root2.join("pre"), root2.join("post"), root2.join("work"));
     let img = Image { kept_keys: &kept, ..image(&p2, &q2, &[]) };
-    let r2 = rejected(verify_cli::verify_image(&work2, &img));
-    assert_eq!(
-        r2.lines,
-        [
-            format!("kept unfit {key} legacy::f(double)"),
-            format!("kept unheld {key} legacy::f(double)"),
-            "observers verified=1".to_owned(),
-            "verdict not_verified".to_owned(),
-        ],
-        "{}",
-        r2.text
-    );
+    let verified = verify_cli::verify_image(&work2, &img);
+    assert_eq!(verified, Outcome::Verified);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&root2);
 }

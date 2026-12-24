@@ -1,0 +1,1 @@
+The default argument itself is edited, in a declaration that is not the first of `c`. The unit of `c` holds the defaults of all its declarations, so `c` differs, and so does the call that uses this one: 7 before and 8 after.

@@ -1,0 +1,143 @@
+=== rq-c1b
+value 3
+publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
+--- dep/c.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/c.h"
+namespace legacy { extern "C" { inline int cf(int) { return 3; } } }
+int cf(long) { return 2; }
+namespace legacy { int g() { return cf(1); } }
+int main() { return legacy::g(); }
+=== wp406-c-var
+value 1
+publishes judged ladders ordinary
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { extern int c_var; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct M { unsigned long long v; }; extern "C" { extern int c_var; }
+namespace literals { constexpr M operator""_m(unsigned long long v) { return {v}; } } }
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern "C" { int c_var = 1; }
+int main() { return k(); }
+=== rq-c1b-alone
+value 3
+publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
+--- dep/c.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/c.h"
+namespace legacy { extern "C" { inline int cf(int) { return 3; } } }
+namespace legacy { int g() { return cf(1); } }
+int main() { return legacy::g(); }
+=== n38-owned
+value 42
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { struct Dep {}; }
+--- acme.h
+#pragma once
+namespace acme { extern "C" int c_fn(int); }
+--- m.cpp
+#include "dep/dep.h"
+#include "acme.h"
+namespace legacy { struct Mine { int n; }; extern "C" int c_fn(int); int q() { return Mine{1}.n; } }
+int main() { return legacy::c_fn(1) + legacy::q(); }
+--- b.cpp
+extern "C" int c_fn(int a) { return a + 40; }
+=== n38-owned-def
+value 42
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { struct Dep {}; }
+--- acme.h
+#pragma once
+namespace acme { extern "C" int c_fn(int); }
+--- m.cpp
+#include "dep/dep.h"
+#include "acme.h"
+namespace legacy { struct Mine { int n; }; extern "C" int c_fn(int a) { return a + 40; } int q() { return Mine{1}.n; } }
+int main() { return legacy::c_fn(1) + legacy::q(); }
+--- b.cpp
+int unused_b;
+=== rqt-found
+value 1
+publishes judged ladders ordinary
+--- dep/dep.h
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { inline int cf(int) { return 0; } } }
+int cf(long) { return 2; }
+namespace legacy { int g() { return cf(1); } int m() { return 1; } }
+int main() { return legacy::g() + legacy::m(); }
+=== rqt-held
+value 0
+publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
+--- dep/dep.h
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { inline int cf(int) { return 0; } } }
+int cf(long) { return 2; }
+namespace legacy { int g() { return cf(1); } }
+int main() { return legacy::g(); }
+=== rqt-found-v
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { inline int cf(int) { return 40; } } }
+int cf(long) { return 20; }
+namespace legacy { int g() { return cf(1); } int m() { return 1; } }
+int main() { return legacy::g() + legacy::m(); }
+=== rqt-found-c
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+namespace legacy { extern "C" constexpr int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { constexpr int cf(int) { return 40; } } }
+constexpr int cf(long) { return 20; }
+namespace legacy { int g() { constexpr int k = cf(1); return k; } int m() { return 1; } }
+int main() { return legacy::g() + legacy::m(); }
+=== rqt-held-v
+value 40
+publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
+--- dep/dep.h
+namespace legacy { extern "C" int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { inline int cf(int) { return 40; } } }
+int cf(long) { return 20; }
+namespace legacy { int g() { return cf(1); } }
+int main() { return legacy::g(); }
+=== rqt-held-c
+value 40
+publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
+--- dep/dep.h
+namespace legacy { extern "C" constexpr int cf(int); }
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { extern "C" { constexpr int cf(int) { return 40; } } }
+constexpr int cf(long) { return 20; }
+namespace legacy { int g() { constexpr int k = cf(1); return k; } }
+int main() { return legacy::g(); }

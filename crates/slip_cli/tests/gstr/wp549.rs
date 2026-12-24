@@ -11,13 +11,22 @@ enum Calls {
 }
 
 fn equal_sums(calls: Calls, drift: bool) -> Shard {
+    let shard = equal_sums_beside(calls, drift, ("", &[]));
+    assert_eq!(counter(&shard, "verify.groups.differing"), 0);
+    shard
+}
+
+/// `beside` is source text that stands behind the overloads, and the edits
+/// that the image makes in it.
+fn equal_sums_beside(calls: Calls, drift: bool, beside: (&str, &[(&str, usize, &str)])) -> Shard {
+    let (text, more) = beside;
     let body = match calls {
         Calls::Three => "CALL(1); CALL(1L); CALL(1.0);",
         Calls::PostOnly | Calls::Unused => "OLD(1);",
     };
     let source = format!(
         "namespace legacy {{ int f(int); int f(long); int f(double); }}
-#define CALL(x) legacy::f(x)
+{text}#define CALL(x) legacy::f(x)
 #define OLD(x) legacy::f(x)
 void use() {{ {body} }}
 "
@@ -38,27 +47,25 @@ void use() {{ {body} }}
     map.validate().unwrap();
     fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
     let key = fx.pre_key(&o, "legacy::f(int)");
-    let mut edits = vec![
-        ("namespace legacy", 0, lit("namespace acme")),
-        ("legacy::f", 0, spelled(0, "acme::f")),
-        ("legacy::f", 1, lit("acme::f")),
-    ];
+    let mut edits = vec![("namespace legacy", 0, lit("namespace acme"))];
+    edits.extend(more.iter().map(|&(from, nth, to)| (from, nth, lit(to))));
+    edits.push(("legacy::f", 0, spelled(0, "acme::f")));
+    edits.push(("legacy::f", 1, lit("acme::f")));
     if matches!(calls, Calls::PostOnly) {
         edits.push(("OLD(1)", 0, lit("CALL(1)")));
     }
     let (image, id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
     let (shard, _) = fx.verify_overlay(&o, id, &image, ns_declared("acme", "legacy", vec![]));
     assert_eq!(shard.digests.as_ref().unwrap().tu, map.digests.unwrap().tu, "{:?}", shard.verdict);
-    let counter = |name: &str| shard.counters.iter().find(|c| c.name == name).map(|c| c.value);
-    assert_eq!(counter("verify.groups.differing"), Some(0));
     shard
 }
 
+fn counter(shard: &Shard, name: &str) -> u64 {
+    shard.counters.iter().find(|c| c.name == name).unwrap().value
+}
+
 fn check_reparse(shard: &Shard, expected: u64) {
-    assert_eq!(
-        shard.counters.iter().find(|c| c.name == "verify.reparsed").unwrap().value,
-        expected
-    );
+    assert_eq!(counter(shard, "verify.reparsed"), expected);
 }
 
 #[test]
@@ -101,4 +108,40 @@ fn wp549_equal_sums_skip_the_extra_parse_without_a_participating_expansion() {
     let shard = equal_sums(Calls::Unused, false);
     assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
     check_reparse(&shard, 0);
+}
+
+/// verify.md §4.6 (WP-622): `hv` has C language linkage and two namespaces
+/// declare it, so no digest holds the names of the two, and the sums are
+/// equal. The image that leaves its declaration behind is refused all the
+/// same, and the macro body has its answer from the same parse of the
+/// original. The image that moves the declaration is verified.
+#[test]
+fn wp622_equal_sums_with_a_macro_body_and_a_c_function_of_two_namespaces() {
+    let text = "namespace legacy { extern \"C\" int hv(int); }\n\
+                namespace other { extern \"C\" int hv(int); }\n";
+    for calls in [Calls::Three, Calls::PostOnly] {
+        for (more, moved) in
+            [(&[][..], false), (&[("namespace legacy", 1, "namespace acme")], true)]
+        {
+            let shard = equal_sums_beside(calls, false, (text, more));
+            let verdict = shard.verdict.as_ref().unwrap();
+            let changed: Vec<_> = verdict.findings.iter().map(|f| (f.kind, &*f.name)).collect();
+            if moved {
+                assert_eq!((verdict.kind, &*changed), (VerdictKind::Verified, &[][..]));
+            } else {
+                assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+                assert_eq!(changed, [(FindingKind::Changed, "legacy::hv(int)")]);
+            }
+            let slots = shard.spellings.as_ref().unwrap();
+            if matches!(calls, Calls::PostOnly) {
+                let [failure] = slots.failed.as_slice() else { panic!("{slots:?}") };
+                assert!(failure.name.contains("missing before edit"), "{failure:?}");
+            } else {
+                assert_eq!(slots.held, [Span { first: 0, count: 1 }], "{slots:?}");
+            }
+            // The function's own group is compared though its sums are equal.
+            assert_eq!(counter(&shard, "verify.groups.differing"), u64::from(!moved));
+            check_reparse(&shard, 1);
+        }
+    }
 }

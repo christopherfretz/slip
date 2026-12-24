@@ -1676,10 +1676,10 @@ fn rq_row_class_c_linkage_found_decl_side() {
     let r = c1.row(3, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
     assert_eq!(r.proposal_text, "spell_s legacy", "{d}");
-    // `c1b`: the same C entity is also declared by an owned block that moves, and
-    // lookup finds that declaration (M): kept (`g`'s block holds a mover too, as
-    // in `c1`). The entity (the dependency's first
-    // declaration, S) would spell it (RQ-4). Renamed whole (`Case::whole`).
+    // `c1b`: an owned block defines the same C entity. It stays with the
+    // dependency's declaration (WP-622), so lookup finds a declaration on the S
+    // side and the call is spelled toward the S view, as in `c1` (`g`'s block holds
+    // a mover too). Renamed whole (`Case::whole`).
     let c1b = one_whole(
         "rq-c1b",
         &[
@@ -1701,7 +1701,7 @@ fn rq_row_class_c_linkage_found_decl_side() {
     assert!(c1b.census.is_err(), "{d}");
     let r = c1b.row(4, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
-    assert_eq!(r.proposal, Proposal::Keep, "{d}");
+    assert_eq!(r.proposal_text, "spell_s legacy", "{d}");
 }
 
 #[test]
@@ -2648,8 +2648,9 @@ fn rq_world_keep_beside_replace_is_m() {
 /// FR3 F3: the `c1`/`c1b` shapes without a mover, as `main` plans them since
 /// WP-234. `c1`: the call to the dependency's `extern "C"` `cf` holds `g` (σ S),
 /// so its opening is kept, `g` is `S` and the row keeps; the census holds. `c1b`:
-/// lookup finds the owned `cf`, whose opening moves (M), from the held `g` (S):
-/// spelled toward the M view; the census holds.
+/// lookup finds the owned `cf`, which stays with the dependency's declaration of
+/// the same C entity (WP-622), from the held `g` (S): the row keeps; the census
+/// holds.
 #[test]
 fn rq_row_class_c_linkage_held_caller() {
     let c1 = one(
@@ -2690,7 +2691,7 @@ fn rq_row_class_c_linkage_held_caller() {
     assert!(c1b.census.is_ok(), "{:?}\n{d}", c1b.census);
     let r = c1b.row(4, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
-    assert_eq!(r.proposal_text, "spell_m legacy", "{d}");
+    assert_eq!(r.proposal_text, "keep", "{d}");
 }
 
 /// FR3 F2, a variant: a using-shadow counts as itself (§11.1), so its view is the

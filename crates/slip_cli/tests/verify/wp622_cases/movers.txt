@@ -1,0 +1,593 @@
+=== inline ns: mover
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { inline namespace v1 { extern "C" int w(int a) { return a; } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { inline namespace v1 { extern "C" int w(int a) { return a; } } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== inline ns: mover out of v1
+want changed legacy::v1::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { inline namespace v1 { extern "C" int w(int a) { return a; } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== unnamed ns: moves
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { namespace { extern "C" int w(int a) { return a; } } int k() { return w(1); } }
+namespace legacy { int m() { return legacy::k(); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { namespace { extern "C" int w(int a) { return a; } } int k() { return w(1); } }
+namespace acme { int m() { return acme::k(); } }
+int main() { return acme::m(); }
+=== unnamed ns: w and k to beta
+want changed legacy::(anonymous namespace)::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { namespace { extern "C" int w(int a) { return a; } } int k() { return w(1); } }
+namespace legacy { int m() { return legacy::k(); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { namespace { extern "C" int w(int a) { return a; } } int k() { return w(1); } }
+namespace acme { int m() { return beta::k(); } }
+int main() { return acme::m(); }
+=== unnamed ns: only w to beta
+want changed legacy::(anonymous namespace)::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { namespace { extern "C" int w(int a) { return a; } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { namespace { extern "C" int w(int a) { return a; } } }
+namespace acme { int m() { return beta::w(1); } }
+int main() { return acme::m(); }
+=== unnamed ns: w left
+want changed legacy::(anonymous namespace)::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { namespace { extern "C" int w(int a) { return a; } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy { namespace { extern "C" int w(int a) { return a; } } }
+namespace acme { int m() { return legacy::w(1); } }
+int main() { return acme::m(); }
+=== variable: mover to beta
+want changed legacy::w
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { int w = 3; } }
+namespace legacy { int m() { return legacy::w; } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" { int w = 3; } }
+namespace acme { int m() { return beta::w; } }
+int main() { return acme::m(); }
+=== mover moves
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== mover to beta
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return beta::w(1); } }
+int main() { return acme::m(); }
+=== mover to global
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+extern "C" int w(int a) { return a; }
+namespace acme { int m() { return ::w(1); } }
+int main() { return acme::m(); }
+=== mover left behind
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return legacy::w(1); } }
+int main() { return acme::m(); }
+=== nested mover left behind
+want changed legacy::in::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy::in { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::in::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy::in { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return legacy::in::w(1); } }
+int main() { return acme::m(); }
+=== nested mover up to acme
+want changed legacy::in::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy::in { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::in::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== global, into acme
+want changed w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+extern "C" int w(int a) { return a; }
+namespace beta { int z(); }
+namespace legacy { int m() { return ::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== own line, moved as it says
+want refused
+--- rule
+relocate legacy::w(int) => acme::w
+--- pre
+namespace beta { int z(); }
+namespace acme { int q(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { int q(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return acme::w(1); } }
+int main() { return legacy::m(); }
+=== own line, moved elsewhere
+want refused
+--- rule
+relocate legacy::w(int) => acme::w
+--- pre
+namespace beta { int z(); }
+namespace acme { int q(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { int q(); }
+namespace beta { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return beta::w(1); } }
+int main() { return legacy::m(); }
+=== two declarations move
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== two declarations, one left
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== two declarations, both to beta
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a); }
+namespace beta { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return beta::w(1); } }
+int main() { return acme::m(); }
+=== redeclaration added, same namespace
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== redeclaration added in beta
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== redeclaration added in legacy
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== declaration in beta removed
+want changed beta::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== declaration beta -> gamma
+want changed beta::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a); }
+namespace gamma { int y(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace gamma { extern "C" int w(int a); }
+namespace gamma { int y(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== friend in other, definition to beta
+want changed other::hv(other::K *)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace other { extern "C" { class K { int n = 1; friend int hv(K *); }; } }
+namespace other { extern "C" int hv(other::K *k) { return k->n; } }
+namespace legacy { int moves(); }
+int main() { other::K k; return other::hv(&k); }
+--- post
+namespace beta { int z(); }
+namespace other { extern "C" { class K { int n = 1; friend int hv(K *); }; } }
+namespace beta { extern "C" int hv(other::K *k) { return k->n; } }
+namespace acme { int moves(); }
+int main() { other::K k; return beta::hv(&k); }
+=== friend and definition move
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { class K { int n = 1; friend int hv(K *); }; } }
+namespace legacy { extern "C" int hv(K *k) { return k->n; } }
+namespace legacy { int mm(); }
+int main() { legacy::K k; return legacy::hv(&k); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" { class K { int n = 1; friend int hv(K *); }; } }
+namespace acme { extern "C" int hv(K *k) { return k->n; } }
+namespace acme { int mm(); }
+int main() { acme::K k; return acme::hv(&k); }
+=== using-declaration of a third namespace moves
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace other { extern "C" int w(int a) { return a; } }
+namespace legacy { using other::w; int m() { return w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace other { extern "C" int w(int a) { return a; } }
+namespace acme { using other::w; int m() { return w(1); } }
+int main() { return acme::m(); }
+=== the same, target to beta
+want changed other::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace other { extern "C" int w(int a) { return a; } }
+namespace legacy { using other::w; int m() { return w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" int w(int a) { return a; } }
+namespace acme { using beta::w; int m() { return w(1); } }
+int main() { return acme::m(); }
+=== extern "C++" in "C": moves
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { extern "C++" { int w(int a) { return a; } } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" { extern "C++" { int w(int a) { return a; } } } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== extern "C++" in "C": to beta
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { extern "C++" { int w(int a) { return a; } } } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace beta { extern "C" { extern "C++" { int w(int a) { return a; } } } }
+namespace acme { int m() { return beta::w(1); } }
+int main() { return acme::m(); }
+=== read-only declares, definition moves
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+namespace legacy { extern "C" int w(int a); }
+--- pre
+#include "dep/d.h"
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+#include "dep/d.h"
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== read-only only
+want verified
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+namespace legacy { extern "C" int w(int a); }
+--- pre
+#include "dep/d.h"
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+#include "dep/d.h"
+namespace acme { int m() { return legacy::w(1); } }
+int main() { return acme::m(); }
+=== block scope only, moves
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+extern "C" {
+namespace legacy { int m() { int w(int); return w(1); } }
+}
+int main() { return legacy::m(); }
+--- post
+extern "C" {
+namespace acme { int m() { int w(int); return w(1); } }
+}
+int main() { return acme::m(); }
+=== declared in the target before, to beta
+want changed acme::w(int)
+--- rule
+relocate legacy => :: acme
+existing acme::q()
+--- pre
+namespace acme { extern "C" int w(int a) { return a; } int q(); }
+namespace legacy { int m() { return acme::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { extern "C" int w(int a) { return a; } }
+namespace acme { int q(); }
+namespace acme { int m() { return beta::w(1); } }
+int main() { return acme::m(); }
+=== mover joins a declaration in the target
+want changed acme::w(int)
+--- rule
+relocate legacy => :: acme
+existing acme::q()
+--- pre
+namespace acme { extern "C" int w(int a); int q(); }
+namespace beta { int z(); }
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return legacy::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace acme { extern "C" int w(int a); int q(); }
+namespace beta { int z(); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { int m() { return acme::w(1); } }
+int main() { return acme::m(); }
+=== variable: both declarations move
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" { extern int v; } }
+namespace legacy { extern "C" { int v = 3; } }
+namespace legacy { int m() { return v; } }
+int main() { return legacy::m(); }
+--- post
+namespace acme { extern "C" { extern int v; } }
+namespace acme { extern "C" { int v = 3; } }
+namespace acme { int m() { return v; } }
+int main() { return acme::m(); }
+=== variable: declaration left
+want changed legacy::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" { extern int v; } }
+namespace legacy { extern "C" { int v = 3; } }
+namespace legacy { int m() { return v; } }
+int main() { return legacy::m(); }
+--- post
+namespace legacy { extern "C" { extern int v; } }
+namespace acme { extern "C" { int v = 3; } }
+namespace acme { int m() { return v; } }
+int main() { return acme::m(); }
+=== variable: mover to global
+want changed legacy::w
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { int w = 3; } }
+namespace legacy { int m() { return legacy::w; } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+extern "C" { int w = 3; }
+namespace acme { int m() { return ::w; } }
+int main() { return acme::m(); }
+=== variable: mover left behind
+want changed legacy::w
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { int w = 3; } }
+namespace legacy { int m() { return legacy::w; } }
+int main() { return legacy::m(); }
+--- post
+namespace beta { int z(); }
+namespace legacy { extern "C" { int w = 3; } }
+namespace acme { int m() { return legacy::w; } }
+int main() { return acme::m(); }
+=== variable: declaration beta -> gamma
+want changed legacy::w
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace beta { int z(); }
+namespace legacy { extern "C" { int w = 3; } }
+namespace legacy { int m() { return legacy::w; } }
+int main() { return legacy::m(); }
+namespace beta { extern "C" { extern int w; } }
+namespace gamma { int y(); }
+--- post
+namespace beta { int z(); }
+namespace acme { extern "C" { int w = 3; } }
+namespace acme { int m() { return acme::w; } }
+int main() { return acme::m(); }
+namespace gamma { extern "C" { extern int w; } }
+namespace gamma { int y(); }

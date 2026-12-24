@@ -373,7 +373,6 @@ fn exemptions_resolve_in_the_pre_image() {
             enumerate: false,
             members: vec![],
             unlisted: vec![],
-            unwritten: vec![],
             kept: vec![],
             stayers: vec![],
             bound: r.bound.clone(),
@@ -1045,18 +1044,21 @@ fn stayer_cover_namespace() {
     assert_eq!(out, [format!("stayer {0} [namespace] m pre => {0} unfit", short(s.m.id()))]);
 }
 
-// Row 4: C language linkage or a builtin anywhere on the chain: the key
-// itself, `unfit`; never refused for its kind (V1: the key is written and
-// verify rejects the run).
+// Row 4: a function with C language linkage covers itself (WP-622). An owner
+// with C language linkage or a builtin on the chain: the key itself,
+// `unfit`; never refused for its kind (V1: the key is written and verify
+// rejects the run).
 #[test]
 fn stayer_cover_c_linkage_and_builtin() {
     let s = stay_pre();
-    for (text, k, kind) in
-        [("cf()", &s.cf, "function"), ("cf()::L", &s.local, "class"), ("bf()", &s.bi, "function")]
-    {
+    for (text, k, kind, how) in [
+        ("cf()", &s.cf, "function", "own"),
+        ("cf()::L", &s.local, "class", "unfit"),
+        ("bf()", &s.bi, "function", "unfit"),
+    ] {
         let (kept, out) = stayed(&format!("relocate n => :: fresh\nstayer {text}\n"), &s.recs);
         assert_eq!(kept, [k.id()], "{text}");
-        assert_eq!(out, [format!("stayer {0} [{kind}] {text} pre => {0} unfit", short(k.id()))]);
+        assert_eq!(out, [format!("stayer {0} [{kind}] {text} pre => {0} {how}", short(k.id()))]);
     }
 }
 
@@ -1206,12 +1208,12 @@ fn s2_3_dependency_entity() {
     assert!(resolve(&read("relocate n::C => :: D").unwrap(), &p.recs, &[]).is_ok());
 }
 
-// §2.3 "An entity with C language linkage" (the coordinator's ruling on
-// WP-111): the line is accepted, its parent resolved and checked like any
+// §2.3 "An entity with C language linkage": a line that renames it is
+// accepted, its parent resolved and checked like any
 // other, and the rule keeps the parent `c_linkage`: the two spellings of
 // the new parent give one rule and one `rules_id`; a parent that resolves
-// to nothing is an error; moving the function between namespaces without
-// renaming it gives a rule that maps its key to itself.
+// to nothing is an error; a line that moves it without a new name is
+// refused (WP-622).
 #[test]
 fn s2_3_c_linkage() {
     let p = pre();
@@ -1235,24 +1237,17 @@ fn s2_3_c_linkage() {
     // The parent is resolved in the post-images like any other.
     let e = err("changed n::C\nrelocate n::c_fn(int) => nowhere :: c_fn2", &recs, &post);
     assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
-    // Moved, not renamed: no key changes, so the line is accepted and
-    // writes no rule (WP-111 review, F1: an identity rule is refused, and
-    // beside a rename it would hide the rename); `unwritten` names it.
+    // Moved, not renamed: no rule of its key can say so. The other lines are
+    // read on, and the first error is the one given.
     for text in ["relocate n::c_fn(int) => n :: =", "relocate n::c_fn(int) => :: c_fn"] {
-        let r = resolve(&read(&format!("changed n::C\n{text}")).unwrap(), &recs, &post).unwrap();
-        assert!(r.rules.is_empty(), "{text}");
-        assert_eq!(r.unwritten, [2], "{text}");
+        let e = err(&format!("changed n::C\n{text}\nchanged n::C"), &recs, &post);
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "{e}");
+        assert!(
+            e.to_string().contains("`n::c_fn(int)` is refused: it has C language linkage"),
+            "{e}"
+        );
     }
-    let r = resolve(
-        &read("relocate n::c_fn(int) => n :: =\nrelocate n::c_fn(int) => n :: c_fn2").unwrap(),
-        &recs,
-        &post,
-    )
-    .unwrap();
-    assert_eq!(
-        (r.rules.rules(), r.unwritten.as_slice()),
-        ([want.clone()].as_slice(), [1].as_slice())
-    );
+    let r = resolve(&read("relocate n::c_fn(int) => n :: c_fn2").unwrap(), &recs, &post).unwrap();
     assert_eq!(r.rules.map(c_fn.clone()), c_fn);
     // Its parent is still resolved.
     let e = err("relocate n::c_fn(int) => nowhere :: =", &recs, &post);
@@ -1741,7 +1736,6 @@ fn records_in_any_order() {
         enumerate: false,
         members: vec![],
         unlisted: vec![],
-        unwritten: vec![],
         kept: vec![],
         stayers: vec![],
         bound: vec![],

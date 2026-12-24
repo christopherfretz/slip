@@ -654,17 +654,14 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
     End { results: results.get(), lines, report: report.into_inner(), summary }
 }
 
-/// A KNOWN LIMIT, not a wanted result: the published image is wrong. `cf` is one
-/// C-linkage function, which the read-only `acme` redeclares with a default
-/// argument. All that `legacy::cf` finds moves, Kiln answers `QualifierUnstable`
-/// and the name is written `acme::cf`; `acme::cf(t)` is valid where
-/// `legacy::cf(t)` was not, so the program returns 3 for 4. Ordinary mode
-/// publishes the image and counts it as unverified, and only a separate
-/// `slip verify` rejects it. When Slip or Kiln learns to refuse this name, this
-/// expectation changes. With ladders WP-571 holds the image back: verify does
-/// not accept its reader.
+/// `cf` is one C-linkage function, which the read-only `acme` redeclares with a
+/// default argument. If it moved, `acme::cf(t)` would be valid where
+/// `legacy::cf(t)` was not, and the program would return 3 for 4. Ordinary mode
+/// published that image until WP-622. The definition does not join the
+/// declaration in `acme` now, and the program returns the same. With ladders
+/// nothing is published.
 #[test]
-fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
+fn wp567_c_linkage_redeclared_in_the_destination_stays() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let source = format!(
         "#include \"dep/dep.h\"\n\
@@ -676,31 +673,17 @@ fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
     for (mode, options) in MODES {
         let end = end_state(&format!("limit-c-linkage-{mode}"), dep, &source, options);
         let publication = end.publication();
-        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
-        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
+        assert_eq!(get_u64(publication, "unverified"), Some(0), "{mode}: {publication:?}");
         let stop = get_str(&end.summary, "stop_reason");
         if mode == "ladders" {
-            assert_eq!(stop, Some("reader_not_accepted"), "{mode}: {:?}", end.summary);
+            assert_eq!(stop, Some("base_verified"), "{mode}: {:?}", end.summary);
             assert_eq!(end.lines, [] as [&str; 0], "{mode}");
-            assert_eq!(end.report, Value::Null, "{mode}: an image was written");
             continue;
         }
-        assert_eq!(end.results, (4, 3), "{mode}: before and after");
-        assert_eq!(
-            end.lines,
-            [
-                "namespace acme { extern \"C\" int cf(int x, int y) { return x + y; } }",
-                "namespace app { template <class T> int f(T t) \
-                 { if constexpr (requires { acme::cf(t); }) return 3; else return 4; } }",
-                MOVED,
-            ],
-            "{mode}"
-        );
+        assert_eq!(end.results, (4, 4), "{mode}: before and after");
+        assert_eq!(end.lines, [MOVED], "{mode}");
         assert_eq!(stop, Some("refusal_free"), "{mode}");
-        assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
-        let classes: Vec<_> =
-            array(&end.report, "classes").iter().map(|c| get_str(c, "class").unwrap()).collect();
-        assert_eq!(classes, ["derived_changed RequiresExpr"], "{mode}");
+        assert_eq!(get_str(&end.report, "verdict"), Some("verified"), "{mode}");
     }
 }
 
