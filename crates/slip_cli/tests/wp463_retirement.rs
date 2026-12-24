@@ -52,14 +52,7 @@ impl Task for Probe {
             return Ok(shard);
         }
         if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
-            // Keep the original missing-attribution control. Deliver the
-            // actual diagnostic without its sites to force the terminal
-            // comparison: a file that does not decode is not a lost one.
-            // Successful rechecks keep their placement data.
-            let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
-            let file = self.diagnostics.join(format!("{id}.ladder"));
-            assert!(file.exists());
-            fs::write(file, b"cut").unwrap();
+            self.drop_sites(&shard);
         }
         if self.mode == "missing_placement" && job.round == START + 3 {
             // Drop just the retired reader's final sidecar. The live
@@ -155,6 +148,17 @@ impl Task for Probe {
 }
 
 impl Probe {
+    /// Keep the original missing-attribution control. Deliver the actual
+    /// diagnostic without its sites to force the terminal comparison: a file
+    /// that does not decode is not a lost one. Successful rechecks keep
+    /// their placement data.
+    fn drop_sites(&self, shard: &Shard) {
+        let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+        let file = self.diagnostics.join(format!("{id}.ladder"));
+        assert!(file.exists());
+        fs::write(file, b"cut").unwrap();
+    }
+
     /// The worker wrote its evidence for the shard as it was. A changed
     /// shard has another content id, so its evidence is written again.
     fn keep_evidence(&self, job: &Job, written: Digest, shard: &Shard) {

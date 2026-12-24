@@ -56,16 +56,6 @@ impl Lost {
         }
     }
 
-    /// The records of all rounds again, with what [`Self::withhold`] does.
-    pub(super) fn write_rounds(&self, dir: Option<&Path>, rounds: &[RoundSummary]) -> Result<()> {
-        for round in rounds {
-            let mut doc = round_to_json(round);
-            clear(&mut doc, &ROUND);
-            write_round_json(dir, round.round, &doc)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn report(&self, tracks: &[UnitTrack], err: &mut dyn Write) {
         for (round, reader, main) in self.rows(tracks) {
             let _ = writeln!(
@@ -75,6 +65,17 @@ impl Lost {
             );
         }
     }
+}
+
+/// Writes the records of all rounds again, without the figures that
+/// [`Lost::withhold`] takes out of the summary.
+pub(super) fn withhold_rounds(dir: Option<&Path>, rounds: &[RoundSummary]) -> Result<()> {
+    for round in rounds {
+        let mut doc = round_to_json(round);
+        clear(&mut doc, &ROUND);
+        write_round_json(dir, round.round, &doc)?;
+    }
+    Ok(())
 }
 
 const ROUND: [&str; 3] = ["movers", "stayers", "attempted"];

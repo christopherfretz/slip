@@ -2277,7 +2277,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_round_record(a.rounds_dir.as_deref(), last)?;
     }
     if !lost.is_empty() {
-        lost.write_rounds(a.rounds_dir.as_deref(), &rounds)?;
+        evidence::withhold_rounds(a.rounds_dir.as_deref(), &rounds)?;
     }
 
     let apply_metrics =

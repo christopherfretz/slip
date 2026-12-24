@@ -23,7 +23,7 @@ mod proc;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 use std::{env, fs};
 
 use slip_model::json::{self, Value};
@@ -214,6 +214,7 @@ fn chosen(root: &Path) -> bool {
 /// The real worker writes its answer to a file. Another process passes it
 /// on, and this one ends. Or the worker answers in time and cannot write its
 /// evidence, as on a full disk: the directory is not there.
+#[allow(clippy::zombie_processes, reason = "it outlives this process, that is the case")]
 fn hold(root: &Path, args: &[OsString]) -> ExitCode {
     if env::var("WP751_SECONDS").unwrap() == GONE {
         let at = args.iter().position(|a| a == "--verify-diagnostics-dir").unwrap();
@@ -229,7 +230,7 @@ fn hold(root: &Path, args: &[OsString]) -> ExitCode {
         .status()
         .unwrap();
     assert!(worker.success());
-    Command::new("sh")
+    proc::tool("sh")
         .args(["-c", &format!("sleep {}; cat \"$0\"", env::var("WP751_SECONDS").unwrap())])
         .arg(&answer)
         .stdin(Stdio::null())
@@ -271,7 +272,7 @@ fn migrate(
     }
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
-    let units = files.iter().filter(|(name, _)| name.ends_with(".cpp"));
+    let units = files.iter().filter(|(name, _)| is_unit(name));
     let db: Vec<_> = units.map(|(file, _)| format!(
         r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}","-c","{dir}/{file}"]}}"#
     )).collect();
@@ -314,6 +315,10 @@ fn migrate(
         starts: fs::metadata(root.join("workers")).unwrap().len().try_into().unwrap(),
         root,
     }
+}
+
+fn is_unit(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e == "cpp")
 }
 
 fn rows<'a>(v: &'a Value, k: &str) -> &'a [Value] {
@@ -413,7 +418,7 @@ fn incomplete(bad: &Run, what: &str) {
             text(reader, "main"),
             reader.get("verify_round").unwrap().as_u64().unwrap()
         );
-        assert!(text(reader, "main").ends_with(".cpp"), "{what}");
+        assert!(is_unit(text(reader, "main")), "{what}");
         assert!(bad.err.lines().any(|l| l == line), "{line}\n{what}");
     }
     let line = bad.out.lines().find(|l| l.starts_with("migrate run: ")).unwrap();

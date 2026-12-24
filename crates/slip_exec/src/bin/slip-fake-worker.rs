@@ -227,6 +227,64 @@ fn fake_verify_work(pre_cached: bool) -> slip_model::VerifyWork {
     }
 }
 
+/// Publishes the `ok` shard and returns its content id.
+fn publish_ok(job: &Job) -> Result<slip_model::Digest, String> {
+    let shard = ok_shard(job);
+    let store = Store::open(job.store_path(), Access::Shared)
+        .map_err(|e| format!("cannot open the store: {e}"))?;
+    store
+        .publish_shard(&job.plan, job.phase, job.round, &job.observer.id, &shard.to_bytes())
+        .map_err(|e| format!("cannot publish: {e}"))
+}
+
+/// Publishes the `ok` shard and answers with one field wrong.
+fn wrong_answer(job: &Job, name: &str) -> Result<Shard, String> {
+    let id = publish_ok(job)?;
+    let mut observer = job.observer.id;
+    if name == "wrong-observer" {
+        observer.0[0] = !observer.0[0];
+    }
+    answer_and_exit(&ToCoordinator::Done {
+        observer,
+        shard: if name == "other-shard" { content_digest(NO_SHARD) } else { id },
+        cpu_ns: 0,
+        peak_rss: 0,
+        verify: (name == "wrong-work").then(slip_model::VerifyWork::default),
+    })
+}
+
+/// Publishes the `ok` shard and exits with `status`. A child writes the
+/// answer `value` milliseconds later.
+fn held(job: &Job, value: &str, status: Option<String>) -> Result<Shard, String> {
+    let ms: u64 = value.parse().map_err(|_| format!("held: bad time {value:?}"))?;
+    let status = status.map_or(Ok(0), |s| s.parse::<i32>());
+    let status = status.map_err(|_| "held: bad status".to_owned())?;
+    let shard = publish_ok(job)?;
+    // Not an entry of this process, which the coordinator removes.
+    let answer =
+        std::path::Path::new(job.store_path()).join(format!("held-{}", std::process::id()));
+    let done = ToCoordinator::Done {
+        observer: job.observer.id,
+        shard,
+        cpu_ns: 0,
+        peak_rss: 0,
+        verify: None,
+    };
+    let mut frame = Vec::new();
+    write_frame(&mut frame, &done.encode())
+        .and_then(|()| std::fs::write(&answer, frame))
+        .map_err(|e| format!("held: {e}"))?;
+    let seconds = Duration::from_millis(ms).as_secs_f64();
+    std::process::Command::new("sh")
+        .args(["-c", &format!("sleep {seconds}; cat \"$0\"")])
+        .arg(&answer)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("held: {e}"))?;
+    std::process::exit(status)
+}
+
 fn behave(job: &Job) -> Result<Shard, String> {
     let argv = &job.observer.command.argv;
     let arg = |i: usize| argv.get(i).map(|a| String::from_utf8_lossy(a).into_owned());
@@ -291,26 +349,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             let _ = out.flush();
             std::process::exit(0)
         }
-        "wrong-observer" | "wrong-work" | "other-shard" => {
-            let shard = ok_shard(job);
-            let store = Store::open(job.store_path(), Access::Shared)
-                .map_err(|e| format!("cannot open the store: {e}"))?;
-            let id = store
-                .publish_shard(&job.plan, job.phase, job.round, &job.observer.id, &shard.to_bytes())
-                .map_err(|e| format!("cannot publish: {e}"))?;
-            drop(store);
-            let mut observer = job.observer.id;
-            if name == "wrong-observer" {
-                observer.0[0] = !observer.0[0];
-            }
-            answer_and_exit(&ToCoordinator::Done {
-                observer,
-                shard: if name == "other-shard" { content_digest(NO_SHARD) } else { id },
-                cpu_ns: 0,
-                peak_rss: 0,
-                verify: (name == "wrong-work").then(slip_model::VerifyWork::default),
-            })
-        }
+        "wrong-observer" | "wrong-work" | "other-shard" => wrong_answer(job, name),
         "no-shard" => answer_and_exit(&ToCoordinator::Done {
             observer: job.observer.id,
             shard: content_digest(NO_SHARD),
@@ -318,45 +357,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             peak_rss: 0,
             verify: None,
         }),
-        "held" => {
-            let ms: u64 = value.parse().map_err(|_| format!("held: bad time {value:?}"))?;
-            let status = arg(2).map_or(Ok(0), |s| s.parse::<i32>());
-            let status = status.map_err(|_| "held: bad status".to_owned())?;
-            let store = Store::open(job.store_path(), Access::Shared)
-                .map_err(|e| format!("cannot open the store: {e}"))?;
-            let shard = store
-                .publish_shard(
-                    &job.plan,
-                    job.phase,
-                    job.round,
-                    &job.observer.id,
-                    &ok_shard(job).to_bytes(),
-                )
-                .map_err(|e| format!("cannot publish: {e}"))?;
-            // Not an entry of this process, which the coordinator removes.
-            let answer = store.root().join(format!("held-{}", std::process::id()));
-            drop(store);
-            let done = ToCoordinator::Done {
-                observer: job.observer.id,
-                shard,
-                cpu_ns: 0,
-                peak_rss: 0,
-                verify: None,
-            };
-            let mut frame = Vec::new();
-            write_frame(&mut frame, &done.encode())
-                .and_then(|()| std::fs::write(&answer, frame))
-                .map_err(|e| format!("held: {e}"))?;
-            let seconds = Duration::from_millis(ms).as_secs_f64();
-            std::process::Command::new("sh")
-                .args(["-c", &format!("sleep {seconds}; cat \"$0\"")])
-                .arg(&answer)
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("held: {e}"))?;
-            std::process::exit(status)
-        }
+        "held" => held(job, value, arg(2)),
         "late-output" => {
             LATE.store(true, Ordering::SeqCst);
             Ok(ok_shard(job))

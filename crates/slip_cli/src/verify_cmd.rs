@@ -329,14 +329,14 @@ pub(crate) fn verify_pass(
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
     let mut ownership_fold = OwnershipFolder::new(store);
-    let mut lost = BTreeSet::new();
+    let mut incomplete = BTreeSet::new();
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         if wanted
             && let (Some(shard), Some(&Some(id))) = (&verify, last.get(&o.id))
             && lost_evidence(sidecars.as_ref(), id, shard, evidence.is_some())
         {
-            lost.insert(o.id);
+            incomplete.insert(o.id);
         }
         if let Some(evidence) = &mut evidence {
             let overlay = image.overlay_id();
@@ -375,7 +375,7 @@ pub(crate) fn verify_pass(
         report.set_ownership_counters(peak.counters());
     }
 
-    Ok((summary, report, lost))
+    Ok((summary, report, incomplete))
 }
 
 /// Tells the verify workers that the plan declares its closed world
