@@ -356,6 +356,12 @@ int g() { return legacy::add(legacy::T{0}); }
 /// expectations round. `by_clang` is the value of the image with Clang. With
 /// GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
+    published_with_another_value(tag, dep, main, by_clang, true);
+}
+
+/// `strict`: `slip verify` says `verified` of the image too, and not only
+/// that what is undecided refuses nothing.
+fn published_with_another_value(tag: &str, dep: &str, main: &str, by_clang: i32, strict: bool) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
     let gcc = gcc(&format!("the order at start-up ({tag})"));
     let extra = [("dep/dep.h", dep)];
@@ -367,7 +373,9 @@ fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
             let options = [mode, &["--declared", &declared]].concat();
             let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-            verified_at(&root, &summary);
+            if strict {
+                verified_at(&root, &summary);
+            }
             let files = [(root.join("src/m.cpp"), 7, 7), (published(&root), by_clang, 50)];
             for (file, clang, by_gcc) in files {
                 let value = code_at(standard, &root, oracle::oracle().link(), &file);
@@ -487,4 +495,31 @@ int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
     attribute_order("section", ["long", template, main], 7);
+}
+
+/// g++ takes the `alignof` of a function type and goes on to `hit`, which has
+/// another candidate after the move. Clang 19 and the front end stop before
+/// it, so the record is the same in both images: it counts one place that
+/// nobody looked at, and that alone refuses nothing. Only a comparison of the
+/// code g++ makes tells the two apart. g++ 13, 14 and 16 return 50.
+#[test]
+fn known_wrong_a_requirement_that_only_gcc_accepts_hides_a_later_one() {
+    let dep = "#pragma once
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+template <class T> struct Id { using type = T; };
+namespace acme { int hit(const K<int> &); }
+template <class T>
+concept C = requires (T t) { alignof(typename Id<int(T)>::type); hit(t); };
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+bool asked = C<legacy::E>;
+int *first = &St<long>::v;
+int *second = &St<int>::v;
+int main() { return n; }
+";
+    published_with_another_value("alignof-function", dep, main, 7, false);
 }
