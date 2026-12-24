@@ -389,10 +389,10 @@ fn wp623_a_reader_that_embeds_an_unedited_file_is_unchanged() {
     for standard in ALL {
         let run = judge_program("embed", standard, program, &[]);
         run.published();
-        let (unchanged, mut names) = run.unchanged();
-        names.sort_unstable();
+        let (unchanged, mut listed) = run.unchanged();
+        listed.sort_unstable();
         let readers = ["linked.cpp", "named.cpp", "other.cpp", "skipped.cpp"];
-        assert_eq!((unchanged, &names[..]), (4, &readers[..]), "{standard}");
+        assert_eq!((unchanged, &listed[..]), (4, &readers[..]), "{standard}");
         run.values((3, 3), false);
     }
 }
