@@ -1,5 +1,7 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
+use std::collections::BTreeMap;
+
 use slip_model::FileRef;
 use slip_model::agreement::{How, Named, Use};
 use slip_model::digests::GroupClass;
@@ -15,9 +17,9 @@ use slip_verify::run::migration::{
 };
 
 use super::{
-    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, existing_declared,
-    existing_report, existing_shard, finding, header, key, mismatch, tier_shard, unparsed_shard,
-    verified,
+    Declared, Digest, FindingKind, MAP_OK, Phase, Report, RunVerdict, Shard, Status, d,
+    existing_declared, existing_report, existing_shard, finding, header, key, mismatch, tier_shard,
+    unparsed_shard, verified,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -102,6 +104,21 @@ pub(super) fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
         overlay: IMAGE,
         sites,
     }
+}
+
+/// Adds `shard` with the reader's map shard, whose inputs were `original`,
+/// each a file of its own.
+fn add_from(report: &mut Report, position: u64, mut shard: Shard, original: &[&OverlayFile]) {
+    shard.binding.as_mut().unwrap().overlay = Some(IMAGE);
+    let mut pre = shard.clone();
+    (pre.phase, pre.round, pre.binding, pre.verdict) = (Phase::Map, 0, None, None);
+    let input = |f: &&OverlayFile| FileRef {
+        path: f.path.clone(),
+        size: f.pre.size,
+        content: f.pre.content,
+    };
+    pre.inputs = Some(original.iter().map(input).collect());
+    report.add_unchanged_with_job_at(position, &shard.observer, MAIN, Some(&shard), MAP_OK, &pre);
 }
 
 fn site(readers: &[(u8, SiteAnswer)]) -> CandidateSite {
@@ -1064,6 +1081,7 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
     for changed in [false, true] {
         let mut report = Report::new(header(vec![], 2), &Declared::none());
         report.enable_migration_verdicts();
+        report.migration_edits(false);
         let content = Content { size: 10, content: CONTENT };
         let shared =
             OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
@@ -1084,6 +1102,7 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
                 residue: vec![],
             },
         );
+        report.identities(BTreeMap::from([(FILE.to_vec(), (1, 1)), (extra.path.clone(), (1, 2))]));
         let input_file = |f: &OverlayFile| FileRef {
             path: f.path.clone(),
             size: f.post.size,
@@ -1091,10 +1110,10 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         };
         let mut first = with_spellings(verified(1), 1, &[0], &[]);
         first.inputs = Some(vec![input_file(&shared)]);
-        add_bound(&mut report, 0, first);
+        add_from(&mut report, 0, first, &[&shared]);
         let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
         second.inputs = Some(vec![input_file(&shared), input_file(&extra)]);
-        add_bound(&mut report, 1, second);
+        add_from(&mut report, 1, second, &[&shared, &extra]);
         let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
         trial.location.lo = 5;
         trial.location.hi = 7;
@@ -1112,6 +1131,40 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         );
         trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}
+
+/// The post-image may have stopped including an original input. In a normal
+/// run withdrawal undoes all writes to the reader's files before retirement,
+/// so the inconsistent evidence is given to the report itself.
+#[test]
+fn wp463_original_input_missing_from_post_still_counts() {
+    for changed in [false, true] {
+        let mut report = Report::new(header(vec![], 2), &Declared::none());
+        report.enable_migration_verdicts();
+        report.migration_edits(false);
+        let pre = Content { size: 4, content: CONTENT };
+        let post = if changed { Content { size: 4, content: d(0xcd) } } else { pre };
+        let file = OverlayFile { path: b"/a.h".to_vec(), pre, post, spans: vec![] };
+        report.overlay(
+            IMAGE,
+            &Overlay {
+                edits: d(0xaa),
+                files: vec![file.clone()],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            },
+        );
+        report.identities(BTreeMap::from([(file.path.clone(), (1, 1))]));
+        for (position, original) in [(0, &[&file][..]), (1, &[])] {
+            let mut shard = verified(position as u8 + 1);
+            shard.inputs = Some(vec![]);
+            add_from(&mut report, position, shard, original);
+        }
+        let expected = if changed { vec![d(2)] } else { vec![d(1), d(2)] };
+        assert_eq!(report.migration_base_readers(), expected.into_iter().collect());
     }
 }
 

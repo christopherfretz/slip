@@ -1886,6 +1886,13 @@ fn rule_u_a_rule_matched_key_keeps_the_comparison() {
     assert_eq!(findings_total(&r), r#""findings":{"total":1"#);
     assert_eq!(r.verdict(), RunVerdict::NotVerified);
     assert_eq!(r.identical_lines(), "identical: unchanged 0, rule matched 1, walks differ 0\n");
+    // The same in a migration (WP-623).
+    let post = common::with_named(&post);
+    let mut r = migration_report(&run, true, &[]);
+    let pre = pre_shard(0x10, &[]);
+    r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+    assert_eq!((count(&r, State::Unchanged), count(&r, State::Mismatch)), (0, 1));
+    assert_eq!((r.identical().unchanged, r.identical().rule_matched), (0, 1));
 }
 
 // M-U4 (§5.5): an identical image whose job is `unverifiable`, `not_parsed`
@@ -1980,6 +1987,107 @@ fn rule_u_identity_check_fails_closed() {
             assert_eq!(r.identical().unchanged + r.identical().rule_matched, 0, "{why}");
             assert_eq!(r.identical_lines(), "", "{why}");
         }
+    }
+}
+
+/// `run` in a migration ([`Report::migration_edits`]).
+fn migration_report(run: &Run, accept: bool, links: &[(&str, (u64, u64))]) -> Report {
+    let mut r = run.report();
+    r.migration_edits(accept);
+    r.identities(ids(links));
+    r
+}
+
+// §5.5 (WP-623): in a migration, `/s/c.h` in the overlay with its original
+// bytes is no edit, by path and by another name of the file. An input that had
+// other bytes, or a file with an edit beside it, is refused. Elsewhere any
+// file of the overlay is refused.
+#[test]
+fn rule_u_an_overlay_entry_with_the_original_bytes_is_no_edit() {
+    let run = rule_u_run();
+    let entry = &run.overlay.as_ref().unwrap().files[2];
+    assert_eq!((entry.path.as_slice(), entry.pre), (&b"/s/c.h"[..], entry.post));
+    let kept = |name: &str| {
+        let mut m = pre_shard(0x10, &[name]);
+        let i = m.inputs.as_mut().unwrap().iter_mut().find(|i| i.path == name.as_bytes()).unwrap();
+        (i.size, i.content) = (entry.pre.size, entry.pre.content);
+        m
+    };
+    let edited_too = {
+        let mut m = kept("/s/c.h");
+        m.inputs.as_mut().unwrap().insert(0, file("/s/b.h", 20, 0x52));
+        m
+    };
+    let link = [("/s/link.h", (1, 3))];
+    for (pre, same) in [
+        (kept("/s/c.h"), true),
+        (kept("/s/link.h"), true),
+        (pre_shard(0x10, &["/s/c.h"]), false),
+        (edited_too, false),
+    ] {
+        for (post, other) in
+            [(run.verified(0x10), State::Verified), (run.mismatch(0x10), State::Mismatch)]
+        {
+            let post = common::with_named(&post);
+            let add = |mut r: Report| {
+                let id = post.observer;
+                r.add_unchanged_with_job_at(0, &id, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+                r
+            };
+            let r = add(migration_report(&run, true, &link));
+            assert_eq!(count(&r, State::Unchanged), u64::from(same), "{:?}", pre.inputs);
+            assert_eq!(count(&r, other), u64::from(!same));
+            let overruled = same && other == State::Mismatch;
+            let listed: Vec<_> = r.identical().overruled.iter().map(|(i, id)| (*i, *id)).collect();
+            assert_eq!(listed, if overruled { vec![(0, post.observer)] } else { vec![] });
+            // Only the judged control accepts, and only a migration has the entry.
+            for r in [migration_report(&run, false, &link), report_with(&run, Some(ids(&link)))] {
+                assert_eq!(count(&add(r), other), 1, "{:?}", pre.inputs);
+            }
+        }
+    }
+}
+
+// §5.5 (WP-623): the response files of the command are inputs, by path and by
+// identity. One that is not known, or has no identity, is refused.
+#[test]
+fn rule_u_the_files_of_a_command_are_inputs() {
+    let run = rule_u_run();
+    let links = [("/s/x.rsp", (1, 7)), ("/s/link.rsp", (1, 2))];
+    let files = |names: &[&str]| Ok(names.iter().map(|n| n.as_bytes().to_vec()).collect());
+    for (files, same) in [
+        (files(&["/s/x.rsp"]), true),
+        (files(&["/s/x.rsp", "/s/b.h"]), false),
+        (files(&["/s/link.rsp"]), false),
+        (files(&["/s/lost.rsp"]), false),
+        (Err("no database".to_owned()), false),
+    ] {
+        let mut r = migration_report(&run, true, &links);
+        r.command_files(d(0x10), files.clone());
+        let post = common::with_named(&run.mismatch(0x10));
+        let pre = pre_shard(0x10, &[]);
+        r.add_unchanged_with_job_at(0, &d(0x10), b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+        assert_eq!(count(&r, State::Unchanged), u64::from(same), "{files:?}");
+        assert_eq!(count(&r, State::Mismatch), u64::from(!same), "{files:?}");
+    }
+}
+
+// §5.5 (WP-623): in a migration, a reader with text for the assembler or the
+// linker is compared. `slip check` and `slip rename` do not ask.
+#[test]
+fn rule_u_a_migration_compares_a_reader_with_linker_text() {
+    let run = rule_u_run();
+    let mut post = common::with_named(&run.mismatch(0x10));
+    let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
+    post.counters.push(slip_model::Counter { name, value: 1 });
+    post.counters.sort();
+    let pre = pre_shard(0x10, &[]);
+    for (mut r, state) in [
+        (migration_report(&run, true, &[]), State::Mismatch),
+        (report_with(&run, Some(ids(&[]))), State::Unchanged),
+    ] {
+        r.add_unchanged_with_job_at(0, &d(0x10), b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+        assert_eq!(count(&r, state), 1);
     }
 }
 
