@@ -65,7 +65,9 @@ fn main() -> ExitCode {
                 stack_bytes: usize::try_from(a.worker_stack).unwrap_or(usize::MAX),
                 max_jobs: a.worker_jobs,
             };
-            let worker = LosingWorker(VerifyTask::new(a.findings, a.locate), mode);
+            let mut verify = VerifyTask::new(a.findings, a.locate);
+            verify.configure_diagnostics(&a);
+            let worker = LosingWorker(verify, mode);
             serve(worker, &options, std::io::stdin(), std::io::stdout()).unwrap();
             return ExitCode::SUCCESS;
         }

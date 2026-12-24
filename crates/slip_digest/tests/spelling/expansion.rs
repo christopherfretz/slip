@@ -418,7 +418,7 @@ fn wp709_a_failure_of_the_original_names_the_key_selected_there() {
 }
 
 /// Neither side has an answer: the original has two families, and in the image
-/// the new expansion in `s` selects nothing. The failure of the original wins.
+/// the expansion in `s` selects nothing. The failure of the original wins.
 #[test]
 fn wp709_two_failures_name_the_key_of_the_original() {
     let pre = "namespace «n» { namespace m { int f(long); } using m::f; int f(int); }

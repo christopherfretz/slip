@@ -6,13 +6,15 @@ use slip_model::formats::content_id;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
+/// A diagnosed shard always gets a file, if only an empty one. So a file
+/// that is not there was lost (`lost_evidence` in `verify_cmd`).
 pub fn write(
     dir: &Path,
     plan: Digest,
     shard: &Shard,
     diagnostics: &[MigrationDiagnostic],
 ) -> std::io::Result<()> {
-    if shard.outcome.status != Status::Diagnosed || diagnostics.is_empty() {
+    if shard.outcome.status != Status::Diagnosed {
         return Ok(());
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
@@ -119,7 +121,9 @@ const KINDS: &[Kind] = &[
 ];
 
 /// Bind every site to an input of this exact verify shard. Even a record
-/// without a single usable site must survive the trip to the judge.
+/// without a single usable site must survive the trip to the judge. If a
+/// site has no such input, the file holds the header alone, which
+/// [`read_ladder`] refuses: that reader's evidence is unusable, not lost.
 pub(crate) fn write_ladder(
     dir: &Path,
     plan: Digest,
@@ -133,9 +137,24 @@ pub(crate) fn write_ladder(
         return Ok(());
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
+    let mut e = Encoder::new();
+    e.digest(&plan).digest(&id);
+    let mut bytes = e.into_bytes();
+    let sites = ladder_sites(shard, unit);
+    if let Ok(sites) = &sites {
+        bytes.extend_from_slice(sites);
+    }
+    let path = dir.join(format!("{id}.ladder"));
+    let tmp = crate::verify_cmd::beside(&path);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)?;
+    sites.map(|_| ())
+}
+
+fn ladder_sites(shard: &Shard, unit: &UnitEvidence) -> std::io::Result<Vec<u8>> {
     let inputs = shard.inputs.as_deref().unwrap_or_default();
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
+    e.bool(unit.cut_short).count(unit.diagnostics.len());
     for diagnostic in &unit.diagnostics {
         e.str(&diagnostic.message).count(diagnostic.sites.len());
         for site in &diagnostic.sites {
@@ -156,10 +175,7 @@ pub(crate) fn write_ladder(
             .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
         e.str(name).uv(input as u64).uv(*offset);
     }
-    let path = dir.join(format!("{id}.ladder"));
-    let tmp = crate::verify_cmd::beside(&path);
-    std::fs::write(&tmp, e.into_bytes())?;
-    std::fs::rename(tmp, path)
+    Ok(e.into_bytes())
 }
 
 pub(crate) fn read_ladder(

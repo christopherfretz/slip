@@ -374,6 +374,11 @@ pub(crate) fn pool_options(a: &RunArgs, jobs: usize, err: &mut dyn Write) -> Opt
     if let Some(seconds) = a.observer_timeout {
         options.observer_timeout = (seconds > 0).then(|| Duration::from_secs(seconds));
     }
+    // Only a test build of the crate reads it.
+    #[cfg(test)]
+    if let Some(ms) = std::env::var("WP751_ANSWER_MS").ok().and_then(|v| v.parse().ok()) {
+        options.answer_wait = Duration::from_millis(ms);
+    }
     options
 }
 

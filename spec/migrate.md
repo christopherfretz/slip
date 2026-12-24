@@ -3026,25 +3026,32 @@ round's `pins_total` counts the keys still in force.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
-crash or timeout, or its map is not `ok`, as for a unit that never parses, or
-it read other inputs than the round's map) cannot be read. Before any other
-reader is checked, it is frozen with cause `pre_image_unavailable`, so it
-claims nothing and its own unvouched files keep their text, and it is listed
-under `no_pre_image`. This holds too for a reader frozen earlier for a failed
-round map: that freeze keeps its unvouched files, but it is mapped every round
-and a recovered map contributes claims unless the gate or a bounded rollback
-has also withheld it. Verify reads the image only when every
-reader without a pre-image is withheld, and the image publishes only when
-verify read it, rejected no reader and found no outstanding ownership
-or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
-frozen (no main file) leaves no repair. The gate never publishes a reader it
-did not check, and one such reader does not withhold the rest.
+crash or timeout, or its map is not `ok`, or it read other inputs than the
+round's map) cannot be compared. A unit that does not parse in the original
+never gets here: the run ends before, with `fold_error`. Before any other
+reader is checked, a reader without a pre-image is frozen with cause
+`pre_image_unavailable`, so it claims nothing and its own unvouched files keep
+their text, and it is listed under `no_pre_image`. This holds too for a reader
+frozen earlier for a failed round map: that freeze keeps its unvouched files,
+but it is mapped every round and a recovered map contributes claims unless the
+gate or a bounded rollback has also withheld it. Verify reads the image only
+when every reader without a pre-image is withheld.
+
+**One lost reader holds back the whole image** (ordinary mode). Freezing it
+does not give it a verdict, whether or not it shares a file with the others.
+An image is published only when verify compared every selected reader, rejected
+none and found no outstanding ownership or ordinary spelling refutation.
+Otherwise the lost reader is listed under `missing` and the run stops with
+`incomplete_verification`, publishes nothing and adopts no repair, as
+[WP-477](landed/migrate/WP-477.md) says of every reader without a verdict. A
+reader whose verify job is lost ends the run in the same way, in that round.
+A reader that cannot be frozen (no main file) leaves no repair.
 
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
-`publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`publication` object reports `checked`, `verify_round`, `missing`, `rejected`
+and `no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
 `frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
 `side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
 file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
@@ -3058,6 +3065,10 @@ variable declarator-id is written only with Kiln's exact-site proof (§11.5,
 WP-252), since a new leading `::` can continue the nested-name of the type
 before it (`Expected<T> ::ns::f()`); the gate contains any other image that
 does not parse.
+
+A run that lost evidence of a reader that answered ends with the stop
+`evidence_incomplete` and exit status 70, whatever it decided without it
+([WP-751](landed/migrate/WP-751.md)).
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 

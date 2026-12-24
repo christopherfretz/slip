@@ -968,7 +968,19 @@ record, with its attempt number.
 - **A worker that answered `Failed`** is not reused (its input is closed).
 - **End of an attempt** (§5.4). `Done` and `Failed` finish the attempt when
   they arrive. Otherwise the attempt is finished once its process is reaped
-  and both its streams ended, or 1 s after the reap. An attempt whose
+  and both its streams ended, or 1 s after the reap. There is one exception.
+  A worker that exited with status 0 while it held a job has written its
+  answer, so while its output is open the coordinator waits for it up to
+  `Options::answer_wait`, 30 s by default. The thread that reads the output
+  can be that late on a busy machine, and a second start costs more than the
+  wait: it runs the job again, and it loses what the first start wrote
+  beside its shard ([WP-751](landed/migrate/WP-751.md)). A worker that ended
+  with another status, by a signal, or killed by the coordinator keeps the
+  1 s. The attempt keeps its token and its place under `-j` while the
+  coordinator waits, and pressure no longer decides on it. So a job whose
+  output never closes holds one job slot for 60 s (two attempts of 30 s)
+  where it held it for 2 s. If every one of R readers does that under `-j J`,
+  one verify pass takes about 60·R/J s longer. An attempt whose
   worker ends without answering is a crash: `the worker ended without
   answering (<exit status>)`. A worker that cannot be started is a crash
   of the job: `cannot start the worker <program>: <error>`.
@@ -1063,10 +1075,11 @@ pub fn cpu_ns_from_stat(text: &str) -> Option<u64>;
 
 ```rust
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration;                     // 1 h
+pub const DEFAULT_ANSWER_WAIT: Duration;                          // 30 s
 pub struct WorkerCommand { pub program: PathBuf, pub args: Vec<OsString>, pub env_remove: Vec<OsString> }
 pub struct Options { pub jobs: usize, pub admission: admission::Config, pub observer_timeout: Option<Duration>,
-                     pub worker_jobs: u64, pub sample_interval: Duration, pub tool_slip: String, pub tool_kiln: String,
-                     pub image_identity: Option<ImageIdentity> }
+                     pub worker_jobs: u64, pub sample_interval: Duration, pub answer_wait: Duration,
+                     pub tool_slip: String, pub tool_kiln: String, pub image_identity: Option<ImageIdentity> }
 impl Options { pub fn new(jobs: usize, admission: admission::Config) -> Options; }   // the others at their defaults
 pub struct Summary { pub run: RunRecord, pub run_path: PathBuf, pub statuses: [u64; 4], pub ends: [u64; 5],
                      pub outcomes: Vec<ObserverOutcome> }
@@ -1588,7 +1601,7 @@ output.
 | 2 | Usage error (unknown command or option, missing or malformed argument, duplicate or missing configuration names). One line on standard error, then the usage text. |
 | 3 | Input error: a database, plan, store or container that cannot be read or is invalid, an image that is refused, or a busy store. One line on standard error: `slip: <what>: <why>`. |
 | 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). |
-| 70 | Internal error (a bug): a panic in the coordinator. One line on standard error, `slip: internal error: <message> (<file>:<line>)`, after every live child has been killed and every pool token returned. |
+| 70 | Internal error (a bug): a panic in the coordinator. One line on standard error, `slip: internal error: <message> (<file>:<line>)`, after every live child has been killed and every pool token returned. For `migrate run` also two ends that are no panic: its counts of movers and stayers disagree (`spec/harness.md` §6.6), or it lost evidence of a reader that answered (`evidence_incomplete`, [WP-751](landed/migrate/WP-751.md)). |
 | killed by signal | Interrupted (§7). |
 
 For `map`, `rename`, `reduce`, `check` and `apply` the meanings of
@@ -2383,10 +2396,11 @@ to standard output, exiting with status 0.
   the same cgroup use memory. Today the budget is static.
 - Coordinator corner cases: a store or I/O error while a job is being
   started or finished leaves that job out of the `cancelled` run record; a
-  worker that has exited but whose attempt is not finished still counts
-  towards pressure with its last sample, so a crash in that window can be
-  recorded as a pressure requeue; a `Done` not delivered within 1 s of the
-  worker being reaped is a crash; the estimate's rule 1 reads the most
+  worker that ended with another status than 0 and whose attempt is not
+  finished still counts towards pressure with its last sample, so a crash in
+  that window can be recorded as a pressure requeue; a `Done` not delivered
+  within 30 s of the reap of a worker that exited with status 0 is a crash
+  (1 s after any other end); the estimate's rule 1 reads the most
   recent run record even when that run was cancelled; idle workers kept
   for reuse hold memory that admission does not count; while a worker is
   ending the loop polls every 5 ms.

@@ -1,5 +1,5 @@
 # Direct Command constructors by file and purpose.
-crates/slip_exec/src/bin/slip-fake-worker.rs 1 subject
+crates/slip_exec/src/bin/slip-fake-worker.rs 2 subject
 crates/slip_exec/src/pool.rs 1 subject
 crates/slip_exec/src/process.rs 6 subject
 tests/common/oracle.rs 1 oracle

@@ -2092,7 +2092,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   An absent, stale or incomplete table gives no positive evidence of
   movement. The round reports `placement_missing` and unexplained stays
   remain visible. This evidence cannot change selection, verification
-  or publication. Ordinary runs do not collect or emit it.
+  or publication. Ordinary runs do not collect or emit it. A run that lost
+  the table of a reader that answered does not report counts at all: it
+  ends with `evidence_incomplete` ([WP-751](landed/migrate/WP-751.md)).
 
   Separately, audit the applied spans against each opening or leading
   cut and each qualified declarator outside the openings. A kept
