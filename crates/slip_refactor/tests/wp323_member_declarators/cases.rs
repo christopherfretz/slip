@@ -191,7 +191,8 @@ int main() { return X::Inner{}.value - 7 + stays(); }
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("struct ::acme::X::Inner"), "{image}");
+    // GCC rejects a class head with a leading `::` (WP-677).
+    assert!(image.contains("struct acme::X::Inner"), "{image}");
     assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{}", done.summary());
