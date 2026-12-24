@@ -396,6 +396,87 @@ fn several_defaults(w: &mut Walk<'_>, f: DeclId, index: u16) -> bool {
     several
 }
 
+#[allow(warnings)]
+pub(crate) fn count_defaults(w: &mut Walk<'_>) {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let Ok(dir) = std::env::var("SLIP_DEFAULTS") else { return };
+    let ast = w.ast;
+    let (mut functions, mut with_default, mut out) = (0u64, 0u64, String::new());
+    let mut uses = std::collections::HashMap::<(DeclId, u16), u64>::new();
+    for i in 1..=ast.exprs.len() {
+        let e = ExprId::new(u32::try_from(i).unwrap());
+        if ast.exprs.get(e).kind() != ExprKind::CXXDefaultArgExpr { continue }
+        let Some(q) = DeclId::try_new(ast.exprs.get(e).a()) else { continue };
+        let (Some(d), Some(f)) = (ast.decls.param(q), ast.decls.get(q).ctx()) else { continue };
+        *uses.entry((ast.first(f), d.index)).or_default() += 1;
+    }
+    let place = |w: &Walk<'_>, l| {
+        let l = w.sm.expansion_loc(l);
+        let Some((file, _)) = w.sm.offset_of(l) else { return "?".to_owned() };
+        let text = w.sm.line_col(l).and_then(|p| w.sm.line_text(file, p.line)).unwrap_or("");
+        let line = w.sm.line_col(l).map_or(0, |p| p.line);
+        format!("{}:{line}: {}", w.sm.file_name(file), text.trim().replace('\t', " "))
+    };
+    let span = |e: ExprId| {
+        let at = |l| w.sm.offset_of(w.sm.expansion_loc(l));
+        Some((at(ast.begin_loc(e))?, at(ast.end_loc(e))?))
+    };
+    let lambdas: Vec<_> = (1..=ast.exprs.len())
+        .map(|i| ExprId::new(u32::try_from(i).unwrap()))
+        .filter(|&e| ast.exprs.get(e).kind() == ExprKind::LambdaExpr)
+        .filter_map(span)
+        .collect();
+    let (mut lines, mut with_lambda) = (0u64, 0u64);
+    for d in ast.decls.ids().collect::<Vec<_>>() {
+        let Some(f) = ast.decls.function(d) else { continue };
+        if ast.first(d) != d { continue }
+        functions += 1;
+        let n = ast.lists.iter::<DeclId>(f.params).count();
+        for i in 0..n {
+            let i = i as u16;
+            let mut places = Vec::new();
+            for r in ast.redecls_of(d) {
+                let Some(x) = ast.decls.function(r) else { continue };
+                let Some(q) = ast.lists.at::<DeclId>(x.params, usize::from(i)) else { continue };
+                let Some(q) = ast.decls.param(q) else { continue };
+                if let Some(e) = q.default_arg && !places.contains(&e) { places.push(e) }
+            }
+            with_default += u64::from(!places.is_empty());
+            if !several_defaults(w, d, i) { continue }
+            lines += 1;
+            let lambda = places.iter().any(|&e| {
+                span(e).is_none_or(|(lo, hi)| {
+                    lambdas.iter().any(|&(l, _)| l.0 == lo.0 && lo.1 <= l.1 && l.1 <= hi.1)
+                })
+            });
+            with_lambda += u64::from(lambda);
+            let _ = write!(out, "SEVERAL\t{}\t{i}\tlambda {lambda}\tuses {}", place(w, ast.decls.get(d).loc()), uses.get(&(d, i)).copied().unwrap_or(0));
+            for e in places {
+                let n = ast.exprs.get(e);
+                let _ = write!(out, "\t[{:?}] {}", n.kind(), place(w, ast.begin_loc(e)));
+            }
+            out.push('\n');
+        }
+    }
+    // The main file: where the inclusions of the last declaration's file begin.
+    let mut unit = "?".to_owned();
+    for d in ast.decls.ids().collect::<Vec<_>>().into_iter().rev() {
+        let mut l = w.sm.expansion_loc(ast.decls.get(d).loc());
+        if w.sm.line_col(l).is_none() { continue }
+        loop {
+            let up = w.sm.expansion_loc(w.sm.include_loc(l));
+            if w.sm.line_col(up).is_none() { break }
+            l = up;
+        }
+        if let Some((file, _)) = w.sm.offset_of(l) { unit = w.sm.file_name(file).to_owned() }
+        break;
+    }
+    let _ = write!(out, "UNIT\t{unit}\tfunctions {functions}\tparameters with a default {with_default}\tseveral {lines}\tof those with a lambda {with_lambda}\n");
+    let path = format!("{dir}/{}.txt", std::process::id());
+    std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap().write_all(out.as_bytes()).unwrap();
+}
+
 /// Whether an answer of [`reach_default`] depends on where the walk
 /// began, and so may not be memoised where it was found.
 #[derive(Clone, Copy, Debug, Default)]

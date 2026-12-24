@@ -2074,6 +2074,7 @@ fn run_decided<R>(
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
+    crate::expr_misc::count_defaults(&mut w);
     w.init_respell(options.tokens);
     let mut written: Vec<Written> = Vec::new();
     // The names digests (digest §9 "The names digest"): by the index in
