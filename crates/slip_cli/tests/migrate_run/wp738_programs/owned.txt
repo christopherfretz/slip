@@ -1,0 +1,118 @@
+=== own-again-after
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++int main() { return acme::cf(7); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-again-after-bare
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" int cf(int);
+int main() { return cf(7); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-again-after-block
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++int main() { return acme::cf(7); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" { int cf(int); }
+int main() { return legacy::cf(7); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-again-before
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++int main() { return acme::cf(7); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+extern "C" int cf(int);
+namespace legacy { extern "C" int cf(int x) { return x; } }
+int main() { return legacy::cf(7); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-another-namespace
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" int cf(int x) { return x; } }
+namespace app { extern "C" int cf(int); int g() { return cf(7); } }
+int main() { return app::g(); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-friend
+refusal_free 7
++namespace acme { extern "C" int cf(int x) { return x; } }
++int main() { K k = {7}; return acme::cf(k.k); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" { struct K { friend int cf(int); int k; }; }
+int main() { K k = {7}; return legacy::cf(k.k); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-variable
+refusal_free 7
++namespace acme { extern "C" { int v = 7; } }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+namespace legacy { extern "C" { int v = 7; } }
+extern "C" int v;
+int main() { return v; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-declared-only
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "h.h"
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- h.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-friend-declared-only
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "h.h"
+extern "C" { struct K { friend int cf(int); int k; }; }
+int main() { K k = {7}; return legacy::cf(k.k); }
+--- h.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== own-defined-in-namespace
+refusal_free 7
++namespace acme { extern "C" int cf(int); }
++namespace acme { extern "C" int cf(int x) { return x; } }
++int main() { return acme::cf(7); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "h.h"
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- h.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }

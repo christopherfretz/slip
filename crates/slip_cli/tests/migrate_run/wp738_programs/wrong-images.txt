@@ -1,0 +1,285 @@
+=== definition c_fn sys::c_fn('\0')
+extern "C" int c_fn(int x) { return x + 7; }
+--- extern "C" { int c_v = 7; }
+*** linkage: none none mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int x) { return x + 7; }
++ int c_fn(int x) { return x + 7; }
+*** linkage-and-definition: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int); added own
+- extern "C" int c_fn(int x) { return x + 7; }
++ int c_fn(int x) { return x + 3; }
+- /*2*/
++ extern "C" { namespace own { int c_fn(int x) { return x + 7; } } }
+*** parameter: none 7 not_parsed
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" int c_fn(long x) { return x + 7; }
+*** return: none 7 not_parsed
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" long c_fn(int x) { return x + 7; }
+*** other-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added app
+- extern "C" int c_fn(int x) { return x + 7; }
++ namespace app { extern "C" int c_fn(int x) { return x + 7; } }
+*** unnamed-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added (anonymous namespace)
+- extern "C" int c_fn(int x) { return x + 7; }
++ namespace { extern "C" int c_fn(int x) { return x + 7; } }
+*** destination: 7 7 mismatch changed legacy::sys::c_fn(int)
+- extern "C" int c_fn(int x) { return x + 7; }
++ namespace acme { extern "C" int c_fn(int x) { return x + 7; } }
+*** old-namespace: 7 7 mismatch changed legacy::sys::c_fn(int)
+- extern "C" int c_fn(int x) { return x + 7; }
++ namespace legacy { extern "C" int c_fn(int x) { return x + 7; } }
+*** static: none none mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" { static int c_fn(int x) { return x + 7; } }
+*** inline: 7 none mismatch changed legacy::sys::c_fn(int)
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" inline int c_fn(int x) { return x + 7; }
+*** overload-beside: 7 7 mismatch added c_fn(double)
+- /*2*/
++ int c_fn(double);
+*** overload-taken: 3 3 mismatch changed main(); added legacy::sys::c_fn(char)
+- /*1*/
++ namespace legacy { namespace sys { int c_fn(char) { return 3; } } }
+*** macro-renames: 3 3 mismatch changed legacy::sys::c_fn(int); added d_fn(int)
+- /*1*/
++ #define c_fn d_fn
+- /*2*/
++ \n#undef c_fn\nextern "C" int c_fn(int) { return 3; }
+*** macro-argument: 7 7 verified
+- /*1*/
++ #define ID(...) __VA_ARGS__
+- extern "C" int c_fn(int x) { return x + 7; }
++ ID(extern "C" int c_fn(int x) { return x + 7; })
+*** macro-argument-pasted: 3 3 mismatch changed legacy::sys::c_fn(int); added c_fn2(int)
+- /*1*/
++ #define ID(x) x##2
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" int ID(c_fn)(int x) { return x + 7; }
+- /*2*/
++ extern "C" int c_fn(int) { return 3; }
+*** macro-argument-linkage: none none mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- /*1*/
++ #define ID(...) __VA_ARGS__
+- extern "C" int c_fn(int x) { return x + 7; }
++ ID(int c_fn(int x) { return x + 7; })
+*** body: 3 3 mismatch changed legacy::sys::c_fn(int)
+- x + 7
++ x + 3
+*** variable: none signal not_parsed
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" int c_fn = 7;
+*** in-a-c-block: 7 7 verified
+- extern "C" int c_fn(int x) { return x + 7; }
++ extern "C" { int c_fn(int x) { return x + 7; } }
+=== redeclaration c_fn sys::c_fn('\0')
+extern "C" int c_fn(int);
+--- extern "C" int c_fn(int x) { return x + 7; }
+extern "C" { int c_v = 7; }
+*** linkage: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int);
++ int c_fn(int);
+*** twin-defined: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int);
++ int c_fn(int) { return 3; }
+*** twin-static: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int);
++ static int c_fn(int);
+*** twin-other-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added app; added app::c_fn(int)
+- extern "C" int c_fn(int);
++ namespace app { int c_fn(int); }
+*** parameter: none 7 not_parsed
+- extern "C" int c_fn(int);
++ extern "C" int c_fn(long);
+*** return: none 7 not_parsed
+- extern "C" int c_fn(int);
++ extern "C" long c_fn(int);
+*** noreturn: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int);
++ [[noreturn]] int c_fn(int);
+*** other-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added app
+- extern "C" int c_fn(int);
++ namespace app { extern "C" int c_fn(int); }
+*** unnamed-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added (anonymous namespace)
+- extern "C" int c_fn(int);
++ namespace { extern "C" int c_fn(int); }
+*** default-unused: 7 7 mismatch changed legacy::sys::c_fn(int)
+- extern "C" int c_fn(int);
++ extern "C" int c_fn(int = 3);
+*** block: 7 7 verified
+- extern "C" int c_fn(int);
++ extern "C" { int c_fn(int); }
+*** block-cpp: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" int c_fn(int);
++ extern "C++" { int c_fn(int); }
+*** macro-argument-linkage: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- /*1*/
++ #define ID(...) __VA_ARGS__
+- extern "C" int c_fn(int);
++ ID(int c_fn(int);)
+*** macro-renames: 7 7 mismatch changed legacy::sys::c_fn(int); added d_fn(int)
+- /*1*/
++ #define c_fn d_fn
+- /*2*/
++ \n#undef c_fn\n
+*** overload-taken: 3 3 mismatch changed main(); added legacy::sys::c_fn(char)
+- /*2*/
++ namespace legacy { namespace sys { int c_fn(char) { return 3; } } }
+=== bare c_fn c_fn('\0')
+extern "C" int c_fn(int);
+--- extern "C" int c_fn(int x) { return x + 7; }
+extern "C" { int c_v = 7; }
+*** linkage: none none mismatch changed legacy::sys::c_fn(int); changed main(); added c_fn(int)
+- extern "C" int c_fn(int);
++ int c_fn(int);
+*** twin-defined: 3 3 mismatch changed legacy::sys::c_fn(int); changed main(); added c_fn(int)
+- extern "C" int c_fn(int);
++ int c_fn(int) { return 3; }
+*** default-added: 7 7 mismatch changed legacy::sys::c_fn(int)
+- extern "C" int c_fn(int);
++ extern "C" int c_fn(int = 3);
+*** default-taken: 10 10 mismatch changed legacy::sys::c_fn(int); changed main()
+- extern "C" int c_fn(int);
++ extern "C" int c_fn(int = 3);
+- return c_fn('\0')
++ return c_fn()
+*** overload-taken: 3 3 mismatch changed main(); added c_fn(char)
+- /*1*/
++ int c_fn(char) { return 3; }
+*** overload-after: 3 3 mismatch changed main(); added c_fn(char)
+- /*2*/
++ int c_fn(char) { return 3; }
+*** directive-ambiguous: none none not_parsed
+- /*1*/
++ namespace other { int c_fn(int); } using namespace other;
+*** directive-taken: 3 3 mismatch changed main(); added <using_directive other>; added other; added other::c_fn(char)
+- /*1*/
++ namespace other { int c_fn(char) { return 3; } } using namespace other;
+*** directive-same-entity: 7 7 mismatch changed legacy::sys::c_fn(int); added <using_directive other>; added other
+- /*1*/
++ namespace other { extern "C" int c_fn(int); } using namespace other;
+*** block-scope: none none mismatch changed legacy::sys::c_fn(int); changed main(); added c_fn(int)
+- extern "C" int c_fn(int);\n/*2*/\nint main() { ::legacy::sys::run(); /*3*/
++ int main() { ::legacy::sys::run(); int c_fn(int);
+*** block-scope-other: none none mismatch changed main(); added c_fn(char)
+- /*3*/
++ int c_fn(char);
+*** local-variable: 3 3 mismatch changed main()
+- /*3*/
++ auto c_fn = [](int) { return 3; };
+=== default c_fn c_fn()
+extern "C" int c_fn(int x = 4);
+--- extern "C" int c_fn(int x) { return x + 3; }
+extern "C" { int c_v = 7; }
+*** lost: none none not_parsed
+- int x = 4
++ int x
+*** other-value: 8 8 mismatch changed legacy::sys::c_fn(int)
+- int x = 4
++ int x = 5
+*** other-type: 7 7 mismatch changed legacy::sys::c_fn(int)
+- int x = 4
++ int x = '\4'
+*** twin: 3 3 mismatch changed legacy::sys::c_fn(int); changed main(); added c_fn(int)
+- extern "C" int c_fn(int x = 4);
++ int c_fn(int x = 4) { return x - 1; }
+*** overload-ambiguous: none none not_parsed
+- /*2*/
++ int c_fn();
+*** overload-taken: 3 3 mismatch changed legacy::sys::c_fn(int); changed main(); added c_fn()
+- extern "C" int c_fn(int x = 4);
++ extern "C" int c_fn(int x);
+- /*2*/
++ int c_fn() { return 3; }
+=== block c_fn sys::c_fn('\0')
+extern "C" { int c_fn(int); }
+--- extern "C" int c_fn(int x) { return x + 7; }
+extern "C" { int c_v = 7; }
+*** linkage: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" { int c_fn(int); }
++ extern "C++" { int c_fn(int); }
+*** twin-defined: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" { int c_fn(int); }
++ extern "C++" { int c_fn(int) { return 3; } }
+*** nested-cpp: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn(int)
+- extern "C" { int c_fn(int); }
++ extern "C" { extern "C++" { int c_fn(int); } }
+*** unnamed-namespace: 7 7 mismatch changed legacy::sys::c_fn(int); added (anonymous namespace)
+- extern "C" { int c_fn(int); }
++ namespace { extern "C" { int c_fn(int); } }
+*** member: 7 7 mismatch changed legacy::sys::c_fn(int); added S; added S::c_fn(int)
+- extern "C" { int c_fn(int); }
++ extern "C" { struct S { int c_fn(int); }; }
+*** typedef: 7 7 mismatch changed legacy::sys::c_fn(int); added c_fn
+- extern "C" { int c_fn(int); }
++ extern "C" { typedef int c_fn(int); }
+*** single: 7 7 verified
+- extern "C" { int c_fn(int); }
++ extern "C" int c_fn(int);
+=== friend c_fn sys::c_fn('\0')
+extern "C" { struct K { friend int c_fn(int); }; }
+--- extern "C" int c_fn(int x) { return x + 7; }
+extern "C" { int c_v = 7; }
+*** linkage: 7 7 mismatch changed K; changed legacy::sys::c_fn(int); removed K::<friend c_fn(int)>; added K::<friend c_fn(int)>; added c_fn(int)
+- extern "C" { struct K { friend int c_fn(int); }; }
++ struct K { friend int c_fn(int); };
+*** member: 7 7 mismatch changed K; changed legacy::sys::c_fn(int); removed K::<friend c_fn(int)>; added K::c_fn(int)
+- friend int c_fn(int)
++ int c_fn(int)
+*** overload: none 7 not_parsed
+- friend int c_fn(int)
++ friend int c_fn(char)
+*** gone: 7 7 mismatch changed K; changed legacy::sys::c_fn(int); removed K::<friend c_fn(int)>
+- friend int c_fn(int);
++ /* c_fn */
+=== variable c_v sys::c_v
+extern "C" int c_v;
+--- extern "C" { int c_v = 7; int c_fn(int) { return 7; } }
+*** linkage: none 7 not_parsed
+- extern "C" int c_v;
++ extern int c_v;
+*** twin-defined: none none not_parsed
+- extern "C" int c_v;
++ int c_v = 3;
+*** twin-static: none 7 not_parsed
+- extern "C" int c_v;
++ static int c_v = 3;
+*** type: none 7 not_parsed
+- extern "C" int c_v;
++ extern "C" long c_v;
+*** const: none 7 not_parsed
+- extern "C" int c_v;
++ extern "C" const int c_v;
+*** other-namespace: 7 7 mismatch changed legacy::sys::c_v; added app
+- extern "C" int c_v;
++ namespace app { extern "C" int c_v; }
+*** unnamed-namespace: 7 7 mismatch changed legacy::sys::c_v; added (anonymous namespace)
+- extern "C" int c_v;
++ namespace { extern "C" int c_v; }
+*** macro-renames: 7 7 mismatch changed legacy::sys::c_v; added d_v
+- /*1*/
++ #define c_v d_v
+- /*2*/
++ \n#undef c_v\n
+=== variable-bare c_v c_v
+extern "C" { int c_v = 7; }
+--- extern "C" int c_fn(int x) { return x + 7; }
+*** linkage: none 7 not_parsed
+- extern "C" { int c_v = 7; }
++ int c_v = 7;
+*** declared-only: none none mismatch changed <order>; changed legacy::sys::c_v
+- int c_v = 7;
++ extern int c_v;
+*** other-namespace: none none not_parsed
+- extern "C" { int c_v = 7; }
++ namespace app { extern "C" { int c_v = 7; } }
+*** destination: 7 7 mismatch changed legacy::sys::c_v
+- extern "C" { int c_v = 7; }
++ namespace acme { extern "C" { int c_v = 7; } }
+*** value: 3 3 mismatch changed legacy::sys::c_v
+- c_v = 7
++ c_v = 3
+*** local: 3 3 mismatch changed main()
+- /*3*/
++ int c_v = 3;
+*** directive-ambiguous: none none not_parsed
+- /*1*/
++ namespace other { extern int c_v; } using namespace other;

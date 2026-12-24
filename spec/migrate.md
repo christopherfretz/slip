@@ -3964,6 +3964,22 @@ or retained, requires the exact-site certificate in §11.5 (WP-252). An owned
 stays beside it (WP-622), so no such spelling is proposed for it
 (`rq_c1b_clinkage_unqualified_redecl_kept`).
 
+The unqualified name in a declaration, a friend declaration's included, is no
+reference where the declaration's own namespace is not the one P0 would spell
+toward: it says what is declared there. P0 keeps it as written (WP-738). A
+function or variable with C language linkage is one entity in every namespace
+that declares it, so the found declaration of `extern "C" int cf(int);` at file
+scope can be `legacy::cf`, and `extern "C" int legacy::cf(int);` is another
+declaration. Kiln's record decides: the row's role is `redecl`, or `elaborated`
+on a friend declarator, and `WrittenRefs::declared` gives the declaration,
+whose namespace is `Ast::enclosing_namespace`
+(`rq_declared_name_of_another_namespace_is_kept`). A declaration in the
+namespace P0 would spell toward is spelled like a reference: its entity stays
+and the text around it moves, so the bare name would declare another entity
+(`namespace legacy { struct K { friend int g(int); }; }` with `K` moving and
+`g` not; `rq_declared_name_of_its_own_namespace_is_spelled`). Every other name
+in such a declaration is read as before.
+
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
 written); X when a component from the leader through the anchor is X, or the
@@ -4878,6 +4894,8 @@ declarator-id exactly matches the claim and the identifier has an original
 binding key. `migrate run` counts it as `rq_retained` and carries that key
 as a spelling obligation at the identifier's post-image range. The keep
 emits no replacement.
+P0 keeps the name of a declaration outside the namespace it would spell toward
+(§11.3), so Kiln is not asked there, and that keep has no obligation.
 
 Without a projection (a multi-component rule, a directive retarget, a
 namespace-alias respelling, or a wrapped plan that cannot supply one), a

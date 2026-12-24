@@ -1,7 +1,9 @@
-//! Exact spelling obligations for unchanged C-linkage declarator-ids (WP-329).
+//! Unchanged C-linkage declarator-ids (WP-329). P0 keeps one outside the
+//! namespace of its entity as the name of a declaration (WP-738), so it has no
+//! spelling obligation, and the comparison answers for it.
 use super::*;
 
-fn paths(args: &mut Vec<OsString>, flags: &[(&str, &Path)]) {
+pub(super) fn paths(args: &mut Vec<OsString>, flags: &[(&str, &Path)]) {
     for &(flag, path) in flags {
         args.extend([OsString::from(flag), path.into()]);
     }
@@ -28,12 +30,7 @@ fn replace_same_width(text: &str, old: &str, new: &str) -> String {
     text.replacen(old, &format!("{new:<width$}", width = old.len()), 1)
 }
 
-fn wrong_binding(
-    root: &Path,
-    plan: &str,
-    mut overlay: Overlay,
-    site: slip_model::overlay::Obligation,
-) {
+fn wrong_binding(root: &Path, plan: &str, mut overlay: Overlay, lo: u64) {
     // Both main.cpp images still spell the bare `c_fn` at exactly the same
     // position. In the wrong image it redeclares a variable.
     let wrong = root.join("wrong");
@@ -55,7 +52,7 @@ fn wrong_binding(
             };
             assert_eq!(changed.len(), text.len());
             if name == "main.cpp" {
-                assert_eq!(&changed[site.lo as usize..site.hi as usize], "c_fn");
+                assert_eq!(&changed[lo as usize..lo as usize + 4], "c_fn");
             }
             fs::write(wrong.join(name), &changed).unwrap();
             file.post.content = store.publish_blob(changed.as_bytes()).unwrap();
@@ -70,19 +67,21 @@ fn wrong_binding(
     };
     assert_eq!(clang_runs_fixture(&wrong.join("main.cpp"), &root.join("bad"), None), 0);
     let (code, report) = verify(root, plan, id);
-    assert_eq!(code, 1, "{report:?}");
-    let spellings = get_field(&report, "spellings").unwrap();
-    let Some(Value::Array(failed)) = get_field(spellings, "failed") else { panic!("{report:?}") };
-    assert!(
-        failed.iter().any(|f| {
-            get_u64(f, "lo") == Some(site.lo)
-                && get_u64(f, "hi") == Some(site.hi)
-                && get_str(f, "key") == Some(&site.key.to_string())
-                && get_str(f, "why") == Some("denotes_other")
-                && get_str(f, "name") == Some("legacy::sys::c_fn")
-        }),
-        "{report:?}"
-    );
+    assert_eq!((code, get_str(&report, "verdict")), (1, Some("not_verified")), "{report:?}");
+    let groups = get_field(&report, "findings").and_then(|f| get_field(f, "groups"));
+    let findings: Vec<_> = groups
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .map(|g| (get_str(g, "kind").unwrap(), get_str(g, "name").unwrap()))
+        .collect();
+    for finding in [
+        ("removed", "legacy::sys::c_fn(int)"),
+        ("added", "legacy::sys::c_fn"),
+        ("changed", "main()"),
+    ] {
+        assert!(findings.contains(&finding), "{finding:?}: {findings:?}");
+    }
 }
 
 fn load_kept_image(
@@ -91,7 +90,7 @@ fn load_kept_image(
     pre: &str,
     definition: &str,
     id: Digest,
-) -> (Overlay, slip_model::overlay::Obligation) {
+) -> (Overlay, u64) {
     let from = Store::open(&root.join("store"), Access::Shared).unwrap();
     let to = Store::open(&root.join("verify-store"), Access::Exclusive).unwrap();
     let bytes = from.read_object(Object::Overlay, &id).unwrap().unwrap();
@@ -108,20 +107,17 @@ fn load_kept_image(
     let post = std::str::from_utf8(&post).unwrap();
     assert!(post.contains(definition), "{post}");
     let post_lo = post.find("int c_fn").unwrap() as u64 + 4;
-    let site = *overlay
-        .spellings
-        .iter()
-        .find(|o| o.file == file as u64 && o.lo == post_lo && o.hi == post_lo + 4)
-        .expect("the exact identifier keep must reach verify");
+    let own = |o: &slip_model::overlay::Obligation| (o.file, o.lo) == (file as u64, post_lo);
+    assert!(!overlay.spellings.iter().any(own), "a declared name is no reference");
     for f in &overlay.files {
         let post = from.read_blob(&f.post.content).unwrap().unwrap();
         to.publish_blob(&post).unwrap();
     }
     assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
-    (overlay, site)
+    (overlay, post_lo)
 }
 
-fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
+fn check_retained(tag: &str, definition: &str) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -163,7 +159,7 @@ fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
     let Some(Value::Array(rounds)) = get_field(observer, "round_evidence") else {
         panic!("{observer:?}");
     };
-    assert_eq!(get_u64(get_field(&rounds[0], "rq_retained").unwrap(), "spell_s"), Some(1));
+    assert_eq!(get_field(&rounds[0], "rq_retained"), Some(&Value::Object(Vec::new())));
     assert_eq!(get_field(&rounds[0], "rq_dropped"), Some(&Value::Object(Vec::new())));
 
     let mut args = os(&["parse", "-j", "1"]);
@@ -172,7 +168,7 @@ fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
     assert_eq!(code, 0, "{out}\n{err}");
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
     let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
-    let (overlay, site) = load_kept_image(&root, &main, &pre, definition, id);
+    let (overlay, lo) = load_kept_image(&root, &main, &pre, definition, id);
     assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0);
     assert_eq!(clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))), 0);
     let (_, report) = verify(&root, plan, id);
@@ -185,18 +181,12 @@ fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
     );
     let spellings = get_field(&report, "spellings").unwrap();
     assert_eq!(get_u64(spellings, "passed"), Some(overlay.spellings.len() as u64), "{report:?}");
-    if test_wrong_binding {
-        wrong_binding(&root, plan, overlay, site);
-    }
+    wrong_binding(&root, plan, overlay, lo);
 }
 
 #[test]
 fn wp329_retained_c_linkage_in_unnamed_namespace() {
-    check_retained(
-        "unnamed-linkage",
-        r#"namespace { extern "C" int c_fn(int x) { return x; } }"#,
-        false,
-    );
+    check_retained("unnamed-linkage", r#"namespace { extern "C" int c_fn(int x) { return x; } }"#);
 }
 
 #[test]
@@ -204,7 +194,6 @@ fn wp329_retained_c_linkage_in_nested_c_linkage() {
     check_retained(
         "nested-c-linkage",
         r#"extern "C" { extern "C" { int c_fn(int x) { return x; } } }"#,
-        false,
     );
 }
 
@@ -213,7 +202,6 @@ fn wp329_retained_c_linkage_in_cpp_linkage() {
     check_retained(
         "nested-cpp-linkage",
         r#"extern "C++" { extern "C" int c_fn(int x) { return x; } }"#,
-        true,
     );
 }
 

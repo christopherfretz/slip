@@ -15,7 +15,7 @@ const PICK: &str = "template <class T, int V = legacy::look(T{3})> int pick(int)
 
 /// GCC 13, else GCC 14, and its version. The values below were taken with
 /// both, so another version is no substitute.
-fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
+pub(super) fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
     static TOOL: std::sync::OnceLock<Option<(oracle::Subject, String)>> =
         std::sync::OnceLock::new();
     let version = |gcc: &oracle::Subject| {

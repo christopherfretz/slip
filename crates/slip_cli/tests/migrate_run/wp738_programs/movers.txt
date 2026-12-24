@@ -1,0 +1,95 @@
+=== moves-default
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { return cf() + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int x = 7);
+namespace legacy { int m() { return 0; } }
+int main() { return cf() + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== moves-using
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { return legacy::cf(7) + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+using legacy::cf;
+extern "C" int cf(int);
+namespace legacy { int m() { return 0; } }
+int main() { return legacy::cf(7) + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== moves-overload
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { return legacy::cf(7) + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+namespace legacy { int m() { return 0; } }
+int main() { return legacy::cf(7) + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+namespace legacy { int cf(long); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== moves-friend
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { K k = {7}; return legacy::cf(k.k) + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { int m() { return 0; } }
+extern "C" { struct K { friend int cf(int); int k; }; }
+int main() { K k = {7}; return legacy::cf(k.k) + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== moves-inherited
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { return legacy::cf(7) + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+int cf(int);
+namespace legacy { int m() { return 0; } }
+int main() { return legacy::cf(7) + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== moves-inline-namespace
+refusal_free 7
++namespace acme { int m() { return 0; } }
++int main() { return legacy::cf(7) + acme::m(); }
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+namespace legacy { int m() { return 0; } }
+int main() { return legacy::cf(7) + legacy::m(); }
+--- dep/d.h
+#pragma once
+namespace legacy { inline namespace v1 { extern "C" inline int cf(int x) { return x; } } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
