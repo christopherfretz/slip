@@ -235,6 +235,22 @@ fn roots<'a>(text: &'a str, root: &str) -> impl Iterator<Item = &'a str> {
     })
 }
 
+/// `text` with the names under `from` that `moves` picks written under `to`;
+/// it is given the text from that name on.
+fn written(text: &str, from: &str, to: &str, mut moves: impl FnMut(&str) -> bool) -> String {
+    let (mut out, mut done) = (String::new(), 0);
+    for name in roots(text, from) {
+        let at = text.len() - name.len();
+        // `::` before the root counts as written with it.
+        let start = if text[..at].ends_with("::") { at - 2 } else { at };
+        out.push_str(&text[done..start]);
+        out.push_str(if moves(name) { to } else { from });
+        out.push_str("::");
+        done = at + from.len() + 2;
+    }
+    out + &text[done..]
+}
+
 fn last_word(path: &str) -> &str {
     let path = &path[..path.find(['(', '<']).unwrap_or(path.len())];
     path.rsplit("::").next().unwrap_or(path)
@@ -346,14 +362,12 @@ impl Moved {
     /// The paths of the moved entities that `text`, a name of the source or
     /// of the image, is written with.
     pub(crate) fn named(&self, text: &str) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        for root in [&self.from, &self.to] {
-            for name in roots(text, root) {
-                let name = format!("{}{}", self.from, &name[root.len()..]);
-                found.extend(self.decided(&name).filter(|(_, moved)| *moved).map(|(path, _)| path));
-            }
-        }
-        found
+        let back = written(text, &self.to, &self.from, |_| true);
+        let of = |text: &str| -> BTreeSet<String> {
+            let decided = roots(text, &self.from).filter_map(|name| self.decided(name));
+            decided.filter(|(_, moved)| *moved).map(|(path, _)| path).collect()
+        };
+        of(text).into_iter().chain(of(&back)).collect()
     }
 
     /// `text` with what the map cannot tell written as moved.
@@ -361,20 +375,9 @@ impl Moved {
         self.replace(text, |name| self.decide(name) != Some(false))
     }
 
-    /// `text` with each name under the root as `moves` says; it is given
-    /// the text from that name on.
-    fn replace(&self, text: &str, mut moves: impl FnMut(&str) -> bool) -> String {
-        let (mut out, mut done) = (String::new(), 0);
-        for name in roots(text, &self.from) {
-            let at = text.len() - name.len();
-            // `::` before the root counts as written with it.
-            let start = if text[..at].ends_with("::") { at - 2 } else { at };
-            out.push_str(&text[done..start]);
-            out.push_str(if moves(name) { &self.to } else { &self.from });
-            out.push_str("::");
-            done = at + self.from.len() + 2;
-        }
-        out + &text[done..]
+    /// `text` with each name under the root as `moves` says.
+    fn replace(&self, text: &str, moves: impl FnMut(&str) -> bool) -> String {
+        written(text, &self.from, &self.to, moves)
     }
 
     /// A symbol the demangler does not read. It is renamed in the mangled

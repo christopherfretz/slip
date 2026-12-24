@@ -359,8 +359,15 @@ fn wp713_a_place_in_a_section_is_what_stands_there() {
 /// not equal.
 #[test]
 fn wp713_an_unread_symbol_follows_its_class() {
-    let symbol = |space: &str| format!("_ZNSt4pairIN{space}3ArgEiEC2IRS2_iQaacl2okITL0_EEEEOT_");
-    let program = |space: &str| function(&symbol(space), &["ret"]);
+    let program = |space: &str| {
+        let pair = format!("_ZNSt4pairIN{space}3ArgEiEC2IRS2_iQaacl2okITL0_EEEEOT_");
+        // As g++ 16 writes a constructor of `std::tuple`.
+        let tuple = format!(
+            "_ZNSt5tupleIJPN{space}3ArgESt14default_deleteIS1_EEEC2EvQfraa26is_default_\
+             constructible_vIT_E"
+        );
+        function(&pair, &["ret"]) + &function(&tuple, &["ret"])
+    };
     let compared = |source: &str, image: &str, map: &Moved| {
         compare(source, image, map, |names| Ok(names.iter().map(|n| (*n).to_owned()).collect()))
             .unwrap()
@@ -376,6 +383,25 @@ fn wp713_an_unread_symbol_follows_its_class() {
     }
     let found = compared(&old, &new, &map(&[], &[]));
     assert!(matches!(found, Verdict::NoAnswer { .. }), "{found:?}");
+}
+
+/// §10: every entity that differs names units, not only the first, and only
+/// units that move.
+#[test]
+fn wp713_all_that_differ_name_what_stays() {
+    let map = map(&["legacy::f()", "legacy::g()", "legacy::h()"], &["legacy::k()"]);
+    let program = |space: &str, body: [&str; 4]| {
+        let names = [("f", space), ("g", space), ("h", space), ("k", "6legacy")];
+        let functions = names.iter().zip(body);
+        functions
+            .map(|(&(name, space), line)| function(&format!("_ZN{space}1{name}Ev"), &[line, "ret"]))
+            .collect::<String>()
+    };
+    let source = program("6legacy", ["nop", "nop", "movl\t$3, %eax", "nop"]);
+    let image = program("4acme", ["hlt", "nop", "movl\t$2, %eax", "hlt"]);
+    let found = said(&source, &image, &map);
+    let Verdict::Differs { movers, .. } = found.verdict else { panic!("{found:?}") };
+    assert_eq!(movers, BTreeSet::from(["legacy::f".to_owned(), "legacy::h".to_owned()]));
 }
 
 /// §2: the map holds what the image moves. One that leaves something of it

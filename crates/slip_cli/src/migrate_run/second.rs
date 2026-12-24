@@ -18,6 +18,7 @@ use slip_model::migrate::{
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase, Shard};
+use slip_verify::run::migration::MigrationReport;
 
 use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
 use super::MigrateRunArgs;
@@ -126,6 +127,8 @@ pub(super) struct Refusal {
     pub first: Option<String>,
     /// The units that move and that the difference names.
     pub movers: BTreeSet<Digest>,
+    /// How verify accepts the reader.
+    verify: &'static str,
 }
 
 impl Refusal {
@@ -247,7 +250,7 @@ impl Second {
         (id, overlay, movers): (Digest, &Overlay, &BTreeSet<Digest>),
         inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
         round: u64,
-        verdict: &mut Verdict,
+        (checked, verdict): (&MigrationReport, &mut Verdict),
     ) -> Result<()> {
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(());
@@ -311,7 +314,9 @@ impl Second {
             let rows = self.entities.observers.get(observer).into_iter().flatten();
             let units = rows.flat_map(|rows| rows.iter()).filter(|row| names.contains(&row.path));
             let movers = units.map(|row| row.unit).filter(|unit| movers.contains(unit)).collect();
-            let refusal = Refusal { why: why.clone(), first: first.clone(), movers };
+            let level = checked.observers.iter().find(|o| o.observer == *observer);
+            let verify = level.map_or("", |o| o.tier.name());
+            let refusal = Refusal { why: why.clone(), first: first.clone(), movers, verify };
             images
                 .doubts
                 .entry(*observer)
@@ -434,6 +439,7 @@ impl Images {
             rows.push(json_obj(vec![
                 ("observer", Value::Str(observer.id.to_string())),
                 ("main", Value::Str(main_of(observer))),
+                ("verify", Value::Str(doubt.refusal.verify.into())),
                 ("reason", Value::Str(doubt.refusal.why.clone())),
                 ("first", doubt.refusal.first.clone().map_or(Value::Null, Value::Str)),
                 ("named_movers", json_u64(named as u64)),

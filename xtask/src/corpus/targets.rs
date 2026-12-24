@@ -43,7 +43,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--plan-only]
+       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--publish-unconfirmed <reader>]… [--plan-only]
                [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
@@ -920,7 +920,8 @@ pub struct RunOptions {
     pub site_ladders: bool,
     pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
-    /// Forwarded: `--compiler` and `--allow-not-compiled` with their values.
+    /// Forwarded: `--compiler`, `--allow-not-compiled` and
+    /// `--publish-unconfirmed` with their values.
     pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -966,7 +967,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
                 o.no_old_spelling_aliases = true;
             }
-            "--compiler" | "--allow-not-compiled" => o.compilers.extend([arg.clone(), value()?]),
+            "--compiler" | "--allow-not-compiled" | "--publish-unconfirmed" => {
+                o.compilers.extend([arg.clone(), value()?]);
+            }
             "--passes" if o.passes.is_none() => {
                 o.passes =
                     Some(if bare_passes { 2 } else { migrate::parse_limit(arg, &value()?, 1)? });
