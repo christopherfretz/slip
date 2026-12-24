@@ -13,6 +13,8 @@
 use super::*;
 use slip_model::Shard;
 
+#[path = "skipped_includes/flipped.rs"]
+mod flipped;
 #[path = "skipped_includes/groups.rs"]
 mod groups;
 #[path = "skipped_includes/other_language.rs"]

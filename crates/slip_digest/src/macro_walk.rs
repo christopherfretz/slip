@@ -86,6 +86,8 @@ use slip_kiln::inclusions::{PpCtx, PpEventKind, PpIncOutcome, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
 use slip_kiln::kiln::source::FileId;
 
+use crate::openers::Id;
+
 /// The walk's answer for one skipped conditional.
 pub(crate) const EVALUATED: u8 = 1;
 /// It, or an earlier branch, read an owned or influenced macro.
@@ -103,8 +105,12 @@ pub(crate) const CMDLINE: u8 = 8;
 /// (design 180r3 G3, G4).
 pub(crate) struct WalkResult {
     pub bits: Vec<u8>,
-    /// Root owned definitions by skipped conditional, including earlier
-    /// branches and influence through a taken group.
+    /// The conditionals in a read-only context that read, or an earlier branch
+    /// of which read, an owned or influenced macro, whether their group is
+    /// taken or skipped, in preprocessing order (WP-710).
+    pub decided: Vec<u32>,
+    /// Root owned definitions by skipped or `decided` conditional, including
+    /// earlier branches and influence through a taken group.
     pub owned_defs: HashMap<u32, Vec<u32>>,
     /// All refusing inclusion rows and their root owned definitions.
     pub inclusions: Vec<(u32, Vec<u32>)>,
@@ -125,6 +131,17 @@ pub(crate) struct WalkResult {
     pub once_skip: Option<u32>,
     /// Exact work steps recorded during `macro_walk::run` (WP-235).
     pub work_steps: u64,
+}
+
+impl WalkResult {
+    /// The root owned definitions of an opener.
+    pub(crate) fn roots_of(&self, id: Id) -> Vec<u32> {
+        match id {
+            Id::Cond(cond) => self.owned_defs.get(&cond).cloned(),
+            Id::Row(row) => self.inclusions.iter().find(|x| x.0 == row).map(|x| x.1.clone()),
+        }
+        .unwrap_or_default()
+    }
 }
 
 /// What the walk is told of the translation unit's files and instances.
@@ -234,6 +251,7 @@ fn ro_ctx(classes: &Classes<'_>, ctx: PpCtx, file_nonro: bool) -> bool {
 /// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`]).
 #[allow(clippy::too_many_lines, reason = "single-pass preprocessor event dispatch")]
 pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) -> WalkResult {
+    let mut decided = Vec::new();
     let mut owned_defs = HashMap::new();
     let mut bits: Vec<u8> = vec![0; stream.conds as usize];
     let mut cmdline_macros: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -354,9 +372,13 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
                     if has_cmd {
                         cmdline_macros.insert(cond, acc_cmdline.cmdline);
                     }
-                    if !acc_cmdline.owned.is_empty() {
-                        owned_defs.insert(cond, acc_cmdline.owned);
-                    }
+                }
+                let read_only = ro_ctx && acc && (taken || skipped);
+                if read_only {
+                    decided.push(cond);
+                }
+                if (skipped || read_only) && !acc_cmdline.owned.is_empty() {
+                    owned_defs.insert(cond, acc_cmdline.owned);
                 }
             }
             PpEventKind::Define { def } => {
@@ -428,6 +450,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
     let mut result = WalkResult {
         bits,
         cmdline_macros,
+        decided,
         owned_defs,
         inclusions: Vec::new(),
         computed_include: None,
@@ -720,6 +743,7 @@ mod tests {
                 events: vec![PpEvent {
                     ctx: PpCtx::Main,
                     file: Some(f_ro),
+                    at: slip_kiln::kiln::source::Loc::INVALID,
                     kind: PpEventKind::Cond {
                         cond: 0,
                         kind: CondKind::If,

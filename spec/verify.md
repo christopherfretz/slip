@@ -639,16 +639,48 @@ is a **dependency entity** if
   locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
   The digests are unchanged (the empty table's, `tests/inert`); only
   the run's verdict reads the section.
+  **A directive that the change turns** (WP-710). At every conditional
+  directive or computed include, owned or read-only, that reads a `#define`
+  the run edited, the directive's outcome (branch taken, file included) is
+  compared between the reader's two images. Another outcome refuses that
+  reader with cause `ownership/skipped-group-reads-owned-macro` at the
+  directive, whatever the group holds, a comment alone included. "Reads"
+  includes a definition reached through other macros' bodies, and `defined`,
+  `#ifdef` and `#ifndef`. The outcome is compared after the edit; nothing is
+  concluded about what the group could mean. Both images are the run's own, so
+  the rule is the same in both worlds.
+  - *Why these directives are enough.* Two preprocessings of one text part
+    first at a directive that both reach and that reads something the change
+    edited. Any other directive turns only after one of these did, so the
+    reader is already refused. A `__LINE__`, `__COUNTER__` or file name read in an
+    edited file counts as such a read, and so does a definition that
+    `pop_macro` gives back when an edit wrote one of that name. Where an edit may itself have written a
+    directive (its text has a `#`), the read-only openers of rule (2) are
+    asked too.
+  - *How it is matched.* A directive is the same one in both images by its
+    file, its place in the unedited text and the number of times the
+    translation unit reached that place. A file included twice has two
+    outcomes and both count; an entry that the before image did not have is
+    another outcome. A hand-made tree (`--post`) says no places, so there the
+    lines that differ count as edited. A `#define` that such a tree deletes is
+    not covered: nothing in the after image reads it.
+  - *The before image.* The map shard does not record outcomes, so the before
+    image is preprocessed once more, for a reader that has such a directive and
+    once however many it has. A reader without one costs nothing.
+  - *Not comparable is refused.* So is every directive asked about where that
+    parse fails, reads other inputs than the map shard, or has no such
+    directive.
+  - The refutation names the edit of the macro, so the ladders can withdraw
+    that one edit and publish the rest.
+  - Without a relocation rule nothing is declared that the cause could speak
+    of, and `slip verify` does not ask.
   **Where the closed world holds** (`migrate.md` §1.1), rule (2)
-  (`ownership/skipped-group-reads-owned-macro`) makes nothing
-  indeterminate and section 44 does not name it (WP-710). The rule asks what
-  another preprocessing of the read-only text would read. In the closed world
-  every build is an observer of the run, so what such a build reads is in that
-  observer's own digests, before the change and after it; and a group that the
-  change itself turns on or off differs between the two images of the observer
-  that reads it, where it is compared like any other text. Each opener is
-  listed (§9.4). Rule (1) and every other cause stay as they are, also at the
-  same opener.
+  makes nothing indeterminate for the builds that are not shown, and section 44
+  does not name it (WP-710): every build is an observer of the run, so what
+  such a build reads is in that observer's own digests, before the change and
+  after it. A skipped group whose opener keeps its outcome is listed (§9.4). A
+  directive that the change turns refuses as above. Rule (1) and every other
+  cause stay as they are, also at the same opener.
   At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
   narrows both checks: for a read-only file (`is_ro_file`), rule (2)
   (`ownership/skipped-group-reads-owned-macro`) refuses only skipped
@@ -6420,8 +6452,9 @@ determinate, the walk applies two fail-closed checks (including
    group has a condition — or an earlier branch of the same conditional
    — that read an owned or influenced macro, `<order>` is marked
    indeterminate with cause `ownership/skipped-group-reads-owned-macro`
-   and the opener's `file:line`, unless the closed world holds (§2.1,
-   WP-710). Owned, influenced, `cleared_by_owned`
+   and the opener's `file:line`. Where the closed world holds, only a
+   directive that the change turns has the cause (§2.1, WP-710); that one has
+   it in both worlds, in owned text too. Owned, influenced, `cleared_by_owned`
    and a faithful `pop_macro` are §2.1 rule (2) (a)–(e): one walk of the
    translation unit in preprocessing order with one conditional stack,
    in which a read-only `#define`, `#undef`, `push_macro`, `pop_macro` or

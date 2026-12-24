@@ -977,7 +977,7 @@ fn apply_patch(fx: &Fx, result: &str, patch: &Path, allow: &[&str]) -> Out {
 }
 
 /// §7.3, §10.5: a verified result written: the tree is the post-image,
-/// `written 3 file(s)`, status 0.
+/// `written 3 file(s)`, status 0, with the world it answers for.
 #[test]
 fn s7_3_apply_verified_write() {
     let (fx, _, overlay) = agreed("write", Fx::rename);
@@ -986,7 +986,7 @@ fn s7_3_apply_verified_write() {
     out.expect(0);
     assert_eq!(
         out.lines(),
-        vec![format!("result {r}"), "state verified".to_owned(), "written 3 file(s)".to_owned()]
+        [format!("result {r}").as_str(), "state verified", "world: closed", "written 3 file(s)"]
     );
     assert!(fx.tree_is_post());
     assert!(!fx.store().journal_path().exists());

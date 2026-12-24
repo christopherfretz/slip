@@ -244,6 +244,7 @@ pub mod map;
 mod names;
 mod nominee;
 mod ns_refs;
+mod openers;
 mod operands;
 mod order;
 mod other;
@@ -285,6 +286,7 @@ pub use gpat::RelaxScope;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
+pub use openers::{BeforeImage, Edits, Opener, Untouched, same_outcomes};
 pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{
     Class, ReadOnly, ReadOnlyFiles, SKIPPED_GROUP_READS_OWNED_MACRO, SkippedIncludePolicy,
