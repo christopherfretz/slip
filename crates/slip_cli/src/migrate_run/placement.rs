@@ -866,6 +866,7 @@ fn format_excluded_reason(entry: &slip_model::Excluded) -> String {
         slip_model::Reason::NotACompile => "not_a_compile",
         slip_model::Reason::MalformedEntry => "malformed_entry",
         slip_model::Reason::UnsupportedCompiler => "unsupported_compiler",
+        slip_model::Reason::OtherLanguage => "other_language",
         slip_model::Reason::UnsupportedLanguage => "unsupported_language",
         slip_model::Reason::UnsupportedFlag => "unsupported_flag",
         slip_model::Reason::MissingFile => "missing_file",

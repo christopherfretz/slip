@@ -12,6 +12,9 @@
 //! with clang and, where one is installed, g++.
 use super::*;
 
+#[path = "skipped_includes/other_language.rs"]
+mod other_language;
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
@@ -52,8 +55,11 @@ struct Program<'a> {
     /// A second command of `code/m.cpp`, with those flags, is in the run.
     other_listed: bool,
     rebuilt: &'a [&'a str],
-    /// A command of a compiler that Slip does not read is in the database.
-    unread_command: bool,
+    /// Commands of the database that Slip does not read, each with its file
+    /// last.
+    unread: Vec<Vec<String>>,
+    /// The run stops with a usage error: no summary, nothing published.
+    stops: bool,
     /// Further owned sources, with the flags of `code/m.cpp`.
     more: &'a [&'a str],
     /// Every standard.
@@ -78,7 +84,8 @@ fn library(skipped: &str) -> Program<'static> {
         other: &[],
         other_listed: false,
         rebuilt: &[],
-        unread_command: false,
+        unread: Vec::new(),
+        stops: false,
         more: &[],
         full: false,
         clang_only: false,
@@ -141,7 +148,12 @@ fn value(
     for (i, (file, flags)) in units.iter().enumerate() {
         let object = root.join(format!("{i}.o"));
         let mut c = compiler(false);
-        c.arg(format!("-std={std}")).arg("-w");
+        if is_c(file) {
+            c.args(["-x", "c"])
+        } else {
+            c.arg(format!("-std={std}"))
+        };
+        c.arg("-w");
         c.args(flags.iter().map(|f| f.replace('@', src.to_str().unwrap())));
         c.arg("-I").arg(src.join("code")).arg("-I").arg(src);
         c.arg("-c").arg(src.join(file)).arg("-o").arg(&object);
@@ -152,6 +164,16 @@ fn value(
     link.arg("-o").arg(&program);
     run(link);
     proc::program(program).status().unwrap().code().unwrap()
+}
+
+/// Commands for [`Program::unread`].
+fn words(commands: &[&str]) -> Vec<Vec<String>> {
+    commands.iter().map(|c| c.split(' ').map(str::to_owned).collect()).collect()
+}
+
+/// `gcc` compiles it as C, with no `-std`.
+fn is_c(file: &str) -> bool {
+    file.ends_with(".c")
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -210,7 +232,11 @@ impl Program<'_> {
             .map(|(file, flags)| {
                 let at = src.to_str().unwrap();
                 let compiler = oracle::oracle().as_command_word().to_str().unwrap();
-                let mut argv = vec![word(compiler), word(&format!("-std={std}"))];
+                let mut argv = if is_c(file) {
+                    vec![word("gcc")]
+                } else {
+                    vec![word(compiler), word(&format!("-std={std}"))]
+                };
                 argv.extend([word(&format!("-I{at}/code")), word(&format!("-I{at}"))]);
                 argv.extend(flags.iter().map(|f| word(&f.replace('@', at))));
                 argv.extend([word("-c"), word(&format!("{at}/{file}"))]);
@@ -219,11 +245,13 @@ impl Program<'_> {
                     argv.join(", ")
                 )
             })
-            .chain(self.unread_command.then(|| {
+            .chain(self.unread.iter().map(|argv| {
                 let at = src.to_str().unwrap();
+                let argv: Vec<String> = argv.iter().map(|w| word(&w.replace('@', at))).collect();
                 format!(
-                    "{{\"directory\": \"{at}\", \"file\": \"code/left.cpp\", \
-                     \"arguments\": [\"cl\", \"/c\", \"code/left.cpp\"]}}"
+                    "{{\"directory\": \"{at}\", \"file\": {}, \"arguments\": [{}]}}",
+                    argv.last().unwrap(),
+                    argv.join(", ")
                 )
             }))
             .collect();
@@ -259,6 +287,13 @@ impl Program<'_> {
         }
         let (code, out, err) = run_slip_env(&args, Some("1"));
         let text = format!("{out}\n{err}");
+        if self.stops {
+            assert_eq!(code, 2, "{name} {std}: {text}");
+            assert!(!patch.exists() && !summary.exists(), "{name} {std}: {text}");
+            let (summary, patch) = (Value::Null, String::new());
+            let (after, other_after) = (None, None);
+            return Did { summary, text, patch, before, after, other_before, other_after };
+        }
         assert!(code == 0 || code == 1, "{name} {std}: {code}\n{text}");
         let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
         let patch = fs::read_to_string(patch).unwrap_or_default();
@@ -768,7 +803,7 @@ fn a_change_in_a_configuration_declared_absent_is_published_and_its_include_list
 // the option that was given.
 #[test]
 fn a_closed_world_with_a_compile_left_out_does_not_hold() {
-    let program = Program { unread_command: true, ..library(NAMES_OWNED) };
+    let program = Program { unread: words(&["cl /c code/left.cpp"]), ..library(NAMES_OWNED) };
     program.full().every("left-out-compile", &[], |what, did| {
         assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
         let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");

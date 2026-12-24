@@ -55,7 +55,8 @@ pub use overlay::Overlay;
 pub use owned_lists::{OwnedList, OwnedLists};
 pub use ownership::OwnershipList;
 pub use plan::{
-    Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,
+    Command, Configuration, EnvVar, Excluded, FORTRAN, FORTRAN_PREPROCESSED, FileRef, Language,
+    Observer, Origin, Plan, Reason,
 };
 pub use result::TransformResult;
 pub use run::{End, Job, Run, RunRecord, VerifyWork};

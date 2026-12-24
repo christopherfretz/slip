@@ -6,6 +6,7 @@
 pub mod check;
 pub mod database;
 pub mod normalise;
+pub mod other_language;
 pub mod plan;
 pub mod rsp;
 pub mod split;

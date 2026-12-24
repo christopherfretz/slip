@@ -4878,7 +4878,7 @@ impl Report {
             self.closed_world_complete(),
             self.pattern_premise.strict
         );
-        let _ = writeln!(out, "{}", self.world.line());
+        out.push_str(&self.world.lines());
         let _ = writeln!(out, "round {}", h.round);
         let _ = writeln!(out, "declared {} rules {}", h.declared, h.rules);
         if let Some(o) = &self.overlay {

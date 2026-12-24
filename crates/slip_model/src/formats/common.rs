@@ -62,10 +62,12 @@ impl Enumeration for Reason {
         (Reason::MissingFile, 4, "missing_file"),
         (Reason::MalformedEntry, 5, "malformed_entry"),
         (Reason::UnsupportedCompiler, 6, "unsupported_compiler"),
+        (Reason::OtherLanguage, 7, "other_language"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"not_a_compile\", \"unsupported_language\", \
-         \"unsupported_flag\", \"missing_file\", \"malformed_entry\", \"unsupported_compiler\"";
+         \"unsupported_flag\", \"missing_file\", \"malformed_entry\", \"unsupported_compiler\", \
+         \"other_language\"";
 }
 
 impl Enumeration for Phase {
@@ -106,13 +108,14 @@ impl Enumeration for End {
 
 impl Reason {
     /// Every value, in code order.
-    pub const ALL: [Reason; 6] = [
+    pub const ALL: [Reason; 7] = [
         Reason::NotACompile,
         Reason::UnsupportedLanguage,
         Reason::UnsupportedFlag,
         Reason::MissingFile,
         Reason::MalformedEntry,
         Reason::UnsupportedCompiler,
+        Reason::OtherLanguage,
     ];
 
     /// The name of `spec/model.md` §7 (`not_a_compile`, …), as in JSON.

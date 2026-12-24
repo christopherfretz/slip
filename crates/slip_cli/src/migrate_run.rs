@@ -16,6 +16,7 @@
 //! Never takes `--write`, never appears in `--help`, and refuses to start unless
 //! `SLIP_HARNESS=1` is set (naming N-D2). Contains zero new planning logic.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -482,10 +483,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    // Only a placement assumption asks what a command of another language
+    // reads; without one it is counted in the report and not preprocessed.
+    let mut evidence = Cow::Borrowed(&plan);
+    if !a.placement_assumptions && plan.beside().next().is_some() {
+        evidence.to_mut().excluded.retain(|x| !plan.is_beside(x));
+    }
     let (excluded, peaks) = placement::excluded::survey(
         &store,
         &key,
-        &plan,
+        &evidence,
         &ownership,
         definitions.as_ref(),
         &a.run,
@@ -494,7 +501,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     survey_peaks.max = survey_peaks.max.max(peaks.max);
     survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
     let population =
-        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |row| {
+        placement::evaluate_population(&evidence, selected.len(), &round0_statuses, |row| {
             excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
@@ -2363,7 +2370,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
-    let _ = writeln!(out, "{}", world.line());
+    let _ = write!(out, "{}", world.lines());
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&world, &mut lines);
@@ -3140,6 +3147,8 @@ fn check_owned_closure(
         u64,
         Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
     > = BTreeMap::new();
+    // The sources of the commands of another language (`spec/cdb.md` §6.3).
+    let mut beside: BTreeSet<Vec<u8>> = BTreeSet::new();
     for excl in &plan.excluded {
         if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
             continue;
@@ -3161,11 +3170,14 @@ fn check_owned_closure(
                 .map(|entry| Path::new(&entry.directory));
             dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
         };
-        db_mains.insert(candidate.as_os_str().as_bytes().to_vec());
+        let names = if plan.is_beside(excl) { &mut beside } else { &mut db_mains };
+        names.insert(candidate.as_os_str().as_bytes().to_vec());
         if let Ok(canon) = slip_spelling::real_path(&candidate) {
-            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+            names.insert(canon.as_os_str().as_bytes().to_vec());
         }
     }
+    // Nothing is missing there, unless another command compiles the file too.
+    read_files.extend(beside.into_iter().filter(|file| !db_mains.contains(file)));
     let store_canon = slip_spelling::real_path(store_root).ok();
     let store_bytes = store_canon.as_ref().map(|p| p.as_os_str().as_bytes());
     let mut sets = ClosureSets::default();

@@ -698,9 +698,11 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
 ///     wrong 0, refused site reported with its real cause;
 /// (c) plus an unparsable `.cpp` entry -> disabled, named as `round0_failed`;
 /// (d) `--only` leaving an observer unselected -> disabled, named as `unselected`;
-/// (e) assumptions not requested -> no stderr diagnostic and no `assumptions=` tag.
+/// (e) assumptions not requested -> no stderr diagnostic and no `assumptions=` tag;
+/// (f) plus a Fortran entry -> as (b): what it reads is not known, although the entry
+///     leaves the world closed (WP-710).
 #[test]
-#[allow(clippy::too_many_lines, reason = "runs all five WP-481 fixture subcases (a)-(e)")]
+#[allow(clippy::too_many_lines, reason = "runs all WP-481 fixture subcases (a)-(f)")]
 fn wp481_placement_assumptions_never_dropped_silently() {
     let root = test_root("wp481-assumptions");
     let src = root.join("src");
@@ -712,6 +714,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     let second = src.join("second.cpp");
     let asm_file = extra.join("fast_asm.S");
     let broken_cpp = extra.join("broken.cpp");
+    let fortran = extra.join("solver.f90");
     let policy = root.join("policy");
     let db = root.join("compile_commands.json");
 
@@ -746,6 +749,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     fs::write(&asm_file, "#error incomplete record\n.text\n.globl asm_stub\nasm_stub:\n  ret\n")
         .unwrap();
     fs::write(&broken_cpp, "this is not valid C++ @@@;\n").unwrap();
+    fs::write(&fortran, "program x\nend program x\n").unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
     let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -888,6 +892,19 @@ fn wp481_placement_assumptions_never_dropped_silently() {
             .is_some_and(|m| !m.is_empty())),
         "refused site must be reported with its real cause: {rounds_b:?}"
     );
+
+    // (f) Plus a Fortran entry: the same decision as (b), in a closed world.
+    let mut entries_f = base_entries();
+    entries_f.push((fortran.as_path(), vec!["-std=legacy"]));
+    let (out_f, _, doc_f, patch_f, _) = run_case("f-fortran", true, None, 0, entries_f);
+    assert!(out_f.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{out_f}");
+    assert!(out_f.contains("\nworld: closed\n1 Fortran command(s) not read"), "{out_f}");
+    let asmp_f = get_field(&doc_f, "assumptions").unwrap();
+    assert_eq!(get_field(asmp_f, "enabled"), Some(&Value::Bool(false)));
+    let disabled_f = get_field(asmp_f, "disabled_by").unwrap().as_array().unwrap();
+    assert_eq!(disabled_f.len(), 1, "{disabled_f:?}");
+    assert_eq!(get_str(&disabled_f[0], "reason"), Some("other_language: Fortran"));
+    assert_eq!(patch_f, patch_b, "the same moves as with the `.S` entry");
 
     // (c) Plus an unparsable `.cpp` entry: disabled, named as round0_failed.
     let mut entries_c = base_entries();

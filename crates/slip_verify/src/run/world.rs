@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use slip_model::json::Value;
-use slip_model::{Digest, Plan, Reason};
+use slip_model::{Digest, Excluded, FORTRAN, FORTRAN_PREPROCESSED, Plan, Reason};
 
 use super::{bytes, obj, path, uv};
 
@@ -19,6 +19,59 @@ pub struct World {
     pub left_out: Option<(Vec<u8>, String)>,
     /// The commands the run did not select.
     pub not_selected: Option<NotSelected>,
+    /// The commands of a language that a change of C++ code does not reach.
+    pub other_language: Option<OtherLanguage>,
+}
+
+/// The Fortran commands of a plan (`spec/cdb.md` §6.3): no build that the run
+/// failed to read, and still said in every report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherLanguage {
+    pub count: u64,
+    /// The file of the first one, as spelled in its database.
+    pub first: Vec<u8>,
+    /// How many of them are preprocessed, and the file of the first of those.
+    pub preprocessed: Option<(u64, Vec<u8>)>,
+}
+
+impl OtherLanguage {
+    /// `None` when `plan` has none.
+    pub fn of(plan: &Plan) -> Option<OtherLanguage> {
+        let all = || plan.excluded.iter().filter(|x| x.reason == Reason::OtherLanguage);
+        let some = |rows: Vec<&Excluded>| Some((rows.len() as u64, rows.first()?.file.clone()));
+        let (count, first) = some(all().collect())?;
+        let preprocessed = some(all().filter(|x| x.detail == FORTRAN_PREPROCESSED).collect());
+        Some(OtherLanguage { count, first, preprocessed })
+    }
+
+    /// `133 Fortran command(s) not read, the first x.f90`, and a second line
+    /// when some are preprocessed.
+    pub fn lines(&self) -> String {
+        let first = path(&self.first);
+        let mut out = format!("{} {FORTRAN} command(s) not read, the first {first}\n", self.count);
+        if let Some((count, first)) = &self.preprocessed {
+            let _ = writeln!(
+                out,
+                "{count} preprocessed {FORTRAN} command(s) among them; they can include C \
+                 headers; the first {}",
+                path(first)
+            );
+        }
+        out
+    }
+
+    fn json(&self) -> Value {
+        let mut row = vec![
+            ("language", Value::Str(FORTRAN.to_owned())),
+            ("count", uv(self.count)),
+            ("first", bytes(&self.first)),
+            ("preprocessed", uv(self.preprocessed.as_ref().map_or(0, |(n, _)| *n))),
+        ];
+        if let Some((_, first)) = &self.preprocessed {
+            row.push(("first_preprocessed", bytes(first)));
+        }
+        obj(row)
+    }
 }
 
 /// See [`World::not_selected`].
@@ -42,11 +95,13 @@ impl World {
             of: plan.observers.len() as u64,
             first: o.main.path.clone(),
         });
-        let left_out = plan.excluded.iter().find(|x| x.reason != Reason::NotACompile).map(|x| {
+        let unread = |x: &&Excluded| x.reason != Reason::NotACompile && !plan.is_beside(x);
+        let left_out = plan.excluded.iter().find(unread).map(|x| {
             let colon = if x.detail.is_empty() { "" } else { ": " };
             (x.file.clone(), format!("{}{colon}{}", x.reason.name(), x.detail))
         });
-        World { declared: plan.closed_world, left_out, not_selected }
+        let other_language = OtherLanguage::of(plan);
+        World { declared: plan.closed_world, left_out, not_selected, other_language }
     }
 
     /// The run answers for every build there is.
@@ -59,8 +114,17 @@ impl World {
         if self.holds() { "closed" } else { "open" }
     }
 
-    /// The line of every text that prints a verdict: why a declared closed
-    /// world does not hold is named, never silent.
+    /// The lines of every text that prints a verdict: [`Self::line`], and the
+    /// commands of another language, if there are any.
+    pub fn lines(&self) -> String {
+        let mut out = self.line();
+        out.push('\n');
+        out.extend(self.other_language.as_ref().map(OtherLanguage::lines));
+        out
+    }
+
+    /// The world: why a declared closed world does not hold is named, never
+    /// silent.
     pub fn line(&self) -> String {
         let mut line = format!("world: {}", self.name());
         for why in self.lacks() {
@@ -89,8 +153,8 @@ impl World {
         out
     }
 
-    /// The members of a JSON report: `world`, and beside it what the declared
-    /// closed world lacks.
+    /// The members of a JSON report: `world`, beside it what the declared
+    /// closed world lacks, and the commands of another language.
     pub fn members(&self) -> Vec<(&'static str, Value)> {
         let mut out = vec![("world", Value::Str(self.name().to_owned()))];
         if let Some(n) = self.not_selected.as_ref().filter(|_| self.declared) {
@@ -101,6 +165,9 @@ impl World {
         if let Some((file, why)) = self.left_out.as_ref().filter(|_| self.declared) {
             let row = obj(vec![("file", bytes(file)), ("why", Value::Str(why.clone()))]);
             out.push(("world_left_out", row));
+        }
+        if let Some(other) = &self.other_language {
+            out.push(("other_languages", Value::Array(vec![other.json()])));
         }
         out
     }

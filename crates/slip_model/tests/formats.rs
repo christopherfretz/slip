@@ -1288,7 +1288,7 @@ fn invariant_message_at_most_4096_bytes() {
 #[test]
 fn unlisted_enumeration_values() {
     let plan = small_plan_bytes();
-    for (at, from, to) in [(105, 1, 0), (105, 1, 5), (153, 1, 0), (153, 1, 7)] {
+    for (at, from, to) in [(105, 1, 0), (105, 1, 5), (153, 1, 0), (153, 1, 8)] {
         assert_eq!(malformed_at(Plan::from_bytes(&patch(&plan, at, from, to))), at);
     }
     let shard = small_shard_bytes();
@@ -1698,6 +1698,7 @@ fn s7_s9_enumeration_names_and_all() {
             (4, "missing_file"),
             (5, "malformed_entry"),
             (6, "unsupported_compiler"),
+            (7, "other_language"),
         ]
     );
     let statuses: Vec<(u64, &str)> = Status::ALL.iter().map(|s| (*s as u64, s.name())).collect();
@@ -1721,7 +1722,8 @@ fn s7_s9_enumeration_names_and_all() {
             | Reason::UnsupportedFlag
             | Reason::MissingFile
             | Reason::MalformedEntry
-            | Reason::UnsupportedCompiler => {}
+            | Reason::UnsupportedCompiler
+            | Reason::OtherLanguage => {}
         }
     }
     for s in Status::ALL {

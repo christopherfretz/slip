@@ -127,8 +127,8 @@
         "configuration": 0,
         "entry": 4,
         "file": "../../src/f.f90",
-        "reason": "unsupported_language",
-        "detail": ".f90"
+        "reason": "other_language",
+        "detail": "Fortran"
       },
       {
         "configuration": 0,
@@ -150,6 +150,13 @@
         "file": "x.cpp",
         "reason": "unsupported_compiler",
         "detail": "`cl.exe` is not a GCC/clang-style compiler"
+      },
+      {
+        "configuration": 0,
+        "entry": 9,
+        "file": "../../src/g.cu",
+        "reason": "unsupported_language",
+        "detail": ".cu"
       },
       {
         "configuration": 1,

@@ -53,6 +53,7 @@ pub enum Reason {
     MissingFile = 4,
     MalformedEntry = 5,
     UnsupportedCompiler = 6,
+    OtherLanguage = 7,
 }
 
 /// A compilation database and the label it was given.
@@ -96,9 +97,15 @@ pub struct Excluded {
     /// The entry's file, as spelled.
     pub file: Vec<u8>,
     pub reason: Reason,
-    /// Human-readable; for `UnsupportedFlag`, the flag.
+    /// Human-readable; for `UnsupportedFlag`, the flag; for `OtherLanguage`,
+    /// the language ([`FORTRAN`] or [`FORTRAN_PREPROCESSED`]).
     pub detail: String,
 }
+
+/// The `detail` of an `OtherLanguage` exclusion: Fortran.
+pub const FORTRAN: &str = "Fortran";
+/// The same, for Fortran that is preprocessed: it can include C headers.
+pub const FORTRAN_PREPROCESSED: &str = "Fortran, preprocessed";
 
 /// The plan (`spec/model.md` §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,4 +121,19 @@ pub struct Plan {
     pub observers: Vec<Observer>,
     /// Sorted by (`configuration`, `entry`).
     pub excluded: Vec<Excluded>,
+}
+
+impl Plan {
+    /// The excluded commands of another language that no change of C++ code
+    /// reaches: they are no build that the run failed to read
+    /// (`spec/migrate.md` §1.1). Preprocessed Fortran can include C headers,
+    /// so it is one only in a plan that declares its closed world.
+    pub fn beside(&self) -> impl Iterator<Item = &Excluded> {
+        self.excluded.iter().filter(|x| self.is_beside(x))
+    }
+
+    /// See [`Self::beside`].
+    pub fn is_beside(&self, x: &Excluded) -> bool {
+        x.reason == Reason::OtherLanguage && (self.closed_world || x.detail != FORTRAN_PREPROCESSED)
+    }
 }

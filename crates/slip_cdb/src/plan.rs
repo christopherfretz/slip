@@ -25,6 +25,7 @@ use slip_model::{
 use crate::check::{FrontEndCheck, Rejection};
 use crate::database::{Entry, read_json};
 use crate::normalise::normalise;
+use crate::other_language;
 
 /// The size of the pieces a main file is read in.
 pub const READ_CHUNK: usize = 64 * 1024;
@@ -120,6 +121,12 @@ pub fn build(
                         .push((origin, entry.file));
                 }
                 Err((reason, detail)) => {
+                    // Refused either way; the reason says what it is (§6.3).
+                    let other = (reason != Reason::NotACompile)
+                        .then(|| other_language::of(&entry))
+                        .flatten();
+                    let (reason, detail) =
+                        other.map_or((reason, detail), |l| (Reason::OtherLanguage, l.to_owned()));
                     excluded.push(exclusion(origin, &entry.file, reason, detail));
                 }
             }

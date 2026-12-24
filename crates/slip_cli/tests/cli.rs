@@ -359,12 +359,12 @@ fn s8_1_same_plan_for_any_j() {
 fn s8_5_plan_findings() {
     let f = Fixture::new("plan-excluded");
     f.write("src/a.cpp", "int a() { return 0; }\n");
-    f.write("src/b.f90", "end\n");
+    f.write("src/b.cu", "end\n");
     f.db(
         "cdb.json",
         &[
             ("src/a.cpp", "clang++ -c src/a.cpp"),
-            ("src/b.f90", "gfortran -c src/b.f90"),
+            ("src/b.cu", "nvcc -c src/b.cu"),
             ("src/gone.cpp", "clang++ -c src/gone.cpp"),
         ],
     );
@@ -386,6 +386,48 @@ fn s8_5_plan_findings() {
     let out = f.slip(&["plan", "--db", "link.json", "--store", "store"]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(out.value("excluded not_a_compile"), Some("1"));
+}
+
+/// Commands of another language are said in one line, however many, and are no
+/// finding. Preprocessed ones can include C headers: with builds that the
+/// database does not show they are one.
+#[test]
+fn s8_1_a_plan_counts_the_commands_of_another_language() {
+    let f = Fixture::new("plan-other-language");
+    f.write("src/a.cpp", "int a() { return 0; }\n");
+    for file in ["src/b.f90", "src/c.f90", "src/d.F90"] {
+        f.write(file, "end\n");
+    }
+    let plain = [
+        ("src/a.cpp", "clang++ -c src/a.cpp"),
+        ("src/b.f90", "gfortran -std=legacy -c src/b.f90"),
+        ("src/c.f90", "gfortran -Jmod -c src/c.f90"),
+    ];
+    let all = [&plain[..], &[("src/d.F90", "gfortran -cpp -c src/d.F90")]].concat();
+    let head = |n: u64| format!("{n} Fortran command(s) not read, the first src/b.f90");
+    let tail = "1 preprocessed Fortran command(s) among them; they can include C headers; \
+                the first src/d.F90";
+    for (entries, open, code) in
+        [(&plain[..], false, 0), (&plain, true, 0), (&all, false, 0), (&all, true, 1)]
+    {
+        f.db("cdb.json", entries);
+        for command in ["plan", "parse"] {
+            let mut args = vec![command, "--db", "cdb.json", "--store", "store"];
+            args.extend(open.then_some("--open-world"));
+            let out = f.slip(&args);
+            assert_eq!(out.code(), Some(code), "{open}: {out:?}");
+            let mut expected = excluded_lines([0; 6]);
+            let n = entries.len() as u64 - 1;
+            expected.push(format!("excluded other_language {n}"));
+            expected.push(head(n));
+            expected.extend((n == 3).then(|| tail.to_owned()));
+            let said = out
+                .lines()
+                .into_iter()
+                .filter(|l| l.starts_with("excluded ") || l.contains("Fortran"));
+            assert_eq!(said.collect::<Vec<_>>(), expected, "{open}: {}", out.stdout);
+        }
+    }
 }
 
 // ----- parse (§8.2) -------------------------------------------------------------

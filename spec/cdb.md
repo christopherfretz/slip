@@ -396,6 +396,33 @@ In this order; the first that applies decides.
    ending in `++` is C++ mode, where `.c`, `.h` and `.i` are C++; a
    `--driver-mode=` overrides it.
 
+### 6.3 Another language
+
+A database can hold commands whose sources are no C, C++ or Objective-C(++).
+No change of C++ code reaches them, so a command that §4, §5 or §6 refuses is
+excluded as `other_language`, and not for what it was refused for, when every
+source it compiles is known to be in such a language. The language is the last
+`-x` before the input, else the input's extension, compared exactly; the
+compiler's name is not asked. The list holds Fortran alone:
+
+| `detail` | extensions | `-x` |
+|---|---|---|
+| `Fortran` | `f` `for` `ftn` `f77` `f90` `f95` `f03` `f08` | `f77` `f95` |
+| `Fortran, preprocessed` | `F` `FOR` `FTN` `fpp` `FPP` `F77` `F90` `F95` `F03` `F08`; any of either row with `-cpp` or `-fpp` | `f77-cpp-input` `f95-cpp-input` |
+
+- An input that is a directory, or that has no extension and is no file, is no
+  source: §5 reads the directory after a separate `-J` as an input. Any other
+  input that is not on the list keeps the command as it is (`gfortran x.f90
+  y.cpp` stays `malformed_entry`: a C++ build could hide behind it), and so
+  does `-`. The entry's `file` must be one of the inputs.
+- What is not on the list may be C++ by another name and keeps its reason: an
+  unknown extension (`.cu`, `.tpp`), an unknown `-x`, and assembler.
+- `not_a_compile` and an `unsupported_compiler` (its options are not read)
+  keep their reason, and a command that the front end accepts is an observer.
+
+`Plan::beside` gives the commands that no reader of the plan counts as missing
+(`spec/migrate.md` §1.1).
+
 ## 7. Building the plan
 
 Input: an ordered list of (configuration name, database path), a
@@ -406,7 +433,7 @@ given twice.
 
 1. Read each database (§2). Record its `FileRef`.
 2. For each entry in order: §4, §5, then §6. A failure at any step excludes
-   the entry with the corresponding reason.
+   the entry with the corresponding reason, or as `other_language` (§6.3).
 3. Compute `ObserverId`. Entries with the same id are one observer; each
    adds an `Origin`.
 4. For each observer record the main file's `FileRef` (size and content
@@ -438,7 +465,7 @@ may use threads. The result must not depend on how many.
   by an atomic counter; results are stored by index, so the plan is the same for every
   `threads`. 0 and 1 hash on the calling thread.
 - `Excluded.detail` is, for a rejection by the check, the rejection's text
-  unchanged (`-fbad`, `.f90`); for a normalisation exclusion, its detail.
+  unchanged (`-fbad`, `.cu`); for a normalisation exclusion, its detail.
 
 ### 7.1 Interface
 
@@ -467,6 +494,8 @@ files, the front-end check, and the tool versions.
   row, each step, each exclusion, idempotence; commands taken from real
   CMake output for LLVM.
 - `crates/slip_cdb/tests/check.rs` — §6: `ByExtension`, each table row.
+- `crates/slip_cdb/tests/other_language.rs` — §6.3: each extension and `-x`,
+  what keeps its reason, and an accepted command.
 - `crates/slip_cdb/tests/database.rs` — §2: well-formed entries, each defect.
 - `crates/slip_cdb/tests/plan.rs` — §7: the accounting invariant, merging of
   equal commands across configurations, order, determinism across thread
