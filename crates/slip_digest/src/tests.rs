@@ -257,7 +257,7 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         collided: false,
         view: None,
         stays: false,
-        marks: 0,
+        emitted: false,
         templated_stream: false,
         operands: None,
         part: None,
@@ -1031,96 +1031,24 @@ fn wp475_equal_operand_keys_still_check_kind_and_digest() {
     }
 }
 
-/// The names of the units with flag bit 5, and what
-/// `Output::defining_instantiations` says of their units `definition`.
-fn defined_by(src: &str) -> (Vec<String>, Vec<String>) {
-    use slip_model::digests::Unit;
+/// The digest of the unit `name` in `src`, whose causes are `wanted`.
+fn caused(src: &str, name: &str, wanted: &[Cause]) -> Digest {
     let o = walk(&[("main.cpp", src)]);
-    assert!(o.causes.is_empty(), "{:?}", o.causes);
-    let flagged: Vec<(String, Digest)> = by_name(&o)
-        .into_iter()
-        .filter(|(_, units)| units.iter().any(|u| u.3 & Unit::INSTANTIATION_DEFINED != 0))
-        .map(|(name, _)| (name.clone(), key_of(&o, &name)))
-        .collect();
-    let mut keys: Vec<Digest> = flagged.iter().map(|(_, k)| Key::definition_of(*k).id()).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, o.defining_instantiations.iter().map(|d| d.0).collect::<Vec<_>>());
-    // The key made here is the key of the unit, where there is one.
-    for (name, k) in &flagged {
-        if let Some(at) = o.names.iter().find(|(_, n)| *n == format!("{name}::<definition>")) {
-            assert_eq!(at.0, Key::definition_of(*k).id(), "{name}");
-        }
-    }
-    (
-        flagged.into_iter().map(|(name, _)| name).collect(),
-        o.defining_instantiations.into_iter().map(|(_, class)| class).collect(),
-    )
-}
-
-/// `spec/digest.md` §11 "Defined by another instantiation" (WP-696).
-#[test]
-fn the_own_unit_says_that_an_instantiation_defines_the_function() {
-    let one = |src: &str, entity: &str, class: &str| {
-        for ask in ["", "int ask() { return USE; }"] {
-            let call = if entity.starts_with("t<") { "t(1)" } else { "f()" };
-            // A specialisation exists only where it is used.
-            let ask = if entity.starts_with("t<") { "int ask() { return USE; }" } else { ask };
-            let src = format!("{src}\n{}", ask.replace("USE", call));
-            assert_eq!(
-                defined_by(&src),
-                (vec![entity.to_owned()], vec![class.to_owned()]),
-                "{src}"
-            );
-        }
+    let causes: Vec<_> = o.causes.iter().map(|&(_, cause)| cause).collect();
+    assert_eq!(causes, wanted, "{src}");
+    let units = by_name(&o);
+    let [u] = units.get(name).unwrap_or_else(|| panic!("{src}: {:?}", units.keys())).as_slice()
+    else {
+        panic!("{src}")
     };
-    let k = "int f(); template <class T> struct K { friend int f() { return 1; } };";
-    one(&format!("{k} K<int> k;"), "f()", "K<int>");
-    one(
-        "int f(); template <class T> struct B { friend int f() { return 1; } };
-         template <class T> struct K : B<T> { }; K<int> k;",
-        "f()",
-        "B<int>",
-    );
-    one(
-        "int f(); template <class T> struct K { struct I { friend int f() { return 1; } }; };
-         K<int>::I k;",
-        "f()",
-        "K<int>::I",
-    );
-    one(
-        "template <class U> int t(U);
-         template <class T> struct K { template <class U> friend int t(U) { return 1; } };
-         K<char> k;",
-        "t<int>(int)",
-        "K<char>",
-    );
-    for none in [
-        // Not completed; declared only; the class is no specialisation.
-        k,
-        "int f(); template <class T> struct K { friend int f(); }; K<int> k;",
-        "int f(); struct K { friend int f() { return 1; } };",
-        // The entity's own template, and an explicit specialisation.
-        "template <class U> int t(U) { return 1; } int ask() { return t(1); }",
-        "template <class T> struct K { int m() { return 1; } }; int a(K<int> k) { return k.m(); }",
-    ] {
-        assert_eq!(defined_by(none), (vec![], vec![]), "{none}");
-    }
+    u.2
 }
 
 /// `spec/digest-kinds.md` §1.7 "The row `added`" (WP-696): the unit of
 /// `g(int)` or of template `g`, by what the instantiated friends say.
 #[test]
 fn the_own_unit_holds_what_an_instantiation_adds() {
-    let unit = |src: &str, name: &str| {
-        let o = walk(&[("main.cpp", src)]);
-        assert!(o.causes.is_empty(), "{src}: {:?}", o.causes);
-        let units = by_name(&o);
-        let [u] = units.get(name).unwrap_or_else(|| panic!("{src}: {:?}", units.keys())).as_slice()
-        else {
-            panic!("{src}")
-        };
-        u.2
-    };
+    let unit = |src: &str, name: &str| caused(src, name, &[]);
     let of = |first: &str, friend: &str, uses: &str| {
         unit(
             &format!("{first} template <class T> struct K {{ friend {friend} }}; {uses}"),
@@ -1174,23 +1102,41 @@ fn the_own_unit_holds_what_an_instantiation_adds() {
         let with = |uses: &str| pointer(nonnull, "void g(int *b);", &format!("{uses} {later}"));
         assert_eq!(with(""), with(one), "{nonnull} first, {later}");
     }
-    for (friend, later) in [
-        ("__attribute__((weak)) void g(int);", "void g(int c) { }"),
-        ("void g(int = 1) { }", "void g(int);"),
-    ] {
-        let with = |uses: &str| of("void g(int);", friend, &format!("{uses} {later}"));
-        assert_ne!(with(""), with(one), "{friend} {later}");
-    }
+    let with = |uses: &str| {
+        of(
+            "void g(int);",
+            "__attribute__((weak)) void g(int);",
+            &format!("{uses} void g(int c) {{ }}"),
+        )
+    };
+    assert_ne!(with(""), with(one));
     for first in ["__attribute__((weak)) void g(int);", "void g(int = 1);"] {
         for later in ["", "void g(int c) { }"] {
             let with = |uses: &str| of(first, "void g(int b);", &format!("{uses} {later}"));
             assert_eq!(with(""), with(one), "{first} {later}");
         }
     }
-    // A default argument, whose class is in the row.
-    let default = |uses| of("void g(int);", "void g(int = sizeof(T)) { }", uses);
-    assert_ne!(default(""), default(one));
-    assert_ne!(default("K<char> b;"), default(one));
+}
+
+/// The row `added` for a default argument, for a template, and for a
+/// block-scope declaration.
+#[test]
+fn the_own_unit_holds_a_default_and_what_a_template_adds() {
+    let unit = |src: &str, name: &str| caused(src, name, &[]);
+    let one = "K<int> a;";
+    // A default argument, whose class is in the row. Its friend is a
+    // definition, so an instantiation of it has the finding of WP-631 too.
+    let default = |argument: &str, uses: &str, wanted: &[Cause]| {
+        let friend =
+            format!("template <class T> struct K {{ friend void g(int = {argument}) {{ }} }};");
+        caused(&format!("void g(int); {friend} {uses}"), "g(int)", wanted)
+    };
+    let body = [Cause::Unaccounted("effects/injected-friend")];
+    let (none, some) = (" void g(int);", "K<int> a; void g(int);");
+    assert_ne!(default("1", none, &[]), default("1", some, &body));
+    let size = |uses: &str, wanted: &[Cause]| default("sizeof(T)", uses, wanted);
+    assert_ne!(size("", &[]), size(one, &body));
+    assert_ne!(size("K<char> b;", &body), size(one, &body));
     // A template, and a block-scope declaration of an instantiated function.
     let template = |attribute: &str, uses: &str| {
         let src = format!(

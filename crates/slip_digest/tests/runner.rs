@@ -341,10 +341,7 @@ fn wp047_demand_derived_added() {
 fn wp047_demand_refuses_other_derived_lines() {
     for line in [d_removed(G), d_changed(G)] {
         let e = demand("demand/appears", &[added("f()"), line], false).unwrap_err();
-        assert!(
-            e.contains("a demand test has `added`, `derived-added` and `defined` lines only"),
-            "{e}"
-        );
+        assert!(e.contains("a demand test has `added` and `derived-added` lines only"), "{e}");
     }
     // A derived unit only A has: the declared check fails anyway; under
     // the directive the derived one is named too.
@@ -372,23 +369,6 @@ fn wp631_demand_and_equal_name_their_indeterminate_units() {
     let [a, b] = sides("equal/_/friend-declared-and-defined-by-instantiations");
     let e = judge_equal(&a, &b).unwrap_err();
     assert!(e.lines().all(|l| l.contains("indeterminate j(long)::<injected_friend>")), "{e}");
-}
-
-/// WP-696: exactly the `defined` lines gain the mark on B.
-#[test]
-fn a_demand_test_names_what_an_instantiation_defines() {
-    let dir = common::manifest().join("tests/demand/_/friend-definition-instantiated-on-use");
-    let [a, b] = [Side::A, Side::B].map(|side| common::digest_side(&dir, side).unwrap());
-    let judge = |lines: &[Expect], a, b| judge_demand(&set(lines), false, a, b);
-    let (inst, defined) = (added("inst()"), |name: &str| Expect::Defined(name.to_owned()));
-    judge(&[inst.clone(), defined("g(int)")], &a, &b).unwrap();
-    for lines in [&[inst.clone()][..], &[inst, defined("g(int)"), defined("use()")]] {
-        let e = judge(lines, &a, &b).unwrap_err();
-        assert!(e.contains("saw {Defined(\"g(int)\")}"), "{e}");
-    }
-    // A mark that only A has is no such line.
-    let e = judge(&[], &b, &a).unwrap_err();
-    assert!(e.contains("differs: g(int)"), "{e}");
 }
 
 // --- equal and indeterminate -------------------------------------------------

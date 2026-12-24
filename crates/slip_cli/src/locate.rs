@@ -226,12 +226,6 @@ pub fn take(
             raw_notes.push((p.unit, p.note()));
         }
     }
-    // WP-696: for a finding on a definition in one image only.
-    for (unit, instantiation) in &output.defining_instantiations {
-        if wanted(unit) {
-            raw_notes.push((*unit, format!("{}`{instantiation}`", slip_verify::run::DEFINED_BY)));
-        }
-    }
     raw_notes.sort();
     raw_notes.dedup();
     let mut notes: Vec<(Digest, String)> = Vec::new();
@@ -358,30 +352,16 @@ pub const UNTRACED: &str = "untraced";
 /// side and a derived one on the other, not compared field by field.
 pub const DECLARED_AND_DERIVED: &str = "declared_and_derived";
 
-/// The field of a `derived_only_pre` or `derived_only_post` finding made
-/// because an instantiation defines, in one image only, an entity both
-/// images declare (§4 step 3, WP-696).
-pub const DEFINITION_IN_ONE_IMAGE: &str = "definition_in_one_image";
-
 /// The first field of the streams of `f`'s two units where they differ
-/// (§4 step 5 "Blame", WP-287): [`DEFINITION_IN_ONE_IMAGE`] for a key of
-/// `defined_in_one` (`Comparison::defined_in_one`), [`NO_PAIR`],
-/// [`UNTRACED`] or [`DECLARED_AND_DERIVED`]; else, at the first offset where the two
+/// (§4 step 5 "Blame", WP-287): [`NO_PAIR`], [`UNTRACED`] or
+/// [`DECLARED_AND_DERIVED`]; else, at the first offset where the two
 /// streams differ (§6.1 "The site of a difference"), the pre-image
 /// trace's last section at or before it when the unit has sections (a
 /// substitution unit: `head`, `slots`, `rows`, `edges`, `attempt`), else
 /// the node of its last mark at or before it (the unit's key kind at
 /// offset 0, or a statement's or expression's kind). Names only: no
 /// verdict reads it.
-pub fn field(
-    f: &Finding,
-    defined_in_one: &[Digest],
-    pre: Option<&Side>,
-    post: Option<&Side>,
-) -> &'static str {
-    if is_defined_in_one(f, defined_in_one) {
-        return DEFINITION_IN_ONE_IMAGE;
-    }
+pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static str {
     let (Some(key), Some(a), Some(b)) = (f.key, f.pre, f.post) else { return NO_PAIR };
     if !is_pair(f) {
         return NO_PAIR;
@@ -407,28 +387,14 @@ pub fn field(
     at.checked_sub(1).map_or(UNTRACED, |i| ta.marks[i].node)
 }
 
-/// Whether finding `f` is one of `Comparison::defined_in_one`.
-fn is_defined_in_one(f: &Finding, defined_in_one: &[Digest]) -> bool {
-    matches!(f.kind, FindingKind::DerivedOnlyPre | FindingKind::DerivedOnlyPost)
-        && f.key.is_some_and(|k| defined_in_one.binary_search(&k).is_ok())
-}
-
 /// Fills `name` and `location` of the first `locate` findings (§6.1);
 /// changes no other field. `name`: the first name, in byte order, of a
 /// unit of the key in the pre-image when it has one, else in the
 /// post-image, cut to 4096 bytes at a character boundary. `location`: as
 /// [`place`] makes it. `pre` is `None` when the pre-image was not parsed:
 /// every name then comes from the post-image, and a finding that needs a
-/// unit of the pre-image has no `location`. A finding of `defined_in_one`
-/// (`Comparison::defined_in_one`) says in `what` which instantiation
-/// defines its entity.
-pub fn fill(
-    findings: &mut [Finding],
-    locate: usize,
-    defined_in_one: &[Digest],
-    pre: Option<&Side>,
-    post: &Side,
-) {
+/// unit of the pre-image has no `location`.
+pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &Side) {
     for f in findings.iter_mut().take(locate) {
         let Some(key) = f.key else { continue };
         let name = pre.and_then(|p| p.name(&key)).or_else(|| post.name(&key));
@@ -436,17 +402,6 @@ pub fn fill(
             cut(name).clone_into(&mut f.name);
         }
         f.location = place(f, &key, pre, post);
-        if is_defined_in_one(f, defined_in_one)
-            && let Some(location) = &mut f.location
-        {
-            let (image, site) = match f.kind {
-                FindingKind::DerivedOnlyPre => (pre, &mut location.pre),
-                _ => (Some(post), &mut location.post),
-            };
-            if let Some(note) = image.and_then(|s| s.note(&key)) {
-                cut(note).clone_into(&mut site.what);
-            }
-        }
     }
 }
 
@@ -748,24 +703,24 @@ mod tests {
             k(None),
             k(Some(d(1))),
         ];
-        fill(&mut f, 5, &[], Some(&pre), &post);
+        fill(&mut f, 5, Some(&pre), &post);
         let names: Vec<&str> = f.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["a::f()", "only_post", "b", "", "", ""]);
         assert!(f[5].location.is_none(), "past `locate`: untouched");
         let mut g = vec![k(Some(d(1)))];
-        fill(&mut g, 1, &[], None, &post);
+        fill(&mut g, 1, None, &post);
         assert_eq!(g[0].name, "post::f()");
         let mut g = vec![k(Some(d(1)))];
-        fill(&mut g, 0, &[], Some(&pre), &post);
+        fill(&mut g, 0, Some(&pre), &post);
         assert_eq!(g[0].name, "");
 
         let long = format!("{}é", "x".repeat(4095));
         let mut g = vec![k(Some(d(7)))];
-        fill(&mut g, 1, &[], None, &side(&[(7, &long)]));
+        fill(&mut g, 1, None, &side(&[(7, &long)]));
         assert_eq!(g[0].name, "x".repeat(4095));
         let exact = "y".repeat(4097);
         let mut g = vec![k(Some(d(7)))];
-        fill(&mut g, 1, &[], None, &side(&[(7, &exact)]));
+        fill(&mut g, 1, None, &side(&[(7, &exact)]));
         assert_eq!(g[0].name, "y".repeat(4096));
     }
 
@@ -789,7 +744,7 @@ mod tests {
         let post =
             with_unit(side(&[]), 1, 11, GroupClass::Declared, &stream_b, marks(false), vec![]);
         let mut f = vec![changed(1, 10, 11)];
-        fill(&mut f, 1, &[], Some(&pre), &post);
+        fill(&mut f, 1, Some(&pre), &post);
         let w = f[0].location.clone().expect("a location");
         assert_eq!((w.pre.node.as_str(), w.pre.line), ("IntegerLiteral", 3), "mark at d");
         assert_eq!((w.post.node.as_str(), w.post.line), ("DeclRefExpr", 3), "mark before d");
@@ -826,7 +781,7 @@ mod tests {
             let post_side =
                 with_unit(side(&[]), 1, 11, GroupClass::Declared, &post, marks(), refs(21));
             let mut found = vec![changed(1, 10, 11)];
-            fill(&mut found, 1, &[], Some(&pre_side), &post_side);
+            fill(&mut found, 1, Some(&pre_side), &post_side);
             let w = found[0].location.clone().expect("a location");
             if inside {
                 assert_eq!(w.pre.what, "refers to lib::f(long)", "byte {at}");
@@ -872,7 +827,7 @@ mod tests {
             Finding { post: Some(d(14)), ..finding(FindingKind::Changed, Some(d(2))) },
             changed(4, 16, 15),
         ];
-        fill(&mut f, 4, &[], Some(&pre), &post);
+        fill(&mut f, 4, Some(&pre), &post);
         let at = |w: &Option<Where>| {
             let w = w.clone().expect("a location");
             ((w.pre.node, w.pre.line, w.pre.what), (w.post.node, w.post.line, w.post.what))
@@ -892,7 +847,7 @@ mod tests {
         pre_i.causes = vec![(d(6), "unsupported ExprKind/CXXReflectExpr".to_owned())];
         let post_i = unit(side(&[]), 6, 18, GroupClass::Declared, 70);
         let mut g = vec![finding(FindingKind::Indeterminate, Some(d(6)))];
-        fill(&mut g, 1, &[], Some(&pre_i), &post_i);
+        fill(&mut g, 1, Some(&pre_i), &post_i);
         let w = g[0].location.clone().expect("a location");
         assert_eq!(
             (w.pre.node.as_str(), w.pre.line, w.pre.what.as_str()),
@@ -909,10 +864,10 @@ mod tests {
             indeterminate: false,
         });
         let mut h = vec![finding(FindingKind::Removed, Some(d(1)))];
-        fill(&mut h, 1, &[], Some(&bare), &post);
+        fill(&mut h, 1, Some(&bare), &post);
         assert!(h[0].location.is_none());
         let mut h = vec![changed(1, 10, 11)];
-        fill(&mut h, 1, &[], Some(&bare), &unit(side(&[]), 1, 11, GroupClass::Declared, 1));
+        fill(&mut h, 1, Some(&bare), &unit(side(&[]), 1, 11, GroupClass::Declared, 1));
         assert!(h[0].location.is_none());
     }
 
@@ -969,7 +924,7 @@ mod tests {
             [(0, "class"), (2, "class"), (3, "CallExpr"), (5, "CallExpr"), (7, "ReturnStmt")]
         {
             let (pre, post) = pair(at, vec![], Declared, Declared);
-            assert_eq!(field(&f, &[], Some(&pre), Some(&post)), node, "byte {at}");
+            assert_eq!(field(&f, Some(&pre), Some(&post)), node, "byte {at}");
         }
         let sections = vec![("head", 1), ("slots", 2), ("rows", 4), ("edges", 7)];
         for (at, label) in
@@ -977,22 +932,19 @@ mod tests {
         {
             let (pre, post) = pair(at, sections.clone(), Derived, Derived);
             let g = Finding { kind: FindingKind::DerivedChanged, ..f.clone() };
-            assert_eq!(field(&g, &[], Some(&pre), Some(&post)), label, "byte {at}");
+            assert_eq!(field(&g, Some(&pre), Some(&post)), label, "byte {at}");
         }
         let (pre, post) = pair(5, vec![], Declared, Derived);
-        assert_eq!(field(&f, &[], Some(&pre), Some(&post)), DECLARED_AND_DERIVED);
+        assert_eq!(field(&f, Some(&pre), Some(&post)), DECLARED_AND_DERIVED);
         let (pre, post) = pair(5, vec![], Declared, Declared);
-        assert_eq!(field(&f, &[], None, Some(&post)), UNTRACED);
-        assert_eq!(field(&f, &[], Some(&pre), None), UNTRACED);
-        assert_eq!(field(&f, &[], Some(&side(&[])), Some(&post)), UNTRACED);
-        assert_eq!(field(&changed(1, 10, 12), &[], Some(&pre), Some(&post)), UNTRACED);
-        assert_eq!(
-            field(&Finding { pre: None, ..f.clone() }, &[], Some(&pre), Some(&post)),
-            NO_PAIR
-        );
+        assert_eq!(field(&f, None, Some(&post)), UNTRACED);
+        assert_eq!(field(&f, Some(&pre), None), UNTRACED);
+        assert_eq!(field(&f, Some(&side(&[])), Some(&post)), UNTRACED);
+        assert_eq!(field(&changed(1, 10, 12), Some(&pre), Some(&post)), UNTRACED);
+        assert_eq!(field(&Finding { pre: None, ..f.clone() }, Some(&pre), Some(&post)), NO_PAIR);
         for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::DerivedOnlyPre] {
             let g = Finding { kind, ..f.clone() };
-            assert_eq!(field(&g, &[], Some(&pre), Some(&post)), NO_PAIR, "{kind:?}");
+            assert_eq!(field(&g, Some(&pre), Some(&post)), NO_PAIR, "{kind:?}");
         }
     }
 }

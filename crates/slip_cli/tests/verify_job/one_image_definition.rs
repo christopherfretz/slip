@@ -1,7 +1,9 @@
 //! A function that both images declare, and that an instantiation defines in
-//! one of them (`spec/verify.md` §4 step 3 "Defined in one image only",
-//! WP-696). `legacy` moves to `acme`, where a read-only candidate is tried
-//! and lost. Trying it completes `K<int>`, whose friend defines the function.
+//! one of them (WP-696). `legacy` moves to `acme`, where a read-only candidate
+//! is tried and lost. Trying it completes `K<int>`, whose friend defines the
+//! function. Verify refuses an image with such a friend, right or wrong
+//! (`spec/verify.md` §4 step 1b, WP-631); the right ones are lost moves, which
+//! WP-711 owns.
 //!
 //! Each program is built and run before and after the move with the compilers
 //! of the machine, in C++17, C++20 and C++23. A wrong form gives 50 where it
@@ -11,8 +13,8 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{
-    Digest, FindingKind, Shard, Status, Tree, VerdictKind, counter, declared_of, kind, oracle,
-    proc, rename_ns, write,
+    FindingKind, Shard, Status, Tree, VerdictKind, declared_of, kind, oracle, proc, rename_ns,
+    write,
 };
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -150,35 +152,39 @@ fn verify_with(
     v
 }
 
-/// The only finding of `v` is `entity`'s definition in one image, made by
-/// instantiating `class`.
-fn found(at: &str, v: &Shard, side: FindingKind, entity: &str, class: &str) -> Digest {
+/// The first finding of `v` is that an instantiation defines the friend
+/// `entity`, and no tier waives it. `others` are the other findings.
+fn found(at: &str, v: &Shard, entity: &str, others: &[(FindingKind, &str)]) {
     let verdict = v.verdict.as_ref().unwrap();
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{at}: {verdict:?}");
-    // R1: no tier waives it.
     assert!(v.by_outcome.is_none(), "{at}");
-    let [f] = verdict.findings.as_slice() else { panic!("{at}: {verdict:?}") };
-    assert_eq!((f.kind, f.name.as_str()), (side, &*format!("{entity}::<definition>")), "{at}");
-    let w = f.location.as_ref().unwrap();
-    let what = if side == FindingKind::DerivedOnlyPre { &w.pre.what } else { &w.post.what };
-    assert_eq!(*what, format!("defined by the instantiation of `{class}`"), "{at}");
-    let blame = v.blame.as_ref().unwrap();
-    assert_eq!(blame.names, ["definition_in_one_image"], "{at}");
-    f.key.unwrap()
+    let friend = format!("{entity}::<injected_friend>");
+    let mut wanted = vec![(FindingKind::SideEffectUnplaced, &*friend)];
+    wanted.extend(others);
+    let mut findings: Vec<_> = verdict.findings.iter().map(|f| (f.kind, f.name.as_str())).collect();
+    findings.sort_by_key(|f| f.0 != FindingKind::SideEffectUnplaced);
+    assert_eq!(findings, wanted, "{at}");
 }
 
-/// Each program, with its value for Clang and for GCC, and the function
-/// whose definition is found with the class that made it.
-type Wrong = (Program, Values, Values, &'static str, &'static str);
+/// Each program, with its value for Clang and for GCC, and the friend.
+type Refused = (Program, Values, Values, &'static str);
 
-fn wrong(programs: &[Wrong]) {
+fn refused(programs: &[Refused]) {
     for standard in STANDARDS {
-        for (p, clang, gcc, entity, class) in programs {
-            let at = format!("{} {standard}", p.name);
+        for (p, clang, gcc, entity) in programs {
             let v = verify(p, standard, *clang, *gcc);
-            found(&at, &v, FindingKind::DerivedOnlyPost, entity, class);
+            found(&format!("{} {standard}", p.name), &v, entity, &[]);
         }
     }
+}
+
+fn wrong<const N: usize>(programs: [(Program, &'static str); N]) {
+    refused(&programs.map(|(p, entity)| (p, WRONG, WRONG, entity)));
+}
+
+/// Known losses, owner WP-711.
+fn lost_moves<const N: usize>(programs: [(Program, &'static str); N]) {
+    refused(&programs.map(|(p, entity)| (p, RIGHT, RIGHT, entity)));
 }
 
 fn right(programs: &[Program]) {
@@ -190,23 +196,16 @@ fn right(programs: &[Program]) {
     }
 }
 
+const TEMPLATE: &str = "template <class> int flag(type-parameter-0-0)";
+
 #[test]
 fn a_friend_defined_in_the_post_image_only_is_found() {
-    wrong(&[
-        (program("weak", &format!("{WEAK}{FRIEND}"), ADDRESS), WRONG, WRONG, "probe()", "K<int>"),
-        (program("flag", &format!("{FLAG}{RUN}"), RUNS), WRONG, WRONG, "flag(Tag)", "K<int>"),
-        (
-            program(
-                "inline",
-                FLAG,
-                "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
-int main() { return run(); }\n",
-            ),
-            WRONG,
-            WRONG,
-            "flag(Tag)",
-            "K<int>",
-        ),
+    let inline = "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
+int main() { return run(); }\n";
+    wrong([
+        (program("weak", &format!("{WEAK}{FRIEND}"), ADDRESS), "probe()"),
+        (program("flag", &format!("{FLAG}{RUN}"), RUNS), "flag(Tag)"),
+        (program("inline", FLAG, inline), "flag(Tag)"),
     ]);
 }
 
@@ -214,37 +213,16 @@ int main() { return run(); }\n",
 fn a_friend_template_defined_in_the_post_image_only_is_found() {
     let weak = "template <class U> [[gnu::weak]] int probe(U);
 template <class T> struct K { template <class U> friend int probe(U) { return 1; } };\n";
+    let address = "int main() { int (*volatile p)(int) = probe<int>; return p ? 50 : 7; }\n";
     let explicit = FLAG_TEMPLATE.replace(
         "template <class T> struct",
         "extern template int flag<Tag>(Tag);\ntemplate <class T> struct",
     );
-    wrong(&[
-        (
-            program("template", &format!("{FLAG_TEMPLATE}{RUN}"), RUNS),
-            WRONG,
-            WRONG,
-            "flag<Tag>(Tag)",
-            "K<int>",
-        ),
-        (
-            program(
-                "template-weak",
-                weak,
-                "int main() { int (*volatile p)(int) = probe<int>; return p ? 50 : 7; }\n",
-            ),
-            WRONG,
-            WRONG,
-            "probe<int>(int)",
-            "K<int>",
-        ),
+    wrong([
+        (program("template", &format!("{FLAG_TEMPLATE}{RUN}"), RUNS), TEMPLATE),
+        (program("template-weak", weak, address), "template <class> int probe(type-parameter-0-0)"),
         // An explicit instantiation declaration is no explicit specialisation.
-        (
-            program("template-extern", &format!("{explicit}{RUN}"), RUNS),
-            WRONG,
-            WRONG,
-            "flag<Tag>(Tag)",
-            "K<int>",
-        ),
+        (program("template-extern", &format!("{explicit}{RUN}"), RUNS), TEMPLATE),
     ]);
 }
 
@@ -276,30 +254,13 @@ namespace acme {{ int touch(const O<int>::K<int> &); }}\n"
         "struct Tag { };\nconstexpr int flag(Tag);",
         "struct Tag { friend constexpr int flag(Tag); };",
     );
-    wrong(&[
-        (program("block-extern", FRIEND, block), WRONG, WRONG, "probe()", "K<int>"),
-        (
-            program("plain-class", &format!("{plain}{RUN}"), RUNS),
-            WRONG,
-            WRONG,
-            "flag(Tag)",
-            "K<int>",
-        ),
-        (
-            program("member-class", &format!("{WEAK}{member}"), ADDRESS),
-            WRONG,
-            WRONG,
-            "probe()",
-            "K<int>::I",
-        ),
-        (program("base", &format!("{WEAK}{base}"), ADDRESS), WRONG, WRONG, "probe()", "B<int>"),
-        (
-            images("extern-outer", &outer, &moved, &moved.replace("legacy", "acme")),
-            WRONG,
-            WRONG,
-            "probe()",
-            "O<int>::K<int>",
-        ),
+    let after = moved.replace("legacy", "acme");
+    wrong([
+        (program("block-extern", FRIEND, block), "probe()"),
+        (program("plain-class", &format!("{plain}{RUN}"), RUNS), "flag(Tag)"),
+        (program("member-class", &format!("{WEAK}{member}"), ADDRESS), "probe()"),
+        (program("base", &format!("{WEAK}{base}"), ADDRESS), "probe()"),
+        (images("extern-outer", &outer, &moved, &after), "probe()"),
     ]);
 }
 
@@ -312,51 +273,49 @@ fn a_definition_that_only_the_pre_image_has_is_found() {
         images(name, &format!("{dep}{touch}"), &pre, &pre.replace("legacy", "acme"))
     };
     let run = RUN.replace("50 : 7", "7 : 50");
-    let programs = [
+    wrong([
         (lost("lost-weak", &format!("{WEAK}{FRIEND}"), ADDRESS), "probe()"),
-        (lost("lost-template", &format!("{FLAG_TEMPLATE}{run}"), RUNS), "flag<Tag>(Tag)"),
-    ];
-    for standard in STANDARDS {
-        for (p, entity) in &programs {
-            let v = verify(p, standard, WRONG, WRONG);
-            found(p.name, &v, FindingKind::DerivedOnlyPre, entity, "K<int>");
-        }
-        let hidden = "template <class T> struct K { friend int probe(K) { return 1; } };\n";
-        let v = verify(&lost("lost-hidden", hidden, SEVEN), standard, RIGHT, RIGHT);
-        assert_eq!(kind(&v), VerdictKind::Verified, "{standard}: {:?}", v.verdict);
-    }
+        (lost("lost-template", &format!("{FLAG_TEMPLATE}{run}"), RUNS), TEMPLATE),
+    ]);
+    let hidden = "template <class T> struct K { friend int probe(K) { return 1; } };\n";
+    right(&[lost("lost-hidden", hidden, SEVEN)]);
 }
 
-/// The body is asked for by nothing, or the class alone declares the friend.
+/// The class alone declares the friend, asked for or not.
 #[test]
-fn a_definition_that_nothing_sees_is_accepted() {
+fn a_hidden_friend_is_accepted() {
     let hidden = "template <class T> struct K { friend constexpr int probe(K) { return 1; } };\n";
-    let asked = |what: &str| {
+    let asked = |name, what: &str| {
         let touch = TOUCH.replace('K', "H");
         let dep = format!("{hidden}template <class T> struct H {{ char c[{what}]; }};\n{touch}");
-        format!("{dep}{MOVE}")
-    };
-    let hidden_asked = |name, what: &str| {
-        let text = asked(what);
-        let (dep, moved) = text.split_once("namespace legacy").unwrap();
-        let pre = format!("namespace legacy{moved}{SEVEN}");
-        images(name, dep, &pre, &pre.replace("legacy", "acme"))
+        let pre = format!("{MOVE}{SEVEN}");
+        images(name, &dep, &pre, &pre.replace("legacy", "acme"))
     };
     right(&[
-        program("unused-weak", &format!("{WEAK}{FRIEND}"), SEVEN),
-        program("unused-flag", FLAG, SEVEN),
-        program("unused-template", FLAG_TEMPLATE, SEVEN),
-        program("sizeof", FLAG, "int main() { return sizeof(flag(Tag{})) + 3; }\n"),
         program("hidden", hidden, SEVEN),
-        hidden_asked("hidden-sizeof", "sizeof(probe(K<T>()))"),
-        hidden_asked("hidden-called", "probe(K<T>())"),
+        asked("hidden-sizeof", "sizeof(probe(K<T>()))"),
+        asked("hidden-called", "probe(K<T>())"),
     ]);
 }
 
-/// Both images have the definition through `K<char>`, and the body is asked
-/// for in one. A rule on the unit `definition` alone would refuse these.
+/// Nothing sees the definition, or `main` gives 7 for both answers.
 #[test]
-fn a_definition_that_both_images_have_is_accepted() {
+fn right_programs_with_a_definition_in_one_image_are_lost_moves() {
+    let weak = format!("{WEAK}{FRIEND}");
+    let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
+    lost_moves([
+        (program("unused-weak", &weak, SEVEN), "probe()"),
+        (program("unused-flag", FLAG, SEVEN), "flag(Tag)"),
+        (program("unused-template", FLAG_TEMPLATE, SEVEN), TEMPLATE),
+        (program("sizeof", FLAG, size), "flag(Tag)"),
+        (program("address", &weak, &ADDRESS.replace("50 : 7", "7 : 7")), "probe()"),
+    ]);
+}
+
+/// Both images have the definition: through `K<char>`, and the body is asked
+/// for in one, or by an explicit instantiation definition.
+#[test]
+fn right_programs_with_the_definition_in_both_images_are_lost_moves() {
     let asks = |name, dep: &str, ask: &str, main: &str| {
         let text = format!(
             "{dep}constexpr int z = sizeof(K<char>);
@@ -370,29 +329,35 @@ template <class T> struct H {{ char c[__builtin_constant_p(ask<T>()) ? 1 : 2]; }
     };
     let flag = "return flag(Tag{});";
     let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
-    right(&[
-        asks(
-            "both-weak",
-            &format!("{WEAK}{FRIEND}"),
-            "int (*q)() = probe; return q == nullptr ? 2 : 1;",
-            "int main() { return sizeof(probe()) + 3; }\n",
+    let weak = format!("{WEAK}{FRIEND}");
+    lost_moves([
+        (
+            asks(
+                "both-weak",
+                &weak,
+                "int (*q)() = probe; return q == nullptr ? 2 : 1;",
+                "int main() { return sizeof(probe()) + 3; }\n",
+            ),
+            "probe()",
         ),
-        asks("both-flag", FLAG, flag, size),
-        asks("both-template", FLAG_TEMPLATE, flag, size),
-        // An explicit instantiation definition defines in both images.
-        candidate(
-            "both-explicit",
-            &format!("{WEAK}{FRIEND}"),
-            "template struct K<int>;\n",
-            &ADDRESS.replace("50 : 7", "7 : 50"),
+        (asks("both-flag", FLAG, flag, size), "flag(Tag)"),
+        (asks("both-template", FLAG_TEMPLATE, flag, size), TEMPLATE),
+        (
+            candidate(
+                "both-explicit",
+                &weak,
+                "template struct K<int>;\n",
+                &ADDRESS.replace("50 : 7", "7 : 50"),
+            ),
+            "probe()",
         ),
     ]);
 }
 
-/// The definition comes from another class in each image. When one image asks
-/// for it, nothing differs; when both do, the two bodies are compared.
+/// The definition comes from another class in each image. When both images
+/// ask for it, the two bodies are a finding too.
 #[test]
-fn definitions_by_two_instantiations_are_told_apart_when_both_are_asked_for() {
+fn definitions_by_two_instantiations_are_found() {
     let dep = |touch: &str| {
         format!(
             "struct Tag {{ }};
@@ -411,14 +376,13 @@ namespace acme {{ int touch(const {touch}<long> &); }}\n"
         let pre = format!("{MOVE}{main}");
         images(name, &dep(touch), &pre, &pre.replace("legacy", "acme"))
     };
-    right(&[of("one-asks", "H", "int main() { return sizeof(flag(Tag{})) + 3; }\n")]);
+    let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
+    lost_moves([(of("one-asks", "H", size), "flag(Tag)")]);
     let both = of("both-ask", "K", "int main() { return flag(Tag{}); }\n");
     for standard in STANDARDS {
         let v = verify(&both, standard, WRONG, WRONG);
-        assert_eq!(kind(&v), VerdictKind::Mismatch, "{standard}");
-        let findings = &v.verdict.as_ref().unwrap().findings;
-        let of: Vec<_> = findings.iter().map(|f| (f.kind, f.name.as_str())).collect();
-        assert_eq!(of, [(FindingKind::DerivedChanged, "flag(Tag)::<definition>")], "{standard}");
+        let bodies = (FindingKind::DerivedChanged, "flag(Tag)::<definition>");
+        found(&format!("both-ask {standard}"), &v, "flag(Tag)", &[bodies]);
     }
 }
 
@@ -438,23 +402,4 @@ int value() { int (*volatile p)() = probe; return p ? 50 : 7; }\n";
         let v = verify_with(&p, standard, RIGHT, RIGHT, Some(second));
         assert_eq!(kind(&v), VerdictKind::Verified, "{standard}: {:?}", v.verdict);
     }
-}
-
-/// By design: a program that takes the address of the function is refused,
-/// although this one gives the same value.
-#[test]
-fn a_right_program_that_uses_the_function_is_refused() {
-    let main = ADDRESS.replace("50 : 7", "7 : 7");
-    let p = program("address", &format!("{WEAK}{FRIEND}"), &main);
-    wrong(&[(p, RIGHT, RIGHT, "probe()", "K<int>")]);
-}
-
-/// The finding is not among the one-sided units that are only counted.
-#[test]
-fn a_found_definition_is_not_counted_as_one_sided() {
-    let p = program("counted", &format!("{WEAK}{FRIEND}"), ADDRESS);
-    let v = verify(&p, "c++20", WRONG, WRONG);
-    let key = found("counted", &v, FindingKind::DerivedOnlyPost, "probe()", "K<int>");
-    assert!(v.one_sided_derived.as_ref().unwrap().entries.iter().all(|e| e.key != key));
-    assert_eq!(counter(&v, "verify.findings.derived_only_post"), Some(1));
 }

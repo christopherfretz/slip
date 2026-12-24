@@ -3423,8 +3423,7 @@ Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterm
                                                              attempt (WP-318); bit 4: a friend that an
                                                              instantiation defines (WP-631, §2.1a), on an
                                                              indeterminate unit of the `tu` group only;
-                                                             bit 5: defined by another instantiation
-                                                             (WP-696, below); other bits must be 0
+                                                             other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3878,49 +3877,9 @@ and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
 
-WP-696 adds unit flag bit 5 ("Defined by another instantiation", below),
-which is part of a group's digest, and makes `scheme` **11**. A digest
-made without the flag must not meet one that has it: a definition that
-exists in one image only would be missed on the side without it. The row
-`added` (`digest-kinds.md` §1.7) belongs to the same scheme.
-
-**Defined by another instantiation** (WP-696,
-`crates/slip_digest/src/added.rs`). Flag bit 5 is on the **own** unit of
-an entity `e` that is a function or a specialisation of a function
-template, when an instantiation of *another* entity makes a definition of
-it. A friend of a class template is such an entity: instantiating the
-class declares the friend ([temp.inst]/3), and when the friend is written
-with a body, that declaration is a definition ([temp.inst]/4). `e` itself
-is not the class's: it may be declared before, in a scope the class does
-not own, and what refers to `e` refers to the same key either way.
-
-The declarations read are those of `e`, or, for a specialisation of a
-function template that is not an explicit specialisation, those of the
-template. The flag is set when one of them (a) was made by instantiating
-an entity outside which it is declared (`instantiated_outside_class`: its
-lexical context is an instantiated class, its semantic context is not in
-it) and (b) has a body, or its pattern has one. Both facts are Kiln's
-records of the declaration (`Decl::ctx`, `lexical_ctx`,
-`instantiated_from`, the pattern's `FunctionData::body`).
-
-- **"Has a definition" means that it exists in the image, whether or not
-  its body is asked for.** Kiln instantiates such a body only on use, and
-  then alone is there a resolved unit `definition`; the flag does not
-  depend on it.
-- A definition made on demand from the entity's **own** template (the
-  specialisation `g<int>` from `g`, `K<int>` from `K`, a member of
-  `K<int>`) does not set it. Both images hold that definition by their
-  declarations; which of them asks for it is the case of verify's step 3
-  for every other one-sided derived unit.
-- A variable has no such declaration: C++ has no friend variable, and a
-  friend declaration cannot define a class or a member of one.
-
-The flag is part of no unit's digest: the entity's written declarations
-are the same. It **is** part of the group's digest (only bit 1 is taken
-out), so a group in which it alone differs is a group verify compares.
-Beside the flag, `Output::defining_instantiations` names the class whose
-instantiation made the definition; it is a text for reports, and no
-digest or verdict reads it.
+WP-696 adds the row `added` (`digest-kinds.md` §1.7), which makes `scheme`
+**11**. The digests move of the functions to which an instantiation of
+another entity adds something, and of no other unit.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -4371,8 +4330,8 @@ true by mechanism, not by review alone.
 - **Demand independence** (`tests/demand/`): a source, and the same source
   with an added declaration that only *uses* existing entities (forcing
   implicit members and instantiations); every unit present in both must
-  be equal, but for flag bit 5 and the row `added`, which follow what
-  is instantiated (§11; `digest-kinds.md` §1.7; WP-696). One pair at least per `demand` row.
+  be equal, but for the row `added`, which follows what is instantiated
+  (`digest-kinds.md` §1.7, WP-696). One pair at least per `demand` row.
 - **Indeterminate** (`tests/indeterminate/`): a source holding a construct
   decided `unsupported`; the unit that holds it must have the flag.
 - **Inert rules** (§3.4, `tests/inert.rs`): every source of every pair
@@ -4432,14 +4391,11 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
    the `derived-*` lines are. A `derived-added` or `derived-removed` line
    that does not hold fails the test, with or without the directive.
    Without the directive a derived difference no line names is free.
-4. **`demand`** reads `added`, `derived-added`, `defined` and
-   `indeterminate-b` lines and the directive. The units of side B flagged
-   for a cause other than `Pending` are exactly those the
-   `indeterminate-b` lines name, and side A has none (WP-631: a use that
-   instantiates a class can define a friend, §2.1a). Every unit both sides
-   have is equal, except that the own units the `defined` lines name, and
-   no others, gain flag bit 5 on B ("Defined by another instantiation",
-   §11, WP-696); the declared keys only
+4. **`demand`** reads `added`, `derived-added` and `indeterminate-b`
+   lines and the directive. The units of side B flagged for a cause other
+   than `Pending` are exactly those the `indeterminate-b` lines name, and
+   side A has none (WP-631: a use that instantiates a class can define a
+   friend, §2.1a). Every unit both sides have is equal; the declared keys only
    B has are exactly the `added` lines and A has none B lacks; every
    `derived-added` line holds, and under the directive the derived
    differences are exactly those lines, so that an unnamed instantiation

@@ -424,7 +424,7 @@ fn s7_1_derived_only_findings() {
     use FindingKind::{DerivedOnlyPost, DerivedOnlyPre};
     const WHY: &str = "in this translation unit (the translation unit emits it unreferenced: \
         its initialiser or destructor runs, or it is a `constructor`, `destructor` or `used` \
-        function or variable, or an instantiation defines it in this image only)";
+        function or variable)";
     let ok = |s: &Shard| state(Some(s), MAP_OK);
     let pre = Finding {
         post: None,
@@ -458,45 +458,6 @@ fn s7_1_derived_only_findings() {
     assert!(t.contains(&says_pre), "{t}");
     assert!(t.contains(&says_post), "{t}");
     assert_eq!(t.matches("  says ").count(), 2, "{t}");
-}
-
-/// The sentence of each cause, read from the site of the image that has the
-/// unit (WP-696).
-#[test]
-fn a_definition_in_one_image_says_which_instantiation_made_it() {
-    use FindingKind::{DerivedOnlyPost, DerivedOnlyPre};
-    let site = |what: &str| Site { what: what.to_owned(), ..Site::default() };
-    let sentence = |kind, pre: &str, post: &str| {
-        let f = Finding {
-            pre: (kind == DerivedOnlyPre).then(|| d(1)),
-            post: (kind == DerivedOnlyPost).then(|| d(2)),
-            location: Some(Where { pre: site(pre), post: site(post) }),
-            ..finding(kind, 5, "/src/k.h", "probe()::<definition>")
-        };
-        let counts = if kind == DerivedOnlyPre {
-            [0, 0, 0, 0, 0, 0, 1, 0, 0]
-        } else {
-            [0, 0, 0, 0, 0, 0, 0, 1, 0]
-        };
-        let shard = ok_shard_all(1, mismatch_verdict(1, vec![f], &[]), Some(counts));
-        let mut r = Report::new(header(vec![], 1), &Declared::none());
-        r.add(&d(1), b"/src/a.cpp", Some(&shard), MAP_OK);
-        let text = r.to_text();
-        text.lines().find_map(|l| l.strip_prefix("  says ")).map(str::to_owned).unwrap()
-    };
-    let by = "defined by the instantiation of `K<int>`";
-    assert_eq!(
-        sentence(DerivedOnlyPost, "", by),
-        format!("`probe()` is now {by} in this translation unit; it was only declared before")
-    );
-    assert_eq!(
-        sentence(DerivedOnlyPre, by, ""),
-        format!("`probe()` was {by} in this translation unit; it is now only declared")
-    );
-    // A located finding of the other cause does not name this one.
-    let other = sentence(DerivedOnlyPost, "", "");
-    assert!(other.starts_with("`probe()` is now instantiated"), "{other}");
-    assert!(!other.contains("an instantiation defines"), "{other}");
 }
 
 // §7 "This run's shard" (§7.3, `Report::add`): a shard of another observer

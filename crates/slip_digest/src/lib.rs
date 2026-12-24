@@ -452,11 +452,6 @@ pub struct Output {
     /// namespace it nominates, by display name (WP-255): how verify pairs a
     /// dropped nomination's removed and added directive. Ascending.
     pub directive_nominees: Vec<(Digest, String)>,
-    /// For each entity that an instantiation of another entity defines
-    /// (`added.rs`, WP-696): the key of its resolved unit `definition`,
-    /// whether that unit exists or not, and that instantiation as a person
-    /// would write it. Ascending; empty unless names are asked for.
-    pub defining_instantiations: Vec<(Digest, String)>,
     /// WP-492: every written directive by key, including repeats. A missing
     /// identity or site on any occurrence excludes the entire key.
     pub directives: std::collections::BTreeMap<Digest, Option<Vec<DirectiveOccurrence>>>,

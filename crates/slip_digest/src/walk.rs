@@ -2135,8 +2135,6 @@ fn run_decided<R>(
     let namespace_parts = crate::ns_refs::notes(&mut w, &written);
     let namespace_openings = crate::ns_refs::openings(&mut w, &written);
     let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
-    let defining_instantiations =
-        if options.names { crate::added::names(&w, &written) } else { Vec::new() };
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let (causes, all_causes) = causes(&written);
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
@@ -2219,7 +2217,6 @@ fn run_decided<R>(
         nomination_keys,
         nomination_witnesses,
         directive_nominees,
-        defining_instantiations,
         directives,
         names,
         rule_use,

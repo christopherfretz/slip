@@ -55,16 +55,6 @@ fn ue(k: u8, d: u8) -> Unit {
     Unit { key: key(k), digest: dg(d), flags: Unit::EMITTED }
 }
 
-/// The key of the unit `definition` of the entity whose own key is `key(k)`.
-fn definition(k: u8) -> Digest {
-    Key::definition_of(key(k)).id()
-}
-
-/// A unit marked as defined by another entity's instantiation (WP-696).
-fn ud(k: u8, d: u8) -> Unit {
-    Unit { flags: Unit::INSTANTIATION_DEFINED, ..u(k, d) }
-}
-
 /// A well-formed group: units sorted, `count` and `digest` computed.
 fn group(class: GroupClass, file: &str, units: &[Unit]) -> Group {
     let mut units = units.to_vec();
@@ -147,7 +137,6 @@ fn none() -> Comparison {
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
-        defined_in_one: vec![],
         indeterminate_attempts: Vec::new(),
     }
 }
@@ -600,7 +589,6 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
-            defined_in_one: vec![],
             indeterminate_attempts: Vec::new(),
         }
     );
@@ -637,7 +625,6 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
-            defined_in_one: vec![],
             indeterminate_attempts: Vec::new(),
         }
     );
@@ -909,7 +896,6 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
-        defined_in_one: vec![],
         indeterminate_attempts: Vec::new(),
     }
 }
@@ -1670,9 +1656,9 @@ fn s4_2_malformed_groups_are_rejected() {
         Group { digest: group_digest(&flagged), units: Some(flagged), ..good.clone() },
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
-    // WP-631: only an indeterminate unit of the `tu` group has bit 4.
-    // WP-696: the flag space ends at bit 5.
-    for flag in [64, Unit::INJECTED_FRIEND, Unit::INJECTED_FRIEND | Unit::INDETERMINATE] {
+    // WP-631: the flag space ends at bit 4, which only an indeterminate
+    // unit of the `tu` group has.
+    for flag in [32, Unit::INJECTED_FRIEND, Unit::INJECTED_FRIEND | Unit::INDETERMINATE] {
         let flags = vec![u(1, 1), Unit { flags: flag, ..u(2, 2) }];
         check(
             Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
@@ -2325,103 +2311,4 @@ fn wp470_an_edit_set_key_alone_is_never_an_entity_exemption() {
     assert_eq!(run(&pre, &post, &Exemptions::from_declared(&whole)), used(&[1]));
     let scoped = whole.at_edit_sites();
     assert_eq!(run(&pre, &post, &Exemptions::from_declared(&scoped)), plain(&pre, &post));
-}
-
-// ---------------------------------------------------------------------------
-// §4 step 3 "Defined in one image only" (WP-696)
-
-/// The images: the own unit `own` of entity 1 in a declared or a derived
-/// group, and its unit `definition` when `body`.
-fn defined(class: GroupClass, own: &[Unit], body: bool) -> Vec<Group> {
-    let mut derived = vec![u(9, 9)];
-    if body {
-        derived.push(Unit { key: definition(1), digest: dg(7), flags: 0 });
-    }
-    let mut own = own.to_vec();
-    if class == Derived {
-        own.extend(&derived);
-        return vec![deriv("a.h", &own)];
-    }
-    own.push(u(8, 8));
-    vec![decl("a.h", &own), deriv("a.h", &derived)]
-}
-
-fn definition_finding(kind: FindingKind) -> Comparison {
-    let (pre, post) = if kind == DerivedOnlyPre { (Some(7), None) } else { (None, Some(7)) };
-    Comparison {
-        defined_in_one: vec![definition(1)],
-        ..only(vec![Finding { key: Some(definition(1)), ..f(kind, 1, "a.h", pre, post) }])
-    }
-}
-
-#[test]
-fn s4_3_a_definition_in_one_image_is_a_finding_in_both_directions() {
-    for class in [Declared, Derived] {
-        let without = defined(class, &[u(1, 1)], false);
-        let with = defined(class, &[ud(1, 1)], true);
-        assert_eq!(plain(&without, &with), definition_finding(DerivedOnlyPost), "{class:?}");
-        assert_eq!(plain(&with, &without), definition_finding(DerivedOnlyPre), "{class:?}");
-        // The own unit declared in one image and derived in the other
-        // (step 4) does not hide it.
-        let other = if class == Declared { Derived } else { Declared };
-        let c = plain(&defined(other, &[u(1, 1)], false), &with);
-        assert_eq!(c.defined_in_one, [definition(1)], "{class:?}");
-        assert!(c.findings.iter().any(|f| f.kind == DerivedOnlyPost), "{class:?}: {c:?}");
-    }
-}
-
-#[test]
-fn s4_3_no_exemption_applies_to_a_definition_in_one_image() {
-    let without = defined(Declared, &[u(1, 1)], false);
-    let with = defined(Declared, &[ud(1, 1)], true);
-    for ex in [ex(&[1], &[], &[]), ex(&[], &[1], &[]), ex(&[], &[], &[1])] {
-        assert_eq!(run(&without, &with, &ex).findings.len(), 1);
-        assert_eq!(run(&with, &without, &ex).findings.len(), 1);
-    }
-}
-
-#[test]
-fn s4_3_other_one_sided_definitions_are_counted() {
-    let counted = |pre: &[Group], post: &[Group], why: &str| {
-        let c = plain(pre, post);
-        assert!(!c.findings.iter().any(|f| f.key == Some(definition(1))), "{why}: {c:?}");
-        assert!(c.defined_in_one.is_empty(), "{why}");
-        assert_eq!((c.only_pre, c.only_post), (0, 1), "{why}");
-    };
-    // The definition exists in both images, and one asks for it.
-    counted(
-        &defined(Declared, &[ud(1, 1)], false),
-        &defined(Declared, &[ud(1, 1)], true),
-        "in both",
-    );
-    // It is made from the entity's own template.
-    counted(
-        &defined(Declared, &[u(1, 1)], false),
-        &defined(Declared, &[u(1, 1)], true),
-        "on demand",
-    );
-    // The image without it has it by the flag, and the other does not.
-    counted(
-        &defined(Declared, &[ud(1, 1)], false),
-        &defined(Declared, &[u(1, 1)], true),
-        "flag in the other image",
-    );
-    // The other image does not declare the entity.
-    let c = plain(&defined(Derived, &[], false), &defined(Derived, &[ud(1, 1)], true));
-    assert!(c.findings.is_empty() && c.defined_in_one.is_empty(), "{c:?}");
-    assert_eq!(c.only_post, 2);
-}
-
-/// Nothing asks for the body: there is no unit to report. A limit.
-#[test]
-fn s4_3_a_flag_alone_is_no_finding() {
-    let c = plain(&defined(Declared, &[u(1, 1)], false), &defined(Declared, &[ud(1, 1)], false));
-    assert_eq!(c, none());
-}
-
-#[test]
-fn the_flag_is_part_of_the_group_and_of_no_unit() {
-    let (plain, flagged) = (decl("a.h", &[u(1, 1)]), decl("a.h", &[ud(1, 1)]));
-    assert_ne!(plain.digest, flagged.digest);
-    assert_eq!(plain.digest, decl("a.h", &[ue(1, 1)]).digest);
 }

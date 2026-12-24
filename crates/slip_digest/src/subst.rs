@@ -443,7 +443,7 @@ fn sentinel(
         collided: false,
         view: None,
         stays: false,
-        marks: 0,
+        emitted: false,
         templated_stream: false,
         operands: None,
         part: Some(Box::new(WrittenPart {
@@ -581,7 +581,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
         collided: false,
         view: None,
         stays: false,
-        marks: 0,
+        emitted: false,
         templated_stream: templated,
         operands: None,
         part: Some(Box::new(WrittenPart {

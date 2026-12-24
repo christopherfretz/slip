@@ -1279,17 +1279,14 @@ fn digests_6_units_length_is_count() {
 // Digest unit flags (spec/digest.md §11, WP-155, WP-156, WP-318).
 #[test]
 fn digests_6_unit_flags() {
-    // Bit 4 is for a unit of the `tu` group only.
-    for flags in [16, 17, 20, 31, 64, 65, u64::MAX] {
+    for flags in [16, 17, 20, 31, u64::MAX] {
         let mut s = map_shard();
         units(&mut s, 0)[1].flags = flags;
         resum(&mut s);
         assert_eq!(rejected(&s, "sections.digests.groups[0].units[1].flags"), 281);
     }
-    // Bits 1 through 3 and 5 survive both wire and JSON round trips.
-    for (unit, flags) in
-        [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6), (0, 8), (1, 9), (0, 32), (1, 33)]
-    {
+    // Bits 1 through 3 survive both wire and JSON round trips.
+    for (unit, flags) in [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6), (0, 8), (1, 9)] {
         let mut s = map_shard();
         units(&mut s, 0)[unit].flags = flags;
         resum(&mut s);

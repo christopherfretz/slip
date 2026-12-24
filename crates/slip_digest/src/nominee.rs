@@ -128,7 +128,7 @@ fn unit(w: &mut Walk<'_>, owner: &Written, k: u64, d: DeclId) -> Written {
         collided: false,
         view: None,
         stays: false,
-        marks: 0,
+        emitted: false,
         templated_stream: owner.templated_stream,
         operands: None,
         part: Some(Box::new(WrittenPart {

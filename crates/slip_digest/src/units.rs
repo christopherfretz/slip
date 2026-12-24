@@ -280,19 +280,6 @@ pub(crate) struct WrittenCold {
     pub alternates: Vec<(Digest, Digest)>,
 }
 
-/// [`Written::marks`]: the unit holds the definition of an entity the
-/// translation unit emits unreferenced (`emitted.rs`, WP-155):
-/// `Unit::EMITTED`, part of no digest.
-pub(crate) const MARK_EMITTED: u8 = 2;
-/// [`Written::marks`]: an instantiation of another entity defines the unit's
-/// entity (`added.rs`, WP-696): `Unit::INSTANTIATION_DEFINED`.
-pub(crate) const MARK_INSTANTIATION_DEFINED: u8 = 32;
-// `groups::unit_flags` copies the marks.
-const _: () = assert!(
-    MARK_EMITTED as u64 == slip_model::digests::Unit::EMITTED
-        && MARK_INSTANTIATION_DEFINED as u64 == slip_model::digests::Unit::INSTANTIATION_DEFINED
-);
-
 /// A unit as written, before grouping. Kept at 112 bytes (down from 336;
 /// WP-210).
 #[derive(Clone, Debug)]
@@ -325,8 +312,10 @@ pub(crate) struct Written {
     /// mapped view is named `(the moved part of …)` rather than `(the
     /// owned part of …)`).
     pub stays: bool,
-    /// [`MARK_EMITTED`] and [`MARK_INSTANTIATION_DEFINED`].
-    pub marks: u8,
+    /// Whether the unit holds the definition of an entity the translation
+    /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
+    /// part of no digest.
+    pub emitted: bool,
     /// Whether this unit's stream is templated under WP-041's stream predicate
     /// (templated declaration chain OR generic lambda walked in the stream;
     /// `reach.rs`, WP-122).
@@ -1350,10 +1339,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     };
     let entity = Some(e);
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
-    let mut marks = if crate::emitted::written(w, e, emits) { MARK_EMITTED } else { 0 };
-    if crate::added::defining_instantiation(w, e).is_some() {
-        marks |= MARK_INSTANTIATION_DEFINED;
-    }
+    let emitted = crate::emitted::written(w, e, emits);
     Some(Written {
         entity,
         read: Some(read),
@@ -1365,7 +1351,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         collided: false,
         view: None,
         stays: false,
-        marks,
+        emitted,
         templated_stream: stream_templated,
         operands: None,
         part: None,
@@ -1627,7 +1613,7 @@ pub(crate) fn unit_wide(w: &mut Walk<'_>, key: Key, class: GroupClass, s: Stream
         file: empty_file(),
         view: None,
         stays: false,
-        marks: 0,
+        emitted: false,
         templated_stream: false,
         operands: None,
         part: None,

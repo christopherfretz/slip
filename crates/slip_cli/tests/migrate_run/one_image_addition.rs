@@ -36,7 +36,11 @@ fn refused(
     after: Values,
     [ladders, ordinary]: [Option<&'static str>; 2],
 ) {
-    let modes = [ENGINE, (LADDERS.0, LADDERS.1, ladders), (ORDINARY.0, ORDINARY.1, ordinary)];
+    let modes = [
+        (ENGINE.0, ENGINE.1, Some(ENGINE.2)),
+        (LADDERS.0, LADDERS.1, ladders),
+        (ORDINARY.0, ORDINARY.1, ordinary),
+    ];
     for (mode, options, stop) in modes {
         for standard in STANDARDS {
             let at = format!("one-image-{}-{mode}-{standard}", p.name);
@@ -51,7 +55,7 @@ fn refused(
             } else {
                 assert!(!patch.is_empty(), "{at}");
                 let image = published(&root);
-                let (_, report) = verify_report(&at, &root, &image);
+                let report = verify_report(&at, &root, &image);
                 assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{at}");
                 let findings = get_field(&report, "findings").unwrap();
                 let Some(Value::Array(groups)) = get_field(findings, "groups") else {
@@ -138,7 +142,7 @@ template <class T> int S<T>::f() {{ return 7; }}
 template <class T> struct K {{ friend {attribute} int S<T>::f(); }};\n"
         );
         let p = program(name, &dep, "int main() { return S<int>().f(); }\n");
-        refused(&p, "S<int>::f()", SEVEN, [LADDERS.2, None]);
+        refused(&p, "S<int>::f()", SEVEN, [Some(LADDERS.2), None]);
     }
 }
 
@@ -192,7 +196,9 @@ inline int take(long) { return 4; }
                     fs::write(moved.join(name), text.replace("legacy", "acme")).unwrap();
                 };
                 file("m.cpp", main);
-                extra.iter().for_each(|(name, text)| file(name, text));
+                for (name, text) in extra {
+                    file(name, text);
+                }
                 let Some(gcc) = gcc("one text for two readers") else { continue };
                 let mut build = with_linker(&gcc);
                 build.arg(format!("-std={standard}")).args(["-w", "-I"]).arg(&moved);

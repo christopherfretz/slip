@@ -396,11 +396,6 @@ pub struct Comparison {
     /// 3 "Why an attempt is unproven"; WP-287), ascending by key.
     /// Informational: [`verdict`] does not read it.
     pub unproven: Vec<(Digest, Unproven)>,
-    /// The keys of the `derived_only_pre` and `derived_only_post` findings
-    /// that step 3 makes because an instantiation defines, in one image
-    /// only, an entity both images declare (WP-696), ascending. It names
-    /// the finding's cause; [`verdict`] does not read it.
-    pub defined_in_one: Vec<Digest>,
     /// The keys whose units are in one image only, each a failed attempt
     /// and one at least indeterminate, and whose attempt decision holds
     /// (§4 step 3, WP-299), ascending: the places prove, the holders are
@@ -606,9 +601,6 @@ struct Occ<'a> {
     substitution_attempt: bool,
     /// The unit says an instantiation defines a friend (flag bit 4, WP-631).
     injected_friend: bool,
-    /// An instantiation of another entity defines the unit's entity (flag
-    /// bit 5, WP-696).
-    instantiation_defined: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -639,7 +631,6 @@ impl<'a> Multisets<'a> {
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
             injected_friend: u.is_injected_friend(),
-            instantiation_defined: u.is_instantiation_defined(),
             class,
             file,
             differs,
@@ -1420,7 +1411,6 @@ pub fn compare_groups_full(
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
-    let defined_in_one = defined_in_one(&before, &after, &derived);
     let mut attempts = Vec::new();
     let mut one_sided_derived = Vec::new();
     let mut unproven = Vec::new();
@@ -1437,7 +1427,6 @@ pub fn compare_groups_full(
         &mut accepted,
         &mut relaxed_stats,
         &parents,
-        &defined_in_one,
         &mut attempts,
         &mut one_sided_derived,
         &mut unproven,
@@ -1556,7 +1545,6 @@ pub fn compare_groups_full(
         accepted,
         relaxed_stats,
         unproven,
-        defined_in_one,
         indeterminate_attempts,
     })
 }
@@ -1624,7 +1612,6 @@ fn compare_derived(
     accepted: &mut Vec<Accepted>,
     relaxed_stats: &mut RelaxedStats,
     parents: &HashMap<Digest, (bool, bool)>,
-    defined_in_one: &[Digest],
     attempts: &mut Vec<Digest>,
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
@@ -1636,7 +1623,6 @@ fn compare_derived(
     // selection it fed needs only a context, with or without a namespace
     // rule (WP-289).
     let discharge = relaxed.is_some();
-    let defined = |k: Digest| defined_in_one.binary_search(&k).is_ok();
     for &(key, pk, qk) in derived {
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
@@ -1698,12 +1684,11 @@ fn compare_derived(
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
                 operands_one_sided += 1;
             }
-            // Emitted unreferenced (WP-155), or defined by an instantiation
-            // in this image only (WP-696): a finding, once per key.
-            (false, true) if emitted(pk, &r) || defined(key) => {
+            // Emitted unreferenced (WP-155): a finding, once per key.
+            (false, true) if emitted(pk, &r) => {
                 findings.push(difference(FindingKind::DerivedOnlyPre, key, pk, qk));
             }
-            (true, false) if emitted(qk, &a) || defined(key) => {
+            (true, false) if emitted(qk, &a) => {
                 findings.push(difference(FindingKind::DerivedOnlyPost, key, pk, qk));
             }
             (false, true) => {
@@ -1887,51 +1872,6 @@ fn operand_parents(
     out
 }
 
-/// The one-sided units `definition` of `derived` that are a difference
-/// (§4 step 3, WP-696), ascending: both images have the entity's own unit,
-/// and an instantiation of another entity defines it in the unit's image
-/// and in no other. The mark is part of the group's digest, so an own unit
-/// that differs in it alone is in a group given here; an entity with no
-/// marked unit among them has the same marks in both images.
-fn defined_in_one(
-    before: &Multisets<'_>,
-    after: &Multisets<'_>,
-    derived: &[(Digest, &[Occ<'_>], &[Occ<'_>])],
-) -> Vec<Digest> {
-    // Whether one image only has a derived unit of the key: the post-image
-    // for `post`, else the pre-image.
-    let only_in = |definition: Digest, post: bool| {
-        derived.binary_search_by_key(&definition, |d| d.0).is_ok_and(|i| {
-            let (_, pk, qk) = derived[i];
-            let (here, there) = if post { (qk, pk) } else { (pk, qk) };
-            !here.is_empty() && there.is_empty()
-        })
-    };
-    let mut out = Vec::new();
-    for (post, here, there) in [(false, before, after), (true, after, before)] {
-        for o in here.declared.iter().chain(&here.derived).filter(|o| o.instantiation_defined) {
-            let definition = Key::definition_of(o.key).id();
-            if !only_in(definition, post) {
-                continue;
-            }
-            let mut other = [&there.declared, &there.derived].into_iter().flat_map(|units| {
-                let start = units.partition_point(|u| u.key < o.key);
-                units[start..].iter().take_while(|u| u.key == o.key)
-            });
-            // Declared there (one unit at least), and defined by no
-            // instantiation there.
-            if other.next().is_some_and(|u| !u.instantiation_defined)
-                && other.all(|u| !u.instantiation_defined)
-            {
-                out.push(definition);
-            }
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
 /// Whether the one-sided operand unit `key` (in the pre-image only when
 /// `pre_only`, else in the post-image only) goes with its parent: the
 /// parent has a unit, among the groups given, in that image and none in
@@ -1995,7 +1935,6 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         accepted: _,
         relaxed_stats: _,
         unproven: _,
-        defined_in_one: _,
         indeterminate_attempts: _,
     } = comparison;
     let total = findings.len() as u64;

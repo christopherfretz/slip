@@ -932,9 +932,6 @@ pub enum Expect {
     /// Both sides have a names digest under a key of the name and they
     /// differ (`spec/digest.md` §9 "The names digest", §14.1; WP-112).
     NamesChanged(String),
-    /// Side B marks the entity's own unit "defined by another
-    /// instantiation" and side A does not (`spec/digest.md` §11, WP-696).
-    Defined(String),
 }
 
 impl Expect {
@@ -950,8 +947,7 @@ impl Expect {
             | Self::DerivedChanged(n)
             | Self::DerivedAdded(n)
             | Self::DerivedRemoved(n)
-            | Self::NamesChanged(n)
-            | Self::Defined(n) => n,
+            | Self::NamesChanged(n) => n,
         }
     }
 
@@ -968,7 +964,6 @@ impl Expect {
             Self::DerivedAdded(_) => "derived-added",
             Self::DerivedRemoved(_) => "derived-removed",
             Self::NamesChanged(_) => "names-changed",
-            Self::Defined(_) => "defined",
         };
         format!("{word} {}", self.name())
     }
@@ -1020,7 +1015,6 @@ fn read_expect(dir: &Path) -> Result<(BTreeSet<Expect>, bool), String> {
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
             "names-changed" => Expect::NamesChanged(name),
-            "defined" => Expect::Defined(name),
             _ => return Err(format!("expect.txt:{}: unknown word `{word}`", i + 1)),
         };
         if out.contains(&e) {
@@ -1073,7 +1067,6 @@ pub fn expect_text(text: &str, own: impl Fn(&str) -> bool) -> Result<ExpectText,
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
             "names-changed" => Expect::NamesChanged(name),
-            "defined" => Expect::Defined(name),
             _ => return Err(format!("expect.txt:{}: unknown word `{word}`", i + 1)),
         };
         if out.contains(&e) {

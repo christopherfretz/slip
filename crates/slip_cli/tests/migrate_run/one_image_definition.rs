@@ -1,10 +1,8 @@
 //! A read-only `acme` has a candidate that is tried and lost. Trying it
 //! completes `K<int>`, whose friend defines a function that both images
-//! declare and use (`spec/verify.md` §4 step 3 "Defined in one image only",
-//! WP-696). The engine and the ladders refuse the image. The ordinary mode
-//! verifies through the publication gate, which rejects only direct findings
-//! and failed parses; a derived finding does not stop it. It publishes these
-//! programs, and `slip verify` refuses its image.
+//! declare. No mode publishes such an image, right or wrong: the finding is
+//! that of the friend (`spec/verify.md` §4 step 1b, WP-631). The right ones
+//! are lost moves, which WP-711 owns.
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp584_compilers::{code_at, published};
@@ -31,12 +29,11 @@ const RUN: &str =
 const RUNS: &str = "int main() { return run<Tag>(); }\n";
 const SEVEN: &str = "int main() { return 7; }\n";
 
-/// The stop of a refused image in each mode; `None` where the mode publishes
-/// it.
-pub(super) const ENGINE: Mode = ("engine", &["--judged-control"], Some("rejected"));
-pub(super) const LADDERS: Mode = ("ladders", &["--site-ladders"], Some("reader_not_accepted"));
-pub(super) const ORDINARY: Mode = ("ordinary", &[], None);
-pub(super) type Mode = (&'static str, &'static [&'static str], Option<&'static str>);
+/// The stop of a refused image in each mode.
+pub(super) const ENGINE: Mode = ("engine", &["--judged-control"], "rejected");
+pub(super) const LADDERS: Mode = ("ladders", &["--site-ladders"], "reader_not_accepted");
+pub(super) const ORDINARY: Mode = ("ordinary", &[], "base_verified");
+pub(super) type Mode = (&'static str, &'static [&'static str], &'static str);
 
 pub(super) struct Program {
     pub(super) name: &'static str,
@@ -57,7 +54,7 @@ pub(super) fn compilers() -> Vec<Command> {
         let said = "\n*** SKIPPED: WP-696, the GCC 13 part. No g++-13 on PATH. ***\n";
         std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
-    let gccs = gcc("a definition in one image only").into_iter().chain(old);
+    let gccs = gcc("a friend that the move defines").into_iter().chain(old);
     [oracle::oracle().link()].into_iter().chain(gccs.map(|gcc| with_linker(&gcc))).collect()
 }
 
@@ -72,9 +69,9 @@ fn values(root: &Path, standard: &str, main: &Path) -> Vec<i32> {
     compilers().into_iter().map(value).collect()
 }
 
-/// `slip verify` on a fresh parse of the sources and on `image` as files:
-/// its text, and its report.
-pub(super) fn verify_report(at: &str, root: &Path, image: &Path) -> (String, Value) {
+/// The report of `slip verify` on a fresh parse of the sources and on `image`
+/// as files.
+pub(super) fn verify_report(at: &str, root: &Path, image: &Path) -> Value {
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("verify-store"));
     fs::create_dir_all(post.join("dep")).unwrap();
     fs::copy(image, post.join("m.cpp")).unwrap();
@@ -101,8 +98,8 @@ pub(super) fn verify_report(at: &str, root: &Path, image: &Path) -> (String, Val
         ("--post", &post),
         ("--report", &report),
     ];
-    let text = run(&["verify", "-j", "1", "--plan", plan], &paths, 1);
-    (text, json::parse(&fs::read(&report).unwrap()).unwrap())
+    run(&["verify", "-j", "1", "--plan", plan], &paths, 1);
+    json::parse(&fs::read(&report).unwrap()).unwrap()
 }
 
 /// Migrates `p` in one mode, and gives the summary and the published image.
@@ -121,62 +118,63 @@ pub(super) fn migrate(
     (root, summary)
 }
 
-/// `p` gives 7 before the move and 50 after it. `entity` is the function
-/// that `K<int>` defines after the move only.
-fn wrong(p: &Program, entity: &str) {
-    for (mode, options, stop) in [ENGINE, LADDERS, ORDINARY] {
-        for standard in STANDARDS {
-            let at = format!("one-image-{}-{mode}-{standard}", p.name);
-            let (root, summary) = migrate(p, &at, standard, options);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            let image = if let Some(stop) = stop {
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
-                assert!(patch.is_empty(), "{at}: {patch}");
-                let moved = root.join("moved.cpp");
-                fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
-                moved
-            } else {
-                assert!(!patch.is_empty(), "{at}");
-                let image = published(&root);
-                let (text, report) = verify_report(&at, &root, &image);
-                assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{at}");
-                let findings = get_field(&report, "findings").unwrap();
-                let Some(Value::Array(groups)) = get_field(findings, "groups") else {
-                    panic!("{at}: {findings:?}")
-                };
-                let [group] = groups.as_slice() else { panic!("{at}: {groups:?}") };
-                assert_eq!(get_str(group, "kind"), Some("derived_only_post"), "{at}");
-                let name = format!("{entity}::<definition>");
-                assert_eq!(get_str(group, "name"), Some(&*name), "{at}");
-                let says = format!(
-                    "  says `{entity}` is now defined by the instantiation of `K<int>` in this \
-                     translation unit; it was only declared before"
-                );
-                assert!(text.lines().any(|line| line == says), "{at}: {text}");
-                image
-            };
-            let before = values(&root, standard, &root.join("src/m.cpp"));
-            assert!(before.iter().all(|&value| value == 7), "{at}: {before:?}");
-            let after = values(&root, standard, &image);
-            assert!(after.iter().all(|&value| value == 50), "{at}: {after:?}");
+/// Each mode and standard that a program is migrated in. The refused image
+/// is the same text in every mode, so a right program (`all` false) takes the
+/// ladders and the ordinary mode in C++23 alone.
+fn runs(all: bool) -> impl Iterator<Item = (Mode, &'static str)> {
+    [ENGINE, LADDERS, ORDINARY].into_iter().flat_map(move |mode| {
+        let first = if all || mode.0 == ENGINE.0 { 0 } else { 2 };
+        STANDARDS[first..].iter().map(move |&standard| (mode, standard))
+    })
+}
+
+/// `p` gives 7 before the move and `after` after it, and every mode refuses
+/// the image for the friend `entity`.
+fn refused(p: &Program, entity: &str, after: i32) {
+    for ((mode, options, _), standard) in runs(after != 7) {
+        let at = format!("one-image-{}-{mode}-{standard}", p.name);
+        let (root, summary) = migrate(p, &at, standard, options);
+        // The publication gate rejects the finding and withdraws the edits.
+        let stop = if mode == ENGINE.0 { ENGINE.2 } else { "base_verified" };
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert!(patch.is_empty(), "{at}: {patch}");
+        let text = format!("{summary:?}");
+        assert!(text.contains("unaccounted effects/injected-friend"), "{at}: {text}");
+        // The evidence of a ladder's blame has the cause and no name.
+        let named = text.contains(&format!("{entity}::<injected_friend>"));
+        assert!(named || mode == LADDERS.0, "{at}: {text}");
+        let moved = root.join("moved.cpp");
+        fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
+        for (main, wanted) in [(root.join("src/m.cpp"), 7), (moved, after)] {
+            let values = values(&root, standard, &main);
+            assert!(values.iter().all(|&value| value == wanted), "{at}: {values:?}");
         }
+    }
+}
+
+fn wrong(p: &Program, entity: &str) {
+    refused(p, entity, 50);
+}
+
+/// Known losses, owner WP-711: the value is 7 with every compiler on both
+/// sides.
+fn lost_moves(programs: &[(Program, &str)]) {
+    for (p, entity) in programs {
+        refused(p, entity, 7);
     }
 }
 
 /// `p` gives 7 before and after the move, and each mode publishes it.
 pub(super) fn right(programs: &[Program]) {
     for p in programs {
-        for (mode, options, _) in [ENGINE, LADDERS, ORDINARY] {
-            // The published image is the same text in every mode.
-            let standards = if mode == "engine" { &STANDARDS[..] } else { &STANDARDS[2..] };
-            for standard in standards {
-                let at = format!("one-image-{}-{mode}-{standard}", p.name);
-                let (root, summary) = migrate(p, &at, standard, options);
-                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-                for main in [root.join("src/m.cpp"), published(&root)] {
-                    let values = values(&root, standard, &main);
-                    assert!(values.iter().all(|&value| value == 7), "{at}: {values:?}");
-                }
+        for ((mode, options, _), standard) in runs(false) {
+            let at = format!("one-image-{}-{mode}-{standard}", p.name);
+            let (root, summary) = migrate(p, &at, standard, options);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
+            for main in [root.join("src/m.cpp"), published(&root)] {
+                let values = values(&root, standard, &main);
+                assert!(values.iter().all(|&value| value == 7), "{at}: {values:?}");
             }
         }
     }
@@ -224,28 +222,35 @@ fn a_friend_template_that_the_move_defines_is_not_published() {
 template <class U> constexpr int flag(U);
 template <class T> struct K { template <class U> friend constexpr int flag(U) { return 1; } };
 ";
-    wrong(&program("template", &format!("{dep}{RUN}"), RUNS), "flag<Tag>(Tag)");
+    let entity = "template <class> int flag(type-parameter-0-0)";
+    wrong(&program("template", &format!("{dep}{RUN}"), RUNS), entity);
 }
 
+/// The declarations around the move: `K<int>` is completed after it only.
 #[test]
-fn right_programs_with_an_unused_definition_are_published() {
-    right(&[
-        program("unused-weak", &format!("{WEAK}{FRIEND}"), SEVEN),
-        program("unused-flag", FLAG, SEVEN),
-        program("sizeof", FLAG, "int main() { return sizeof(flag(Tag{})) + 3; }\n"),
+fn right_programs_that_do_not_see_the_definition_are_lost_moves() {
+    let weak = format!("{WEAK}{FRIEND}");
+    let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
+    let dead = "int main() { if (x == 99) return sizeof(flag(Tag{})); return 7; }\n";
+    lost_moves(&[
+        (program("unused-weak", &weak, SEVEN), "probe()"),
+        (program("unused-flag", FLAG, SEVEN), "flag(Tag)"),
+        (program("sizeof", FLAG, size), "flag(Tag)"),
+        (program("called-dead", FLAG, dead), "flag(Tag)"),
+        (program("address-ignored", &weak, &ADDRESS.replace("50 : 7", "7 : 7")), "probe()"),
     ]);
 }
 
+/// Both images define the function: by the definition of `K<int>`, or
+/// through `K<char>`, and then one image asks for the body.
 #[test]
-fn right_programs_with_a_hidden_friend_are_published() {
-    let hidden = "template <class T> struct K { friend constexpr int probe(K) { return 1; } };\n";
-    right(&[program("hidden", hidden, SEVEN)]);
-}
-
-/// Both images define the function through `K<char>`. One asks for the body.
-#[test]
-fn right_programs_with_the_definition_in_both_images_are_published() {
-    let both = |name, dep: &str, ask: &str, main: &str| {
+fn right_programs_with_the_definition_in_both_images_are_lost_moves() {
+    let explicit = |name, dep: &str, main: &str| {
+        let mut p = program(name, dep, main);
+        p.dep.push_str("template struct K<int>;\n");
+        p
+    };
+    let asked = |name, dep: &str, ask: &str, main: &str| {
         let asks = format!(
             "constexpr int z = sizeof(K<char>);
 template <class T> constexpr int ask() {{ {ask} }}
@@ -255,18 +260,37 @@ template <class T> struct H {{ char c[__builtin_constant_p(ask<T>()) ? 1 : 2]; }
         p.dep = p.dep.replace("const K<int> &", "const H<int> &");
         p
     };
-    right(&[
-        both(
-            "both-weak",
-            &format!("{WEAK}{FRIEND}"),
-            "int (*q)() = probe; return q == nullptr ? 2 : 1;",
-            "int main() { return sizeof(probe()) + 3; }\n",
+    let weak = format!("{WEAK}{FRIEND}");
+    let template = "struct Tag { };
+template <class U> constexpr int flag(U);
+template <class T> struct K { template <class U> friend constexpr int flag(U) { return 1; } };
+";
+    let body = "return flag(Tag{});";
+    let size = "int main() { return sizeof(flag(Tag{})) + 3; }\n";
+    let defined = "extern \"C\" int probe();
+template <class T> struct K { friend int probe() { return 7; } };\n";
+    lost_moves(&[
+        (explicit("both", &weak, &ADDRESS.replace("50 : 7", "7 : 50")), "probe()"),
+        (explicit("both-called", defined, "int main() { return probe(); }\n"), "probe()"),
+        (
+            asked(
+                "both-weak",
+                &weak,
+                "int (*q)() = probe; return q == nullptr ? 2 : 1;",
+                "int main() { return sizeof(probe()) + 3; }\n",
+            ),
+            "probe()",
         ),
-        both(
-            "both-flag",
-            FLAG,
-            "return flag(Tag{});",
-            "int main() { return sizeof(flag(Tag{})) + 3; }\n",
+        (asked("both-flag", FLAG, body, size), "flag(Tag)"),
+        (
+            asked("both-template", template, body, size),
+            "template <class> int flag(type-parameter-0-0)",
         ),
     ]);
+}
+
+#[test]
+fn right_programs_with_a_hidden_friend_are_published() {
+    let hidden = "template <class T> struct K { friend constexpr int probe(K) { return 1; } };\n";
+    right(&[program("hidden", hidden, SEVEN)]);
 }
