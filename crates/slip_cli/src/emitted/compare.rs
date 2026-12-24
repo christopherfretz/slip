@@ -8,6 +8,8 @@ use super::names::{Moved, word};
 
 /// A string constant that differs, without its directive.
 type Pair = (String, String);
+/// A number of the source and the one in its place.
+type Numbers = (u64, u64);
 
 /// What the comparison of one command's two texts says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +127,7 @@ fn number_differences(a: &str, b: &str) -> Option<Vec<(u64, u64)>> {
 #[derive(Default)]
 struct Rest {
     strings: Vec<Pair>,
-    numbers: Vec<(u64, u64)>,
+    numbers: Vec<Numbers>,
 }
 
 impl Rest {
@@ -353,7 +355,7 @@ fn lengths(
     entity: &str,
     rest: &Rest,
     rests: &BTreeMap<&str, Rest>,
-) -> Result<Vec<(Pair, (u64, u64))>, (u64, u64)> {
+) -> Result<Vec<(Pair, Numbers)>, Numbers> {
     if rest.numbers.is_empty() {
         return Ok(Vec::new());
     }
@@ -365,7 +367,7 @@ fn lengths(
         .filter(|(name, other)| !other.strings.is_empty() && (**name == entity || refers(name)))
         .flat_map(|(_, other)| &other.strings)
         .collect();
-    let of = |&(a, b): &(u64, u64)| {
+    let of = |&(a, b): &Numbers| {
         let is = |(x, y): &&&Pair| {
             let (x, y) = (length(x), length(y));
             (x, y) == (a, b) || (x + 1, y + 1) == (a, b)
