@@ -1086,7 +1086,10 @@ pub(super) fn friend_ties(
                 keys,
                 file_cache,
                 &mut out,
-                FriendPlacement::Written(definition),
+                match definition {
+                    Some(loc) => FriendPlacement::Defined(loc),
+                    None => FriendPlacement::Declared(node.loc()),
+                },
                 member_ent,
                 class_ent,
             );
@@ -1170,6 +1173,8 @@ fn written_friend_member(
             let definition = owner
                 .filter(|owner| ast.decls.lexical_ctx(decl) == Some(*owner))
                 .and_then(|_| written_friend_definition(ast, unit.sm(), decl));
+            // `Undeclared` only keeps a redeclaring friend out early. Its tie
+            // does not depend on that: `tie_to` writes the same link for it.
             (definition.is_some()
                 || (ast.decls.get(decl).misc().friend() == FriendKind::Undeclared
                     && ast.decls.lexical_ctx(decl) == Some(class)))
@@ -1198,7 +1203,14 @@ fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Opt
 
 #[derive(Clone, Copy)]
 enum FriendPlacement {
-    Written(Option<Loc>),
+    /// The class writes the definition.
+    Defined(Loc),
+    /// The class writes a declaration that ordinary lookup does not find. The
+    /// line declares a member of the namespace that the class is in, and it
+    /// cannot name another one, so the two stay or move together. This is so
+    /// whether the entity is declared elsewhere or not.
+    Declared(Loc),
+    /// A separate declaration that Kiln selected.
     Binding(Loc),
 }
 
@@ -1244,17 +1256,16 @@ fn record_friend_unit(
         return;
     }
     let loc = match placement {
-        FriendPlacement::Written(definition) => {
+        FriendPlacement::Defined(loc) | FriendPlacement::Declared(loc) => {
             out.by_class.entry(ck).or_default().insert(fk);
             out.endpoints.entry(fk).or_insert(friend_ent);
-            let Some(loc) = definition else { return };
             loc
         }
         FriendPlacement::Binding(loc) => loc,
     };
     let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
     let link = (fk, ck, file);
-    if matches!(placement, FriendPlacement::Written(_)) {
+    if matches!(placement, FriendPlacement::Defined(_)) {
         out.physical_links.insert(link.clone());
     }
     out.links.insert(link);
