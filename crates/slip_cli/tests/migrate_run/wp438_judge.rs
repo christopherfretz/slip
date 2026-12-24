@@ -74,7 +74,7 @@ pub(super) fn run_configured(
     run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
 }
 
-fn run_fixture(
+pub(super) fn run_fixture(
     root: &Path,
     limit: &str,
     source: &str,
@@ -162,6 +162,7 @@ pub(super) fn run_text(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     fs::write(root.join("stdout"), &out).unwrap();
+    fs::write(root.join("exit"), code.to_string()).unwrap();
     (code, format!("{out}\n{err}"))
 }
 

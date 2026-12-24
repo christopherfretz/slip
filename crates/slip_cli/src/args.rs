@@ -544,6 +544,8 @@ pub struct MigrateRunArgs {
     pub judged_control: bool,
     /// `--compiler` and `--allow-not-compiled` (WP-713).
     pub(crate) compilers: Compilers,
+    /// `--publish-unconfirmed`: one reader each (WP-713).
+    pub(crate) unconfirmed: Vec<Vec<u8>>,
     pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
@@ -1644,6 +1646,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judged-control",
         "--compiler",
         "--allow-not-compiled",
+        "--publish-unconfirmed",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1665,6 +1668,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--unobserved",
             "--compiler",
             "--allow-not-compiled",
+            "--publish-unconfirmed",
         ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
@@ -1699,6 +1703,11 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
     }
     let compilers = parse_compilers(&values)?;
+    let unconfirmed: Vec<_> =
+        values.all("--publish-unconfirmed").map(|v| v.as_encoded_bytes().to_vec()).collect();
+    if !unconfirmed.is_empty() && !site_ladders {
+        return usage("`--publish-unconfirmed` requires `--site-ladders`");
+    }
     if compilers != Compilers::default() && !site_ladders {
         return usage("`--compiler` and `--allow-not-compiled` require `--site-ladders`");
     }
@@ -1741,6 +1750,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         site_ladders,
         judged_control,
         compilers,
+        unconfirmed,
         no_old_spelling_aliases,
         patch,
         vfs,

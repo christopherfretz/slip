@@ -4,6 +4,7 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -15,6 +16,13 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// The moving units that a rejection names without a site, and why.
+    pub units: BTreeMap<Digest, &'static str>,
+    /// Those around what a rejection names, and why. See [`blame::Round`].
+    pub around: BTreeMap<Digest, &'static str>,
+    pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The readers that no edit can cure.
+    pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -25,7 +33,12 @@ pub(super) struct Measured {
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
+    /// The readers of no edited file, whatever verify said of them.
+    pub unchanged: slip_verify::run::IdenticalFold,
 }
+
+/// How many rows of one unchanged reader the report lists.
+const LISTED: usize = 64;
 
 fn reasons(o: &MigrationVerdict) -> String {
     o.reasons.iter().map(|r| r.name()).collect::<Vec<_>>().join(" ")
@@ -33,13 +46,37 @@ fn reasons(o: &MigrationVerdict) -> String {
 
 /// The rejection rows, by reader and row identity.
 #[derive(Default)]
-pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
+pub(super) struct Rows {
+    /// By reader and row: the reason and its evidence.
+    all: BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>,
+    /// The row that a reader got first. The order of the ids says nothing.
+    first: BTreeMap<protocol::Digest, protocol::Digest>,
+}
+
+impl Rows {
+    pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
+        self.first.entry(id.0).or_insert(row.0);
+        self.all.insert((id.0, row.0), (reason, detail));
+    }
+
+    /// What rejected this reader first, in one line. An error comes before
+    /// those that it may have caused.
+    pub fn cause(&self, id: Digest) -> String {
+        let first = self.first.get(&id.0).and_then(|row| self.all.get(&(id.0, *row)));
+        let Some((reason, detail)) = first else { return String::new() };
+        let text = |key| detail.get(key).and_then(Value::as_str);
+        match text("message").or_else(|| text("kind")).or_else(|| detail.as_str()) {
+            Some(text) => format!("{reason}: {text}"),
+            None => (*reason).into(),
+        }
+    }
+}
 
 #[cfg(test)]
 impl Rows {
     /// Each row's identity and reason, for the only reader.
     pub fn reasons(self) -> Vec<(protocol::Digest, &'static str)> {
-        self.0.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
+        self.all.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
     }
 }
 
@@ -48,10 +85,31 @@ pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
     track.map_or(Value::Null, |t| Value::Str(String::from_utf8_lossy(&t.main_path).into_owned()))
 }
 
+/// Why no edit can cure a reader.
+#[derive(Debug, PartialEq)]
+pub(super) struct Unverifiable {
+    /// The named cause for which something in the reader has no digest.
+    pub why: String,
+    /// The reader has a real difference too. That one can be cured by less.
+    pub differs: bool,
+}
+
+/// `findings` are all rows of the reader, the derived ones too. A cause that is
+/// the same in both images is not the edits' doing.
+pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
+    let kinds = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
+    let differs = findings.iter().any(|f| !kinds.contains(&f.kind));
+    let open = findings.iter().filter(|f| kinds.contains(&f.kind));
+    let mut causes = open.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
+    let (_, same) = causes.find(|(pre, post)| !pre.what.is_empty() && pre.what == post.what)?;
+    let why = &same.what;
+    Some(Unverifiable { why: why.clone(), differs })
+}
+
 impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
-    fn findings(&self, round: u64, id: Digest) -> Result<Vec<slip_model::verdict::Finding>> {
+    fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
         let bytes = self
             .store
             .read_shard(&self.plan_id, Phase::Verify, round, &id)
@@ -100,6 +158,24 @@ impl Measured {
         [("unverified".into(), unverified), ("stopped_by_verify_alone".into(), stopped)]
     }
 
+    /// How many readers are `unchanged`, and the rows of those that verify
+    /// did not verify all the same.
+    pub(super) fn unchanged(&self, basis: &Basis<'_>) -> Result<[(String, Value); 2]> {
+        let mut readers = Vec::new();
+        for id in self.unchanged.overruled.values() {
+            let rows = basis.findings(self.verdict.verify_round, *id)?;
+            let listed = rows.iter().take(LISTED).map(blame::finding_detail).collect();
+            readers.push(json_obj(vec![
+                ("observer", Value::Str(id.to_string())),
+                ("main", main_of(basis.tracks, *id)),
+                ("omitted", json_u64(rows.len().saturating_sub(LISTED) as u64)),
+                ("rows", Value::Array(listed)),
+            ]));
+        }
+        let unchanged = json_u64(self.unchanged.unchanged);
+        Ok([("unchanged".into(), unchanged), ("overruled".into(), Value::Array(readers))])
+    }
+
     /// Everything that kept this image back.
     pub(super) fn unpublished(
         &self,
@@ -116,7 +192,7 @@ impl Measured {
             }
         }
         let mut listed = BTreeMap::<_, Vec<Value>>::new();
-        for (key, (reason, detail)) in &self.rows.0 {
+        for (key, (reason, detail)) in &self.rows.all {
             listed.entry(key.0).or_default().push(json_obj(vec![
                 ("row", Value::Str(Digest(key.1).to_string())),
                 ("reason", Value::Str((*reason).into())),
@@ -195,7 +271,8 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        let unverifiable =
+            self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -225,6 +302,10 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
+            units: judged.blame.units,
+            around: judged.blame.around,
+            errors: judged.blame.errors,
+            unverifiable,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -233,6 +314,7 @@ impl Engine<'_, '_> {
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
             publishes,
             unverified,
+            unchanged: report.identical().clone(),
         };
         Ok(protocol::Judgment { evidence, readers })
     }
@@ -323,7 +405,7 @@ impl Engine<'_, '_> {
                 if !targeted {
                     reader.untargeted.insert(key.0);
                 }
-                rows.0.insert((id.0, key.0), (reason, detail));
+                rows.add(id, key, reason, detail);
             };
             if verdict.rejected.contains_key(&id) {
                 let unit = evidence.diagnosed.get(&id);
@@ -356,7 +438,7 @@ impl Engine<'_, '_> {
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
-                rows.0.insert((id.0, row.0), ("no_verdict", Value::Str(why)));
+                rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);
             }
@@ -367,14 +449,16 @@ impl Engine<'_, '_> {
 
     /// Reject the readers that every rule above lets pass and verify does
     /// not accept: `Judged::publishes` says no because of them. The ordinary
-    /// gate counts them as `unverified`. No row of theirs has a site.
+    /// gate counts them as `unverified`. No row of theirs has a site. Give
+    /// those that no edit can cure.
     fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-    ) -> Result<()> {
+    ) -> Result<BTreeMap<Digest, Unverifiable>> {
+        let mut past_cure = BTreeMap::new();
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
@@ -388,6 +472,7 @@ impl Engine<'_, '_> {
                 Some(_) => Vec::new(),
                 None => self.basis.findings(image.round, id)?,
             };
+            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
@@ -400,12 +485,12 @@ impl Engine<'_, '_> {
                 let key = if earlier == 0 { *row } else { rows::repeat(*row, earlier) };
                 reader.rows.insert(key.0);
                 reader.untargeted.insert(key.0);
-                rows.0.insert((id.0, key.0), ("unverified", detail.clone()));
+                rows.add(id, key, "unverified", detail.clone());
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok(())
+        Ok(past_cure)
     }
 
     /// The sites that still have a choice to offer a split entity.

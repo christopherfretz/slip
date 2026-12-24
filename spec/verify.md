@@ -2074,9 +2074,9 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
    `--judged-control` nothing is held back file by file. The search can try
    another spelling at a site, which can remove a friend that only the
-   image after the move has. If a reader is still refused at the end, the
-   run publishes nothing (`wp631_the_engine_and_a_reader_with_a_friend`).
-   A rename
+   image after the move has. If a reader is still refused, what moves in
+   its own file stays (WP-636), and the other edits can still be published
+   (`wp631_the_engine_and_a_reader_with_a_friend`). A rename
    moves nothing, but a new name can make another function a candidate of a
    call, and looking at that candidate can instantiate the class earlier
    (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
@@ -4401,6 +4401,10 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   applied to the same bytes by both); the report counts the others
   (`verify.unchanged.walks_differ`, §7.1 `identical`), and a count not
   0 is a determinism defect (`spec/harness.md` §9.6).
+- **The judged control** of `slip migrate run` (`--judged-control`, WP-623)
+  uses Rule U too. There response files are inputs, and a reader with text for
+  the assembler or the linker is compared (`spec/landed/migrate/WP-623.md`).
+  `slip verify` and the other modes of `slip migrate run` do not use the rule.
 - An observer whose pre shard is not usable is never unchanged: there is
   no `inputs` to decide it from.
 
@@ -5539,7 +5543,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   - *The judged engine* (`--judged-control`) publishes none of the tests'
     programs, right or wrong, whichever namespace moves. It stops with
     `rejected`, because it needs an accepted verdict for every reader too.
-    (`the_engine_withholds_an_undecided_*`.)
+    (`the_engine_withholds_an_undecided_*`.) In three programs the closure is
+    in the key of a member that would move. The plan refuses that edit, and the
+    run ends with the unchanged source, `base_verified`
+    (`the_engine_keeps_the_source_when_an_undecided_closure_is_in_a_key_that_would_move`).
   (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)

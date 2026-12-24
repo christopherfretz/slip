@@ -344,7 +344,8 @@ fn entities<'a>(
 
 /// The names of all entities that differ by more than texts and numbers.
 fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> impl Iterator<Item = &'a str> {
-    let same = |a: Parts<'_>, b| a.zip(b).is_some_and(|(a, b)| Rest::default().add(a, b));
+    let same =
+        |a: Parts<'_>, b: Parts<'_>| a.zip(b).is_some_and(|(a, b)| Rest::default().add(a, b));
     entities(p, q).filter(move |&(_, a, b)| !same(a, b)).map(|(name, ..)| name)
 }
 

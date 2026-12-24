@@ -1420,12 +1420,16 @@ fn execute_run(
     let mut measurement = Vec::new();
     if opts.judged_control {
         let rounds = summary_val.get("rounds").and_then(Value::as_array).unwrap_or_default();
-        let traces = rounds
+        let traces: Vec<_> = rounds
             .iter()
             .filter_map(|round| round.get("site_ladders")?.get("judged_control").cloned())
             .collect();
+        let _ = write!(
+            judge_label,
+            " judged_control=true stay_after_reject={}",
+            stay_after_reject(&traces)
+        );
         measurement.push(("judged_control", Value::Array(traces)));
-        judge_label.push_str(" judged_control=true");
     }
     let mut excluded_entries = excluded_entry_counts(&plan);
 
@@ -2644,6 +2648,22 @@ pub(super) fn movement(census: &Value) -> Option<(u64, u64)> {
 pub fn moved_text(movers: u64, stayers: u64) -> String {
     moved_pct(movers, stayers)
         .map_or_else(|| "-".to_owned(), |p| format!("{p:.1}%({movers}/{})", movers + stayers))
+}
+
+/// `<units>/<readers>` of the searches' `judged_control` reports: the units
+/// that a judged stay keeps back, and the readers whose rejections it answers.
+/// Each counts once.
+pub(super) fn stay_after_reject(searches: &[Value]) -> String {
+    let (mut units, mut readers) = (BTreeSet::new(), BTreeSet::new());
+    for stay in searches.iter().filter_map(|s| s.get("stays")).filter_map(members).flatten() {
+        let named = |v: Option<&Value>, key| -> Vec<String> {
+            let all = v.and_then(members).unwrap_or_default().iter();
+            all.filter_map(|v| get_str(v, key)).map(str::to_owned).collect()
+        };
+        units.extend(named(stay.get("units"), "key"));
+        readers.extend(named(stay.get("unpublished").and_then(|u| u.get("readers")), "observer"));
+    }
+    format!("{}/{}", units.len(), readers.len())
 }
 
 /// The history fields of §6.6.2: the policy entries asked and honoured, the

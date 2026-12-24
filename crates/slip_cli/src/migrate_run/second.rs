@@ -33,11 +33,28 @@ struct Said {
     asked: BTreeSet<Digest>,
     /// By reader; a reader of nothing that the image changes has none.
     answers: BTreeMap<Digest, Answer>,
+    /// The refused readers that the command line publishes all the same.
+    released: BTreeSet<Digest>,
 }
 
 /// What the comparison said of each image it was asked about.
 #[derive(Debug, Default)]
-pub(super) struct Images(BTreeMap<Digest, Said>);
+pub(super) struct Images {
+    said: BTreeMap<Digest, Said>,
+    /// The readers that it refused in some image, and what stays for them.
+    doubts: BTreeMap<Digest, Doubt>,
+}
+
+/// A reader that the comparison refused, and its price.
+#[derive(Debug, Default)]
+struct Doubt {
+    /// Of the first image that was refused.
+    refusal: Refusal,
+    /// The movers held back because the difference names them.
+    named: BTreeSet<Digest>,
+    /// Those held back because the reader is still not confirmed.
+    held: BTreeSet<Digest>,
+}
 
 /// One entity under `--from` in one file.
 #[derive(Debug)]
@@ -103,10 +120,12 @@ fn rows(bytes: &[u8]) -> std::result::Result<Vec<Row>, String> {
 }
 
 /// Why the comparison refuses a reader's image.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Refusal {
     pub why: String,
     pub first: Option<String>,
+    /// The units that move and that the difference names.
+    pub movers: BTreeSet<Digest>,
 }
 
 impl Refusal {
@@ -125,6 +144,44 @@ pub(super) struct Second {
     to: String,
     ownership: Ownership,
     entities: Entities,
+    released: BTreeSet<Digest>,
+}
+
+fn main_of(observer: &Observer) -> String {
+    String::from_utf8_lossy(&observer.main.path).into_owned()
+}
+
+/// How the command line names one reader: by its main file, or by its
+/// identity where several commands compile that file.
+fn reader_name(observer: &Observer, observers: &[Observer]) -> String {
+    let same = observers.iter().filter(|o| o.main.path == observer.main.path);
+    if same.count() == 1 { main_of(observer) } else { observer.id.to_string() }
+}
+
+/// The readers of `--publish-unconfirmed`. A name that is not one reader is
+/// an error.
+pub(super) fn released(args: &MigrateRunArgs, observers: &[Observer]) -> Result<BTreeSet<Digest>> {
+    let one = |name: &Vec<u8>| {
+        let named: Vec<_> = observers
+            .iter()
+            .filter(|o| o.main.path == *name || o.id.to_string().as_bytes() == name.as_slice())
+            .collect();
+        let name = String::from_utf8_lossy(name);
+        match named[..] {
+            [reader] => Ok(reader.id),
+            [] => Err(format!("no command of this run compiles `{name}`")),
+            _ => {
+                let ids: Vec<_> = named.iter().map(|o| o.id.to_string()).collect();
+                Err(format!(
+                    "{} commands compile `{name}`: name one of {}",
+                    ids.len(),
+                    ids.join(" ")
+                ))
+            }
+        }
+    };
+    let readers = args.unconfirmed.iter().map(one).collect::<std::result::Result<_, _>>();
+    readers.map_err(|e| Failure::Input(format!("migrate run: --publish-unconfirmed: {e}")))
 }
 
 fn joined(path: &[Vec<u8>]) -> String {
@@ -165,6 +222,7 @@ impl Second {
         rule: &MigrateRule,
         ownership: &Ownership,
         entities: Entities,
+        released: BTreeSet<Digest>,
     ) -> Self {
         Self {
             judge,
@@ -172,12 +230,14 @@ impl Second {
             to: joined(&rule.to),
             ownership: ownership.clone(),
             entities,
+            released,
         }
     }
 
     /// Asks about the readers that verify accepts of an image that moves
     /// the units `movers`, and refuses in `verdict` those whose comparison
-    /// does not say `equal`. A pass that edits the image of an earlier one
+    /// does not say `equal`. The level at which verify accepts a reader is
+    /// not asked: a strict answer is compared too. A pass that edits the image of an earlier one
     /// is not asked about: the last gate compares the flat image with the
     /// original source.
     pub fn compare(
@@ -226,9 +286,9 @@ impl Second {
             });
             Ok(Moved::new(&self.from, &self.to, entities))
         };
+        let (store, plan) = (basis.store, basis.plan_id);
         let stringized = |observer: &Observer| {
-            let bytes =
-                basis.store.read_shard(&basis.plan_id, Phase::Verify, round, &observer.id).ok();
+            let bytes = store.read_shard(&plan, Phase::Verify, round, &observer.id).ok();
             let shard = bytes.flatten().and_then(|b| Shard::from_bytes(&b).ok());
             let accepted = shard.and_then(|s| s.relaxed).unwrap_or_default();
             accepted.iter().map(|a| a.strings).sum()
@@ -240,10 +300,22 @@ impl Second {
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
+        let said = images.said.entry(id).or_default();
         for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers } = answer else { continue };
+            let Answer::Refused { why, first, movers: names } = answer else { continue };
+            if self.released.contains(observer) {
+                said.released.insert(*observer);
+                continue;
+            }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
-            let refusal = Refusal { why: why.clone(), first: first.clone() };
+            let rows = self.entities.observers.get(observer).into_iter().flatten();
+            let units = rows.flat_map(|rows| rows.iter()).filter(|row| names.contains(&row.path));
+            let movers = units.map(|row| row.unit).filter(|unit| movers.contains(unit)).collect();
+            let refusal = Refusal { why: why.clone(), first: first.clone(), movers };
+            images
+                .doubts
+                .entry(*observer)
+                .or_insert_with(|| Doubt { refusal: refusal.clone(), ..Doubt::default() });
             verdict.unaccepted.insert(*observer);
             verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
             verdict.emitted.insert(*observer, refusal);
@@ -289,7 +361,7 @@ impl Images {
         asked: impl IntoIterator<Item = Digest>,
         answers: BTreeMap<Digest, Answer>,
     ) {
-        let said = self.0.entry(image).or_default();
+        let said = self.said.entry(image).or_default();
         said.readers = readers;
         said.asked.extend(asked);
         said.answers.extend(answers);
@@ -297,22 +369,112 @@ impl Images {
 
     /// Whether the comparison was asked about every reader of `image`.
     pub fn compared(&self, image: Digest) -> bool {
-        self.0.get(&image).is_some_and(|said| said.asked.len() == said.readers)
+        self.said.get(&image).is_some_and(|said| said.asked.len() == said.readers)
     }
 
     /// Whether `reader` was compiled for `image` and the comparison says
     /// `equal`. A command that was not compiled, or a reader that was not
     /// asked about, is no `equal`.
     pub fn same(&self, image: Digest, reader: Digest) -> bool {
-        let said = self.0.get(&image).and_then(|said| said.answers.get(&reader));
+        let said = self.said.get(&image).and_then(|said| said.answers.get(&reader));
         matches!(said, Some(Answer::Same(_)))
+    }
+
+    /// Notes the movers that stay because of `reader`: those that the
+    /// difference names, or all that stay while it is not confirmed.
+    pub fn hold(&mut self, reader: Digest, named: bool, movers: impl IntoIterator<Item = Digest>) {
+        if let Some(doubt) = self.doubts.get_mut(&reader) {
+            if named { &mut doubt.named } else { &mut doubt.held }.extend(movers);
+        }
+    }
+
+    /// The readers that were refused in the image the run ends with, or for
+    /// which something stays, in the order of their main files. `published`:
+    /// the run publishes that image.
+    fn doubtful<'a>(
+        &'a self,
+        image: Option<Digest>,
+        published: bool,
+        observers: &'a [Observer],
+    ) -> impl Iterator<Item = (&'a Observer, &'a Doubt, &'static str)> {
+        let said = image.and_then(|image| self.said.get(&image));
+        let mut readers: Vec<_> = observers
+            .iter()
+            .filter_map(|observer| {
+                let doubt = self.doubts.get(&observer.id)?;
+                let now = match said.map(|s| (s.asked.contains(&observer.id), s)) {
+                    None | Some((false, _)) => "not compared",
+                    Some((_, said)) => match said.answers.get(&observer.id) {
+                        None => "unchanged",
+                        Some(Answer::Same(_)) => "equal",
+                        Some(Answer::NotCompiled { .. }) => "not compiled",
+                        Some(Answer::Refused { .. }) => "refused",
+                    },
+                };
+                let stays = !doubt.named.is_empty() || !doubt.held.is_empty();
+                (stays || !published && now == "refused").then_some((observer, doubt, now))
+            })
+            .collect();
+        readers.sort_by(|a, b| a.0.main.path.cmp(&b.0.main.path));
+        readers.into_iter()
+    }
+
+    /// The readers that are not confirmed, or were not at first: what stays
+    /// for each, what the comparison says in the end, and what releases it.
+    pub fn unconfirmed(
+        &self,
+        image: Option<Digest>,
+        published: bool,
+        observers: &[Observer],
+    ) -> (Value, Vec<String>) {
+        let (mut rows, mut lines) = (Vec::new(), Vec::new());
+        for (observer, doubt, now) in self.doubtful(image, published, observers) {
+            let option = format!("--publish-unconfirmed={}", reader_name(observer, observers));
+            let (named, held) = (doubt.named.len(), doubt.held.len());
+            rows.push(json_obj(vec![
+                ("observer", Value::Str(observer.id.to_string())),
+                ("main", Value::Str(main_of(observer))),
+                ("reason", Value::Str(doubt.refusal.why.clone())),
+                ("first", doubt.refusal.first.clone().map_or(Value::Null, Value::Str)),
+                ("named_movers", json_u64(named as u64)),
+                ("held_movers", json_u64(held as u64)),
+                ("now", Value::Str(now.into())),
+                ("release", Value::Str(option.clone())),
+            ]));
+            let mut line =
+                format!("not confirmed {}: {}; ", main_of(observer), doubt.refusal.text());
+            line += &if now == "refused" {
+                format!("nothing is published, {option} publishes it as it is")
+            } else if held == 0 {
+                format!("{named} mover(s) that the difference names stay, now {now}")
+            } else {
+                format!("its price: {} mover(s) held back, {option} releases them", named + held)
+            };
+            lines.push(line);
+        }
+        (Value::Array(rows), lines)
+    }
+
+    /// A line for each file whose commands are published although the
+    /// comparison refuses them.
+    pub fn not_confirmed(&self, image: Digest, observers: &[Observer]) -> Vec<String> {
+        let released = self.said.get(&image).map(|said| &said.released);
+        let mut mains: BTreeMap<&[u8], u64> = BTreeMap::new();
+        for id in released.into_iter().flatten() {
+            let main = observers.iter().find(|o| o.id == *id).map(|o| o.main.path.as_slice());
+            *mains.entry(main.unwrap_or_default()).or_default() += 1;
+        }
+        let line = |(main, n): (&[u8], u64)| {
+            format!("NOT CONFIRMED: {n} commands, {}", String::from_utf8_lossy(main))
+        };
+        mains.into_iter().map(line).collect()
     }
 
     /// A line for each compiler whose commands were not compiled for a
     /// published image.
     pub fn not_compiled(&self, image: Digest) -> Vec<String> {
         let mut commands: BTreeMap<&str, u64> = BTreeMap::new();
-        for answer in self.0.get(&image).into_iter().flat_map(|s| s.answers.values()) {
+        for answer in self.said.get(&image).into_iter().flat_map(|s| s.answers.values()) {
             if let Answer::NotCompiled { compiler } = answer {
                 *commands.entry(compiler).or_default() += 1;
             }
@@ -323,7 +485,9 @@ impl Images {
 
     /// What the comparison said of `image`, for the summary.
     pub fn json(&self, image: Digest, observers: &[Observer]) -> Value {
-        let Some(Said { answers, .. }) = self.0.get(&image) else { return Value::Null };
+        let Some(Said { answers, released, .. }) = self.said.get(&image) else {
+            return Value::Null;
+        };
         let rows = observers.iter().filter_map(|o| Some((o, answers.get(&o.id)?)));
         let rows = rows.map(|(observer, answer)| {
             let mut fields = vec![
@@ -337,7 +501,9 @@ impl Images {
                     fields.push(("compiler", Value::Str(compiler.clone())));
                 }
                 Answer::Refused { why, first, .. } => {
-                    fields.push(("result", Value::Str("refused".into())));
+                    let released = released.contains(&observer.id);
+                    let result = if released { "not confirmed" } else { "refused" };
+                    fields.push(("result", Value::Str(result.into())));
                     fields.push(("reason", Value::Str(why.clone())));
                     fields.push(("first", first.clone().map_or(Value::Null, Value::Str)));
                 }
