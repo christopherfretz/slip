@@ -3413,6 +3413,8 @@ mod wp622_c_linkage;
 mod wp622_defaults;
 #[path = "migrate_run/wp622_programs.rs"]
 mod wp622_programs;
+#[path = "migrate_run/zz_wp622_moved_use.rs"]
+mod zz_wp622_moved_use;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
