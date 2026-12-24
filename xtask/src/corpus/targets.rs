@@ -2333,6 +2333,7 @@ mod tests {
         for name in [
             "support",
             "tp.dependency-stays",
+            "ir.dependency-stays",
             "support.stay-sys",
             "support.stay-vocab",
             "support.rename-sys",
@@ -2399,6 +2400,7 @@ mod tests {
             "passes",
             "codegen",
             "tp.dependency-stays",
+            "ir.dependency-stays",
         ] {
             assert!(target(&targets, name).closure_targets.is_empty(), "{name}");
         }
@@ -2755,6 +2757,50 @@ state = \"planned\"
         );
     }
 
+    /// WP-724, spec/harness.md §6.6.1 and spec/edits.md §2.1: only LLVM's IR
+    /// library migrates, and what is generated from it is rebuilt.
+    #[test]
+    fn ir_dependency_stays_owns_the_ir_library_and_nothing_else() {
+        use slip_model::transform::{FileClass, Ownership};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let (slice, stays) =
+            (target(&targets, "lib-ir-slice"), target(&targets, "ir.dependency-stays"));
+        assert_eq!(stays.owned, slice.owned);
+        assert_eq!(stays.only, slice.only);
+        assert!(slice.readonly.is_empty() && slice.unobserved.is_empty(), "the slice is as it was");
+
+        let opts = migrate_options(repo, stays, &RunOptions::default());
+        let layout = Layout::new(Path::new("/corpus"), &stays.corpus);
+        let (owned, readonly, rebuilt) =
+            migrate::resolve_ownership(&stays.corpus, &layout, &opts).unwrap();
+        let bytes = |paths: Vec<PathBuf>| {
+            let mut bytes: Vec<Vec<u8>> =
+                paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
+            bytes.sort();
+            bytes
+        };
+        let files =
+            Ownership { owned: bytes(owned), readonly: bytes(readonly), rebuilt: bytes(rebuilt) };
+        files.validate().unwrap();
+        for (file, class) in [
+            ("src/llvm/include/llvm/IR/Value.h", FileClass::Owned),
+            ("src/llvm/lib/IR/Value.cpp", FileClass::Owned),
+            ("build/include/llvm/IR/IntrinsicEnums.inc", FileClass::Rebuilt),
+            ("src/llvm/include/llvm/ADT/DenseMap.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm/IRReader/IRReader.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm/Support/Casting.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm-c/Core.h", FileClass::ReadOnly),
+            ("src/llvm/lib/Support/APInt.cpp", FileClass::ReadOnly),
+            ("build/include/llvm/CodeGen/GenVT.inc", FileClass::ReadOnly),
+            ("build/include/llvm/Config/llvm-config.h", FileClass::ReadOnly),
+        ] {
+            let path = layout.dir.join(file);
+            assert_eq!(files.class(path.as_os_str().as_encoded_bytes()), class, "{file}");
+        }
+    }
+
     #[test]
     fn the_filtered_database_keeps_closure_entries_byte_for_byte() {
         let src = Path::new("/c/tiny/src");
@@ -3054,6 +3100,7 @@ state = \"planned\"
         let none = [
             "lib-support-slice",
             "lib-ir-slice",
+            "ir.dependency-stays",
             "adt",
             "ir-small",
             "leaves",

@@ -414,6 +414,20 @@ generated = [
 tier = "nightly"
 state = "planned"
 
+[ir.dependency-stays]             # B2 on a larger target: only LLVM's IR library migrates
+base = "lib-ir-slice"
+readonly = [
+    "src/llvm",
+    "src/third-party",
+    "build/include/llvm/CodeGen",
+    "build/include/llvm/Config",
+    "build/include/llvm/Frontend",
+    "build/include/llvm/Support",
+    "build/include/llvm/TargetParser",
+]
+tier = "manual"
+state = "planned"
+
 # B3-B6 are migration shapes on the [support] closure and intentionally inherit
 # its `closure_targets = ["LLVMCore"]`, its narrowed `owned`/`readonly`/`unobserved`
 # and its `generated`.
