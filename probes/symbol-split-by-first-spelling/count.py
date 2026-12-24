@@ -27,8 +27,10 @@ out), a type that is equal but written in another way (an alias, `typename
 enable_if<...>::type` against `enable_if_t<...>`), friend templates, templates that
 a generated file or a header outside the given roots has. Which specialization a
 unit instantiates: a pair that no unit uses is counted too. The order is that of the
-files, with each include taken as at the top of its file. An array bound and the
-`noexcept` of a parameter have no type around them and count as `same name` only.
+files, with each include taken as at the top of its file. An array bound, a
+requires-clause (which was not seen to split) and the `noexcept` of a parameter have
+no type around them and count as `same name` only. The callee in a `decltype` counts
+although it can't split if it is one function that is no template.
 So a candidate is no split yet, and 0 is no proof beyond these limits.
 
 Controls: `policy`, `owned-first` legacy:acme can split (1 writer), `library-first`
@@ -125,7 +127,7 @@ def sigs(T):
                 i=j; continue
         i+=1
     return out
-def asw(T,a,b,j,s,fn):
+def asw(T,a,b,j,s,fn,wide=False):
     """clang mangles the name T[j] (its chain starts at s) as written: an expression, not in a default type argument, noexcept or a body"""
     e=close(T,j+1) if T[j+1][0]=='<' else paren(T,j+1); n=T[j][0]
     if T[j+1][0]=='<':
@@ -144,7 +146,7 @@ def asw(T,a,b,j,s,fn):
         x=T[k][0]
         if x in '([{<' : st.append(k)
         elif x in ')]}>' and st: st.pop()
-    if any(T[k-1][0]=='noexcept' for k in st if k): return False
+    if any(T[k-1][0]=='noexcept' for k in (st[:1] if wide else st) if k): return False   # wide: only the function's own
     h=[k for k in st if T[k][0]=='<' and T[k-1][0]=='template']
     if h:
         k=j; d=0
@@ -328,7 +330,7 @@ for path,blob in sorted(files.items()):
             name=TB[j][0]+' '.join(arg); ns=sp[a]
             row=dict(path=path,line=B.count('\n',0,TB[j][1])+1,ns=ns,fn=fn or TB[min(a+8,len(TB)-1)][0],old=old,new=q,type=around(TB,a,j,ren),pos=j,tmpl=(path,ts[c[0]][0]),overlay=path in OVER)
             writers[name].append(row); W['dependent names in templates']+=1
-            if sig is not None and j<sig and asw(TB,a,sig,j,at,fn): twins[name].append(row); W['of them in a mangled signature']+=1
+            if sig is not None and j<sig and asw(TB,a,sig,j,at,fn,True): twins[name].append(row); W['of them in a mangled signature']+=1
         k=e
 # read order
 def order(a):
