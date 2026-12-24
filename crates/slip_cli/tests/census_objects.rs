@@ -2,7 +2,7 @@
 //! numbers add up and hold no name. No compiler runs here.
 //!
 //! `census_objects/<case>.txt` is what `nm` printed for the object of
-//! `<case>.cpp`, made by g++ 13.3 on x86_64 with `-std=c++17 -O2 -c`, and
+//! `<case>.cpp`, made by g++ 13.3 on `x86_64` with `-std=c++17 -O2 -c`, and
 //! `slim_lto.cpp` with `-flto` too. Its `slim_lto.txt` is of an `nm` without the
 //! plugin of GCC, `slim_lto_plugin.txt` of `gcc-nm-13`.
 
