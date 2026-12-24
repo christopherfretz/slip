@@ -168,11 +168,9 @@ fn with_engine_over<R>(
     })
 }
 
-/// WP-636. Two images with the same text are two images if other units stay
-/// in them, so an answer for one is none for the other.
-#[test]
-fn wp636_two_staying_sets_with_one_text_have_two_ids() {
-    let units = [Digest([1; 32]), Digest([2; 32])];
+/// Runs `test` on the set without an edit of one source, whose image is that
+/// source, and says how an image declares what stays.
+fn with_no_edit<R>(tag: &str, test: impl FnOnce(&Basis<'_>, &Declare<'_>) -> R) -> R {
     let rule = Rule {
         parent: Parent::Root,
         kind: KeyKind::Namespace,
@@ -182,8 +180,12 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
         to_name: Name::Identifier(b"acme".to_vec()),
     };
     let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
-    let ids = with_basis("wp636-ids", |basis| {
-        // The set without an edit: both images are the sources.
+    let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
+        let kept = applied.iter().copied().collect();
+        let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
+        Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
+    };
+    with_basis(tag, |basis| {
         let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
         let (text, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
         std::fs::write(&path, text).unwrap();
@@ -206,15 +208,20 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
             observers: 0,
             first: vec![],
         }];
+        test(&Basis { ordinary: &ordinary, ..*basis }, &kept)
+    })
+}
+
+/// WP-636. Two images with the same text are two images if other units stay
+/// in them, so an answer for one is none for the other.
+#[test]
+fn wp636_two_staying_sets_with_one_text_have_two_ids() {
+    let units = [Digest([1; 32]), Digest([2; 32])];
+    let ids = with_no_edit("wp636-ids", |basis, kept| {
         units.map(|unit| {
             let fold = fold_with_movers(&[unit]);
-            let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
-            let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
-                let kept = applied.iter().copied().collect();
-                let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
-                Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
-            };
-            with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
+            let basis = Basis { fold: &fold, ..*basis };
+            with_engine_over(&basis, &[unit], projection(), kept, |engine| {
                 engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
             })
         })
@@ -222,6 +229,23 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
     assert_eq!((ids[0].plan, ids[0].overlay), (ids[1].plan, ids[1].overlay));
     assert_ne!(ids[0].declared, ids[1].declared);
     assert_ne!(ids[0], ids[1]);
+}
+
+/// A last trial without any edit would end the run with nothing published.
+#[test]
+fn there_is_no_last_trial_without_an_edit() {
+    let delta = Delta::Step { site: ENTITY.0, write: ENTITY.0 };
+    let unit = measured(&projection(), &[at(10)], &[at(10)]).unit(delta, &at(10));
+    let mut image = with_no_edit("no-last-trial", |basis, kept| {
+        with_engine_over(basis, &[], projection(), kept, |engine| {
+            engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap()
+        })
+    });
+    assert!(image.unchanged);
+    let count = |image: Option<&Prepared>| last_trial(vec![unit.clone()], image).len();
+    assert_eq!((count(None), count(Some(&image))), (0, 0));
+    image.unchanged = false;
+    assert_eq!(count(Some(&image)), 1);
 }
 
 fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {

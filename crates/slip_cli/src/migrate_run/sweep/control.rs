@@ -193,9 +193,8 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(Vec::new());
         }
         let units = self.next_units(&c.judgment.evidence, ledger, true)?;
-        if self.project(c, &units)?.is_none() {
-            return Ok(Vec::new());
-        }
+        let image = self.project(c, &units)?;
+        let units = last_trial(units, image.as_ref());
         self.p.trace.originals_tried = !units.is_empty();
         Ok(units)
     }
@@ -334,6 +333,13 @@ pub(super) fn run(
         fields.push(("judged_control".into(), trace));
     }
     Ok(Outcome::Done(Box::new(pass)))
+}
+
+/// The units of a last trial that has `image`. There is none for an image
+/// without any edit: the run would accept that one and end, and what a stay
+/// leaves to move would not be published.
+fn last_trial(units: Vec<Unit>, image: Option<&Prepared>) -> Vec<Unit> {
+    if image.is_some_and(|image| !image.unchanged) { units } else { Vec::new() }
 }
 
 /// The report of a search that had no first image.
