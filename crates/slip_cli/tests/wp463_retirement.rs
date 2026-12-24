@@ -297,7 +297,7 @@ fn check(mode: &str) {
     if gate {
         assert_gate(mode, &result, &patch);
         let image = result.get("overlay").unwrap().as_str().unwrap();
-        built::same_value(&root, image, &units, "program()", 44);
+        built::same_value_for(&format!("wp463_{mode}"), &root, image, &units, "program()", 44);
     } else {
         assert_outcome(mode, definition, &result, &patch);
     }

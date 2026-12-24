@@ -273,41 +273,47 @@ fn wp631_the_value_that_only_gcc_changes() {
     }
 }
 
-/// Real PATH trial: when `g++-13` is removed from `PATH`, the test still passes
-/// locally and prints the canonical skip line counted and rejected by the
-/// hosted gate (`<test>: skipped: missing compiler g++-13`).
+/// Real PATH trial: when `g++-13` or `g++-14` (and fallback `g++`) is removed
+/// from `PATH`, the test still passes locally and prints one canonical skip
+/// line naming the test and compiler (`<test>: skipped: missing compiler <cc>`).
 #[test]
-fn missing_gxx13_on_path_prints_canonical_skip_line() {
-    let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp631-no-gxx13").unwrap();
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    if let Some(path) = std::env::var_os("PATH") {
-        for entry_dir in std::env::split_paths(&path) {
-            let Ok(entries) = std::fs::read_dir(entry_dir) else { continue };
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if name == "g++-13" {
-                    continue;
-                }
-                let dst = bin.join(&name);
-                if !dst.exists() {
-                    let _ = std::os::unix::fs::symlink(entry.path(), &dst);
+fn missing_gcc_versions_on_path_print_canonical_skip_lines() {
+    for compiler in ["g++-13", "g++-14"] {
+        let dir =
+            crate::case_scratch::Scratch::in_test_root_or_temp(&format!("wp631-no-{compiler}"))
+                .unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        if let Some(path) = std::env::var_os("PATH") {
+            for entry_dir in std::env::split_paths(&path) {
+                let Ok(entries) = std::fs::read_dir(entry_dir) else { continue };
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if name == compiler || name == "g++" {
+                        continue;
+                    }
+                    let dst = bin.join(&name);
+                    if !dst.exists() {
+                        let _ = std::os::unix::fs::symlink(entry.path(), &dst);
+                    }
                 }
             }
         }
+        let out = proc::program(std::env::current_exe().unwrap())
+            .env("PATH", &bin)
+            .args(["wp631::wp631_the_value_that_only_gcc_changes", "--exact"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compiler}: stdout={stdout}\nstderr={stderr}");
+        let suffix = format!(": skipped: missing compiler {compiler}");
+        let lines: Vec<_> = stderr.lines().filter(|l| l.ends_with(&suffix)).collect();
+        assert!(
+            lines.len() == 1 && lines[0].contains("wp631_the_value_that_only_gcc_changes"),
+            "{compiler}: expected one canonical skip line on stderr:\nlines={lines:?}\nstdout={stdout}\nstderr={stderr}"
+        );
     }
-    let out = proc::program(std::env::current_exe().unwrap())
-        .env("PATH", &bin)
-        .args(["wp631::wp631_the_value_that_only_gcc_changes", "--exact"])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "stdout={stdout}\nstderr={stderr}");
-    assert!(
-        stderr.contains("wp631_the_value_that_only_gcc_changes: skipped: missing compiler g++-13"),
-        "expected canonical skip line on stderr:\nstdout={stdout}\nstderr={stderr}"
-    );
 }
 
 #[test]

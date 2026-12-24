@@ -1,11 +1,12 @@
 //! Commands for the Clang oracle identified by the gate and for other
 //! compilers that are themselves subjects of a test.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The Clang driver selected on PATH and its resolved installation.
 #[derive(Debug)]
@@ -169,14 +170,29 @@ pub fn find_subject_on(path: Option<&OsStr>, names: &[&str]) -> Option<Subject> 
     Some(Subject(program))
 }
 
-/// Writes one uncaptured skip line naming the test and missing compiler in the
+/// Writes at most one uncaptured skip line per `(test, compiler)` in the
 /// canonical `<test>: skipped: missing compiler <compiler>` form counted by the
-/// gate's skip summary and enforced by `SLIP_CI_REQUIRE_NO_SKIPS`.
+/// gate's skip summary and enforced by `SLIP_CI_REQUIRE_NO_SKIPS`. Uses the
+/// active libtest thread name so the line names the test itself, falling back
+/// to `fallback` when invoked on an unnamed or `main` thread.
 #[allow(dead_code, reason = "only tests with optional compilers report skips")]
-pub fn report_missing_compiler(test: &str, compiler: &str) {
+pub fn report_missing_compiler(fallback: &str, compiler: &str) {
     use std::io::Write as _;
-    let line = format!("{test}: skipped: missing compiler {compiler}\n");
-    let _ = std::io::stderr().write_all(line.as_bytes());
+    static REPORTED: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
+    let test = std::thread::current()
+        .name()
+        .filter(|name| !name.is_empty() && *name != "main")
+        .unwrap_or(fallback)
+        .to_owned();
+    let seen = REPORTED.get_or_init(|| Mutex::new(BTreeSet::new()));
+    let newly_reported = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((test.clone(), compiler.to_owned()));
+    if newly_reported {
+        let line = format!("{test}: skipped: missing compiler {compiler}\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
 }
 
 /// Finds an optional compiler subject by name, reporting a canonical skip line

@@ -663,7 +663,15 @@ fn the_test_and_kiln_jobs_have_a_volume_that_folds_case() {
 fn hosted_gate_installs_gxx13_and_forbids_missing_required_compilers() {
     let action =
         std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
-    assert!(action.contains("g++-13"), "slip-ci action must install g++-13:\n{action}");
+    let joined = action.replace("\\\n", " ");
+    let install = joined
+        .lines()
+        .find(|l| l.trim_start().starts_with("apt-get install"))
+        .expect("slip-ci action must contain an apt-get install command");
+    assert!(
+        install.split_whitespace().any(|w| w == "g++-13"),
+        "apt-get install command must install g++-13:\n{install}"
+    );
     assert!(
         action.contains("g++-13 --version | head -1"),
         "slip-ci action must log g++-13 --version:\n{action}"
@@ -693,12 +701,20 @@ fn hosted_gate_installs_gxx13_and_forbids_missing_required_compilers() {
          echo 'lint: ok (0.1s)'\n\
          echo 'ci: ok'\n",
     );
-    for (job_name, args) in [
-        ("test", &["--step", "preflight", "--step", "test"][..]),
-        ("kiln-1", &["--step", "preflight", "--step", "kiln", "--shard", "1/4"][..]),
+    for (job_name, args, preset) in [
+        ("test", &["--step", "preflight", "--step", "test"][..], Some("no volume that folds here")),
+        (
+            "kiln-1",
+            &["--step", "preflight", "--step", "kiln", "--shard", "1/4"][..],
+            Some("no volume that folds here"),
+        ),
+        ("kiln-2", &["--step", "preflight", "--step", "kiln", "--shard", "2/4"][..], None),
     ] {
-        let out = workflow_script(Command::new("bash"), f.root(), path_with(&f.path("bin")))
-            .env("SLIP_CI_REQUIRE_NO_SKIPS", "no volume that folds here")
+        let mut cmd = workflow_script(Command::new("bash"), f.root(), path_with(&f.path("bin")));
+        if let Some(val) = preset {
+            cmd.env("SLIP_CI_REQUIRE_NO_SKIPS", val);
+        }
+        let out = cmd
             .arg(repo().join(".github/scripts/gate-slice.sh"))
             .arg(job_name)
             .args(args)
@@ -707,12 +723,12 @@ fn hosted_gate_installs_gxx13_and_forbids_missing_required_compilers() {
         let code = out.status.code().unwrap_or(-1);
         let log = std::fs::read_to_string(f.path(".build/ci-out/gate.log")).unwrap();
         assert_eq!(code, 1, "{job_name} must fail when g++-13 is missing:\n{log}");
-        for needle in [
-            "no volume that folds here",
-            "missing compiler g++-13",
-            "missing compiler g++-14",
-            "missing compiler clang++-19",
-        ] {
+        if let Some(val) = preset {
+            assert!(log.contains(val), "{job_name}: missing `{val}` in:\n{log}");
+        }
+        for needle in
+            ["missing compiler g++-13", "missing compiler g++-14", "missing compiler clang++-19"]
+        {
             assert!(log.contains(needle), "{job_name}: missing `{needle}` in:\n{log}");
         }
     }

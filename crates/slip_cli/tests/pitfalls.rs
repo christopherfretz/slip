@@ -925,12 +925,10 @@ struct Env {
 
 impl Env {
     fn from_process() -> Env {
-        let cc = oracle::try_oracle().map(Compiler::Identified);
-        let require_all = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        if cc.is_none() && !require_all {
-            oracle::report_missing_compiler("pitfalls", "clang++-19");
+        Env {
+            cc: oracle::try_oracle().map(Compiler::Identified),
+            require_all: std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
         }
-        Env { cc, require_all }
     }
 }
 

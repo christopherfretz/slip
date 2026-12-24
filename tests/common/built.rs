@@ -30,7 +30,21 @@ pub fn with_linker(gcc: &oracle::Subject) -> Command {
 
 /// Builds the sources and the published image with Clang and with GCC 13/14.
 /// The program returns `value` in each: ten times its own `main` plus `calls`.
+#[allow(dead_code, reason = "harness=false binaries call same_value_for with their test name")]
 pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value: i32) {
+    same_value_for("same_value", root, overlay, units, calls, value);
+}
+
+/// [`same_value`] naming `caller` explicitly when called from a
+/// `harness = false` test binary running on the `main` thread.
+pub fn same_value_for(
+    caller: &str,
+    root: &Path,
+    overlay: &str,
+    units: &[&str],
+    calls: &str,
+    value: i32,
+) {
     let src = root.join("src");
     let image = root.join("built");
     fs::create_dir(&image).unwrap();
@@ -55,7 +69,7 @@ pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value
         "#undef main\nint program();\n{used}\nint main() {{ return program() * 10 + {calls}; }}\n"
     );
     fs::write(&driver, text).unwrap();
-    let second = gccs("the value of a published image");
+    let second = gccs(caller);
     for dir in [&src, &image] {
         for mut compiler in
             std::iter::once(oracle::oracle().link()).chain(second.iter().map(with_linker))

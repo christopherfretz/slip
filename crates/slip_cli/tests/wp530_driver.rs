@@ -537,6 +537,13 @@ fn check(mode: &str) {
     if mode == "rebuild" {
         assert!(rows(&summary, "replays").is_empty());
         verify(&root, &summary);
-        built::same_value(&root, field(&summary, "overlay"), &["m.cpp", "b.cpp"], "sum()", 3);
+        built::same_value_for(
+            "wp530_second_frame_rebuild_carries_or_refuses_the_forwarder",
+            &root,
+            field(&summary, "overlay"),
+            &["m.cpp", "b.cpp"],
+            "sum()",
+            3,
+        );
     }
 }
