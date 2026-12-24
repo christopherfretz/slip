@@ -382,6 +382,15 @@ impl Run {
         programs.iter().map(|p| p.name).collect()
     }
 
+    /// The names of the files that the run changes.
+    fn published_files(&self) -> Vec<String> {
+        let patch = fs::read_to_string(self.root.join("patch")).unwrap_or_default();
+        let files = patch.lines().filter_map(|l| l.strip_prefix("+++ "));
+        let mut files: Vec<_> = files.map(|l| l.rsplit('/').next().unwrap().to_owned()).collect();
+        files.sort_unstable();
+        files
+    }
+
     /// The result of each program of a run that publishes. One of them has to
     /// be published, or "kept" says nothing.
     fn published(&self, programs: &[&Program<'_>]) -> Vec<After> {
@@ -432,6 +441,22 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let differs = shard.counters.iter().any(|c| c.name == RECORDED_PART_COUNTER && c.value > 0);
     let row = definite.or_else(|| differs.then(|| first(incomplete)).flatten());
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
+}
+
+/// What the judged engine does with all programs of a database at once: how many
+/// readers its first judgment refuses, and the files that it publishes in the
+/// end. A refused program keeps what its readers read (WP-636) and is
+/// `unchanged` then (WP-623), so it does not keep the others back, and none of
+/// its files may appear here, but for the rest that its first line names.
+fn at_once(tag: &str) -> (usize, Vec<String>) {
+    let all = include_str!("derived_rows/engine_at_once.txt");
+    let mut words = all
+        .lines()
+        .map(str::split_whitespace)
+        .find_map(|mut words| (words.next() == Some(tag)).then_some(words))
+        .unwrap_or_else(|| panic!("{tag}: not in engine_at_once.txt"));
+    let refused = words.next().unwrap().parse().unwrap();
+    (refused, words.map(str::to_owned).collect())
 }
 
 /// The programs that the site ladders and the engine run, all at one standard:
@@ -535,6 +560,10 @@ fn check_with(
     for again in 0.. {
         let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
         let rejected = run.rejected_by_the_engine();
+        if again == 0 {
+            let first = (rejected.len(), run.published_files());
+            assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
+        }
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());
             break;

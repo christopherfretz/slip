@@ -8,10 +8,11 @@
 //! one, and `slip verify` refuses the image that a person would write. The one that is
 //! published is `wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`.
 use super::built::with_linker;
+use super::wp463_ladders::rows;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
-use super::wp636_stays::refused_an_image;
+use super::wp636_stays::{control, first_rejection, refused_an_image};
 use super::*;
 
 /// `slip verify` of the program with every `legacy` replaced by `acme`: the verdict, the
@@ -83,33 +84,37 @@ fn hand_image(
 /// the findings that `slip verify` must have for the image written by hand.
 type Program<'a> = (&'a str, String, &'a str, &'a [&'a str]);
 
-/// `engine` is how the judged engine stops. `before` and `after` are the values of the
-/// program and of the image written by hand.
+/// The judged engine refuses the image, and then everything stays: `base_verified`, no
+/// edit. `before` and `after` are the values of the program and of the image written by
+/// hand. The result is the summary of each run of the engine.
 fn nothing_is_published(
     group: &str,
-    engine: &str,
     standards: &[&str],
     [before, after]: [i32; 2],
     dependency: &str,
     programs: &[Program<'_>],
-) {
+) -> Vec<Value> {
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
+    let mut engine = Vec::new();
     for (name, source, ladders_stop, expected) in programs {
         for standard in standards {
             let tag = format!("flip-{group}-{name}-{standard}");
             for (mode, options, end) in
-                [("engine", ENGINE, engine), ("ladders", LADDERS, ladders_stop)]
+                [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, ladders_stop)]
             {
                 let tag = format!("{tag}-{mode}");
                 let (patch, _, summary, values) =
                     migrated_with(&gcc, &tag, standard, options, source, dependency);
                 assert_eq!(patch, "", "{tag}: published");
                 assert_eq!(get_str(&summary, "stop_reason"), Some(end), "{tag}");
+                assert_eq!(values[0], row(before), "{tag}");
                 if mode == "engine" {
                     refused_an_image(&tag, &summary);
+                    let census = get_field(&summary, "stayer_census").unwrap();
+                    assert_eq!(get_u64(census, "movers"), Some(0), "{tag}");
+                    engine.push(summary);
                 }
-                assert_eq!(values[0], row(before), "{tag}");
             }
             let (verdict, findings, values) = hand_image(&gcc, &tag, standard, source, dependency);
             assert_eq!(values, row(after), "{tag}: the edit changes the value");
@@ -119,6 +124,7 @@ fn nothing_is_published(
             }
         }
     }
+    engine
 }
 
 /// The programs with a concept or a constraint.
@@ -197,7 +203,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
     .into_iter()
     .map(|(name, first, uses, end)| (name, program(&(first + uses)), end, value))
     .collect();
-    nothing_is_published("candidate", "base_verified", CONCEPTS, [1, 2], dependency, &programs);
+    nothing_is_published("candidate", CONCEPTS, [1, 2], dependency, &programs);
 }
 
 /// The dependency specializes `P` for an `acme::Arg` that it only declares, so the moved
@@ -232,14 +238,7 @@ fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_publishe
         (name, source, "base_verified", joined)
     })
     .collect();
-    nothing_is_published(
-        "specialization",
-        "base_verified",
-        CONCEPTS,
-        [1, 2],
-        dependency,
-        &programs,
-    );
+    nothing_is_published("specialization", CONCEPTS, [1, 2], dependency, &programs);
 }
 
 const NOEXCEPT_DEP: &str = "void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
@@ -268,7 +267,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
         "derived_changed legacy::X::X()::<operands>",
     ];
     let programs = [("constraint", source, "base_verified", &findings[..])];
-    nothing_is_published("noexcept", "base_verified", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
+    nothing_is_published("noexcept", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
 }
 
 /// The same `noexcept`, read by a function that is not a template, through a dependent
@@ -282,7 +281,7 @@ fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
     );
     let findings = ["derived_changed v<int>::<value>", "derived_changed bindings in alias R<int>"];
     let programs = [("alias", source, "base_verified", &findings[..])];
-    nothing_is_published("noexcept", "base_verified", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
+    nothing_is_published("noexcept", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
 }
 
 /// The read-only dependency has two candidates for `touch(legacy::Info{})`:
@@ -360,8 +359,13 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
 
 /// The twin that is held. The attempt instantiates `Def<int>`, which defines the friend
 /// that `seen<int>` detects later. The detection and what it selects are in the digest.
-/// The engine lets `Info` stay for it, and rejects the sources too: verify cannot place
-/// the instantiation of that friend.
+/// The image is WRONG (7 for 50) with clang and with both versions of GCC, and the engine
+/// refuses it: `main()` changed. The engine's record gives the place and the key of a row
+/// and no name, so the `changed main()` of `slip verify` and the place asserted here are
+/// one row, named in two ways. Then `Info` stays, and nothing is published. The source
+/// file has an undecided row in every image, also the unedited one, because verify cannot
+/// place the instantiation of that friend. No edit reaches the file, so it is `unchanged`
+/// (WP-623).
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
     let (source, dependency) = lost_attempt(
@@ -374,6 +378,24 @@ fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
         "int main() { return seen<int>(0); }\n",
     );
     let standards = &["c++17", "c++20", "c++23"];
+    let last = source.lines().count() as u64;
     let programs = [("friend", source, "base_verified", &["changed main()"][..])];
-    nothing_is_published("attempt", "rejected", standards, [50, 7], &dependency, &programs);
+    let engine = nothing_is_published("attempt", standards, [50, 7], &dependency, &programs);
+    for summary in &engine {
+        let first = first_rejection(summary);
+        let expected = [
+            "a.cpp: binding",
+            "a.cpp: finding: Changed",
+            "a.cpp: finding: DerivedChanged x2",
+            "a.cpp: finding: SideEffectUnplaced",
+        ];
+        assert_eq!(first, expected);
+        // The changed place is the call in `main`, the last line.
+        let stay = rows(control(summary), "stays").first().unwrap();
+        let reader = &rows(stay.get("unpublished").unwrap(), "readers")[0];
+        let changed = rows(reader, "rows").iter().filter_map(|row| get_field(row, "evidence"));
+        let mut changed = changed.filter(|e| get_str(e, "kind") == Some("Changed"));
+        let place = changed.next().and_then(|e| get_field(e, "pre")).unwrap();
+        assert_eq!(get_u64(place, "line"), Some(last));
+    }
 }

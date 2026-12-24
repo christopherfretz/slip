@@ -644,7 +644,7 @@ fn wp584_a_class_that_moves_with_its_functions_is_published() {
 /// `<algorithm>` and `<iterator>` have substitutions that verify cannot
 /// account for. Every row is one of these, equal before and after. No other
 /// row stands in the way of this image (WP-619). No edit is the cause, so all
-/// that the reader reads stays, and it is rejected again (WP-623).
+/// that the reader reads stays, and nothing is left to publish.
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let mut programs = all();
@@ -654,7 +654,7 @@ fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
         run_within(&rounds.to_string(), &tag, "c++23", &programs, false)
     };
     let then = Then {
-        stop: "rejected",
+        stop: "base_verified",
         stays: &["unaccounted substitution/unaccounted: all that u00.cpp reads: \
             legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
             legacy::right00()"],

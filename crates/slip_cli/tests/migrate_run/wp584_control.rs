@@ -423,37 +423,38 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
 
-/// The directive's new spelling finds `w::msys`, so the operator is lost: 7
-/// before the move and 50 after it. Verify cannot decide `g`, but what the
-/// directive names has a finding of its own (WP-602). When nothing moves, the
-/// run is rejected all the same, for the answer that verify cannot give
-/// (WP-623).
+/// The directive's new spelling finds `w::msys`, so the operator is lost. The
+/// image is WRONG with every compiler, 7 before the move and 50 after it, and
+/// nothing of it is published. Verify cannot decide `g`, but what the
+/// directive names has a finding of its own (WP-602). Then nothing moves, and
+/// the answer that verify cannot give no longer counts (WP-623).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
     let run = |rounds, mark: &str| {
         bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", JUDGED[0])
     };
     let then = Then {
-        stop: "rejected",
+        stop: "base_verified",
         stays: &["finding: Removed: all that m.cpp reads: \
              legacy::sys::f(); legacy::sys::operator+(U, U)"],
         value: 7,
     };
     let run = first_answer_of("c++23", &["m.cpp: finding: Removed"], &then, parts, run);
     assert_eq!(held_back(&run.summary, &run.patch, "/m.cpp", SPENT), [("finding", false)]);
+    assert_eq!(judged_values(&run, "c++23"), [Some(7), Some(50)]);
 }
 
 /// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
 /// but verify cannot decide `g`, and a wrong image can look the same
 /// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair. No
-/// edit is the cause, so all that the reader reads stays, and it is rejected
-/// without an edit as well (WP-623).
+/// edit is the cause, so all that the reader reads stays, and nothing is left to
+/// publish.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
     let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", JUDGED[0]);
     let then = Then {
-        stop: "rejected",
+        stop: "base_verified",
         stays: &["unsupported TypeView/VariableArray: all that m.cpp reads: \
              legacy::sys::f(); legacy::sys::operator+(U, U)"],
         value: 7,

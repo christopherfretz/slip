@@ -755,8 +755,9 @@ fn a_local_member_that_is_not_static_marks_too() {
     }
 }
 
-/// The judged engine publishes none of the shapes above, whether the program
-/// finds the definition that the image after the move has or misses the one
+/// The judged engine publishes none of the shapes above, whose images are WRONG
+/// (50 for 7, or 7 for 50) but for the one that does not compile: whether the
+/// program finds the definition that the image after the move has or misses the one
 /// that goes.
 #[test]
 fn the_judged_engine_refuses_a_definition_of_one_image() {
@@ -791,12 +792,16 @@ fn the_judged_engine_refuses_a_definition_of_one_image() {
             let tag = format!("wp609-engine-{name}-{value}-{standard}");
             let extra = [("dep/d.h", &dep[..])];
             let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
-            // An array of variable length is recorded in neither image, so the
-            // reader is still refused when everything in it stays (WP-636).
-            let stop = if dep.contains(VLA) { "rejected" } else { "base_verified" };
+            // An array of variable length is recorded in neither image. When
+            // everything in the reader stays (WP-636), it is `unchanged` all the
+            // same, but for a label: that is text for the assembler (WP-623).
+            let label = dep.contains("__asm__");
+            let stop = if dep.contains(VLA) && label { "rejected" } else { "base_verified" };
             // Nothing is published, so the value is that of the program itself.
             let end = (run.stop(), &run.patch[..], run.code);
             assert_eq!(end, (stop, "", value), "{tag}");
+            let census = get_field(&run.summary, "stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(0), "{tag}");
             refused_an_image(&tag, &run.summary);
         }
     }
