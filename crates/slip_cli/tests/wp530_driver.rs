@@ -7,9 +7,10 @@
 mod app;
 // The library modules address their siblings via crate:: paths.
 use app::{
-    args, case_scratch, commands, declare, enumerate, image, locate, migrate_run, migrate_survey,
-    negatives, ownership_fold, run, skipped_includes, status, survey_key, transform, units,
-    verify_cmd, verify_diagnostics, verify_job, verify_sites, version_line, worker,
+    args, case_scratch, census, commands, declare, enumerate, image, locate, migrate_run,
+    migrate_survey, negatives, ownership_fold, run, skipped_includes, status, survey_key,
+    transform, units, verify_cmd, verify_diagnostics, verify_job, verify_sites, version_line,
+    worker,
 };
 
 #[path = "../../../tests/common/built.rs"]

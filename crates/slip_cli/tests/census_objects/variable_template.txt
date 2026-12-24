@@ -1,0 +1,12 @@
+$ nm --defined-only variable_template.o
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 u _Z1kIiE
+0000000000000000 T _Z1uv
+0000000000000000 u _Z1vIiE
+0000000000000000 u _ZGV1vIiE
+$ nm --defined-only variable_template.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 u k<int>
+0000000000000000 T u()
+0000000000000000 u v<int>
+0000000000000000 u guard variable for v<int>
