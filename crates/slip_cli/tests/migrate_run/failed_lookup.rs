@@ -4,26 +4,28 @@
 //! reason of each refusal (`verify/failed_lookup.rs`).
 //!
 //! Both modes publish nothing of a program that verify refuses, wrong or right.
+//! The ordinary mode is asked where a program's value changes with every
+//! compiler, and where it publishes a wrong image.
 //! No result depends on the standard. Each program runs at C++20, and one of
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, Program, VERIFIED};
+use super::failed_lookup_programs::{self as programs, Program, UNRESOLVED, VERIFIED};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
 use super::*;
 
 type Mode = (&'static str, &'static [&'static str]);
-const JUDGED: [Mode; 2] = [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"])];
-const ORDINARY: [Mode; 1] = [("ordinary", &[])];
+const MODES: [Mode; 3] =
+    [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"]), ("ordinary", &[])];
 
 /// Asks the engine and the ladders at C++20, and of the first program at C++17
 /// and C++23 too.
 fn check(family: &str, programs: &[Program]) {
-    check_at("c++20", &JUDGED, family, programs);
+    check_at("c++20", &MODES[..2], family, programs);
     for standard in ["c++17", "c++23"] {
-        check_at(standard, &JUDGED, family, &programs[..1]);
+        check_at(standard, &MODES[..2], family, &programs[..1]);
     }
 }
 
@@ -41,12 +43,13 @@ fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) 
             let stop = get_str(&summary, "stop_reason").unwrap();
             if p.said != VERIFIED {
                 assert!(patch.is_empty(), "{at}: {patch}");
-                let expected = match (mode, &*p.name) {
+                let expected = match (mode, p.said) {
                     ("engine", _) => "rejected",
-                    // Their friend is a second finding. The ladders then
-                    // verify the unchanged program.
-                    (_, "friend_of_a_template" | "complete") => "base_verified",
-                    _ => "reader_not_accepted",
+                    // No finding decides, so the gate does not reject it.
+                    (_, UNRESOLVED) => "reader_not_accepted",
+                    // The gate rejects the image. The run then verifies the
+                    // unchanged program.
+                    _ => "base_verified",
                 };
                 assert_eq!(stop, expected, "{at}");
                 continue;
@@ -125,29 +128,33 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     let programs = programs::known_wrong();
     check("known-wrong", &programs);
-    check_at("c++20", &ORDINARY, "known-wrong", &programs);
+    check_at("c++20", &MODES[2..], "known-wrong", &programs);
+}
+
+/// Every compiler would go from 7 to 50 (`ordinary_lookup_start`) or from 50 to
+/// 7 (`source_start`). One image only defines the static member.
+#[test]
+fn a_trial_with_a_side_effect_is_not_published() {
+    check_at("c++20", &MODES, "trial", &programs::a_trial_with_a_side_effect());
+}
+
+/// Every compiler would go from 7 to 9.
+#[test]
+fn a_check_that_flips_with_every_compiler_is_not_published() {
+    check_at("c++20", &MODES, "flips", &programs::declared_before_the_use());
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): the ordinary mode
-/// publishes them, and every compiler goes from 7 to 50 (`ordinary_lookup_start`)
-/// or from 50 to 7 (`source_start`). The engine and the ladders publish nothing.
-/// WP-609 is to refuse both in the ordinary mode too; this test then turns.
+/// publishes them, not verified. Clang 19 keeps 7. GCC 13 and GCC 14 go from 7
+/// to 50. An operand of the constraint names something undeclared, so the row is
+/// indeterminate and no finding decides.
 #[test]
-fn known_wrong_a_trial_with_a_side_effect_is_published_by_the_ordinary_mode_only() {
-    let programs = programs::a_trial_with_a_side_effect();
-    check_at("c++20", &JUDGED, "trial", &programs);
+fn known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide() {
+    let mut programs = programs::behind_a_failed_operand();
+    programs.retain(|p| p.said == UNRESOLVED);
+    assert_eq!(programs.len(), 2);
     let accepted: Vec<_> = programs.into_iter().map(|p| Program { said: VERIFIED, ..p }).collect();
-    check_at("c++20", &ORDINARY, "trial", &accepted);
-}
-
-/// KNOWN WRONG, a stated limit (`spec/verify.md` §4): the ordinary mode
-/// publishes them, and every compiler goes from 7 to 9. Verify refuses them
-/// (`verify::failed_lookup`). WP-609 is to refuse them in this mode too.
-#[test]
-fn known_wrong_until_wp609_the_ordinary_mode_publishes_a_check_that_flips() {
-    let programs = programs::declared_before_the_use();
-    let accepted: Vec<_> = programs.into_iter().map(|p| Program { said: VERIFIED, ..p }).collect();
-    check_at("c++20", &ORDINARY, "flips", &accepted);
+    check_at("c++20", &MODES[2..], "undecided", &accepted);
 }
 
 /// Right images that are not published, a stated limit (`spec/verify.md` §8).

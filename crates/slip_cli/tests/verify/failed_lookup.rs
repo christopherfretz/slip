@@ -221,7 +221,7 @@ fn known_wrong_gcc_looks_a_name_up_where_clang_does_not() {
     check("known-wrong", &programs::known_wrong(), MOVE);
 }
 
-/// Wrong images with every compiler. Only the ordinary mode publishes them
+/// Wrong images with every compiler. No mode publishes them
 /// (`migrate_run::failed_lookup`).
 #[test]
 fn an_image_that_every_compiler_changes_is_refused() {

@@ -2743,17 +2743,22 @@ changes for one of three reasons:
 | the same | behind an operand that failed, in a deduction: a return type, an array bound, a default template argument, a `noexcept` in a parameter's type | 7, 50 | trying | every mode | `return_type`, `array_bound`, `template_default`, `noexcept` |
 | in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | behind an operand that failed | 7, 50 | trying | every mode | `ordinary_lookup` |
 | in the destination, with a function of the moving namespace beside it | none that the compilers do differently | 7, 50 | list | every mode | `explicit_constraint`, `explicit_deduction` |
-| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | the ordinary mode | `ordinary_lookup_start` |
-| in the namespace the class leaves | the same | 50, 7, and so Clang | trying | the ordinary mode | `source_start` |
-
-| in the destination, declared before the use | none that the compilers do differently: the checks of `deduction`, `requires`, `later_class` and `later_alias` | 7, 9, and so Clang | check | the ordinary mode | `deduction_first` and so on |
+| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | no mode | `ordinary_lookup_start` |
+| in the namespace the class leaves | the same | 50, 7, and so Clang | trying | no mode | `source_start` |
+| in the destination, declared before the use | none that the compilers do differently: the checks of `deduction`, `requires`, `later_class` and `later_alias` | 7, 9, and so Clang | check | no mode | `deduction_first` and so on |
 
 "Every mode" is the ordinary one, the site ladders and the judged engine. An
 inventory of the associated namespaces does not show the two forms of ordinary
-lookup. Verify refuses the last three rows, so the ladders and the engine publish
-nothing there: in two of them one image only defines the static member
-(`derived_only_post`, `derived_only_pre`). The ordinary mode publishes them until
-WP-609.
+lookup. Verify refuses the last three rows with a definite finding, so no mode
+publishes them (`migrate.md`, the publication gate): in two of them one image
+only defines the static member (`derived_only_post`, `derived_only_pre`).
+
+The ordinary mode alone publishes one more form, as *published, not verified*. In
+a `requires` clause or a concept, an operand names something undeclared, and the
+lookup is behind it. Such a row is always indeterminate
+(`substitution/row-unresolved`), so no finding decides. A read-only file declares
+the function in the destination. GCC tries it, 7 and 50, and Clang does not. The
+ladders and the engine publish nothing there (`requires_clause`, `concept`).
 
 A `constexpr` variable can have two values without a move and without a lookup
 that fails. A function template has `static constexpr int s =
@@ -2767,8 +2772,9 @@ verify refuses the image (`two_values`, `two_values_moved`).
 The programs are in `slip_cli`'s `tests/common/failed_lookup.rs`, and a module
 `failed_lookup` of `verify` and of `migrate_run` pins them
 (`known_wrong_gcc_looks_a_name_up_where_clang_does_not*`,
-`known_wrong_a_trial_with_a_side_effect_is_published_by_the_ordinary_mode_only`,
-`known_wrong_until_wp609_the_ordinary_mode_publishes_a_check_that_flips`,
+`a_trial_with_a_side_effect_is_not_published`,
+`a_check_that_flips_with_every_compiler_is_not_published`,
+`known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide`,
 `a_constant_that_asks_for_a_later_definition_has_two_values`,
 and for `second_opened`
 `a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
@@ -5550,9 +5556,11 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   right image is refused if a failed substitution looks a name up in the
   namespaces of a class that moves and a read-only file opens its destination,
   whatever that file declares there (`digest.md` §2.5), unless §4 step 3 shows
-  the selection unchanged. Many wrong images are refused for this reason only,
-  so a rule that accepts the right ones must tell them apart (`slip_cli`
-  `verify` and `migrate_run`, `failed_lookup`).
+  the selection unchanged. Since WP-609 the ordinary mode does not publish such
+  an image either, unless the row is indeterminate and what is recorded of it is
+  the same. Many wrong images are refused for this reason only, so a rule that
+  accepts the right ones must tell them apart (`slip_cli` `verify` and
+  `migrate_run`, `failed_lookup`).
 
 - **A function that is indeterminate for another reason** (WP-602), such as
   one with an array of variable bound (`VariableArray`). Verify answers

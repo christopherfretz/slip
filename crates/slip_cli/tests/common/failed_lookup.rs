@@ -10,7 +10,7 @@
 //! those that GCC 13 and GCC 14 both give, as exit codes.
 //!
 //! `verify/failed_lookup.rs` asks `slip verify`, and
-//! `migrate_run/failed_lookup.rs` the judged engine and the site ladders.
+//! `migrate_run/failed_lookup.rs` what a run publishes.
 
 #![allow(dead_code, reason = "each runner uses a part")]
 
@@ -406,7 +406,8 @@ int main() { return x == 7 ? __start_tab[0] : x; }
         let dep = format!("{PRELUDE}{}{first}{acme}{}", directives(depth), partial("hit(T())"));
         program(name, dep, format!("{CLASS}{last}"), [7, if acme == EMPTY { 7 } else { 50 }])
     };
-    let friend = "derived_changed 1, unaccounted effects/injected-friend 1";
+    // Only the moved image instantiates the friend that defines `probe`.
+    let friend = "derived_changed 1, derived_only_post 1, unaccounted effects/injected-friend 1";
     vec![
         by("incomplete", 18, [probe, probed], seen).with_clang().said(friend),
         by("incomplete_order", 18, [order, ordered], seen).with_clang(),
@@ -611,9 +612,8 @@ template <class U> struct Y<U, decltype(void(hit(U())))> { using type = int; };"
     ]
 }
 
-/// KNOWN WRONG in the ordinary mode only, with every compiler, 7 and 9: the same
-/// checks, but the function is declared before the use, so that Clang finds it too.
-/// Verify refuses them. They turn with WP-609.
+/// Wrong with every compiler, 7 and 9: the same checks, but the function is
+/// declared before the use, so that Clang finds it too. Verify refuses them.
 pub fn declared_before_the_use() -> Vec<Program> {
     let changed = checks_that_flip(LATE.second, "").map(Program::with_clang);
     let said = |p: &Program| match &*p.name {
@@ -666,12 +666,10 @@ int main() {{ return value; }}
     program("ordinary_lookup", format!("{PRELUDE}{SEEN}"), main, [7, 50])
 }
 
-/// KNOWN WRONG in the ordinary mode only, with every compiler. A candidate is
-/// tried and lost, and that instantiates `KS<int>`. Only then `St<int>::v` is
-/// defined, whose initializer has a side effect. The move adds the candidate
-/// (7 and 50) or loses it (50 and 7). Verify refuses both, because one image
-/// only defines `St<int>::v`. WP-609 is to stop the ordinary mode as well, and
-/// then the tests of both turn.
+/// Wrong with every compiler. A candidate is tried and lost, and that
+/// instantiates `KS<int>`. Only then `St<int>::v` is defined, whose initializer
+/// has a side effect. The move adds the candidate (7 and 50) or loses it (50 and
+/// 7). Verify refuses both, because one image only defines `St<int>::v`.
 pub fn a_trial_with_a_side_effect() -> Vec<Program> {
     let start = |name, space: &str, check: &str, main: String, values| {
         let dep = format!(
