@@ -177,7 +177,7 @@ struct Entry {
     /// cannot name (not a namespace, whose `namespace` says it, but its
     /// key's parent is not a namespace or the root: a class member, a
     /// specialisation or friend keyed under its template or class, a
-    /// local entity, `c_linkage`, `builtin`). Only set with `kept`.
+    /// local entity, `builtin`). Only set with `kept`.
     unfit: bool,
     /// Its mapped key's `KeyId` (WP-220 fix round 2: the entities a
     /// stale or kept count stands for are named, `Named`).
@@ -278,6 +278,12 @@ impl Counting {
         self.kept.binary_search(id).ok()
     }
 
+    /// Whether `e` is in `Declared.kept`, and whether it is a member the
+    /// namespace rules move (`c_homes.rs`).
+    pub(crate) fn kept_or_member(&self, e: DeclId) -> (bool, bool) {
+        self.entry(e).map_or((false, false), |x| (x.kept.is_some(), x.member))
+    }
+
     /// The trace of namespace `ns`'s own key in the owned view.
     fn level(&self, ns: DeclId) -> Option<&Trace> {
         match self.views.get(&ns) {
@@ -348,12 +354,13 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
 /// (`spec/verify.md` §9.2, WP-220 fix round 2): its key's parent is the
 /// root, or a namespace it is keyed directly under (`Walk::key_namespace`:
 /// not a class member, not a specialisation or friend keyed under its
-/// template or class, not a local entity, not `c_linkage` or `builtin`).
+/// template or class, not a local entity, not `builtin`), or it has C
+/// language linkage, whose namespaces are compared (`c_homes.rs`, WP-622).
 /// Structural: no key is computed. Not asked of a namespace.
 pub(crate) fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
     match key.parent {
-        Parent::Root => true,
-        Parent::CLinkage | Parent::Builtin => false,
+        Parent::Root | Parent::CLinkage => true,
+        Parent::Builtin => false,
         Parent::Unit(_) => w.key_namespace(e).is_some(),
     }
 }
@@ -977,7 +984,7 @@ fn selected_shadows(w: &Walk<'_>, pp: Option<&PpRecord>) -> BTreeSet<DeclId> {
 /// Kiln link. A resident or unmapped target supplies no moving route.
 pub(crate) fn imports(
     c: Option<&Counting>,
-    w: &Walk<'_>,
+    w: &mut Walk<'_>,
     pp: Option<&PpRecord>,
 ) -> Vec<slip_model::agreement::CreatedImport> {
     use slip_model::agreement::CreatedImport;
@@ -1014,6 +1021,9 @@ pub(crate) fn imports(
                 }
                 return chain(c, owner, entry.dep_chain);
             }
+            if w.keyed_c_linkage(target) {
+                return Some((BTreeSet::new(), moved_homes(c, w, target)));
+            }
             chain(c, target, target_entry.dep_chain)
         });
         for rule in direct.intersection(&counts(c, intro, outer).direct) {
@@ -1027,6 +1037,28 @@ pub(crate) fn imports(
         }
     }
     rows.into_iter().collect()
+}
+
+/// The rules that matched a namespace around an owned declaration of `e`, an
+/// entity with C language linkage: its key names no namespace, so it has no
+/// [`chain`]. Whether each declaration is where the rules put it is asked in
+/// `c_homes.rs`.
+fn moved_homes(c: &Counting, w: &mut Walk<'_>, e: DeclId) -> BTreeSet<usize> {
+    let mut via = BTreeSet::new();
+    for d in w.redecls(e) {
+        // A declaration at block scope is one of the namespace around it.
+        let mut at = Some(w.ast.enclosing_namespace_by_ctx(d)).filter(|&ns| ns != w.ast.tu);
+        if !w.in_owned_file(d) {
+            continue;
+        }
+        while let Some(ns) = at {
+            if let Some(Trace::Via(rule)) = c.level(w.entity(ns)) {
+                via.insert(*rule);
+            }
+            at = w.enclosing_namespace(ns);
+        }
+    }
+    via
 }
 
 /// What [`finish`] gives `Output`.

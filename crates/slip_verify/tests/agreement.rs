@@ -1297,6 +1297,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         read_only_cuts: None,
         made_by: None,
         token_homes: None,
+        c_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,

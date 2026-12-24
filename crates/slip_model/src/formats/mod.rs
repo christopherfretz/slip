@@ -40,6 +40,7 @@ mod agreement;
 mod basis;
 mod blame;
 mod by_outcome;
+mod c_homes;
 mod causes;
 mod cmdline_skipped;
 mod common;

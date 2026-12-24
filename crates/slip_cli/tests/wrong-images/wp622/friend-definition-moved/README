@@ -1,0 +1,1 @@
+A read-only class befriends the C-linkage `h`, whose owned definition moves. clang 19 keeps the value; g++ 14: `n` is private within this context. Refused by the one `changed` row of the function: the digest of a C-linkage entity numbers the namespaces of its declarations.

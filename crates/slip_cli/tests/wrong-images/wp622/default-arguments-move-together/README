@@ -1,0 +1,1 @@
+One C-linkage function with a default argument of its own in each of two namespaces, and both move. The grouping of its declarations does not change, so the namespaces add no finding. clang 19 and g++ 14 return 57 before and after.

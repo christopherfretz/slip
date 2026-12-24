@@ -1,0 +1,2 @@
+indeterminate x::c(int)
+indeterminate g()

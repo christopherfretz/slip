@@ -44,7 +44,7 @@ pub(super) fn run_with_standard(
     options: &[&str],
     standard: &str,
 ) -> Value {
-    run_fixture(root, limit, source, policy, additional, (options, standard), |_| {})
+    run_fixture(root, limit, source, policy, additional, (options, standard, 0), |_| {})
 }
 
 pub(super) fn run_configured(
@@ -56,7 +56,20 @@ pub(super) fn run_configured(
     options: &[&str],
     configure: impl FnOnce(&Path),
 ) -> Value {
-    run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
+    run_expecting(root, limit, source, policy, additional, (options, 0), configure)
+}
+
+/// [`run_configured`], for a run that ends with exit code `exit`.
+pub(super) fn run_expecting(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    (options, exit): (&[&str], i32),
+    configure: impl FnOnce(&Path),
+) -> Value {
+    run_fixture(root, limit, source, policy, additional, (options, "c++20", exit), configure)
 }
 
 fn run_fixture(
@@ -65,7 +78,7 @@ fn run_fixture(
     source: &str,
     policy: &str,
     additional: &[(&str, &str)],
-    (options, standard): (&[&str], &str),
+    (options, standard, exit): (&[&str], &str, i32),
     configure: impl FnOnce(&Path),
 ) -> Value {
     let src = root.join("src");
@@ -115,7 +128,7 @@ fn run_fixture(
         args.extend([flag.into(), path.into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(code, exit, "{out}\n{err}");
     fs::write(root.join("stdout"), out).unwrap();
     fs::write(root.join("exit"), code.to_string()).unwrap();
     json::parse(&fs::read(summary).unwrap()).unwrap()

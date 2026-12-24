@@ -1,0 +1,1 @@
+Both halves are owned, the declaration moves and the definition stays. g++ 14 does not compile the image (the array bound is no constant). Refused by the one `changed` row of the function: the digest of a C-linkage entity numbers the namespaces of its declarations.

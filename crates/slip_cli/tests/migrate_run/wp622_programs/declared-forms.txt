@@ -1,0 +1,617 @@
+=== ref-25-35
+value 25
+publishes ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
+#define HV() hv
+#define LHV() legacy::hv
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); template<class T> constexpr int look(T t) { return hv(t); } inline int p() { return 5; } }
+--- def.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" constexpr int hv(N a) { return a.n; } }
+--- m.cpp
+#include "def.h"
+#include "own.h"
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+int main() { return pick<legacy::N>(0) * 10 + 0 + legacy::o() + legacy::p(); }
+--- b.cpp
+#include "def.h"
+#include "own.h"
+namespace legacy { int o() { return hv(N{10}); } int (*keep())(N) { return &hv; } }
+=== ref-41-42
+value 41
+publishes ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+#define HV() hv
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+namespace legacy { int h() { return int(sizeof(HV()(1))); } }
+int main() { return legacy::h() * 10 + legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ref-41-control
+value 14
+publishes ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C"  int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+#define HV() hv
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+namespace legacy { int h() { return HV()(1); } }
+int main() { return legacy::h() * 10 + legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return look(4); } }
+=== ref-71-72
+value 71
+publishes
+fold_error ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy::in { extern "C" constexpr int hv(int); }
+namespace legacy { using in::hv; }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+#define LV() legacy::hv
+namespace legacy { inline int hv(const char*) { return 3; } }
+int main() { return (LV()("a") + int(sizeof(LV()(1)))) * 10 + legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy::in { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ref-71-control
+value 74
+publishes
+fold_error ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy::in { extern "C"  int hv(int); }
+namespace legacy { using in::hv; }
+namespace legacy { template<class T> constexpr int look(T t) { return in::hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+#define LV() legacy::hv
+namespace legacy { inline int hv(const char*) { return 3; } }
+int main() { return (LV()("a") + int(sizeof(LV()(1)))) * 10 + legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy::in { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return look(4); } }
+=== ro-constexpr
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ro-constexpr-block
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" { constexpr int hv(int); } }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" { constexpr int hv(int a) { return a; } } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ro-constexpr-hdr
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "def.h"
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+#include "def.h"
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+--- def.h
+#pragma once
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+=== ro-constexpr-array
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+int arr[legacy::look(3)];
+namespace legacy { int o() { return int(sizeof arr / sizeof(int)); } }
+=== ro-constexpr-call
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+namespace legacy { int o() { return look(3); } }
+=== ro-inline
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" inline int hv(int); }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" inline int hv(int a) { return a; } }
+namespace legacy { int o() { return look(3); } }
+=== ro-inline-block
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" { inline int hv(int); } }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" { inline int hv(int a) { return a; } } }
+namespace legacy { int o() { return look(3); } }
+=== ro-inline-hdr
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" inline int hv(int); }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "def.h"
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+#include "def.h"
+namespace legacy { int o() { return look(3); } }
+--- def.h
+#pragma once
+#include "own.h"
+namespace legacy { extern "C" inline int hv(int a) { return a; } }
+=== ro-plain
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" int hv(int); }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int hv(int a) { return a; } }
+namespace legacy { int o() { return look(3); } }
+=== ro-plain-block
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" { int hv(int); } }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" { int hv(int a) { return a; } } }
+namespace legacy { int o() { return look(3); } }
+=== ro-noexcept
+value 44
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" int hv(int) noexcept; }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int hv(int a) noexcept { return a; } }
+namespace legacy { int o() { return look(3) + noexcept(hv(1)); } }
+=== ro-consteval
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" consteval int hv(int); }
+namespace legacy { template<int N> constexpr int lk() { return hv(N); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" consteval int hv(int a) { return a; } }
+template<class T, int V = legacy::lk<3>()> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ro-builtin
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+namespace legacy { int o() { constexpr int c = __builtin_constant_p(look(3)) ? 1 : 2; return c; } }
+=== ro-decltype
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T> auto d(int) -> decltype(new int[sizeof(int[legacy::look(T{3})])], 1) { return 1; }
+template<class T> int d(...) { return 2; }
+namespace legacy { int o() { return d<int>(0); } }
+=== ro-requires
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<int N> struct I { };
+template<class T> constexpr bool ok = requires { typename I<legacy::look(T{3})>; };
+namespace legacy { int o() { return ok<int> ? 1 : 2; } }
+=== ro-ifconstexpr
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+namespace legacy { int o() { constexpr bool c = noexcept(look(3)); int a = look(3); return a + c; } }
+=== ro-using
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { namespace u { using legacy::hv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ro-friend
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { struct Fr { friend constexpr int hv(int); }; }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== ro-only-decl
+value 43
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" int hv(int); }
+namespace legacy { template<class T> inline int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+extern "C" int hv(int a) { return a; }
+namespace legacy { extern "C" int hv(int); }
+namespace legacy { int o() { return look(3); } }
+=== ro-global-def
+value 41
+gcc 42
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" constexpr int hv(int); }
+namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+extern "C" constexpr int hv(int a) { return a; }
+namespace legacy { inline int unused() { return 0; } }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== var-plain
+value 44
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" int cv; inline int rd() { return cv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" { int cv = 2; } }
+namespace legacy { int o() { return rd() + cv; } }
+=== var-const
+value 44
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" const int cv; inline int rd() { return cv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" const int cv = 2; }
+namespace legacy { int o() { return rd() + cv; } }
+int keep[legacy::cv];
+=== var-constexpr
+value 44
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" const int cv; inline int rd() { return cv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int cv = 2; }
+namespace legacy { int o() { return rd() + cv; } }
+int keep[legacy::cv];
+=== var-inline
+value 44
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" { extern int cv; } inline int rd() { return cv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" { int cv = 2; } }
+namespace legacy { int o() { return rd() + cv; } }
+=== var-const-pick
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" const int cv; }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" const int cv = 3; }
+namespace legacy { template<class T> struct W { T t[cv]; }; }
+template<class T, int V = sizeof(legacy::W<T>)> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== var-const-look
+value 41
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" const int cv; template<class T> constexpr int look(T) { return cv; } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" const int cv = 3; }
+template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }

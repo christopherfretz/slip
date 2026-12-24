@@ -1,0 +1,1 @@
+Three namespaces declare `w`, and the two declarations of the one that moves stay together. clang 19 and g++ 14 return 3 before and after.

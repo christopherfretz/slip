@@ -12,7 +12,7 @@ use slip_kiln::kiln::ast::decl::{
     VarData, VarEval, VarEvalState, VarSpec,
 };
 use slip_kiln::kiln::ast::types::TypeKind;
-use slip_kiln::kiln::ast::{DeclId, QualType, StmtId};
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType, StmtId};
 
 use crate::Cause;
 use crate::stream::{FlagWord, Stream};
@@ -483,10 +483,7 @@ pub(crate) fn pending_defaults(w: &Walk<'_>, d: DeclId) -> Vec<u16> {
 /// it, as (pending, expression). An instantiated declaration writes
 /// neither, as its default is the `default_argument` unit's (§11.4).
 /// Otherwise read the merged default, preferring `p`'s own (§2.3).
-pub(crate) fn written_default(
-    w: &Walk<'_>,
-    p: DeclId,
-) -> (bool, Option<slip_kiln::kiln::ast::ExprId>) {
+pub(crate) fn written_default(w: &Walk<'_>, p: DeclId) -> (bool, Option<ExprId>) {
     let ast = w.ast;
     let Some(data) = ast.decls.param(p) else {
         return (false, None);
@@ -546,6 +543,25 @@ pub(crate) fn param_decls(w: &Walk<'_>, f: DeclId) -> crate::units::SmallDecls {
     chain
 }
 
+/// The default arguments that the declarations `homes` of a function hold,
+/// each with the home and the parameter. A block-scope declaration's are
+/// written in its block (`local::write_decl`). None is of an instantiated
+/// declaration: it is a friend, whose default argument needs the only
+/// declaration of the function ([dcl.fct.default]/4).
+fn own_defaults(w: &Walk<'_>, homes: &[(DeclId, u64)]) -> Vec<(u64, u16, ExprId)> {
+    let ast = w.ast;
+    let mut out = Vec::new();
+    for &(d, home) in homes.iter().filter(|&&(d, _)| !w.is_local_extern(d)) {
+        let Some(f) = ast.decls.function(d) else { continue };
+        for p in ast.lists.iter::<DeclId>(f.params) {
+            if let Some(&ParamData { default_arg: Some(x), index, .. }) = ast.decls.param(p) {
+                out.push((home, index, x));
+            }
+        }
+    }
+    out
+}
+
 /// `LetData` (§5.4).
 pub(crate) fn let_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let Some(&LetData { extending, mangling_index, value: _ }) = w.ast.decls.lifetime_extended(d)
@@ -566,7 +582,10 @@ pub(crate) fn let_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// variable's declaration is a definition, the unit holds already. This
 /// is the written specification (`Walk::linkage_spec`); whether the
 /// entity has C language linkage is Kiln's answer (`Walk::in_c_linkage`).
+/// An entity with C language linkage that more than one namespace declares
+/// writes [`linkage_homes`] in front, and the default arguments it names last.
 fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
+    let defaults = linkage_homes(w, s, e);
     match w.linkage_spec(e) {
         Some((_, None)) => {
             s.uv(0).indeterminate(LANG_UNACCOUNTED);
@@ -582,6 +601,103 @@ fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
             s.opt(false);
         }
     }
+    for x in defaults {
+        w.hold_expr(x);
+        crate::local::meet_default(w, x);
+        crate::expr::child(w, s, x);
+    }
+}
+
+/// `linkage`'s first row of an entity with C language linkage that more
+/// than one namespace declares (0 and 1 are the absent and present
+/// language).
+const LINKAGE_HOMES: u64 = 2;
+
+/// `linkage`'s first row, which the entity's tree writes too, of an entity
+/// with C language linkage that more than one namespace declares: for each
+/// of its declarations [`homes`] and what the program reads of the
+/// declaration that name lookup finds rather than of the entity. That is
+/// `inline` (GCC emits the definition for a use of the declaration that
+/// says so, and refers to a symbol for a use of the other) and a variable's
+/// type, which can lack an array bound or carry an alignment ([dcl.array],
+/// `typedef` with `aligned`). Which declaration defines the entity is the
+/// comparison's (`slip_model::c_homes`), and which has an attribute is
+/// `attrs`'. Nothing for any other entity.
+///
+/// Then the default arguments, which belong to the namespace that writes
+/// them ([dcl.fct.default]/4): each with its home, its parameter and whether
+/// it is another one than the parameter's row holds. Those others are
+/// returned, for the caller to write in this order: every default argument
+/// is in the unit of its function, also one that no call takes.
+pub(crate) fn linkage_homes(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) -> Vec<ExprId> {
+    if !w.keyed_c_linkage(e) {
+        return Vec::new();
+    }
+    let homes = homes(w, e);
+    if homes.iter().all(|&(_, h)| h == 0) {
+        return Vec::new();
+    }
+    s.uv(LINKAGE_HOMES).count(homes.len());
+    for &(d, home) in &homes {
+        let decls = &w.ast.decls;
+        let inline = decls.function(d).is_some_and(|f| f.spec.is_inline())
+            || decls.var(d).is_some_and(|v| v.spec.is_inline());
+        s.uv(home).bool(inline);
+        let ty = decls.get(d).ty().filter(|_| decls.var(d).is_some());
+        s.opt(ty.is_some());
+        if let Some(ty) = ty {
+            let t = w.type_digest(ty, false);
+            s.digest(&t.digest).absorb(t.cause);
+        }
+    }
+    let defaults = own_defaults(w, &homes);
+    let read = crate::units::read_decl(w, e);
+    let params = w.ast.decls.function(read).map(|f| f.params);
+    let written: Vec<_> = params
+        .into_iter()
+        .flat_map(|l| w.ast.lists.iter::<DeclId>(l))
+        .map(|p| written_default(w, p).1)
+        .collect();
+    s.count(defaults.len());
+    let mut others = Vec::new();
+    for (home, index, x) in defaults {
+        let other = written.get(usize::from(index)) != Some(&Some(x));
+        s.uv(home).uv(u64::from(index)).bool(other);
+        if other {
+            others.push(x);
+        }
+    }
+    others
+}
+
+/// Whether more than one namespace declares `e`, an entity with C language
+/// linkage.
+pub(crate) fn several_homes(w: &Walk<'_>, e: DeclId) -> bool {
+    w.keyed_c_linkage(e) && homes(w, e).iter().any(|&(_, h)| h != 0)
+}
+
+/// Each declaration of `e` in declaration order with the namespace that
+/// encloses it (the global namespace is one, and a declaration at block
+/// scope counts for the namespace around the function), as the number of
+/// namespaces first met before it: 0 and 0 for two declarations of one
+/// namespace, 0 and 1 for one each in two. It says which declarations share a
+/// namespace and names none, so an edit that moves all of them together
+/// does not change it.
+fn homes(w: &Walk<'_>, e: DeclId) -> Vec<(DeclId, u64)> {
+    let mut chain = w.redecls(e);
+    chain.reverse();
+    let mut met: Vec<DeclId> = Vec::new();
+    chain
+        .into_iter()
+        .map(|d| {
+            let home = w.entity(w.ast.enclosing_namespace_by_ctx(d));
+            let at = met.iter().position(|&m| m == home).unwrap_or_else(|| {
+                met.push(home);
+                met.len() - 1
+            });
+            (d, at as u64)
+        })
+        .collect()
 }
 
 /// The rows of a function's resolved unit `definition` (§11.9), read
@@ -988,6 +1104,104 @@ pub(crate) mod tests {
         let (local, _) = linkage_bytes("extern \"C\" { void g() { int x; } }", "x", DeclKind::Var);
         let (top, _) = linkage_bytes("extern \"C\" { int x; }", "x", DeclKind::Var);
         assert_eq!(local, top);
+    }
+
+    // The same row: what belongs to one declaration changes places with it.
+    #[test]
+    fn linkage_keeps_what_belongs_to_one_declaration_at_its_place() {
+        let bytes = |one: &str, two: &str, kind| {
+            let src = format!(
+                "typedef char A __attribute__((aligned(16)));\n\
+                 namespace a {{ extern \"C\" {{ {one} }} }}\n\
+                 namespace b {{ extern \"C\" {{ {two} }} }}"
+            );
+            let (bytes, cause) = linkage_bytes(&src, "x", kind);
+            assert_eq!(cause, None, "{src}");
+            bytes
+        };
+        for (plain, other, kind) in [
+            ("int x();", "inline int x();", DeclKind::Function),
+            ("extern int x;", "extern inline int x;", DeclKind::Var),
+            ("extern int x[];", "extern int x[3];", DeclKind::Var),
+            ("extern char x;", "extern A x;", DeclKind::Var),
+            ("int x(int);", "int x(int = 1);", DeclKind::Function),
+            ("int x(int = 1);", "int x(int = 2);", DeclKind::Function),
+            ("int x(int, int = 1);", "int x(int = 1, int = 1);", DeclKind::Function),
+        ] {
+            let (first, second) = (bytes(plain, other, kind), bytes(other, plain, kind));
+            assert_ne!(first, second, "{plain} {other}");
+            assert_ne!(first, bytes(plain, plain, kind), "{plain} {other}");
+        }
+        // Each default says its parameter. A later declaration has those of
+        // the earlier ones too: seven in both, 2 012 012 and 12 12 012.
+        let at = |a: &str| bytes(a, "int x(int, int, int);", DeclKind::Function);
+        assert_ne!(
+            at("int x(int, int, int = 1); int x(int = 1, int = 1, int); int x(int, int, int);"),
+            at("int x(int, int = 1, int = 1); int x(int, int, int); int x(int = 1, int, int);"),
+        );
+        // What says nothing of the entity or of a use writes nothing.
+        for (one, two, kind) in [
+            ("int x(int);", "extern int x(const int y);", DeclKind::Function),
+            ("extern int x;", "extern \"C\" int x;", DeclKind::Var),
+        ] {
+            assert_eq!(bytes(one, two, kind), bytes(two, one, kind), "{one} {two}");
+        }
+    }
+
+    // digest-kinds §5.6, "C language linkage in more than one namespace"
+    // (WP-622): which declarations share a namespace, in declaration order,
+    // and nothing when all of them do.
+    #[test]
+    fn linkage_numbers_the_namespaces_of_a_c_entity() {
+        let decl = |ns: &str| match ns {
+            "" => "extern \"C\" void f();".to_owned(),
+            "block" => "namespace a { extern \"C\" { inline void g() { void f(); } } }".to_owned(),
+            "friend" => {
+                "namespace a { extern \"C\" { struct S { friend void f(); }; } }".to_owned()
+            }
+            _ => format!("namespace {ns} {{ extern \"C\" void f(); }}"),
+        };
+        for (namespaces, want) in [
+            (&["a"][..], &[][..]),
+            (&["a", "a"], &[]),
+            (&["", ""], &[]),
+            (&["a", "b"], &[0, 1]),
+            (&["b", "a"], &[0, 1]),
+            (&["", "a"], &[0, 1]),
+            (&["a", "a::n"], &[0, 1]),
+            (&["a", "block"], &[]),
+            (&["b", "block"], &[0, 1]),
+            (&["", "block"], &[0, 1]),
+            (&["a", "friend"], &[]),
+            (&["b", "friend"], &[0, 1]),
+            (&["a", "b", "a"], &[0, 1, 0]),
+            (&["a", "a", "b"], &[0, 0, 1]),
+            (&["a", "b", "c"], &[0, 1, 2]),
+        ] {
+            let src: Vec<_> = namespaces.iter().map(|ns| decl(ns)).collect();
+            let (bytes, cause) = linkage_bytes(&src.join("\n"), "f", DeclKind::Function);
+            assert_eq!(cause, None, "{namespaces:?}");
+            let mut expected = Stream::new();
+            if !want.is_empty() {
+                expected.uv(2).count(want.len());
+                for &home in want {
+                    expected.uv(home).bool(false).opt(false);
+                }
+                expected.count(0);
+            }
+            expected
+                .opt(true)
+                .tag(crate::tables::linkage_lang::row(&slip_kiln::kiln::ast::decl::LinkageLang::C));
+            assert_eq!(bytes, expected.as_bytes(), "{namespaces:?}");
+        }
+        // Not of a C++ entity, nor of a class member in a linkage block.
+        let (cxx, _) = linkage_bytes(
+            "extern \"C++\" { namespace a { void f(); } } namespace a { void f(); }",
+            "f",
+            DeclKind::Function,
+        );
+        let (one, _) = linkage_bytes("extern \"C++\" { void f(); }", "f", DeclKind::Function);
+        assert_eq!(cxx, one);
     }
 
     // digest-kinds §11.9: the definition class, and WP-026's addition of

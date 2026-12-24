@@ -173,6 +173,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         pending_sites: None,
         pins: None,
         cmdline_skipped: None,
+        c_homes: None,
         read_only_cuts: None,
         made_by: None,
         token_homes: None,

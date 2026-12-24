@@ -1,0 +1,1 @@
+As `definition-stays-in-linkage-block`, with an `inline` function that is only called. clang 19 returns 4 before and after; g++ 14 does not link the image: `acme::hv` is used and never defined. Refused by the `changed` row of the function. The stale row is of `legacy::detail`, which stays as well.

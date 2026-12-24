@@ -1,0 +1,1 @@
+The destination declares `c` with another default argument, and the moved call finds that one. clang 19 and g++ 14 return 7 before and 5 after.

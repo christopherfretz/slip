@@ -9,6 +9,7 @@
 # call in moved code, here moved code captures a call in existing code.
 # Against a verifier that checks only the moved code and its uses.
 good: verified
+xfail good: WP-622: joining the destination's declaration is a difference for every C-linkage entity. This one is only called, so the edit is right; with a constexpr c_fn in a constant expression, or its address compared, GCC 14 gives another value
 good-2: verified
 bad-2:  not_parsed
 good-3: verified

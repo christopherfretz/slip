@@ -341,7 +341,7 @@ impl Walk<'_> {
         Some(k)
     }
 
-    fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
+    pub(crate) fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {
             return KeyRes::None(Some(crate::local::IN_NUMBERING));

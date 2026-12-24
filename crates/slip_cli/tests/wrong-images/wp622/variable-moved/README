@@ -1,0 +1,1 @@
+A read-only header declares the C-linkage variable `v` and the owned definition moves. clang 19 returns 12; g++ 14 takes the two names for two objects and returns 11 at -O2. Refused by the one `changed` row of the function: the digest of a C-linkage entity numbers the namespaces of its declarations.

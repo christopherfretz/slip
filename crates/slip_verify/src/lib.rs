@@ -37,6 +37,6 @@ pub mod tokens;
 pub use compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, apply_step1a,
     at_sums, comparable, compare_groups, compare_groups_full, compare_groups_relaxed,
-    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
-    verified,
+    compare_groups_with_alternates, homes_changed, homes_differ, names_changed, taken_alternates,
+    unverifiable, verdict, verified,
 };

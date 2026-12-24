@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+stayer legacy::detail
+stayer legacy::hv(legacy::N)

@@ -56,6 +56,9 @@ pub(crate) enum Hook {
 pub(crate) const UNIT_TAG: &str = "slip.unit.v1";
 /// `H("slip.type.v1", stream)`: a type digest (`spec/digest.md` §4.2).
 pub(crate) const TYPE_TAG: &str = "slip.type.v1";
+/// The tag of a default argument's digest at a call that uses it
+/// (`spec/digest-kinds.md` §7, `CXXDefaultArgExpr.a`).
+pub(crate) const DEFAULT_TAG: &str = "slip.default.v1";
 
 /// What a pending area writes in place of its rows (WP-024): a `uv` 0,
 /// which no tag is (`spec/digest-kinds.md` §1.4), so the placeholder is

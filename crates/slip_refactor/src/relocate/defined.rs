@@ -22,7 +22,9 @@ use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, OdrUsed, OdrUsesFact};
 use slip_model::transform::FileClass;
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
+use super::{
+    FileCache, NsCache, declared_in_dependency, is_synthetic_or_invalid, namespace_scope_unit,
+};
 
 #[derive(Default)]
 struct PerFileDefined {
@@ -154,6 +156,13 @@ pub(super) fn collect(
         let entry = per_file.entry(file).or_default();
         if is_def {
             entry.defined.insert(key_id);
+            continue;
+        }
+        // The friend names a dependency's entity, which stays whoever defines it (S1).
+        // One of C language linkage has no ownership row for an S2 stay to name.
+        if node.misc().friend() != FriendKind::None
+            && declared_in_dependency(ast, sm, file_cache, e)
+        {
             continue;
         }
 

@@ -129,6 +129,7 @@ fn shard(observer: Digest, round: u64, status: Status, counters: &[(&str, u64)])
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        c_homes: None,
         made_by: None,
         token_homes: None,
         by_outcome: None,

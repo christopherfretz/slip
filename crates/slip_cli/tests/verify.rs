@@ -80,6 +80,8 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+#[path = "verify/wp622_homes.rs"]
+mod wp622_homes;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -1331,19 +1333,14 @@ fn s2_3_declare_one_way_to_each_key() {
         "slip: t.txt:1: refused: the rule of `S` is refused: a rule may not produce the key it \
          matches: it changes nothing"
     );
-    // §2.3, §8.8: a C function moved without a new name writes no rule,
-    // and a note says so; the status is 0.
-    f.write("t.txt", "changed k(int)\nrelocate cfn(int) => :: =\n");
-    let _ = std::fs::remove_file(f.path("d.decl"));
-    let out = declare(&f, &plan, "t.txt", &["--owned", "s"]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
+    // §2.3: nor can a line move an entity with C language linkage, whose key
+    // names no namespace (WP-622).
     assert_eq!(
-        out.stderr,
-        "slip: note: t.txt:2: the entity has C language linkage and keeps its name: the move \
-         changes no key, and the line writes no rule\n"
+        line_error(&f, &plan, "changed k(int)\nrelocate cfn(int) => :: =\n", &["--owned", "s"]),
+        "slip: t.txt:2: refused: the rule of `cfn(int)` is refused: it has C language linkage, so \
+         its key names no namespace, and a line of its own cannot say that its declarations move \
+         without a new name: the line of its namespace moves them"
     );
-    assert!(out.stdout.contains("\nchanged 1\n"), "{out:?}");
-    assert!(out.stdout.lines().nth(1).is_some_and(|l| l.ends_with(" 0")), "{out:?}");
 }
 
 // §8.8: input errors (status 3, nothing written): an unreadable text, a

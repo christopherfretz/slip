@@ -1642,7 +1642,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 }
                 self.write_fn_spec(s, e, spec, definition_class);
                 crate::templ::templ_link(self.w, s, d, templ);
-                self.write_linkage(s, e);
+                for x in self.write_linkage(s, e) {
+                    children.push(BuildTask::Expr {
+                        e: x,
+                        keep_paren: reads_paren(ast, x),
+                        decayed: false,
+                    });
+                }
             }
             DeclKind::Var
             | DeclKind::VarTemplateSpecialization
@@ -1689,7 +1695,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     }
                 }
                 crate::templ::templ_link(self.w, s, d, var.templ);
-                self.write_linkage(s, e);
+                let defaults = self.write_linkage(s, e);
+                debug_assert!(defaults.is_empty(), "a variable has no parameter");
             }
             DeclKind::ParmVar => {
                 let Some(data) = ast.decls.param(d) else {
@@ -1953,6 +1960,16 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             | DeclKind::UnresolvedUsingValue
             | DeclKind::UnresolvedUsingTypename => {
                 crate::own_spelling::using_qualifier(self.w, s, d);
+                // In a block the unit holds what it names (`write_nominee`);
+                // elsewhere its shadows are units of their own.
+                if self.w.is_local(d) && !crate::local::has_shadow_units(self.w, d) {
+                    if kind == DeclKind::Using {
+                        let targets = crate::local::using_targets(ast, d);
+                        self.write_tree_refs_sorted(s, &targets);
+                    } else {
+                        crate::local::dependent_nominee(self.w, s, d);
+                    }
+                }
             }
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {}
             DeclKind::Friend => {
@@ -2459,7 +2476,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         );
     }
 
-    fn write_linkage(&mut self, s: &mut Stream, e: DeclId) {
+    /// Returns the default arguments that follow, a child each.
+    fn write_linkage(&mut self, s: &mut Stream, e: DeclId) -> Vec<ExprId> {
+        let defaults = crate::decl_func::linkage_homes(self.w, s, e);
         match self.w.linkage_spec(e) {
             Some((_, None)) => {
                 s.uv(0).indeterminate(Cause::Unaccounted("ScopeData/aux-lang"));
@@ -2475,6 +2494,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 s.opt(false);
             }
         }
+        defaults
     }
 
     // -----------------------------------------------------------------------
@@ -3656,6 +3676,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         s.uv(0).indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
                     }
                 }
+                crate::expr_init::other_default(self.w, &mut s, e);
                 crate::expr_misc::default_use_names(self.w, &mut s, e);
             }
             ExprKind::CXXDefaultInitExpr => {

@@ -2232,7 +2232,8 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // retired by fix round 3's owner ruling; fix round 4 retires that ruling's
         // `stay_target_partial` and `unfit_stay_owner_moves` too: the harness writes every
         // stayer key as a `stayer` line, verbatim, and `slip declare` covers it,
-        // `spec/verify.md` §2.3. A C-linkage stayer is `c_linkage_stayer` below.)
+        // `spec/verify.md` §2.3. WP-622 retired `c_linkage_stayer`: a C-linkage stayer covers
+        // itself, and its digest says which of its declarations share a namespace.)
         // A policy `stay` target that binds no unit (design 224r §5, ledger row 83): no
         // designator renders as it (`slip units --name`) and no display name equals it
         // whole. P-b took off the pins of targets a designator names (function templates,
@@ -2250,13 +2251,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // WP-228's `stay legacy::inner::*` (a policy wildcard): the harness's binder
         // (ledger row 83) binds names, not wildcards, so it is `unbound no_unit`.
         "stay_target_wildcard" => (H, "H: the harness binds no policy wildcard target"),
-        // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
-        // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept
-        // unfit <key16> <name>`): a C-linkage entity is a member of every namespace one of
-        // its declarations is in, and one key cannot say which (`spec/verify.md` §2.3,
-        // §8). Fails closed, a right image over-rejected until the walk counts a C-linkage
-        // entity's declarations one by one (the C-linkage package, open item O1).
-        "c_linkage_stayer" => (P1, "P1: the plan keeps a C-linkage key, unfit until O1's package"),
         // WP-220 re-check b Q4: a right image rejected because Kiln declares the
         // elaborated `struct MB` of `friend int ::acme::fs<>(struct MB *);` (inside
         // `legacy::A`) in `acme`; clang and gcc find `legacy::MB`. Kiln WP-3868; the
@@ -13528,9 +13522,10 @@ fn rq_c1_clinkage_respelled_rooted() {
 }
 
 /// 195-K c1b: a C function has a declaration in a dependency and an owned
-/// unqualified redeclaration in a moving opening. Kiln WP-4215 records the
-/// redeclaration and WP-4731 certifies that its spelling is kept. Verify
-/// checks the kept definition alongside the respelled call.
+/// unqualified redeclaration in the old root. The definition moved and left
+/// the dependency's declaration in `legacy`: one entity in two namespaces. It
+/// stays with that declaration (WP-622), and `g`, whose call finds it there,
+/// stays with it as in `rq_c1_dep` above.
 #[test]
 fn rq_c1b_clinkage_unqualified_redecl_kept() {
     let files = [
@@ -13545,44 +13540,9 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
         ),
     ];
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
-    let e = engine(&done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
-    assert!(e.refusals.is_empty(), "{:?}", e.refusals);
-    assert_eq!(e.pin_none, 0, "{}", done.summary());
-    let m = engine_text(&done, "m.cpp");
-    assert!(
-        m.contains("namespace acme { extern \"C\" { inline int cf(int) { return 0; } } }"),
-        "{m}"
-    );
-    assert!(m.contains("return ::acme::cf(1);"), "{m}");
+    assert!(done.stays("legacy::cf") && done.stays("legacy::g"), "{}", done.summary());
+    assert_eq!(engine(&done).refusals, ["no_edit +0..0"]);
     assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
-    if verify_target() {
-        assert_eq!(e.verified, Some(true), "{m}");
-    }
-}
-
-/// The verify target's outcome for `done` is exactly the rejection of a
-/// C-linkage stayer `name` (`c_linkage_stayer`, `spec/verify.md` §2.3): `kept
-/// unfit` (and `kept unheld`) of that key, every observer verified, nothing
-/// else. A C-linkage entity a declaration of which stays is kept by the plan,
-/// and verify cannot yet say where its declarations lie, so it never accepts
-/// such a run, right or wrong.
-fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
-    let e = engine(done);
-    let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
-    let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
-        return Err(format!("not a rejection: {outcome:?}"));
-    };
-    let kept = |line: &str, how: &str| {
-        line.strip_prefix(how).and_then(|l| l.split_once(' ')).is_some_and(|(_, n)| n == name)
-    };
-    let ok = r.lines.iter().all(|l| {
-        kept(l, "kept unfit ")
-            || kept(l, "kept unheld ")
-            || l == "verdict not_verified"
-            || l.strip_prefix("observers verified=").is_some_and(|n| n.parse::<u64>().is_ok())
-    });
-    if ok && r.lines.iter().any(|l| kept(l, "kept unfit ")) { Ok(()) } else { Err(r.text.clone()) }
 }
 
 /// WP-252 (`spec/migrate.md` §11.5; Kiln WP-5408): the wp406 C-linkage case

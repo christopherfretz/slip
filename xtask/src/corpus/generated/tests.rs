@@ -74,6 +74,7 @@ fn map_shard(observer: Digest) -> Shard {
         pending_sites: None,
         pins: None,
         cmdline_skipped: None,
+        c_homes: None,
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,

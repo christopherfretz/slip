@@ -314,6 +314,8 @@ mod tests {
                             nominees: Vec::new(),
                             string_qualified: 0,
                             sites: crate::verify_sites::PreSites::default(),
+                            homes: Vec::new(),
+                            equal: Vec::new(),
                         },
                         comparison,
                         None,

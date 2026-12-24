@@ -1,0 +1,1 @@
+KNOWN OVER-REJECTION: as `halves-joined-address`, and the function is only called. clang 19 and g++ 14 return 3 before and after. Verify does not ask how the entity is used. Refused by the one `changed` row of the entity: the digest of a C-linkage entity numbers the namespaces of its declarations.

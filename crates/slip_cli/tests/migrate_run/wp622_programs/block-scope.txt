@@ -1,0 +1,116 @@
+=== bx-address
+value 1
+publishes judged ladders ordinary
+stay legacy::m
+--- m.cpp
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+// apart
+namespace legacy { extern "C" int m() { int w(int); return same(&w) ? 1 : 2; } }
+// apart
+int main() { return legacy::m(); }
+=== bx-address-policyless
+value 1
+publishes judged ladders ordinary
+--- m.cpp
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+// apart
+namespace legacy { extern "C" int m() { int w(int); return same(&w) ? 1 : 2; } }
+// apart
+int main() { return legacy::m(); }
+=== bx-call
+value 3
+publishes judged ladders ordinary
+stay legacy::m
+--- m.cpp
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+// apart
+namespace legacy { extern "C" int m() { int w(int); return w(3); } }
+// apart
+int main() { return legacy::m(); }
+=== bx-ro
+value 3
+publishes judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline int m() { int w(int); return w(3); } inline auto p() { int w(int); return &w; } } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+int main() { return legacy::same(legacy::p()) ? legacy::m() : 9; }
+=== bx-ro-var
+value 3
+publishes judged ladders ordinary
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline const int *p() { extern int v; return &v; } } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" int v; int v = 3; inline bool same(const int *q) { return q == &v; } }
+int main() { return legacy::same(legacy::p()) ? *legacy::p() : 9; }
+=== bx-ro-look
+value 4
+publishes judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline int m() { int w(int); return w(3); } } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+int main() { return legacy::m() + legacy::w(1); }
+=== bx-ro-after
+value 3
+publishes judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline int m() { int w(int); return w(3); } inline auto p() { int w(int); return &w; } } }
+--- m.cpp
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+#include "dep/d.h"
+int main() { return legacy::same(legacy::p()) ? legacy::m() : 9; }
+=== bx-ro-other-tu
+value 3
+publishes judged ladders ordinary
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline int m() { int w(int); return w(3); } inline auto p() { int w(int); return &w; } } }
+--- own.h
+#pragma once
+namespace legacy { extern "C" int w(int); inline bool same(int (*f)(int)) { return f == &w; } int go(int (*)(int)); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int w(int a) { return a; } int go(int (*f)(int)) { return same(f) ? 3 : 9; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { int go(int (*)(int)); }
+int main() { return legacy::go(legacy::p()); }
+=== bx-ro-var-after
+value 3
+publishes judged ladders ordinary
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline const int *p() { extern int v; return &v; } } }
+--- m.cpp
+namespace legacy { extern "C" int v; int v = 3; inline bool same(const int *q) { return q == &v; } }
+#include "dep/d.h"
+int main() { return legacy::same(legacy::p()) ? *legacy::p() : 9; }
+=== bx-ro-member
+value 3
+publishes judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { struct S { static auto p() { int w(int); return &w; } }; } }
+--- m.cpp
+namespace legacy { extern "C" int w(int a) { return a; } inline bool same(int (*f)(int)) { return f == &w; } }
+#include "dep/d.h"
+int main() { return legacy::same(legacy::S::p()) ? 3 : 9; }
+=== bx-ro-look-split
+value 4
+publishes judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" { inline int m() { int w(int); return w(3); } } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" int w(int a) { return a; } }
+namespace legacy { inline bool same(int (*f)(int)) { return f == &w; } }
+int main() { return legacy::m() + legacy::w(1); }

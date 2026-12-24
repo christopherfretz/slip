@@ -353,6 +353,7 @@ fn s8_5_cause_counters() {
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
         token_homes: Vec::new(),
+        c_homes: Vec::new(),
         skipped_group_opener: None,
         relaxed: Vec::new(),
         attempts: Vec::new(),

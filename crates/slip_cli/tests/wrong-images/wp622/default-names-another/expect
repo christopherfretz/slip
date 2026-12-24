@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+findings 2
+finding changed c(int)
+finding changed main()

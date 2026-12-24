@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::{Keys, NoUnitId};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
@@ -1774,6 +1774,13 @@ fn check_complete(
             continue;
         }
         let e = keys.entity(d);
+        // Part of its class, and the entity stays whether it has a member row or not. Its
+        // other owned declarations are checked.
+        if ast.decls.get(d).misc().friend() != FriendKind::None
+            && super::declared_in_dependency(ast, sm, file_cache, e)
+        {
+            continue;
+        }
         if !checked.insert(e) || namespace_scope_unit(ast, keys, d) != e {
             continue;
         }

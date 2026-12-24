@@ -1,0 +1,184 @@
+=== rd-constexpr
+value 41
+gcc 42
+publishes ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" constexpr int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = acme::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== rd-plain
+value 43
+publishes ordinary
+loss judged: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3); } }
+=== rd-plain-both
+value 44
+publishes ordinary
+loss judged: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3) + hv(1); } }
+=== rd-inline
+value 43
+gcc none
+publishes ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" inline int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" inline int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3); } }
+=== rd-plain-addr
+value 41
+gcc 42
+publishes ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return &acme::hv == &legacy::hv ? 1 : 2; } }
+=== jo-constexpr
+value 41
+gcc 42
+publishes ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace acme { extern "C" constexpr int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
+template<class T, int V = acme::look(T{3})> int pick(int) { return 1; }
+template<class T> int pick(...) { return 2; }
+namespace legacy { int o() { return pick<int>(0); } }
+=== jo-plain
+value 43
+publishes ordinary
+loss judged: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3); } }
+=== jo-plain-both
+value 44
+publishes ordinary
+loss judged: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3) + hv(1); } }
+=== jo-inline
+value 43
+gcc none
+publishes ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace acme { extern "C" inline int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" inline int hv(int a) { return a; } }
+namespace legacy { int o() { return acme::look(3); } }
+=== jo-plain-addr
+value 41
+gcc 42
+publishes ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
+namespace legacy { int o(); inline int p() { return 4; } }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * legacy::p(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C"  int hv(int a) { return a; } }
+namespace legacy { int o() { return &acme::hv == &legacy::hv ? 1 : 2; } }
