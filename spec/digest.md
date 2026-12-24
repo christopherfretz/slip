@@ -328,8 +328,12 @@ what the walk visited, and counts each body that no kept stream wrote
 call such a reader verified. The cause alone does not stop `migrate run`: like
 any other `indeterminate` finding whose recorded part is the same in both
 images, it is published and named as not verified (`migrate.md` §8). In the
-programs we have, other rows stop each image that changes such a body so that the
-program does something else; that is no proof for other programs. A rule of the
+programs we have, other rows stop each such image, with one exception: where two
+namespaces declare a function with C linkage with different default arguments, a move
+that changes the value of the second one has no row but `<order>`, and the ordinary
+mode of `migrate run` publishes it. With site ladders and with the judged engine
+nothing is published. The exception is pinned (`derived_rows/c_linkage_defaults.txt`),
+and that other rows stop the rest is no proof for other programs. A rule of the
 gate for `unaccounted` causes is a later unit. A count of 0 says
 that every body is compared, not that the front end selected in it what the
 compilers select: a selection that is wrong in both images is no difference.
@@ -396,13 +400,17 @@ it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
   in these places.
 - The closure of a lambda in a constant array bound
   (`char a[([] { return 7; }())];`, of a variable, a member, an alias, a
-  parameter or a type in an expression). Kiln holds the body, but the array
-  type keeps the bound's value alone, so no stream reaches the lambda. The value
+  parameter or a type in an expression) or in the argument of an attribute that
+  is a constant (`vector_size`, `assume_aligned`, the priority of `constructor`).
+  Kiln holds the body, but the array type and the attribute keep the value
+  alone, so no stream reaches the lambda. The value
   is compared (§2.3 "an operand that only a type or a value holds"), and the
   body runs during translation only, so a change in it that leaves the value
   alone changes nothing the program does; what it instantiated has its own
-  units. The unit that has the array is **not** indeterminate, and an image is
-  accepted without this body compared.
+  units. The unit that has the array or the attribute is **not** indeterminate, and
+  an image is accepted without this body compared. A local class in the lambda with
+  an implicit or defaulted member is the exception: the member has a unit under the
+  closure, which has no number, so the reader is not verified.
 
 Three things the front end keeps where a body stands are not written:
 
