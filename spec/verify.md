@@ -2666,7 +2666,7 @@ Otherwise nothing refuses the image, also when one attempt holds the whole of
 the lookup.
 
 The known forms are in the table, all of them constructed programs. In each a
-read-only file declares the function. But for the last two rows, Clang 19
+read-only file declares the function. But for the last three rows, Clang 19
 keeps the value 7, and GCC 13 and GCC 14 change it as the table says. The value
 changes for one of three reasons:
 
@@ -2686,8 +2686,8 @@ changes for one of three reasons:
 | in the namespace the class leaves, and nothing opens the destination | behind an operand that failed | 50, 7 | trying | every mode | `source` |
 | the same, declared behind the use | at the end of the unit | 9, 7 | check | every mode | `source_late` |
 | in the destination of a second `relocate` line, and nothing opens that of the first | behind an operand that failed | 7, 50 | trying | no mode: a run takes one pair of names | `second_opened` |
-| in the destination, declared behind the use | at the end of the unit, for a class of another namespace that the unit completes behind the use, with a base that moves | 7, 9 | check | every mode | `other_class` |
-| the same | at the end of the unit, in the return type of a function template that is tried | 7, 9 | check | every mode | `deduction` |
+| in the destination, declared before the use | at the end of the unit, for a class of another namespace that is incomplete at the use. The unit completes it behind the use, with a base that moves, and only then the destination is an associated namespace | 7, 9 | check | every mode | `other_class` |
+| in the destination, declared behind the use | at the end of the unit, in the return type of a function template that is tried | 7, 9 | check | every mode | `deduction` |
 | the same | at the end of the unit, in a `requires` expression of a function body | 7, 9 | check | every mode | `requires` |
 | the same | at the end of the unit, in an attempt that another one asks for: a partial specialisation, an alias template | 7, 9 | check | every mode | `later_class`, `later_alias` |
 | in the destination | behind an operand that failed in an attempt of its own: an alias template, also with the lookup in a call of a function template, a default argument of a class template | 7, 50 | trying | every mode | `alias`, `alias_and_call`, `class_default` |
@@ -2697,16 +2697,30 @@ changes for one of three reasons:
 | in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | the ordinary mode | `ordinary_lookup_start` |
 | in the namespace the class leaves | the same | 50, 7, and so Clang | trying | the ordinary mode | `source_start` |
 
+| in the destination, declared before the use | none that the compilers do differently: the checks of `deduction`, `requires`, `later_class` and `later_alias` | 7, 9, and so Clang | check | the ordinary mode | `deduction_first` and so on |
+
 "Every mode" is the ordinary one, the site ladders and the judged engine. An
 inventory of the associated namespaces does not show the two forms of ordinary
-lookup. Verify refuses the last two rows, because one image only defines the
-static member (`derived_only_post`, `derived_only_pre`). So the ladders and the
-engine publish nothing there. The ordinary mode publishes them until WP-609.
+lookup. Verify refuses the last three rows, so the ladders and the engine publish
+nothing there: in two of them one image only defines the static member
+(`derived_only_post`, `derived_only_pre`). The ordinary mode publishes them until
+WP-609.
+
+A `constexpr` variable can have two values without a move and without a lookup
+that fails. A function template has `static constexpr int s =
+__builtin_constant_p(f());`, and `f` is a `constexpr` function that the unit
+defines behind the first use of the template. Clang 19 and 22 give 1, and so
+the front end; GCC 13 and 14 give 0, and GCC 16.1 is reported to do so. Nothing
+in the digest says that the compilers disagree, and an image with the same units
+is verified. If a move makes the name find such an `f`, the units differ and
+verify refuses the image (`two_values`, `two_values_moved`).
 
 The programs are in `slip_cli`'s `tests/common/failed_lookup.rs`, and a module
 `failed_lookup` of `verify` and of `migrate_run` pins them
 (`known_wrong_gcc_looks_a_name_up_where_clang_does_not*`,
 `known_wrong_a_trial_with_a_side_effect_is_published_by_the_ordinary_mode_only`,
+`known_wrong_until_wp609_the_ordinary_mode_publishes_a_check_that_flips`,
+`a_constant_that_asks_for_a_later_definition_has_two_values`,
 and for `second_opened`
 `a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
 

@@ -140,6 +140,16 @@ fn known_wrong_a_trial_with_a_side_effect_is_published_by_the_ordinary_mode_only
     check_at("c++20", &ORDINARY, "trial", &accepted);
 }
 
+/// KNOWN WRONG, a stated limit (`spec/verify.md` §4): the ordinary mode
+/// publishes them, and every compiler goes from 7 to 9. Verify refuses them
+/// (`verify::failed_lookup`). WP-609 is to refuse them in this mode too.
+#[test]
+fn known_wrong_until_wp609_the_ordinary_mode_publishes_a_check_that_flips() {
+    let programs = programs::declared_before_the_use();
+    let accepted: Vec<_> = programs.into_iter().map(|p| Program { said: VERIFIED, ..p }).collect();
+    check_at("c++20", &ORDINARY, "flips", &accepted);
+}
+
 /// Right images that are not published, a stated limit (`spec/verify.md` §8).
 /// Every compiler keeps 7.
 #[test]

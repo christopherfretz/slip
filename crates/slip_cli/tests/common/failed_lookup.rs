@@ -534,23 +534,14 @@ pub fn known_wrong() -> Vec<Program> {
     let source = asked("source", "namespace legacy { int hit(const K<int> &); }\n", SUM, [50, 7]);
     let late = "namespace legacy { int hit(Any); }";
     let late = Late { name: "source_late", second: late, ..LATE }.program([9, 7]);
-    // GCC 7 and 9: the attempt does not name the base, which it learns later.
+    // GCC 7 and 9. The function is declared before the use, but `E` is completed
+    // behind it. Only then its base brings `acme`, and the attempt has no base.
     let class = "namespace legacy { struct B { }; }\nnamespace other { struct E; }\n";
-    let later = ["", "namespace acme { int hit(Any); }"];
-    let base = completed("other_class", later, [class, "other", "legacy::B"], [7, 9]);
-    // GCC 7 and 9: the lookup is in a deduction, or in a plain function.
-    let deduction = "template <class T> constexpr auto g(T t, int) -> decltype(hit(t), 9) \
-                     { return 9; }
-template <class T> constexpr int g(T, long) { return 7; }
-template <class T> constexpr int f(T t) { return g(t, 0); }";
-    let deduction = Late { name: "deduction", user: [deduction, LATE.user[1]], ..LATE };
-    let requires = "template <class T> constexpr int f(T t) \
-                    { if constexpr (requires { hit(t); }) return 9; else return 7; }";
-    let requires = Late { name: "requires", user: [requires, LATE.user[1]], ..LATE };
-    let mut programs =
-        vec![source, late, base, deduction.program([7, 9]), requires.program([7, 9])];
+    let first = ["namespace acme { int hit(Any); }\n", ""];
+    let base = completed("other_class", first, [class, "other", "legacy::B"], [7, 9]);
+    let mut programs = vec![source, late, base];
+    programs.extend(checks_that_flip("", LATE.second));
     programs.extend(behind_a_failure_no_row_shows());
-    programs.extend(declared_behind_an_inner_attempt());
     programs.extend(explicit_constructor());
     programs.push(ordinary_lookup());
     programs.into_iter().map(|p| p.said(VERIFIED)).collect()
@@ -594,14 +585,42 @@ template <class T> constexpr char (&h(int, decltype(g(T())) * = 0))[9];
     ]
 }
 
-/// The function is declared behind the use, and the lookup is in an attempt
-/// that another one asks for. GCC 7 and 9.
-fn declared_behind_an_inner_attempt() -> [Program; 2] {
+/// Checks that another answer of the lookup turns. The lookup is in a deduction,
+/// in a plain function, or in an attempt that another one asks for. The dependency
+/// declares the function before the use (`first`) or behind it (`second`).
+/// GCC 7 and 9.
+fn checks_that_flip(first: &str, second: &str) -> [Program; 4] {
+    let deduction = "template <class T> constexpr auto g(T t, int) -> decltype(hit(t), 9) \
+                     { return 9; }
+template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int f(T t) { return g(t, 0); }";
+    let requires = "template <class T> constexpr int f(T t) \
+                    { if constexpr (requires { hit(t); }) return 9; else return 7; }";
     let class = "template <class U, class Z = void> struct Y { };
 template <class U> struct Y<U, decltype(void(hit(U())))> { using type = int; };";
     let alias = "template <class U> using al = decltype(hit(U()));";
-    [("later_class", class, "typename Y<T>::type()"), ("later_alias", alias, "al<T>()")]
-        .map(|(name, first, asked)| Late { name, first, asked, ..LATE }.program([7, 9]))
+    let by = |name, form: &str, asked, user| {
+        let first = &format!("{first}\n{form}");
+        Late { name, asked, first, user: [user, LATE.user[1]], second, ..LATE }.program([7, 9])
+    };
+    [
+        by("deduction", "", LATE.asked, deduction),
+        by("requires", "", LATE.asked, requires),
+        by("later_class", class, "typename Y<T>::type()", FUNCTION),
+        by("later_alias", alias, "al<T>()", FUNCTION),
+    ]
+}
+
+/// KNOWN WRONG in the ordinary mode only, with every compiler, 7 and 9: the same
+/// checks, but the function is declared before the use, so that Clang finds it too.
+/// Verify refuses them. They turn with WP-609.
+pub fn declared_before_the_use() -> Vec<Program> {
+    let changed = checks_that_flip(LATE.second, "").map(Program::with_clang);
+    let said = |p: &Program| match &*p.name {
+        "later_class" | "later_alias" => "derived_changed 7",
+        _ => "derived_changed 2",
+    };
+    changed.map(|p| Program { name: format!("{}_first", p.name), said: said(&p), ..p }).into()
 }
 
 /// A list `{}` meets a candidate of the destination that it reaches only by an
@@ -686,6 +705,44 @@ int main() {{ return x == 7 ? n : 1; }}
         start("ordinary_lookup_start", "acme", "", ordinary, [7, 50]).said("derived_only_post 1"),
         start("source_start", "legacy", &check, source, [50, 7]).said("derived_only_pre 1"),
     ]
+}
+
+/// The initializer of a `constexpr` variable asks whether `f()` is a constant,
+/// and `f` is defined behind the first use. Clang says yes and GCC says no, and
+/// each keeps its answer. In `two_values` nothing moves: Clang 11, GCC 0. In
+/// `two_values_moved` the move brings the check to such an `f`: Clang 0 and 11,
+/// GCC 0 and 0. Verify refuses that, because the name finds another function.
+pub fn two_values_of_a_constant() -> [Program; 2] {
+    let check = "template <class T> int g() \
+                 { static constexpr int s = __builtin_constant_p(f()); return s; }";
+    let still = format!(
+        "constexpr int f();
+{check}
+int r = g<int>();
+constexpr int f() {{ return 5; }}
+int main() {{ return r * 10 + g<int>(); }}
+"
+    );
+    let dep = "#ifndef SECOND
+int f();
+namespace acme { constexpr int f(); }
+#else
+namespace acme { constexpr int f() { return 5; } }
+#endif
+";
+    let moved = format!(
+        "namespace legacy {{
+{check}
+}}
+int r = legacy::g<int>();
+#define SECOND
+{INCLUDE}int main() {{ return r * 10 + legacy::g<int>(); }}
+"
+    );
+    let still = program("two_values", String::new(), still, [0, 0]).said(VERIFIED);
+    let moved = program("two_values_moved", dep.to_owned(), moved, [0, 0])
+        .said("changed 1, derived_changed 1");
+    [Program { clang: [11, 11], ..still }, Program { clang: [0, 11], ..moved }]
 }
 
 /// Right images that verify refuses, a stated limit: no compiler finds a

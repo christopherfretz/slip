@@ -221,11 +221,20 @@ fn known_wrong_gcc_looks_a_name_up_where_clang_does_not() {
     check("known-wrong", &programs::known_wrong(), MOVE);
 }
 
-/// Every compiler goes from 7 to 50, or from 50 to 7. Only the ordinary mode
-/// publishes these (`migrate_run::failed_lookup`).
+/// Wrong images with every compiler. Only the ordinary mode publishes them
+/// (`migrate_run::failed_lookup`).
 #[test]
-fn a_trial_with_a_side_effect_is_refused() {
-    check("trial", &programs::a_trial_with_a_side_effect(), MOVE);
+fn an_image_that_every_compiler_changes_is_refused() {
+    let mut programs = programs::a_trial_with_a_side_effect();
+    programs.extend(programs::declared_before_the_use());
+    check("every-compiler", &programs, MOVE);
+}
+
+/// A program that has another value with GCC than with Clang before any move
+/// (`spec/verify.md` §4), and a move that makes one: verify refuses that.
+#[test]
+fn a_constant_that_asks_for_a_later_definition_has_two_values() {
+    check("two-values", &programs::two_values_of_a_constant(), MOVE);
 }
 
 /// A stated limit (`spec/verify.md` §8). Every compiler keeps 7.
