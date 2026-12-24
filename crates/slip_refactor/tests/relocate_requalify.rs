@@ -227,6 +227,47 @@ fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
     assert!(offered(body, body + 9).is_none());
 }
 
+/// The candidates for the target of an alias whose spelling is not certified: a macro use in
+/// the moved opening leaves the lookup in the image unknown. Each names the namespace itself,
+/// not a member of it with the same name. C++20.
+#[test]
+fn an_uncertified_alias_target_has_candidates_that_name_the_namespace() {
+    const SOURCE: &str = "#define SAME(x) x\n\
+                          namespace legacy::in { inline int f(int v) { return SAME(v); } }\n\
+                          namespace L = legacy::in;\n\
+                          int u() { return L::f(1); }\n";
+    let c = Case {
+        name: "alias-target-candidates",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    let at = SOURCE.find("legacy::in;").unwrap();
+    let site = claims.judge_sites.iter().find(|s| s.lo as usize == at);
+    let site = site.unwrap_or_else(|| panic!("{:#?}", claims.judge_sites));
+    assert_eq!(site.original, Stance::Refuse);
+    let candidates = site.candidates.iter().map(|c| match &c.action {
+        JudgeAction::Replace(text) => (c.rung, String::from_utf8_lossy(text)),
+        JudgeAction::Keep => (c.rung, "keep".into()),
+    });
+    let expected = [
+        (JudgeRung::Reroot, "acme::in".into()),
+        (JudgeRung::Full, "acme::in".into()),
+        (JudgeRung::Rooted, "::acme::in".into()),
+    ];
+    assert_eq!(candidates.collect::<Vec<_>>(), expected);
+}
+
 /// WP-630. What a template's definition finds for a name that a specialization can look
 /// up again gives the judge something to try, unless a base of the object can hide the
 /// name: the class of `n` has a base `T`, and the class of `t` is not known at all. The
