@@ -28,6 +28,7 @@ impl Projection {
     /// the budget. If two more like the one before the latest stay do not fit in
     /// it, then all that the rejected readers read stays: a chain of stays does
     /// not take from the run what it does not touch.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
