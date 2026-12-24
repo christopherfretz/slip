@@ -1270,7 +1270,6 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // `local::stream_source`, which numbering an owner reads from.
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
-        w.unit.local.holder = Some(e);
         crate::local::begin_unit(w, e);
         crate::operands::begin(w, e, Some(from));
         let mut s = Stream::new();

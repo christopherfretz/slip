@@ -287,7 +287,7 @@ fn std_initializer_list_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, 
 pub(crate) fn compound_literal_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     run(w, s, e, compound_literal_rows);
     let n = node(w, e);
-    if (n.aux != 0 || n.b != 0)
+    if n.aux != 0
         && let Some(x) = ExprId::try_new(n.a)
     {
         w.hold_expr(x);

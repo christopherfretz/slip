@@ -1589,11 +1589,11 @@ impl<'a> Walk<'a> {
     /// not a comparison of a body (digest §2.2 "Every body is in one
     /// unit"). An expression in an argument list of the stream is walked
     /// in full too, also a dependent one, which is a profile there
-    /// ([`Walk::own_args`]).
+    /// ([`Walk::own_args`]); one in a type of the list is in no kept stream
+    /// (`local::detached`), and a key puts the list aside.
     fn in_held_stream(&self) -> bool {
-        let args = self.own_args && self.in_key == 0 && self.type_nesting == 0;
         let own = self.unit_level() && self.unit.expr.profile.is_none();
-        (own || args) && self.in_kept_stream() && self.unit.operands.writing == 0
+        (own || self.own_args) && self.in_kept_stream() && self.unit.operands.writing == 0
     }
 
     /// Whether what is written now goes straight into a unit stream: not

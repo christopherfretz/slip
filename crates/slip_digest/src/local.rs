@@ -865,20 +865,19 @@ pub(crate) fn operand_type(w: &Walk<'_>, t: DeclId) -> bool {
     operand_home(w, t).is_some_and(|u| u == w.ast.first(t))
 }
 
-/// The state of the unit of `e` before its stream, when `e` is an
-/// operand's local type ([`operand_type`]): as [`local_type`] and
-/// [`lambda_expr`] leave it for a type written in place.
+/// The state of the unit of `e` before its stream, in both of its
+/// writings: `e` holds it, and an operand's local type ([`operand_type`]),
+/// which is a closure, leaves what [`local_type`] and [`lambda_expr`] leave
+/// for one written in place. A type that a statement declares, the only one
+/// with a name, is in the stream of what declares it.
 pub(crate) fn begin_unit(w: &mut Walk<'_>, e: DeclId) {
+    w.unit.local.holder = Some(e);
     if !operand_type(w, e) {
         return;
     }
     let t = w.ast.first(e);
-    w.unit.local.written.insert(t);
     if let (Ok(o), Ok(n)) = (owner_of(w, t), type_number(w, t)) {
         w.unit.local.next.insert(o, n + 1);
-    }
-    if is_named_local(w, t) {
-        w.unit.local.scopes.push(t);
     }
     if is_closure(w, t) && generic_closure(w, t) {
         w.unit.has_templated_stream = true;
@@ -1312,11 +1311,9 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if !w.unit.local.written.insert(t) {
         return;
     }
-    // A unit of its own, which writes what the type is.
+    // A unit of its own, which writes what the type is. The operand's type
+    // entry has queued it.
     if w.unit.operands.writing > 0 && operand_type(w, t) {
-        if w.in_own_stream() {
-            crate::units::demand(w, t);
-        }
         return;
     }
     if let Ok(o) = owner_res(w, t) {
@@ -2564,6 +2561,36 @@ mod tests {
                 assert_eq!(units.len(), 1, "{std}");
                 let c = named(w, "c", DeclKind::Var)[0];
                 assert_eq!(super::unit_of(w, c), Some(units[0]), "{std}");
+                // The inner one follows the outer one in its unit too.
+                for u in out {
+                    assert_eq!(u.cause(), None, "{std}: {:?}", u.entity);
+                }
+            })
+            .expect("the snippet parses without errors");
+        }
+    }
+
+    // What the function declares after an operand's closure is the
+    // function's again, not the closure's.
+    #[test]
+    fn a_type_after_a_closure_in_an_operand_is_the_functions() {
+        for std in ["c++20", "c++23"] {
+            let src = "int g() { decltype([] { struct P { int m; }; return 7; }) l; \
+                       struct Q { int m; } q { 1 }; auto in = [] { int b = 0; return b; }; \
+                       return l() + q.m + in(); }";
+            run_files(&[("main.cpp", src)], std, |w, out, _| {
+                let g = named(w, "g", DeclKind::Function)[0];
+                let units = out.iter().filter_map(|u| u.entity);
+                let units = units.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                assert_eq!(units.len(), 1, "{std}");
+                for (name, kind, unit) in [
+                    ("P", DeclKind::CXXRecord, units[0]),
+                    ("Q", DeclKind::CXXRecord, g),
+                    ("b", DeclKind::Var, g),
+                ] {
+                    let d = named(w, name, kind)[0];
+                    assert_eq!(super::unit_of(w, d), Some(unit), "{std}: {name}");
+                }
             })
             .expect("the snippet parses without errors");
         }
@@ -2855,6 +2882,20 @@ mod tests {
             assert_eq!(cause, Some(super::DETACHED_SCOPE_NAMES));
             assert_eq!(w.unit.local.holder, Some(h));
             assert!(!w.unit.local.detached);
+        });
+    }
+
+    // digest §2.2 "Every body is in one unit": a key or a content digest
+    // that an argument list asks for is not the list, and the list goes on
+    // after it.
+    #[test]
+    fn a_key_in_an_argument_list_is_not_the_list() {
+        with_walk("int h() { return 0; }\n", |w| {
+            w.own_args = true;
+            let saved = w.take_types();
+            assert!(!w.own_args);
+            w.restore_types(saved);
+            assert!(w.own_args);
         });
     }
 
