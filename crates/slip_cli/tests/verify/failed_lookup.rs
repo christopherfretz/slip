@@ -306,3 +306,6 @@ fn one_program_of_each_family_ends_the_same_at_the_other_standards() {
         check_at(standard, "families", &programs, TWO_MOVES);
     }
 }
+
+#[path = "zz_round2.rs"]
+mod zz_round2;
