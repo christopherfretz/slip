@@ -189,7 +189,18 @@ impl Slip {
 }
 
 impl Drop for Slip {
+    /// Of a test that failed: `SIGTERM` first, so that `slip` ends its
+    /// workers. They have process groups of their own and may be waiting at
+    /// a named pipe for ever. §7 gives it 15 s for that.
     fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = proc::tool("kill").args(["-TERM", &self.0.id().to_string()]).status();
+            let start = Instant::now();
+            while matches!(self.0.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(20)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -310,12 +321,12 @@ fn slots_held_by_a_slip_that_is_ended() {
             assert!(kill.unwrap().success());
             let (status, stderr) = slip.end();
             assert!(!status.success(), "{stderr}");
-            assert_eq!(server.drain(missing).len(), 5 - missing, "{form:?} SIG{signal}");
             // Without `slip` they end once their jobs do.
             wait_until("the workers to end", || {
                 project.try_release();
                 workers.iter().all(|worker| gone(worker))
             });
+            assert_eq!(server.drain(missing).len(), 5 - missing, "{form:?} SIG{signal}");
         }
     }
 }
@@ -474,6 +485,7 @@ fn terminal_does_not_become_the_controlling_one() {
 fn background_group_of_the_terminals_session_is_stopped() {
     const LEADER: &str = r#"
 import os, signal, subprocess, sys
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))   # to the `finally`
 end = os.open(sys.argv[1], os.O_RDWR)   # a session leader without a terminal: this one becomes it
 slip = subprocess.Popen(sys.argv[2:], process_group=0, stdout=subprocess.DEVNULL)
 try:
