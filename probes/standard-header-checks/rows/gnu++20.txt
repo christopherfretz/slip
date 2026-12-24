@@ -1,0 +1,47 @@
+memory | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 1
+    13e123453119b29b | (no name) | compare - | before and after equal
+iterator | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 1
+    13e123453119b29b | (no name) | compare - | before and after equal
+iostream | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 1
+    13e123453119b29b | (no name) | compare - | before and after equal
+vector | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 14
+    59dcd257fc58bf39 | (no name) | iterator_concepts.h - | before and after equal
+    5b2ce36d9a5fd102 | (no name) | iterator_concepts.h - | before and after equal
+    647b8b43b4548619 | (no name) | concepts - | before and after equal
+    73a5e091df8e73f0 | (no name) | iterator_concepts.h - | before and after equal
+    789b5962f1ede737 | (no name) | iterator_concepts.h - | before and after equal
+    ba9de7b5ff98ff72 | (no name) | iterator_concepts.h - | before and after equal
+    bd9850af74762a65 | (no name) | iterator_concepts.h - | before and after equal
+    d47609a4a67e6c8b | (no name) | iterator_concepts.h - | before and after equal
+    ec8d6d5507ec891d | (no name) | iterator_concepts.h - | before and after equal
+    f7631cc16c67d923 | (no name) | iterator_concepts.h - | before and after equal
+    3da79ff0171f2dda | bindings in the satisfaction of std::__detail::__has_member_element_type<std::_Bit_const_iterator> | iterator_concepts.h 260 | before and after equal
+    1d721ea7a9ef1ac8 | bindings in the satisfaction of std::ranges::__cust_imove::__adl_imove<const std::_Bit_const_iterator &> | iterator_concepts.h 109 | before and after equal
+    0ce887ddce1b12ef | bindings in the satisfaction of std::ranges::__cust_imove::__adl_imove<const std::_Bit_iterator &> | iterator_concepts.h 109 | before and after equal
+functional | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 14
+    3da79ff0171f2dda | (no name) | iterator_concepts.h - | before and after equal
+    59dcd257fc58bf39 | (no name) | iterator_concepts.h - | before and after equal
+    5b2ce36d9a5fd102 | (no name) | iterator_concepts.h - | before and after equal
+    73a5e091df8e73f0 | (no name) | iterator_concepts.h - | before and after equal
+    789b5962f1ede737 | (no name) | iterator_concepts.h - | before and after equal
+    ba9de7b5ff98ff72 | (no name) | iterator_concepts.h - | before and after equal
+    bd9850af74762a65 | (no name) | iterator_concepts.h - | before and after equal
+    d47609a4a67e6c8b | (no name) | iterator_concepts.h - | before and after equal
+    ec8d6d5507ec891d | (no name) | iterator_concepts.h - | before and after equal
+    f7631cc16c67d923 | (no name) | iterator_concepts.h - | before and after equal
+    1d721ea7a9ef1ac8 | bindings in the satisfaction of std::ranges::__cust_imove::__adl_imove<const std::_Bit_const_iterator &> | iterator_concepts.h 109 | before and after equal
+    0ce887ddce1b12ef | bindings in the satisfaction of std::ranges::__cust_imove::__adl_imove<const std::_Bit_iterator &> | iterator_concepts.h 109 | before and after equal
+algorithm | engine rejected | verify not_verified
+  not waived: unaccounted spelling/decltype | kind alias | keys 1
+    5abfe2d9b66dee55 | bindings in alias std::ranges::borrowed_subrange_t<type-parameter-0-0> | ranges_util.h 466 | before and after equal
+three-way | engine rejected | verify not_verified
+  not waived: unaccounted substitution/row-unresolved | kind satisfaction | keys 1
+    7f918a84356fcd41 | bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *&, void *&> | compare 529 | before and after equal
+alias-names | engine rejected | verify not_verified
+  not waived: unaccounted spelling/decltype | kind alias | keys 1
+    397cf4825c4d6f0b | bindings in alias result<type-parameter-0-0> | m.cpp 4 | before and after equal
