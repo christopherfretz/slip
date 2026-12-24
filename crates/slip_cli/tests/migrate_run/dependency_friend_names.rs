@@ -3,6 +3,8 @@
 //! `Arg` in the namespace that holds the class, so each name that lookup finds at
 //! the scope of a namespace has its path too. `migrate` builds and runs the
 //! sources and the image with Clang and with each GCC of the host.
+use std::fmt::Write as _;
+
 use super::dependency_friend_programs::End::{Moves, Nothing, Stays, StaysAlone};
 use super::dependency_friend_programs::check;
 use super::dependency_friends::{MODES, OTHER_IMAGE, STANDARDS, assert_writes, migrate};
@@ -275,7 +277,7 @@ fn assert_friends<'a>(
     for (n, (form, call, friend)) in forms.enumerate() {
         let number = |text: &str| text.replace('$', &n.to_string());
         owned += &(number(&form) + "\n");
-        calls += &format!("  if ({} != 7) return {};\n", number(call), 100 + n);
+        writeln!(calls, "  if ({} != 7) return {};", number(call), 100 + n).unwrap();
         friends.push(number(friend));
     }
     let main = format!(

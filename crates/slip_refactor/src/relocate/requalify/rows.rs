@@ -3554,6 +3554,7 @@ mod tests {
         FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
         RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
+    use slip_kiln::kiln::source::{Loc, Span};
 
     use super::super::world::Side;
     use super::RowClass;
