@@ -1173,19 +1173,21 @@ fn befriends_dependency(unit: &Unit<'_>, file_cache: &mut FileCache<'_>, d: Decl
     entity.is_some_and(|e| declared_in_dependency(ast, unit.sm(), file_cache, e))
 }
 
-/// Whether some declaration of `d`'s entity that is no friend is written in a
-/// read-only file. Such an entity stays in every observer (S1), and a path
-/// finds it.
+/// Whether a read-only file declares `d`'s entity where a lookup in its
+/// namespace finds it: not as a friend and not at block scope. Such an entity
+/// stays in every observer (S1), and a path finds it.
 fn declared_in_dependency(
     ast: &Ast,
     sm: &SourceManager,
     file_cache: &mut FileCache<'_>,
     d: DeclId,
 ) -> bool {
-    ast.redecls_of(ast.entity_key(d)).map(|r| ast.decls.get(r)).any(|r| {
-        r.misc().friend() == FriendKind::None
+    ast.redecls_of(ast.entity_key(d)).any(|r| {
+        let row = ast.decls.get(r);
+        row.misc().friend() == FriendKind::None
+            && !is_block_scope_namespace_member(ast, r)
             && file_cache
-                .expansion_file(sm, r.loc())
+                .expansion_file(sm, row.loc())
                 .is_some_and(|(_, class)| class == FileClass::ReadOnly)
     })
 }

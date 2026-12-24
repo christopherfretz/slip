@@ -1774,16 +1774,17 @@ fn check_complete(
             continue;
         }
         let e = keys.entity(d);
-        if !checked.insert(e) || namespace_scope_unit(ast, keys, d) != e {
-            continue;
-        }
-        let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-        // Part of its class, and the entity stays whether it has a member row or not.
+        // Part of its class, and the entity stays whether it has a member row or not. Its
+        // other owned declarations are checked.
         if ast.decls.get(d).misc().friend() != FriendKind::None
             && super::declared_in_dependency(ast, sm, file_cache, e)
         {
             continue;
         }
+        if !checked.insert(e) || namespace_scope_unit(ast, keys, d) != e {
+            continue;
+        }
+        let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
         if !recorded.contains(&key) {
             let name = slip_digest::display_name(ast, e);
             return Err(format!(

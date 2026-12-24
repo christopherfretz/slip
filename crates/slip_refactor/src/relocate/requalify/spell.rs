@@ -416,10 +416,9 @@ pub(super) fn split_lookup_spelling(
         .map_err(|_| R::MacroSplitKilnRefused)?;
     let symbols = ask.unit.ast().symbols();
     let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
-    let rooted = !befriends_function(ask);
     let candidate = BuiltSpelling::certified(
-        Spelled::Replace(spelled(rooted, path, anchor, 3)),
-        if rooted { JudgeRung::Rooted } else { JudgeRung::Full },
+        Spelled::Replace(spelled(true, path, anchor, 3)),
+        JudgeRung::Rooted,
     );
     checked(ask, candidate.candidate).map(|candidate| (candidate.spelling, stringized))
 }
@@ -478,7 +477,7 @@ pub(super) fn judge_spellings(
         Ok(built) => (built.rung, checked(ask, built.candidate)),
         Err(reason) => (form.rung(), Err(reason)),
     };
-    let initial = build(first_form(ask, p0));
+    let initial = build(p0.into());
     let start = initial.0;
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
