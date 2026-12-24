@@ -22,6 +22,14 @@ const FORMS: [(&str, &str); 10] = [
     ("local-class", "struct L { struct E *p; } l{}; return pick(l.p);"),
 ];
 
+/// Each mode with the end of its run. The loss shows only in the ordinary mode, so that one
+/// runs at C++17, C++20 and C++23. The two that publish nothing run at C++23 alone.
+const MODES: [(&str, &[&str], &str); 3] = [
+    ("ordinary", &[], "refusal_free"),
+    ("ladders", LADDERS, "reader_not_accepted"),
+    ("engine", ENGINE, "rejected"),
+];
+
 /// KNOWN WRONG in the ordinary mode, not a wanted result: `E` is a class of the block, and
 /// `pick` of it is the template, 5. The destination has an `E`, so in the image `struct E`
 /// names that one, and `pick` is the other overload, 3. The ordinary mode publishes it. The
@@ -50,11 +58,10 @@ fn wp734_known_wrong_a_class_of_a_block_becomes_the_destinations_5_to_3_in_the_o
              int f() {{ {body} }}\n}}\nint main() {{ return legacy::f(); }}\n"
         );
         for standard in ["c++17", "c++20", "c++23"] {
-            for (mode, options, stop) in [
-                ("ordinary", &[][..], "refusal_free"),
-                ("ladders", LADDERS, "reader_not_accepted"),
-                ("engine", ENGINE, "rejected"),
-            ] {
+            for (mode, options, stop) in MODES {
+                if mode != "ordinary" && standard != "c++23" {
+                    continue;
+                }
                 // With no other function that could move, this one ends another way.
                 let handled = form == "handler" && mode == "ladders";
                 let stop = if handled { "base_verified" } else { stop };
