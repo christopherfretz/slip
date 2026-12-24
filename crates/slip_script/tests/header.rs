@@ -608,10 +608,13 @@ fn each_absent_compiler_is_a_counted_skip() {
     let bin = s.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let path = std::env::var_os("PATH").unwrap();
-    // Only the oracle and plain g++: every other candidate is absent.
+    // Only the oracle and plain g++ (when present on PATH): every other
+    // candidate is absent.
     for name in ["clang++-19", "g++", "ld", "as"] {
-        let real = std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.exists()).unwrap();
-        std::os::unix::fs::symlink(real, bin.join(name)).unwrap();
+        if let Some(real) = std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.exists())
+        {
+            std::os::unix::fs::symlink(real, bin.join(name)).unwrap();
+        }
     }
     let out = proc::program(std::env::current_exe().unwrap())
         .env("PATH", &bin)

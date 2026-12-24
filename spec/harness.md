@@ -1507,7 +1507,9 @@ off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 `SLIP_REQUIRE_ALL=1` on every `test`, `kiln`, and doc-test (`--doc`) run to
 enforce gate prerequisites (the tools and headers `preflight` checks, plus
 build-order requirements such as the `slip` binary in `verify_cli_part2`).
-Host properties (volume case folding, mount trust, uid 0) and the fixed
+Host properties (volume case folding, mount trust, uid 0), optional test
+compilers (subject to `SLIP_CI_REQUIRE_NO_SKIPS` and the hosted gate's
+required-compiler check in `.github/scripts/gate-slice.sh`), and the fixed
 item-7 dump-size limit stay `SKIP` and are surfaced and counted in the
 `skips:` summary. `cargo xtask ci` deliberately removes `SLIP_REQUIRE_ALL`
 from the environment of `transform` and `clang-lint`, whatever the caller
