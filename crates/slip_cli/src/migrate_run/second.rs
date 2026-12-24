@@ -547,7 +547,8 @@ impl Images {
     }
 
     /// The counts for the summary, and as a line of the output: those of
-    /// `image`, or of the last one if the run ends with none.
+    /// `image`, or of the last one if the run ends with none. An image that
+    /// changes no file of any reader gets no line.
     pub fn readers(&self, image: Option<Digest>) -> (Value, Option<String>) {
         let image = image.or(self.last);
         let Some(counts) = image.and_then(|image| self.counts(image)) else {
@@ -558,7 +559,7 @@ impl Images {
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
         );
         let fields = counts.map(|(name, n)| (name, json_u64(n as u64)));
-        (json_obj(fields.to_vec()), Some(line))
+        (json_obj(fields.to_vec()), (unread < readers).then_some(line))
     }
 
     /// What the comparison said of `image`, for the summary.
@@ -664,5 +665,13 @@ pub(super) mod tests {
         let counts = images.counts(image).unwrap();
         assert_eq!(counts.map(|(_, n)| n), [5, 1, 2, 1, 1]);
         assert!(images.counts(id(8)).is_none());
+        assert!(images.readers(Some(image)).1.is_some());
+        // Everything stayed: the counts are in the summary, and no line.
+        images.add(id(7), 2, [1, 2].map(id), BTreeMap::new());
+        let (counts, line) = images.readers(Some(id(7)));
+        assert_eq!(counts.get("no_changed_file"), Some(&json_u64(2)));
+        assert_eq!(line, None);
+        // The same for a run that ends without an image: the last one counts.
+        assert_eq!(images.readers(None), (counts, None));
     }
 }
