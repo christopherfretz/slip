@@ -896,9 +896,8 @@ pub(crate) fn made_by_another(w: &Walk<'_>, d: DeclId) -> bool {
     let in_instantiated_body = || {
         let function = w.ast.decls.lexical_ctx(d);
         let mut contexts = std::iter::successors(function, |&f| w.ast.decls.get(f).ctx());
-        // With any other kind the body is written in source: `d` is read by
-        // the unit (`in_templated_body`), or is in a pattern that nothing
-        // instantiated.
+        // With any other kind the unit reads `d` (`in_templated_body`), or
+        // `d` is in a pattern that nothing instantiated.
         implicit_from(w, function)
             || contexts.find_map(|f| own_spec_kind(w, f)) == Some(SpecKind::ImplicitInstantiation)
     };

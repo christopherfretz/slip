@@ -343,9 +343,11 @@ The declarations *made* are, of a function or function template `e`, those
 instantiated outside their class (digest §2.2) and the block-scope
 `extern` declarations of instantiated functions, but for those that the
 unit reads. The call operator of a generic lambda is such a function when
-Kiln records it as an implicit instantiation. The *carriers* are the
-declarations the unit reads (`Walk::redecls`). So a declaration that the
-unit reads adds nothing, and any other that an instantiation made can:
+Kiln records it as an implicit instantiation, and so is a member function of
+a local class in its body. A plain lambda there has no such record: the
+nearest context that has one says whether it is instantiated. The *carriers*
+are the declarations the unit reads (`Walk::redecls`). So a declaration that
+the unit reads adds nothing, and any other that an instantiation made can:
 where only friends of instantiated classes declare `e`, the unit reads
 these friends, and a block-scope declaration still adds. There is no row
 when no declaration is made, or when nothing is added. Else `tag 1539`,
@@ -376,7 +378,7 @@ does when a later one has the default from the friend. In the same way an
 `inherited` attribute of a carrier written in source is not the carrier's.
 
 What is read is what Kiln records on the declarations of `e`'s chain, and
-`e` is a function or a function template. The row does not have four cases,
+`e` is a function or a function template. The row does not have five cases,
 and an image with them compares equal (known wrong, all pinned in
 `slip_cli/tests/migrate_run/one_image_addition.rs`):
 
@@ -395,6 +397,11 @@ and an image with them compares equal (known wrong, all pinned in
   is instantiated outside its class (digest §2.2) is read from the kind of the
   class and its contexts, and local entities have none, so the friend does not
   count as made. g++ 13 and 14 act on its `constructor`. Owner: WP-711;
+- a block-scope declaration in a lambda in the initialiser of a variable
+  template or in a default argument of a function template: the variable or
+  the function is not a context of the lambda, so the declaration does not
+  count as made. clang++ 19 and 22 act on its `const`. Only the ordinary
+  mode accepts the image. Owner: WP-711;
 - a variable: what an instantiated block-scope declaration adds to one
   (`extern __attribute__((weak)) int var;`, or an `asm` label) is in no
   unit. clang++ 19 and 22 act on both. Owner: WP-711.
