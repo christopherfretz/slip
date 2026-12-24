@@ -1671,3 +1671,6 @@ fn units_diff_replays_a_reader_that_a_skipped_include_refuses() {
         assert!(diff.1.lines().any(|l| l == "equal"), "{answer:?}: {}", diff.1);
     }
 }
+
+#[path = "zz_replay_of_a_missing_name.rs"]
+mod zz_replay_of_a_missing_name;
