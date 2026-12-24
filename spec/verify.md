@@ -2646,18 +2646,18 @@ class has it. The class and all these pairs are accepted together when
 - each of these pairs, and the class without its `Member` sites, passes step
   2r as above, with the selection rows of each instantiation in the relaxed
   digest;
-- the operand unit under `k` (`digest.md` §2.4) equals that under `k'`. The
-  condition holds a constant or a type by what it is, so a name that is
-  written only inside one is in the operand unit alone, and step 3 leaves an
-  operand unit on one side to the finding of its parent, which is dropped
-  here. In `static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok)` a
-  `make` that arrives can be selected, have the same size and still
-  instantiate something with an effect;
 - none of the keys has a derived unit (step 4) or an alternate (step 1a), or
   is named by an exemption (step 2). An indeterminate unit has no
   `RelaxedUnit`, so steps 1 and 1b keep theirs.
 
 If one condition fails, the class and all its assertions keep their findings.
+The operand units under `k` and `k'` (`digest.md` §2.4) go with the pair and
+may differ. The condition holds a constant or a type by what it is, so a name
+that is written only inside one is in the operand unit alone: in
+`static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok)` a `make` that
+arrives can be selected and have the same size. The assertion then still
+holds. If `make` has an effect, that is in what the call instantiates, which
+has units of its own: one that only the post-image has, or one that differs.
 An accepted pair of assertions is recorded under `k'`; the class is recorded
 only if it differs in more than its list. Without an instantiation the site of
 the assertion has no row, and the closed world decides (§9.3).

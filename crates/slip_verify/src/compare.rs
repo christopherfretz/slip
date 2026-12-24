@@ -1298,7 +1298,9 @@ fn relaxed_pair(
 struct ListedMembers {
     /// The class, and both keys of each assertion.
     keys: Vec<Digest>,
-    /// The operand units of the assertions, under both keys.
+    /// The operand units of the assertions, under both keys. What they name
+    /// may differ: the effect of an assertion is what its evaluation
+    /// instantiates, and that has units of its own.
     operands: Vec<Digest>,
     /// The pair of each assertion, under the key of the post-image, and that
     /// of the class if it differs in more than its list.
@@ -1343,13 +1345,6 @@ fn listed_members<'a>(
         let [(gone_p, gone_q), _] = units(gone);
         let [(new_p, new_q), _] = units(new);
         let ([from], [], [], [to]) = (gone_p, gone_q, new_p, new_q) else { return None };
-        // What its operands name is in no digest of its own, but in a unit
-        // under its key that step 3 leaves to the finding of its parent.
-        let operands = [gone, new].map(|k| Key::operands_of(k).id());
-        let ([_, (before, _)], [_, (_, after)]) = (units(operands[0]), units(operands[1]));
-        if !unit_equal(before, after) {
-            return None;
-        }
         let before = find_relaxed(cx.pre, from.class, gone, from.digest)?;
         let after = find_relaxed(cx.post, to.class, new, to.digest)?;
         let pair = relaxed_pair(before, after, differing_file(gone_p, new_q), site)?;
@@ -1358,7 +1353,7 @@ fn listed_members<'a>(
         }
         out.accepted.push(pair);
         out.keys.extend([gone, new]);
-        out.operands.extend(operands);
+        out.operands.extend([gone, new].map(|k| Key::operands_of(k).id()));
     }
     if out.accepted.is_empty() {
         return None;

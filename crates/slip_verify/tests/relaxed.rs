@@ -1614,18 +1614,20 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
     let refused = || vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))];
     assert_eq!(Listed::new().compare(), (vec![d(11)], vec![]));
 
-    // The operand units go with their assertions when they are equal.
+    // The operand units go with their assertions, equal or not.
     let [gone, new] = [10, 11].map(|k| slip_model::keys::Key::operands_of(d(k)).id());
-    let mut equal = Listed::new();
-    equal.derived(&[(gone, 0x40, 4)], &[(new, 0x40, 4)]);
-    assert_eq!(equal.compare(), (vec![d(11)], vec![]));
+    for before in [&[(gone, 0x40, 4)][..], &[(gone, 0x41, 4)], &[]] {
+        let mut listed = Listed::new();
+        listed.derived(before, &[(new, 0x40, 4)]);
+        assert_eq!(listed.compare(), (vec![d(11)], vec![]), "{before:?}");
+    }
 
     let units = |l: &mut Listed, after: bool, units: Vec<Unit>| {
         let side = if after { &mut l.post } else { &mut l.pre };
         side[0] = group(GroupClass::Declared, b"/a.h", units);
     };
     type Break<'a> = (&'a str, &'a dyn Fn(&mut Listed), Vec<(FindingKind, Digest)>);
-    let rows: [Break<'_>; 15] = [
+    let rows: [Break<'_>; 13] = [
         ("open world", &|l| l.closed_world = false, refused()),
         (
             "no site of the assertion differs",
@@ -1642,8 +1644,6 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
             },
             refused(),
         ),
-        ("operands differ", &|l| l.derived(&[(gone, 0x40, 4)], &[(new, 0x41, 4)]), refused()),
-        ("operands in one image", &|l| l.derived(&[], &[(new, 0x41, 4)]), refused()),
         (
             "two units before",
             &|l| units(l, false, vec![u(1, 0x21), u(10, 0x31), u(10, 0x33)]),

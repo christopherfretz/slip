@@ -57,12 +57,24 @@ template <unsigned N> constexpr int len(const char (&)[N]) { return Sizer<N, uns
 /// Used by nothing that is compared.
 const UNUSED: &str = "return 7 + K().k;";
 
+/// A call that is written only as a value inside the condition.
+const ARRAY: &str =
+    "template <class A, unsigned long N> struct Arr { static constexpr bool ok = N == 1; };\n";
+const IN_OPERAND: &str = "static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok);";
+
+fn class(members: &str) -> String {
+    format!("template <class T> struct S {{ {members} static constexpr int v = 0; }};\n")
+}
+
 /// The two forms of a large code base, with one instantiation, with two and
-/// with none. 7 before and after. The ordinary mode has no closed world to
-/// rest a definition on, and changes nothing.
+/// with none, and an operand that takes another plain function. 7 before and
+/// after. The ordinary mode has no closed world to rest a definition on: its
+/// end is pinned here, an empty patch at `base_verified`.
 #[test]
 fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
-    let own = compares();
+    let plain = "constexpr char make(int, int) { return 1; }\n";
+    let own = format!("{}{plain}", compares());
+    let operand = format!("{ARRAY}{}{}", plain.replace("int)", "long)"), class(IN_OPERAND));
     for (name, template, body) in [
         ("bits-once", SPARE_BITS, "return acme::Pair<int *, 2>{23}.bits() + K().k;"),
         (
@@ -74,6 +86,8 @@ fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_k
         ("size-once", SMALL_SIZE, "return acme::len(\"abcdef\") + K().k;"),
         ("size-twice", SMALL_SIZE, "return acme::len(\"abc\") + acme::len(\"ab\") + K().k;"),
         ("size-unused", SMALL_SIZE, UNUSED),
+        ("operand", &operand, "return acme::S<int>::v + 7 + K().k;"),
+        ("operand-unused", &operand, UNUSED),
     ] {
         let program = arrives(&own, "", template, body);
         for standard in ENDS {
@@ -92,7 +106,7 @@ fn wp782_an_assertion_that_gains_operators_changes_nothing_in_the_open_world() {
     for (name, body) in [("open-used", "return acme::len(\"abcdef\") + K().k;"), ("open", UNUSED)] {
         let program = arrives(&own, "", SMALL_SIZE, body);
         for standard in ENDS {
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 refuses(&program, name, standard, &[mode, &["--open-world"]].concat(), 7);
             }
         }
@@ -117,10 +131,21 @@ template <class T> struct S {
 }
 
 fn refuses(program: &Program, name: &str, standard: &str, options: &[&str], value: i32) {
+    let stop = if options.starts_with(ENGINE) { "rejected" } else { "base_verified" };
+    refuses_at(program, name, standard, options, value, stop);
+}
+
+fn refuses_at(
+    program: &Program,
+    name: &str,
+    standard: &str,
+    options: &[&str],
+    value: i32,
+    stop: &str,
+) {
     let ran = program.ran_in(name, standard, options);
     let at = format!("{name} {standard} {options:?}");
     assert!(ran.patch.is_empty(), "{at}: {}", ran.patch);
-    let stop = if options.starts_with(ENGINE) { "rejected" } else { "base_verified" };
     assert_eq!(ran.stop(), stop, "{at}");
     assert_eq!(ran.before, vec![value; ran.before.len()], "{at}");
 }
@@ -141,9 +166,6 @@ inline int get() { return count; }
 /// Programs whose assertion holds before and after, and selects something else
 /// that has an effect.
 fn wrong() -> Vec<(&'static str, Program)> {
-    let class = |members: &str| {
-        format!("template <class T> struct S {{ {members} static constexpr int v = 0; }};\n")
-    };
     let less = |result: &str| {
         format!(
             "{REGISTERS}template <class T> constexpr {result} operator<(other::W, T) {{ return &Reg<T>::r != nullptr; }}\n"
@@ -152,19 +174,6 @@ fn wrong() -> Vec<(&'static str, Program)> {
     let used = "return acme::S<other::W>::v + get();";
     let selects = |result, before: &str, members| {
         arrives(&less(result), OTHER, &format!("{before}{}", class(members)), used)
-    };
-    // Its type has no owned name, and the condition holds only the value of
-    // the call. The assertion keeps its rows; its operands do not.
-    let make = format!(
-        "{}{REGISTERS}template <class T> constexpr auto make(int, T) {{ return (char)(&Reg<T>::r != nullptr); }}\n",
-        compares()
-    );
-    let operand = |members, body| {
-        let before =
-            "template <class A, unsigned long N> struct Arr { static constexpr bool ok = N == 1; };
-template <class T> constexpr char make(T, long) { return 1; }\n";
-        let template = format!("{before}{}", class(members));
-        arrives(&make, "", &template, body)
     };
     vec![
         ("effect", selects("bool", "", "static_assert(T{} < 1);")),
@@ -182,28 +191,6 @@ template <class T> constexpr char make(T, long) { return 1; }\n";
             "one-of-two",
             selects("bool", "", "static_assert(decltype(T::w){} < 1); static_assert(T{} < 1);"),
         ),
-        (
-            "operand-value",
-            operand(
-                "static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok);",
-                "return acme::S<int>::v + get() + K().k;",
-            ),
-        ),
-        // The call is not dependent: no instantiation is needed for its effect.
-        (
-            "operand-value-unused",
-            operand(
-                "static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok);",
-                "return get() + K().k;",
-            ),
-        ),
-        (
-            "operand-type",
-            operand(
-                "static_assert(T{} < 1 && sizeof(decltype(make(1, 1))) == 1);",
-                "return acme::S<int>::v + get() + K().k;",
-            ),
-        ),
     ]
 }
 
@@ -220,18 +207,85 @@ fn wp782_an_assertion_that_selects_a_gained_function_is_refused() {
     }
 }
 
+/// Programs whose assertion keeps what it selects, while a call in an operand
+/// takes another function. The type of the call has no owned name, and the
+/// condition holds only its value.
+fn wrong_operands() -> Vec<(&'static str, Program)> {
+    let wrong = |before: &str, make: &str, assertion: &str, body: &str| {
+        let own = format!("{}{REGISTERS}{before}{make}\n", compares());
+        let fits = "template <class T> constexpr char make(T, long) { return 1; }\n";
+        arrives(&own, "", &format!("{ARRAY}{fits}{}", class(assertion)), body)
+    };
+    let used = "return acme::S<int>::v + get() + K().k;";
+    let deduced =
+        "template <class T> constexpr auto make(int, T) { return (char)(&Reg<T>::r != nullptr); }";
+    let (_, last) = main("return acme::S<int>::v + Done<Late>::v + K().k;");
+    let completes = last.replacen("\n", "\nnamespace $NS { struct Late {}; }\n", 1);
+    vec![
+        ("operand-value", wrong("", deduced, IN_OPERAND, used)),
+        // The call is not dependent: no instantiation is needed for its effect.
+        ("operand-value-unused", wrong("", deduced, IN_OPERAND, "return get() + K().k;")),
+        (
+            "operand-type",
+            wrong("", deduced, "static_assert(T{} < 1 && sizeof(decltype(make(1, 1))) == 1);", used),
+        ),
+        // Both images name the signature. Its body is new.
+        (
+            "operand-body",
+            wrong(
+                "",
+                "template <class T> constexpr char make(int, T) { return &Reg<T>::r != nullptr; }
+using Signature = decltype(make(1, 1)); static_assert(sizeof(Signature) == 1);",
+                "static_assert(T{} < 1 && Arr<char, make(1, 1)>::ok);",
+                used,
+            ),
+        ),
+        // It asks for a class before that is complete, and the answer stays.
+        (
+            "operand-too-early",
+            wrong(
+                "struct Late; template <class T> struct Id { using type = Late; };
+template <class T, class = void> struct Done { static constexpr int v = 11; };
+template <class T> struct Done<T, decltype(void(sizeof(T)))> { static constexpr int v = 5; };
+",
+                "template <class T> constexpr auto make(int, T) { return (char)(Done<typename Id<T>::type>::v != 0); }",
+                IN_OPERAND,
+                "",
+            )
+            .with("m.cpp", completes),
+        ),
+    ]
+}
+
+#[test]
+fn wp782_an_operand_that_selects_a_gained_function_with_an_effect_is_refused() {
+    for (name, program) in wrong_operands() {
+        for standard in ENDS {
+            let moved = program.moved(name, standard);
+            assert_eq!(moved, vec![11; moved.len()], "{name} {standard}");
+            for mode in MODES {
+                // The pair is accepted. What the call instantiates is not.
+                if mode == LADDERS {
+                    refuses_at(&program, name, standard, mode, 5, "reader_not_accepted");
+                } else {
+                    refuses(&program, name, standard, mode, 5);
+                }
+            }
+        }
+    }
+}
+
 /// The same templates that nothing instantiates are published: the closed world
 /// says that no other unit does (`spec/verify.md` §1.1).
 #[test]
 fn wp782_an_unused_assertion_changes_in_the_closed_world() {
-    for (name, program) in wrong().into_iter().filter(|(name, _)| !name.starts_with("operand")) {
+    for (name, program) in wrong() {
         let program = program.with("m.cpp", main("return get();").1);
         for standard in ENDS {
             let name = format!("{name}-unused");
             for mode in [ENGINE, LADDERS] {
                 program.ran_in(&name, standard, mode).publishes(5);
             }
-            refuses(&program, &name, standard, &[], 5);
         }
     }
 }
