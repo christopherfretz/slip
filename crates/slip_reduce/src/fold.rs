@@ -231,6 +231,7 @@ pub enum Wraps {
 }
 
 /// Inputs to [`fold`].
+#[allow(clippy::struct_excessive_bools, reason = "independent switches of a run")]
 pub struct FoldOptions {
     /// Ladder pass. Lookup rows are consulted only after a judge refutation.
     pub physical_only: bool,
@@ -270,6 +271,10 @@ pub struct FoldOptions {
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
     pub unlisted_readonly: bool,
+    /// The shards are every unit of a closed world (`spec/migrate.md` §1.1), so a
+    /// class allocation function that only constructor and destructor definitions use
+    /// does not hold its class (WP-780). `false`, the default, holds it.
+    pub closed_world: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -290,6 +295,7 @@ impl fmt::Debug for FoldOptions {
             .field("wraps", &self.wraps)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
+            .field("closed_world", &self.closed_world)
             .finish()
     }
 }
@@ -315,6 +321,7 @@ impl FoldOptions {
             wraps,
             derived,
             unlisted_readonly: false,
+            closed_world: false,
         }
     }
 }
@@ -1252,6 +1259,8 @@ fn fold_from_summary(
     let mut member_names: BTreeMap<Digest, String> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
     let mut odr_used: BTreeMap<Digest, String> = BTreeMap::new();
+    // The keys of `odr_used` that hold their unit as members (WP-780).
+    let mut holding_uses: BTreeSet<Digest> = BTreeSet::new();
     let mut odr_unknown = BTreeSet::new();
     let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
@@ -1547,6 +1556,12 @@ fn fold_from_summary(
                                     .to_owned(),
                             });
                         }
+                        holding_uses.extend(evidence.used.iter().map(|entry| entry.key).filter(
+                            |key| {
+                                !options.closed_world
+                                    || evidence.class_allocation.binary_search(key).is_err()
+                            },
+                        ));
                         for entry in evidence.used {
                             match odr_used.entry(entry.key) {
                                 std::collections::btree_map::Entry::Occupied(mut name) => {
@@ -2163,14 +2178,16 @@ fn fold_from_summary(
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
     // An ODR-used or unknown member holds its enclosing class or primary template,
-    // unless defined or declared at namespace scope in an observer.
+    // unless defined or declared at namespace scope in an observer. In a closed world
+    // the use of a class allocation function by a constructor or destructor definition
+    // alone is none: no code of the program refers to it (WP-780).
     // WP-295: the members holding each unit, by arm (0 virtual, 1 used, 2 incomplete).
     let mut member_holds: BTreeMap<Digest, Vec<(u8, Digest)>> = BTreeMap::new();
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
-        if (odr_used.contains_key(member)
+        if (holding_uses.contains(member)
             || odr_unknown.contains(member)
             || legacy_virtual_members.contains(member)
             || all_used_declared_only.contains(member))
@@ -2180,7 +2197,7 @@ fn fold_from_summary(
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
             let arm = if is_virtual {
                 0
-            } else if !odr_used.contains_key(member)
+            } else if !holding_uses.contains(member)
                 && (odr_unknown.contains(member) || used_by_incomplete.contains(member))
             {
                 2
