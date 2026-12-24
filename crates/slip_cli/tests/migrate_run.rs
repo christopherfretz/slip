@@ -2549,6 +2549,8 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     assert_eq!(get_u64(final_gate, "unverified"), Some(0));
 }
 
+#[path = "migrate_run/name_of_what_stays.rs"]
+mod name_of_what_stays;
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
 

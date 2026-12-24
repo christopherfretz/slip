@@ -620,8 +620,9 @@ namespace acme { namespace ext { inline int z() { return 9; } } }
 ";
 const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 
-/// The rejection names no moving unit, only a place in one. That unit stays,
-/// and what is beside it moves. The next program is the same one, with a macro
+/// The rejection names no moving unit, only a place in one, and no full name is
+/// offered there (what it names is in an inline namespace). That unit stays, and
+/// what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
 /// and with the unit staying it would call the other one: 5 instead of 9. In
 /// the last two programs `g` moves with that overload, and the value stays 9.
@@ -633,7 +634,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
         .zip(["plain", "using-enum"])
         .map(|(e, name)| {
             let text = format!(
-                "namespace ext {{ {e} }}
+                "namespace ext {{ inline namespace v {{ {e} }} }}
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );

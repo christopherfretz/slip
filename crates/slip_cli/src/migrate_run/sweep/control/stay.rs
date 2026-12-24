@@ -45,11 +45,15 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
-        // The units that are named come first, then those around the names,
-        // then whole files.
+        // What a refuted site named before the edits comes first: if it stays,
+        // the site may name it again. Then come the units that are named, those
+        // around the names, and whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if units.is_empty() {
+            units.clone_from(&m.before);
         }
         if units.is_empty() {
             units.clone_from(&m.units);

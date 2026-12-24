@@ -16,6 +16,8 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// The moving units that a refuted site named before the edits.
+    pub before: BTreeMap<Digest, &'static str>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -334,7 +336,13 @@ impl Engine<'_, '_> {
             let line = format!("equal rows accepted, round {round}: {main}: {}", rows.join("; "));
             let _ = writeln!(self.err, "{line}");
         }
+        let named = judged.bindings.iter().flat_map(|(at, readers)| self.offers.named(at, readers));
+        let written = judged.blame.refutations.iter().filter_map(issues::Issue::named);
+        let named = named.chain(written).filter_map(|key| self.p.survey.unit(key));
+        let before = named.filter(|key| self.movers.contains(key)).map(|key| (key, "binding"));
+        let before = before.collect();
         let evidence = Measured {
+            before,
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
