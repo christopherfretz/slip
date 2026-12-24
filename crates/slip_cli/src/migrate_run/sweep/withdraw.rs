@@ -63,25 +63,6 @@ impl Withdrawal {
     }
 }
 
-/// A reader of base bytes in the post-image must also be at base for
-/// every original input, including one it no longer reads.
-pub(super) fn retain_original_base_readers(
-    base_readers: &mut BTreeSet<Digest>,
-    tracks: &[UnitTrack],
-    overlay: &Overlay,
-) {
-    for track in tracks {
-        if track.inputs.iter().any(|path| {
-            overlay.find(path).is_some_and(|i| {
-                let file = &overlay.files[i];
-                file.pre != file.post
-            })
-        }) {
-            base_readers.remove(&track.observer);
-        }
-    }
-}
-
 /// Refuted slots are attributed even when their candidate-only obligation
 /// does not make any one observer a publication rejection.
 #[derive(Default)]
@@ -418,39 +399,6 @@ mod tests {
             udir_witness: BTreeMap::new(),
             rounds: vec![],
         }
-    }
-
-    // The post-image may have stopped including an original input. In a
-    // normal run withdrawal undoes all writes to the reader's files before
-    // retirement, so test the inconsistent evidence at the filter itself.
-    #[test]
-    fn wp463_original_input_missing_from_post_still_counts() {
-        let [reader, other, absent] = [1, 2, 3].map(|n| Digest([n; 32]));
-        let mut original = track(reader, b"/m.cpp".to_vec());
-        original.inputs.insert(b"/a.h".to_vec());
-        let tracks =
-            [original, track(other, b"/b.cpp".to_vec()), track(absent, b"/c.cpp".to_vec())];
-        let mut overlay = Overlay {
-            edits: reader,
-            files: vec![OverlayFile {
-                path: b"/a.h".to_vec(),
-                pre: Content { size: 4, content: reader },
-                post: Content { size: 4, content: other },
-                spans: vec![],
-            }],
-            spellings: vec![],
-            heads: vec![],
-            spelling_roles: vec![],
-            residue: vec![],
-        };
-        let post = BTreeSet::from([reader, other]);
-        let mut eligible = post.clone();
-        retain_original_base_readers(&mut eligible, &tracks, &overlay);
-        assert_eq!(eligible, BTreeSet::from([other]));
-        overlay.files[0].post = overlay.files[0].pre;
-        let mut eligible = post.clone();
-        retain_original_base_readers(&mut eligible, &tracks, &overlay);
-        assert_eq!(eligible, post);
     }
 
     #[test]

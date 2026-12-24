@@ -273,6 +273,7 @@ pub(super) fn run(
                 if let Value::Object(fields) = &mut trace {
                     let m = &c.judgment.evidence;
                     fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+                    fields.extend(m.unchanged(basis)?);
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
@@ -322,6 +323,11 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     let _ = writeln!(out, "judged control: {}, {judgments} judgment(s)", field(control, "stop"));
     if control.get("why").is_some() {
         let _ = writeln!(out, "no image: {}", field(control, "why"));
+    }
+    for reader in rows(control, "overruled") {
+        let omitted = reader.get("omitted").and_then(Value::as_u64).unwrap_or_default();
+        let found = rows(&reader, "rows").len() as u64 + omitted;
+        let _ = writeln!(out, "unchanged, not decided {} rows={found}", field(&reader, "main"));
     }
     let Some(why) = control.get("unpublished") else { return };
     for reader in rows(why, "readers") {
