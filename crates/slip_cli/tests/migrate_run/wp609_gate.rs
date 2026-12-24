@@ -871,3 +871,6 @@ fn a_missing_directive_of_a_declared_destination_is_refused() {
         }
     }
 }
+
+#[path = "zz_block_declaration.rs"]
+mod zz_block_declaration;
