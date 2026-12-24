@@ -3,10 +3,11 @@
 //! that class is written from the class, not from its own view
 //! (`spec/digest.md` §2.5), so the loops publish what they refused before.
 //! `verify::associated_namespace_view` has the other shapes.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_comparisons::verified;
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{code_at, published};
 use super::*;
 
 const CHECK: &str = "template <class T, class U = void> struct X { static constexpr int v = 7; };
@@ -66,7 +67,10 @@ fn a_destination_that_a_dependency_opens_does_not_refuse_the_move() {
                 verified(&at, &root, &declared, &image);
                 for main in [&root.join("src/m.cpp"), &image] {
                     let mut compilers = vec![oracle::oracle().link()];
-                    compilers.extend(gcc().map(|gcc| with_linker(&gcc)));
+                    compilers.extend(
+                        gcc("the programs of a namespace that a dependency opens")
+                            .map(|gcc| with_linker(&gcc)),
+                    );
                     for compiler in compilers {
                         assert_eq!(code_at(standard, &root, compiler, main), Some(7), "{at}");
                     }
@@ -94,7 +98,9 @@ fn values(at: &str, dep: &str, main: &str, mode: &[&str], standard: &str) -> (Va
     }
     for main in &mains {
         let mut compilers = vec![oracle::oracle().link()];
-        compilers.extend(gcc().map(|gcc| with_linker(&gcc)));
+        compilers.extend(
+            gcc("the programs of a namespace that a dependency opens").map(|gcc| with_linker(&gcc)),
+        );
         for compiler in compilers {
             assert_eq!(code_at(standard, &root, compiler, main), Some(7), "{at}: {patch}");
         }

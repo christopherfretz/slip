@@ -248,6 +248,18 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
 }
 
 fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&str]) {
+    check_all_move_with_friend(name, c, files, observers, None);
+}
+
+/// [`check_all_move`], where the instantiation of a class defines `friend`:
+/// its unit is the one that is indeterminate, in both images (WP-631).
+fn check_all_move_with_friend(
+    name: &str,
+    c: &Case,
+    files: &[(&str, &str)],
+    observers: &[&str],
+    friend: Option<&str>,
+) {
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("{name}: fold: {e}"));
     assert!(out.stay_set.entries.is_empty(), "{name}: stay set {:?}", out.stay_set.entries);
     for (f, fp) in &out.file_parts {
@@ -289,7 +301,15 @@ fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&st
                     (unit.1.as_str(), *cause)
                 })
                 .collect();
-            assert!(causes.is_empty(), "{name} {m} {side}: {causes:?}");
+            let of_friend = friend.map(|f| {
+                let f = if side == "post" { f.replace("legacy::", "acme::") } else { f.into() };
+                format!("{f}::<injected_friend>")
+            });
+            let want: Vec<_> = of_friend
+                .iter()
+                .map(|n| (n.as_str(), slip_digest::Cause::Unaccounted("effects/injected-friend")))
+                .collect();
+            assert_eq!(causes, want, "{name} {m} {side}");
         }
         assert_eq!(a.digests.tu, b.digests.tu, "{name} {m}: digest equality");
     }
@@ -608,6 +628,10 @@ int use() { return legacy::k(legacy::a) + legacy::f(legacy::b, 1) + legacy::k2(l
     assert!(c.fold.is_ok(), "fold failed: {:?}", c.fold.err());
 }
 
+/// The friend `k` is declared outside the class too, so verification refuses
+/// the right image: a known loss of WP-631, whose cause is asserted here
+/// (`spec/verify.md` §4 step 1b; its values: `slip_cli`'s `lost-called`).
+/// Ownership, the fold and every other unit are as without the rule.
 #[test]
 fn wp222_oracle_q1c_k_nontemplate_prior_declaration() {
     let t = "namespace legacy {
@@ -619,7 +643,11 @@ inline Q<long> b;
 }
 int use() { return legacy::k(legacy::a); }
 ";
-    all_move("o222_q1c_k", &[("t.cpp", t)], &["t.cpp"]);
+    let files = [("t.cpp", t)];
+    let c = run("o222_q1c_k", "legacy", "acme", &files, &["t.cpp"], "");
+    check_oracle("o222_q1c_k", &c);
+    let friend = Some("legacy::k(const legacy::Q<int> &)");
+    check_all_move_with_friend("o222_q1c_k", &c, &files, &["t.cpp"], friend);
 }
 
 /// Same Kiln F4 caveat as `q1c`: ownership oracle and fold pass with zero phantoms/mis-binds.

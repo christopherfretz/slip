@@ -16,10 +16,11 @@
 //!
 //! The programs of the last test change a value in the same way, and are not
 //! published.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_comparisons::verified;
-use super::wp584_compilers::{gcc, published, with_linker};
+use super::wp584_compilers::published;
 use super::*;
 
 /// The candidate, and a check that is false before and after the move.
@@ -80,7 +81,8 @@ pub(super) const REJECTED: i32 = -1;
 /// whether it is GCC's.
 fn values(root: &Path, standard: &str, main: &Path, older: bool) -> Vec<(bool, i32)> {
     let mut compilers = vec![(false, oracle::oracle().link())];
-    compilers.extend(gcc().map(|gcc| (true, with_linker(&gcc))));
+    compilers
+        .extend(gcc("the programs with a lost candidate").map(|gcc| (true, with_linker(&gcc))));
     if older {
         for (is_gcc, name) in [(true, "g++-13"), (false, "clang++-22")] {
             compilers.extend(oracle::find_subject(&[name]).map(|c| (is_gcc, with_linker(&c))));

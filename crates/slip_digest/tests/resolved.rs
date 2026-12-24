@@ -11,12 +11,13 @@
 //! | `present <name>` | both sides have a resolved unit of that name |
 //! | `changed <name>` | both sides have a unit of that name, of any class, and its digest or flags differ |
 //! | `added <name>` | B has a declared unit of that name and A has none (the function that holds the use) |
+//! | `indeterminate <name>` | a unit of that name is flagged for a cause other than `Pending`, on each side that has it |
 //!
 //! Beyond the lines: every unit both sides have is the same on both
 //! (digest, flags and class) unless a `changed` line names it, as the
 //! demand runner asks; the resolved units only B has are exactly the
 //! `resolved` lines and A has none B lacks; the declared units only B has
-//! are exactly the `added` lines and A has none B lacks; no unit is
+//! are exactly the `added` lines and A has none B lacks; no other unit is
 //! indeterminate for a cause other than `Pending`. A resolved unit is told
 //! by its name, the owner's followed by `::<property>` (`names.rs`); a
 //! `default_argument` unit (§11.4), named `<function>::<default_argument
@@ -59,6 +60,7 @@ enum Line {
     Present(String),
     Changed(String),
     Added(String),
+    Indeterminate(String),
 }
 
 fn lines(dir: &Path) -> Result<BTreeSet<Line>, String> {
@@ -78,6 +80,7 @@ fn lines(dir: &Path) -> Result<BTreeSet<Line>, String> {
             "present" => Line::Present(name),
             "changed" => Line::Changed(name),
             "added" => Line::Added(name),
+            "indeterminate" => Line::Indeterminate(name),
             _ => return Err(format!("expect.txt:{}: unknown word `{word}`", i + 1)),
         });
     }
@@ -110,16 +113,29 @@ fn one(dir: &Path) -> Result<(), String> {
     let a = common::digest_side(dir, common::Side::A)?;
     let b = common::digest_side(dir, common::Side::B)?;
     let mut problems = Vec::new();
+    let mut flagged = BTreeSet::new();
     for (side, d) in [("A", &a), ("B", &b)] {
         for u in common::hard_indeterminate(d) {
-            problems.push(format!("side {side}: indeterminate {u}"));
+            // The name, before ` (<cause>)`.
+            let name = u.rsplit_once(" (").map_or(u.as_str(), |(n, _)| n).to_owned();
+            if !expect.contains(&Line::Indeterminate(name.clone())) {
+                problems.push(format!("side {side}: indeterminate {u}"));
+            }
+            flagged.insert(name);
+        }
+    }
+    for l in &expect {
+        if let Line::Indeterminate(n) = l
+            && !flagged.contains(n)
+        {
+            problems.push(format!("`indeterminate {n}` names no unit flagged"));
         }
     }
     let changed: BTreeSet<&String> = expect
         .iter()
         .filter_map(|l| match l {
             Line::Changed(n) => Some(n),
-            Line::Resolved(_) | Line::Present(_) | Line::Added(_) => None,
+            Line::Resolved(_) | Line::Present(_) | Line::Added(_) | Line::Indeterminate(_) => None,
         })
         .collect();
     let mut seen_changed: BTreeSet<String> = BTreeSet::new();
@@ -144,7 +160,7 @@ fn one(dir: &Path) -> Result<(), String> {
     };
     let resolved = want(|l| match l {
         Line::Resolved(n) => Some(n),
-        Line::Present(_) | Line::Changed(_) | Line::Added(_) => None,
+        Line::Present(_) | Line::Changed(_) | Line::Added(_) | Line::Indeterminate(_) => None,
     });
     let got = only(&b, &a, true);
     if got != resolved {
@@ -156,7 +172,7 @@ fn one(dir: &Path) -> Result<(), String> {
     }
     for n in want(|l| match l {
         Line::Present(n) => Some(n),
-        Line::Resolved(_) | Line::Changed(_) | Line::Added(_) => None,
+        Line::Resolved(_) | Line::Changed(_) | Line::Added(_) | Line::Indeterminate(_) => None,
     }) {
         let has = |d: &common::Digested| d.units.keys().any(|k| d.name(k) == n);
         if !is_resolved(&n) || !has(&a) || !has(&b) {
@@ -165,7 +181,7 @@ fn one(dir: &Path) -> Result<(), String> {
     }
     let added = want(|l| match l {
         Line::Added(n) => Some(n),
-        Line::Resolved(_) | Line::Present(_) | Line::Changed(_) => None,
+        Line::Resolved(_) | Line::Present(_) | Line::Changed(_) | Line::Indeterminate(_) => None,
     });
     let got = only(&b, &a, false);
     if got != added {

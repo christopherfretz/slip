@@ -1634,6 +1634,8 @@ verify	wp053-associated-selected-stays-c++20-0#1	post	derived_indeterminate bind
 verify	wp053-associated-selected-stays-c++20-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-associated-selected-stays-c++23-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-associated-selected-stays-c++23-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-wp268-fr1-a04#1	pre	indeterminate legacy	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	post	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	pre	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
