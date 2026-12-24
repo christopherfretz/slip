@@ -433,6 +433,29 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
     }
 }
 
+/// The refused opening of `Mask` is its only one, so every use keeps the old
+/// name and no new plan is made. `Second` and `Third` would stay with `Mask` in
+/// that plan. They move.
+#[test]
+fn a_mover_with_no_written_opening_holds_back_nothing_tied_to_it() {
+    let mut files = header(&[FN, MASK].concat(), true);
+    let tied = |of: &str, name: &str| {
+        format!(
+            "#pragma once\nnamespace legacy {{\nclass {name} {{\n  friend class {of};\npublic:\n  \
+             int v = 1;\n}};\n}}\n"
+        )
+    };
+    let main = "#include \"a.h\"\n#include \"b.h\"\n#include \"c.h\"\nint main() { \
+                return legacy::Mask().bits + legacy::Second().v + legacy::Third().v; }\n";
+    files.extend([
+        ("b.h", tied("Mask", "Second")),
+        ("c.h", tied("Second", "Third")),
+        ("m.cpp", main.into()),
+    ]);
+    let rest: &[&str] = &["b.h", "c.h", "kind.h", "m.cpp"];
+    kept("tied-apart", &files, &[], &[], rest, ("refusal_free", &["kind.h"]));
+}
+
 /// `Mask` stays while another owned file names it in a template of the
 /// dependency: the function that the template defines for it is unchanged.
 #[test]
