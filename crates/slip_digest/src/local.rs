@@ -42,7 +42,7 @@ use slip_model::keys::Parent;
 use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
 use crate::stream::{FlagWord, Stream};
-use crate::tables::{capture_default, capture_kind};
+use crate::tables::{capture_default, capture_kind, walk_row};
 use crate::walk::{TOO_DEEP, Walk, WorkStack};
 
 /// A closure whose owner is a namespace, a class, an enumeration, the
@@ -777,6 +777,23 @@ pub(crate) fn type_number(w: &mut Walk<'_>, t: DeclId) -> Result<u64, Cause> {
     let t = w.ast.first(t);
     let o = owner_of(w, t)?;
     numbering(w, o).type_of(t)
+}
+
+/// The classes `ds` a statement's node of the locating tree holds in place of
+/// nodes of their own ([`crate::placed`]): the row, then each as
+/// [`write_decl`] writes it. The tree writes the other local types in nodes,
+/// so the order [`local_type`] checks starts at each.
+pub(crate) fn write_placed(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
+    if ds.is_empty() {
+        return;
+    }
+    s.uv(u64::from(walk_row::PLACED)).count(ds.len());
+    for &d in ds {
+        if let (Ok(n), Ok(o)) = (type_number(w, d), owner_res(w, d)) {
+            let _ = w.unit.local.next.insert(o, n);
+        }
+        write_decl(w, s, d);
+    }
 }
 
 /// The number of local type `t` if its owner is numbered already (for

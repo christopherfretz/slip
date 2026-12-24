@@ -2,6 +2,7 @@
 //! specifier, `struct E *p`, where a class of the destination has its name.
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp652_placed_class::refused_rows;
 use super::*;
 
 /// Where the block names the class first. Each body ends in `pick` of a pointer to it.
@@ -22,60 +23,69 @@ const FORMS: [(&str, &str); 10] = [
     ("local-class", "struct L { struct E *p; } l{}; return pick(l.p);"),
 ];
 
-/// Each mode with the end of its run. The loss shows only in the ordinary mode, so that one
-/// runs at C++17, C++20 and C++23. The two that publish nothing run at C++23 alone.
-const MODES: [(&str, &[&str], &str); 3] = [
-    ("ordinary", &[], "refusal_free"),
-    ("ladders", LADDERS, "reader_not_accepted"),
-    ("engine", ENGINE, "rejected"),
-];
-
-/// KNOWN WRONG in the ordinary mode, not a wanted result: `E` is a class of the block, and
-/// `pick` of it is the template, 5. The destination has an `E`, so in the image `struct E`
-/// names that one, and `pick` is the other overload, 3. The ordinary mode publishes it. The
-/// engine and the site ladders publish nothing.
+/// `E` is a class of the block, and `pick` of it is the template, 5. The destination has an
+/// `E` too, so where `f` moves, `struct E` names that one, and `pick` is the other overload, 3.
+/// The ordinary mode published that image until the function had a digest (WP-652). Now verify
+/// refuses it, `f` stays, and the ordinary mode and the site ladders publish an image that
+/// returns 5.
 ///
-/// Where the destination has no `E` the image is right, 5, and only the ordinary mode
-/// publishes it. In the other two that is a lost move: the function has no digest while
-/// such a class has no place in it (WP-652 is to give it one).
+/// A LOST MOVE in the engine, not a wanted result: it publishes nothing for these. Its one
+/// image moves `f`, where `struct E` names the destination's class and the program returns 3.
+/// Verify refuses it rightly, and the engine has no second proposal, since no spelling of the
+/// call cures it and it does not let a rejected function stay. The site ladders lose `handler`.
 ///
-/// The same at Kiln `69eb598d4` and at `3c6aabacd`.
+/// Where the destination has no `E`, all three modes publish, 5.
 #[test]
-fn wp734_known_wrong_a_class_of_a_block_becomes_the_destinations_5_to_3_in_the_ordinary_mode_only()
-{
+fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
     // GCC 13 if the host has it, else GCC 14, and Clang.
     let gcc = &both_gcc()[..1];
-    let row = |value| [value; 2];
+    let five = vec![5; 2];
     let taken =
         ("namespace acme { struct E { char c[3]; }; }\n", "int pick(acme::E *) { return 3; }");
     let free = ("namespace acme { struct F { char c[3]; }; }\n", "");
-    let programs = FORMS.map(|(form, body)| (form, body, taken, 3));
-    let harmless = ("free", FORMS[0].1, free, 5);
-    for (form, body, (dependency, overload), after) in programs.into_iter().chain([harmless]) {
+    let programs = FORMS.map(|(form, body)| (form, body, taken));
+    for (form, body, (dependency, overload)) in
+        programs.into_iter().chain([("free", FORMS[0].1, free)])
+    {
         let source = format!(
             "#include \"dep/dep.h\"\nnamespace legacy {{\n\
              template <class T> int pick(T *) {{ return 5; }}\n{overload}\n\
              int f() {{ {body} }}\n}}\nint main() {{ return legacy::f(); }}\n"
         );
-        for standard in ["c++17", "c++20", "c++23"] {
-            for (mode, options, stop) in MODES {
-                if mode != "ordinary" && standard != "c++23" {
+        // The statement that holds the class.
+        let node = match form {
+            "if" => "IfStmt",
+            "while" => "WhileStmt",
+            "cast" => "ReturnStmt",
+            "handler" => "CXXCatchStmt",
+            _ => "DeclStmt",
+        };
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS), ("engine", ENGINE)] {
+            let stop = match (form, mode) {
+                ("handler", "ladders") => "base_verified",
+                ("free", _) | (_, "ordinary" | "ladders") => "refusal_free",
+                _ => "rejected",
+            };
+            for standard in ["c++17", "c++20", "c++23"] {
+                // The site ladders end alike at the three; one run is enough.
+                if mode == "ladders" && standard != "c++23" {
                     continue;
                 }
-                // With no other function that could move, this one ends another way.
-                let handled = form == "handler" && mode == "ladders";
-                let stop = if handled { "base_verified" } else { stop };
                 let tag = format!("block-class-{form}-{mode}-{standard}");
-                let (patch, _, summary, values) =
+                let (patch, report, summary, values) =
                     migrated_with(gcc, &tag, standard, options, &source, dependency);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
-                if mode == "ordinary" {
+                // A mode that publishes nothing can leave an image, the program as it was.
+                assert!(values.iter().all(|value| *value == five), "{tag}: {values:?}");
+                if stop == "refusal_free" {
                     assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
-                    assert_eq!(values, [row(5), row(after)], "{tag}");
+                    wp343_verified(&tag, &report, &patch);
+                    assert_eq!(values.len(), 2, "{tag}");
                 } else {
                     assert_eq!(patch, "", "{tag}");
-                    // The ladders leave an image, which is the program as it was.
-                    assert!(values.iter().all(|value| *value == row(5)), "{tag}: {values:?}");
+                }
+                if stop == "rejected" {
+                    assert_eq!(refused_rows(&summary), [["Changed", node, ""]], "{tag}");
                 }
             }
         }

@@ -217,6 +217,7 @@ gives each as a constant of `walk_row`.
 |---|---|---|
 | 1537 | `backref` | in place of a statement or expression node that the stream has written already in the same state: `tag 1537`, then `uv` the node's count (digest §4.3 "Back-references"); the node's rows and children are not written again |
 | 1538 | `enclosing` | at the end of the stream of a unit at namespace scope (§5.1 item 6): what the entity takes from its enclosing namespaces other than their names (rule below) |
+| 1539 | `placed` | in front of the tag of a statement that is no `DeclStmt` and declares classes inside itself: `tag 1539`, `count`, then each class as `decl` (§6 "Placed classes") |
 
 The row `enclosing` is written for the unit (not a declaration walked
 in place, §2.4) of every entity that is not a namespace, not
@@ -3474,6 +3475,34 @@ has written already, in the same state, is written as `backref` (§1.7):
 "Back-references"); statements and expressions are counted in one
 sequence.
 
+**Placed classes.** An elaborated type specifier can declare a class inside a
+statement (`struct Q *p;`, `if (sizeof(struct Q *) == 8)`, `catch (struct Q
+**)`). The class is one of the block ([basic.scope.pdecl]/7), so the statement
+declares it: it takes the owner's next number there and is written there
+(digest §4.3). Kiln lists where it stands (§10.11):
+
+- a `DeclStmt` writes `Ast::stmt_lexical_decls`, which is `DeclStmt.a` with the
+  classes first declared inside it, in the order of declaration;
+- any other statement writes the row `placed` (§1.7) with
+  `Ast::stmt_declared_classes`, in front of its tag, and nothing if that is
+  empty;
+- in either list the classes that the body of a listed class places
+  (`Ast::lexical_members`, those of `Ast::is_lexically_placed_tag`), and those
+  of the class bodies in it, stand in front of that class. In
+  `struct L { struct Q *q; };` `Q` is a class of the block and no member of
+  `L`: `L`'s own member lists do not have it.
+
+A statement with no such class is written as it was. An empty list is not read
+as "declares none": Kiln lists no class that an instantiation makes, and none
+of a statement that a module image restored. A use of such a class has no
+number and is indeterminate (`undeclared_local`), and nothing else of the
+function is. An instantiated body that declares such a class and never uses it
+where the digest reads a type (`int a[sizeof(struct Q *)];` holds only the
+bound) is determinate and does not show it. The unit of its pattern does.
+
+In the locating tree (digest §15.1) a placed class has no node. The node of its
+statement holds the row and the class.
+
 ### `kiln_ast::stmt::StmtKind`
 
 `kind=enum; pin=schema; base=512`
@@ -3518,7 +3547,7 @@ sequence.
 | `CompoundStmt.aux` | flag | in | record FpOverride | index into `StmtArena` `fp_overrides`: the floating-point pragmas in effect in the block |
 | `CompoundStmt.a` | child | in | child* |  |
 | `CompoundStmt.b` | location | out | - | the closing brace |
-| `DeclStmt.a` | entity | in | decl* |  |
+| `DeclStmt.a` | entity | in | decl* | with the classes first declared inside the statement ("Placed classes") |
 | `ExprStmt.a` | child | in | child |  |
 | `IfStmt.aux` | flag | in | enum IfKind |  |
 | `IfStmt.a` | child | in | record IfData |  |
@@ -6935,7 +6964,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
-| `lexical_lists` | location | out | - | `LexicalLists` (§10.11): restates where a class is written that an elaborated type specifier first declares; `members` of the namespace, which is read, still has the class |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11), not written itself: where a class is written that an elaborated type specifier first declares. Read by statement for a class of a block (§6 "Placed classes"); a namespace's class is read from `members` |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7400,50 +7429,21 @@ declaration (`struct Q *p;`) is a member of the nearest namespace or block.
 `LexicalLists` (Kiln WP-5596) restates where it is written: the class body,
 namespace part or statement around it.
 
-In C++, leaving it out loses nothing that was read before. The lists the
-digest walks (`Ast::members`, `DeclArena::lexical_ctx`,
-`StmtArena::decl_stmt_decls`) are unchanged there: such a class at namespace
-scope is still a member of its namespace, and its unit is written from there.
-One in a block is in none of those lists, so its function stays indeterminate,
-as before (`indeterminate/_/local-class-by-elaborated-type`).
+The digest reads it for a class of a block, which is in none of the other
+lists: §6 "Placed classes" (`equal`, `differ` and `placed_classes`). A class at
+namespace scope is still a member of its namespace, and its unit is written from
+there, whatever class body it is written in.
 
-**In C one detail is lost.** Since WP-5596 a tag that an attribute after a
-structure's `}` declares first is a member of the scope around the structure,
-not of the structure. The digest of such a structure, or of the function around
-it, is therefore another one than before the pin move. An unnamed structure or
-union in a block is not read from its new place, so the digest misses it:
+In C, a tag that an attribute after a structure's `}` declares first is a member
+of the scope around the structure, not of the structure:
 
 ```c
 int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int k; })))) d = {1}; return d.x; }
 ```
 
-`int k` changed to `unsigned k` was `changed` and is `verified` now, and so is
-the width of a bit-field there. WP-652 is to read the tag from its new place.
-
-No such change that alters a program's value was found. That is a search, not a
-proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
-gcc 13:
-
-- of an unnamed structure or union in the attribute, in a block: a member's
-  type (also with `typeof` in the function, behind a typedef, and where the
-  attribute measures a pointer to it), its name, the size, a bit-field's width,
-  an enumerator or a named tag inside it; a member's type where a later unnamed
-  structure has the same change;
-- what the attribute computes from it: `offsetof`, `_Generic` over a member,
-  the sign of a member's type;
-- of a named structure there: a member's type and the order of two members,
-  with a use of the tag after it; the same in a cast and in a parameter;
-- of an enumerator there, with a use after it: of an unnamed and of a named
-  enumeration; behind a typedef; in a cast, in `sizeof`, in the head of a
-  `for` (clang only) and in a parameter; in the attribute of a union in an
-  inner block and of an enumeration;
-- in a structure inside a local structure: a member's type and an enumerator;
-- at file scope: a member's type of a named and of an unnamed structure, an
-  enumerator, and a tag that a function's parameter names.
-
-A store is not read across this change, although the digest scheme keeps its
-number: a plan and a map run hold Kiln's revision (`Plan.tool_kiln`), and
-`slip` refuses those of another one.
+The unnamed structure is placed in the `DeclStmt`, so the function's digest has
+its members. Where the lists were not read, `int k` changed to `unsigned k`
+compared equal, and so did the width of a bit-field there.
 
 ### `kiln_ast::lexical_lists::LexicalLists`
 

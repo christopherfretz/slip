@@ -3423,6 +3423,8 @@ mod wp630_kiln_pin;
 mod wp630_known_base;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
+#[path = "migrate_run/wp652_placed_class.rs"]
+mod wp652_placed_class;
 #[path = "migrate_run/wp734_block_class.rs"]
 mod wp734_block_class;
 

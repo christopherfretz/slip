@@ -20,7 +20,7 @@ fn values(f: &Fixture, language: &str, standard: &str, file: &Path) -> [Option<i
 }
 
 /// What `slip verify` says of `post/` against `s/`: its verdict and its groups.
-fn verdict(
+pub(super) fn verdict(
     f: &Fixture,
     driver: &str,
     standard: &str,
@@ -40,67 +40,77 @@ fn verdict(
     (str_at(&report, "verdict").to_owned(), groups(&report))
 }
 
-/// A KNOWN LOSS of detail, not a wanted result: in C, `int k` changed to `unsigned k` in an
-/// unnamed structure that the attribute of a block's structure defines is `verified`. At
-/// Kiln `69eb598d4` it was `changed main()`. Since Kiln's WP-5596 the unnamed structure is
-/// a member of the block and no longer of `A`, and the digest reads it from neither. WP-652
-/// is to read it from its new place.
+/// In C an attribute after a block's structure can define a structure, and the digest reads it
+/// there (`spec/digest-kinds.md` §6 "Placed classes"): a changed member type is a change, as
+/// at every other place. From Kiln's WP-5596 to WP-652 it was `verified` here only.
 ///
-/// The value of the program is the same there. That no lost change alters a value is a
-/// search, not a proof (`spec/digest-kinds.md` §10.11). A change of the size is still
-/// reported, and a comment still is no change.
+/// For the row `member-type` the refusal is stricter than the program needs. The type did
+/// change, but the value is the same, 5, and so is Clang's and GCC's assembly. No move of a
+/// namespace writes such an edit. In the row `member-type-used` the block uses the structure,
+/// and the same edit changes the value. That row was refused before WP-652 too.
 #[test]
-fn wp734_known_loss_a_member_type_in_an_attribute_of_a_c_block_is_not_compared() {
+fn wp734_a_member_type_in_an_attribute_of_a_c_block_is_compared() {
     let main = [("changed", "main()")];
-    for (name, before, after, value, found) in [
-        ("member-type", "int k;", "unsigned k;", 5, &[][..]),
-        ("size", "int k;", "char k[16];", 17, &main),
-        ("comment", "int k;", "/* k */ int k;", 5, &[]),
+    let returned = "return (int)_Alignof(d) + d.x;";
+    let used = "struct M m; m.k = -1; return m.k > 0 ? 7 : d.x;";
+    for (name, tag, before, after, end, ends, found) in [
+        ("member-type", "", "int k;", "unsigned k;", returned, [5, 5], &main[..]),
+        ("member-type-used", "M", "int k;", "unsigned k;", used, [1, 7], &main),
+        ("size", "", "int k;", "char k[16];", returned, [5, 17], &main),
+        ("comment", "", "int k;", "/* k */ int k;", returned, [5, 5], &[]),
     ] {
         for standard in ["c11", "c17", "c23"] {
-            let tag = format!("{name}-{standard}");
-            let f = Fixture::new(&format!("wp734-{tag}"));
+            let run = format!("{name}-{standard}");
+            let f = Fixture::new(&format!("wp734-{run}"));
             let source = |member: &str| {
                 format!(
                     "int main(void) {{\n\
-                     struct A {{ int x; }} __attribute__((aligned(sizeof(struct {{ {member} }})))) d = {{1}};\n\
-                     return (int)_Alignof(d) + d.x;\n}}\n"
+                     struct A {{ int x; }} __attribute__((aligned(sizeof(struct {tag} {{ {member} }})))) d = {{1}};\n\
+                     {end}\n}}\n"
                 )
             };
             let pre = f.write("s/m.c", &source(before));
             let post = f.write("post/m.c", &source(after));
-            assert_eq!(values(&f, "c", standard, &pre), [Some(5); 2], "{tag}");
-            assert_eq!(values(&f, "c", standard, &post), [Some(value); 2], "{tag}");
+            assert_eq!(values(&f, "c", standard, &pre), [Some(ends[0]); 2], "{run}");
+            assert_eq!(values(&f, "c", standard, &post), [Some(ends[1]); 2], "{run}");
             let (verdict, groups) = verdict(&f, "clang", standard, "m.c");
             let groups: Vec<_> = groups.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
-            assert_eq!(groups, found, "{tag}");
+            assert_eq!(groups, found, "{run}");
             let expected = if found.is_empty() { "verified" } else { "not_verified" };
-            assert_eq!(verdict, expected, "{tag}");
+            assert_eq!(verdict, expected, "{run}");
         }
     }
 }
 
-/// C++ has no such program: neither compiler lets `sizeof` define a type. A tag that is
-/// only named there, `struct Q *`, makes the function indeterminate, before and after the
-/// pin move, so no change of it is `verified`.
+/// C++ has no such program: neither compiler lets `sizeof` define a type. A tag that is only
+/// named there, `struct Q *`, is a class of the block. Another name for it is no change. With
+/// a `Q` of the namespace in front, the same text names that one, and the function is
+/// `changed`: the program is another one, although its value is the same, 9.
 #[test]
-fn wp734_a_tag_in_an_attribute_of_a_cxx_block_is_indeterminate() {
-    for standard in ["c++17", "c++20", "c++23"] {
-        let f = Fixture::new(&format!("wp734-twin-{standard}"));
-        let source = |tag: &str| {
-            format!(
-                "int main() {{\n\
-                 struct A {{ int x; }} __attribute__((aligned(sizeof(struct {tag} *)))) d = {{1}};\n\
-                 return (int)alignof(A) + d.x;\n}}\n"
-            )
-        };
-        let pre = f.write("s/m.cpp", &source("Q"));
-        let post = f.write("post/m.cpp", &source("R"));
-        for file in [&pre, &post] {
-            assert_eq!(values(&f, "c++", standard, file), [Some(9); 2], "{standard}");
+fn wp734_a_tag_in_an_attribute_of_a_cxx_block_is_compared() {
+    let source = |front: &str, tag: &str, behind: &str| {
+        format!(
+            "{front}int main() {{\n\
+             struct A {{ int x; }} __attribute__((aligned(sizeof(struct {tag} *)))) d = {{1}};\n\
+             return (int)alignof(A) + d.x;\n}}\n{behind}"
+        )
+    };
+    let changed = [("changed".to_owned(), "main()".to_owned())];
+    for (name, before, after, found) in [
+        ("renamed", source("", "Q", ""), source("", "R", ""), &[][..]),
+        ("namespace", source("", "Q", "struct Q;\n"), source("struct Q;\n", "Q", ""), &changed[..]),
+    ] {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let f = Fixture::new(&format!("wp734-twin-{name}-{standard}"));
+            let pre = f.write("s/m.cpp", &before);
+            let post = f.write("post/m.cpp", &after);
+            for file in [&pre, &post] {
+                assert_eq!(values(&f, "c++", standard, file), [Some(9); 2], "{name} {standard}");
+            }
+            let (verdict, groups) = verdict(&f, "clang++", standard, "m.cpp");
+            assert_eq!(groups, found, "{name} {standard}");
+            let expected = if found.is_empty() { "verified" } else { "not_verified" };
+            assert_eq!(verdict, expected, "{name} {standard}");
         }
-        let (verdict, groups) = verdict(&f, "clang++", standard, "m.cpp");
-        assert_eq!(groups, [("indeterminate".to_owned(), "main()".to_owned())], "{standard}");
-        assert_eq!(verdict, "not_verified", "{standard}");
     }
 }
