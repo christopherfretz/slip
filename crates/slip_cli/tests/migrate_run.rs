@@ -3443,6 +3443,12 @@ mod wp636_proposals;
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 
+#[path = "migrate_run/wp702_apart.rs"]
+mod wp702_apart;
+
+#[path = "migrate_run/wp702_ordinary.rs"]
+mod wp702_ordinary;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 

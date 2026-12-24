@@ -87,7 +87,9 @@ pub(super) fn broken(
         }
         for (&key, at) in place.after.iter().filter(|_| !known) {
             if let Some(key) = survey.unit(key).filter(|key| movers.contains(key)) {
-                at.iter().for_each(|at| stay(key, "found_after_the_move", at, reader));
+                for at in at {
+                    stay(key, "found_after_the_move", at, reader);
+                }
             }
         }
     }

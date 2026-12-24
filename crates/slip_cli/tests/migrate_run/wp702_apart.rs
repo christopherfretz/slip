@@ -1,0 +1,439 @@
+//! WP-702 (`spec/landed/migrate/WP-702.md`). A rejected image has a function and
+//! the class through which it is found on different sides of the move. The
+//! judged control lets one of the two stay, and all others move. Every run is
+//! one in a closed world.
+use super::wp438_judge::run_with_standard;
+use super::wp463_ladders::rows;
+use super::wp636_library::{INFO_H, KIT_H, STREAM_H};
+use super::wp636_stays::{causes, control, outcome_of_verify, same_value};
+use super::*;
+
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+const JUDGED: [&str; 2] = ["--judged-control", "--closed-world"];
+
+/// `m.cpp`, its policy, and the other files.
+pub(super) struct Program<'a> {
+    pub(super) name: &'a str,
+    pub(super) policy: &'a str,
+    pub(super) main: &'a str,
+    pub(super) files: &'a [(&'a str, &'a str)],
+}
+
+/// The run publishes if anything moves. Both programs return `value`.
+pub(super) fn check(program: &Program, stays: &[&str], movers: u64, value: i32) {
+    for standard in STANDARDS {
+        let tag = format!("wp702-{}-{standard}", program.name);
+        let root = test_root(&tag);
+        let Program { policy, main, files, .. } = program;
+        let declared = root.join("declared.decl");
+        let options = [JUDGED[0], JUDGED[1], "--declared", declared.to_str().unwrap()];
+        let summary = run_with_standard(&root, "", main, policy, files, &options, standard);
+        assert_eq!(causes(&root, &summary), stays, "{tag}");
+        let stop = if movers == 0 { "base_verified" } else { "refusal_free" };
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+        let census = get_field(&summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}");
+        same_value(standard, &root, &summary, value);
+        if movers != 0 {
+            let outcome = outcome_of_verify(&root, &summary);
+            assert!(["verified", "verified_by_outcome"].contains(&&*outcome), "{tag}: {outcome}");
+        }
+    }
+}
+
+/// `t.h`, `m.cpp`, a policy, what stays then, how many units move, and the
+/// value of the program.
+type Case =
+    (&'static str, &'static str, &'static str, &'static str, &'static [&'static str], u64, i32);
+
+const CASES: [Case; 15] = [
+    // An operator call.
+    (
+        "operator",
+        "namespace legacy {
+struct Arg { int v; };
+inline int operator+(const Arg &a, const Arg &b) { return a.v + b.v; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { return (legacy::Arg{2} + legacy::Arg{4}) * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::operator+(const legacy::Arg &, const legacy::Arg &)"],
+        1,
+        63,
+    ),
+    // The two functions of a range-`for`, which has no token for them.
+    (
+        "range-for",
+        "namespace legacy {
+struct Arg { int v[3]; };
+inline const int *begin(const Arg &a) { return a.v; }
+inline const int *end(const Arg &a) { return a.v + 3; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { int n = 0; for (int i : legacy::Arg{{1, 2, 3}}) n += i; return n * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::begin(const legacy::Arg &); lookup_apart: legacy::end(const legacy::Arg &)"],
+        1,
+        63,
+    ),
+    // A macro of a read-only header writes the call.
+    (
+        "macro-readonly",
+        "#include \"dep/k.h\"
+namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { return TAKE(legacy::Arg{2}) * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::take(const legacy::Arg &)"],
+        1,
+        23,
+    ),
+    // `using std::swap` finds a template that is worse.
+    (
+        "swap-two-step",
+        "#include <utility>
+namespace legacy {
+struct Arg { int v; };
+inline int swaps = 0;
+inline void swap(Arg &a, Arg &b) { int t = a.v; a.v = b.v; b.v = t; ++swaps; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { legacy::Arg a{1}, b{2}; using std::swap; swap(a, b); return legacy::swaps * 10 + a.v + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"],
+        2,
+        15,
+    ),
+    // A customization point calls it, with a template of its own that is worse.
+    (
+        "customization",
+        "namespace pub { template <class T> int describe(const T &) { return 1; } struct Cpo { template <class T> int operator()(const T &t) const { return describe(t); } }; inline constexpr Cpo call{}; }
+namespace legacy {
+struct Arg { int v; };
+inline int describe(const Arg &a) { return a.v; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { return pub::call(legacy::Arg{2}) * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::describe(const legacy::Arg &)"],
+        1,
+        23,
+    ),
+    // One call in a template that finds another function for another class.
+    (
+        "dependent",
+        "namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+}
+namespace other { struct Else {}; inline int take(const Else &) { return 5; } }
+template <class T> int call(const T &t) { return take(t); }
+",
+        "int main() { return call(legacy::Arg{2}) * 10 + call(other::Else{}); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::take(const legacy::Arg &)"],
+        0,
+        25,
+    ),
+    // The same with one instantiation.
+    (
+        "dependent-one",
+        "namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+}
+template <class T> int call(const T &t) { return take(t); }
+",
+        "int main() { return call(legacy::Arg{2}); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::take(const legacy::Arg &)"],
+        0,
+        2,
+    ),
+    // One token of a macro stands for two calls.
+    (
+        "macro-two",
+        "namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+}
+namespace other { struct Else { int v; }; inline int take(const Else &e) { return e.v; } }
+#define TAKE(E) take(E)
+",
+        "int main() { return TAKE(legacy::Arg{2}) * 10 + TAKE(other::Else{5}); }
+",
+        "stay legacy::Arg\n",
+        &["lookup_apart: legacy::take(const legacy::Arg &)"],
+        0,
+        25,
+    ),
+    // The destination has a better function.
+    (
+        "dest-better",
+        "namespace legacy {
+struct Base { int v; };
+struct Arg : Base {};
+inline int take(const Base &) { return 1; }
+}
+namespace acme { inline int take(const legacy::Arg &) { return 2; } }
+",
+        "int main() { legacy::Arg a{}; return take(a); }
+",
+        "stay legacy::Arg\nstay legacy::Base\n",
+        &["lookup_apart: legacy::take(const legacy::Base &)"],
+        0,
+        1,
+    ),
+    // One token of a macro stands for a call of a hidden friend too.
+    (
+        "macro-friend",
+        "namespace legacy {
+struct Base { int v; };
+struct Arg : Base {};
+struct Own : Base { friend int take(const Own &) { return 5; } };
+inline int take(const Base &) { return 1; }
+}
+#define TAKE(E) take(E)
+",
+        "int main() { legacy::Arg a{}; legacy::Own o{}; return TAKE(a) * 10 + TAKE(o); }
+",
+        "stay legacy::Arg\nstay legacy::Own\nstay legacy::Base\n",
+        &["lookup_apart: legacy::take(const legacy::Base &)"],
+        0,
+        15,
+    ),
+    // The better overload stays with the class, and the other one moves.
+    (
+        "better-stays",
+        "namespace legacy {
+struct Base { int v; };
+struct Arg : Base {};
+inline int take(const Base &) { return 1; }
+inline int take(const Arg &) { return 2; }
+}
+",
+        "int main() { legacy::Arg a{}; return take(a); }
+",
+        "stay legacy::Arg\nstay legacy::take(const legacy::Arg &)\n",
+        &[],
+        2,
+        2,
+    ),
+    // A hidden friend stays with its class and is better than what moves.
+    (
+        "hidden-friend",
+        "namespace legacy {
+struct Base { int v; };
+struct Arg : Base { friend int take(const Arg &) { return 2; } };
+inline int take(const Base &) { return 1; }
+}
+",
+        "int main() { legacy::Arg a{}; return take(a); }
+",
+        "stay legacy::Arg\n",
+        &[],
+        2,
+        2,
+    ),
+    // The hidden friend is all that is found.
+    (
+        "friend-of-stayer",
+        "namespace legacy {
+struct Arg { int v; friend int take(const Arg &a) { return a.v; } };
+inline int beside() { return 3; }
+}
+",
+        "int main() { return take(legacy::Arg{2}) * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &[],
+        1,
+        23,
+    ),
+    // Ordinary lookup finds it as well.
+    (
+        "both",
+        "namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+inline int inside() { return take(Arg{2}); }
+}
+using legacy::take;
+",
+        "int main() { return take(legacy::Arg{2}) * 10 + legacy::inside(); }
+",
+        "stay legacy::Arg\n",
+        &[],
+        2,
+        22,
+    ),
+    // Another argument moves together with the operator.
+    (
+        "stream",
+        "namespace legacy {
+struct Out { int n = 0; };
+struct Arg { int v; };
+inline Out &operator<<(Out &o, const Arg &a) { o.n += a.v; return o; }
+inline int beside() { return 3; }
+}
+",
+        "int main() { legacy::Out o; o << legacy::Arg{2} << legacy::Arg{4}; return o.n * 10 + legacy::beside(); }
+",
+        "stay legacy::Arg\n",
+        &[],
+        3,
+        63,
+    ),
+];
+
+/// A policy line keeps the class. What only its lookup finds stays with it if
+/// the image is rejected without that, and moves if it is not.
+#[test]
+fn wp702_what_a_staying_class_finds_stays_after_a_rejection_only() {
+    let dep = "#pragma once\n#define TAKE(E) take(E)\n";
+    for (name, header, main, policy, stays, movers, value) in CASES {
+        let header = format!("#pragma once\n{header}");
+        let main = &format!("#include \"t.h\"\n{main}");
+        let files = &[("dep/k.h", dep), ("t.h", &*header)];
+        check(&Program { name, policy, main, files }, stays, movers, value);
+    }
+}
+
+const SHOW: &str = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"\n";
+const OTHER_H: &str = "#pragma once\nnamespace legacy {\nstruct Other {\n  int w;\n};\n}\n";
+const THIRD_H: &str = "#pragma once\nnamespace legacy {\nstruct Third {\n  int t;\n};\n}\n";
+
+/// A printer of another library tries an operator that is not viable, and
+/// takes the other branch. No function is chosen, so the only record is that
+/// of an unresolved lookup (kind 39). The class that brings the namespace in
+/// stays, and those beside it move: in its opening, in another header of the
+/// same file, and in one that only another file reads.
+#[test]
+fn wp702_only_the_class_of_an_unresolved_lookup_stays() {
+    let base = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H)];
+    let stays = ["lookup_apart: legacy::Info"];
+    let both = "int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
+    let block = INFO_H.replace("};\n}\n", "};\nstruct Other {\n  int w;\n};\n}\n");
+    let main = &format!("{SHOW}{both}");
+    let files = &[base[0], base[1], ("a.h", &*block)];
+    check(&Program { name: "one-block", policy: "", main, files }, &stays, 1, 42);
+
+    let main = &format!("{SHOW}#include \"b.h\"\n{both}");
+    let files = &[base[0], base[1], ("a.h", INFO_H), ("b.h", OTHER_H)];
+    check(&Program { name: "two-headers", policy: "", main, files }, &stays, 1, 42);
+
+    let user = "#include \"b.h\"\nint other() { return legacy::Other{2}.w; }\n";
+    let files = &[base[0], base[1], ("a.h", INFO_H), ("b.h", OTHER_H), ("b.cpp", user)];
+    check(&Program { name: "two-files", policy: "", main, files }, &stays, 1, 42);
+
+    let user = "#include \"c.h\"\nint other() { return legacy::Third{2}.t; }\n";
+    let files =
+        &[base[0], base[1], ("a.h", INFO_H), ("b.h", OTHER_H), ("c.h", THIRD_H), ("b.cpp", user)];
+    check(&Program { name: "unread-class", policy: "", main, files }, &stays, 2, 42);
+}
+
+const SCORE_H: &str =
+    "#pragma once\nnamespace kit { template <class T> int use(const T &t) { return score(t); } }\n";
+
+/// The first stay lets `Other` convert to the class that stays, and the
+/// judgment refuses that image. The lookup of `Other` is broken now, and the
+/// second stay gives the value of the sources.
+#[test]
+fn wp702_a_stay_that_changes_a_value_is_refused_and_the_next_one_is_judged() {
+    let header = "#pragma once\n#include \"dep/kit.h\"\nnamespace legacy {
+struct Arg { int v; };
+struct Other { int v; operator Arg() const { return Arg{v}; } };
+inline int score(const Arg &a) { return a.v; }
+inline int score(...) { return 9; }
+inline int beside() { return 3; }
+}\n";
+    let main = "#include \"t.h\"\nint main() {
+return kit::use(legacy::Arg{1}) * 10 + kit::use(legacy::Other{1}) + legacy::beside(); }\n";
+    let files = &[("dep/kit.h", SCORE_H), ("t.h", header)];
+    let policy = "stay legacy::Arg\n";
+    let stays = ["lookup_apart: legacy::score(const legacy::Arg &)", "lookup_apart: legacy::Other"];
+    check(&Program { name: "stay-changes", policy, main, files }, &stays, 2, 14);
+}
+
+/// One token of a library's template finds 40 functions for 40 classes. All
+/// 40 stay in one plan, so the budget is that of one stay. The report has the
+/// place of the lookup for each of them.
+#[test]
+fn wp702_every_lookup_of_one_place_stays_in_one_plan() {
+    let all = |text: &dyn Fn(usize) -> String| (0..40).map(text).collect::<String>();
+    let classes = all(&|i| {
+        format!(
+            "struct Arg{i} {{ int v; }};\ninline int score(const Arg{i} &a) {{ return a.v; }}\n"
+        )
+    });
+    let policy = all(&|i| format!("stay legacy::Arg{i}\n"));
+    let sum = all(&|i| format!("kit::use(legacy::Arg{i}{{1}}) + "));
+    let header = format!(
+        "#pragma once\n#include \"dep/kit.h\"\nnamespace legacy {{\n{classes}\
+         inline int beside() {{ return 3; }}\n}}\n"
+    );
+    let main = &format!("#include \"t.h\"\nint main() {{ return {sum}legacy::beside(); }}\n");
+    let files = [("dep/kit.h", SCORE_H), ("t.h", &*header)];
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp702-forty-{standard}"));
+        // One judgment for the first image, and one for the stay.
+        let summary = run_with_standard(&root, "2", main, &policy, &files, &JUDGED, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+        let [stay] = rows(control(&summary), "stays") else { panic!("{summary:?}") };
+        let units = rows(stay, "units");
+        assert_eq!(units.len(), 40);
+        let offset = SCORE_H.find("score(").unwrap() as u64;
+        for unit in units {
+            assert_eq!(get_str(unit, "reason"), Some("lookup_apart"));
+            let [lookup] = rows(unit, "lookups") else { panic!("{unit:?}") };
+            assert!(get_str(lookup, "path").unwrap().ends_with("/dep/kit.h"));
+            assert!(get_str(lookup, "reader").unwrap().ends_with("/m.cpp"));
+            assert_eq!(get_u64(lookup, "offset"), Some(offset));
+            assert_eq!(get_u64(lookup, "readers"), Some(1));
+        }
+        same_value(standard, &root, &summary, 43);
+    }
+}
+
+/// The fold cannot keep a class with a friend of the global namespace
+/// (WP-686). So the stay of the class is dropped, and those of WP-636 follow in
+/// their order: the file's own units first, and all that it reads last.
+#[test]
+fn wp702_a_stay_that_the_fold_refuses_gives_way_to_the_wider_ones() {
+    let header = "#pragma once\nstruct Gl {};\nnamespace legacy {
+struct Info {\n  friend Gl;\n  int v;\n};\n}\n";
+    let main = &format!(
+        "{SHOW}namespace legacy {{ static int q() {{ return kit::show(Info{{3}}); }} }}
+int main() {{ return legacy::q(); }}\n"
+    );
+    let other = "namespace legacy { int z() { return 1; } }\n";
+    let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", header), ("z.cpp", other)];
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp702-no-plan-{standard}"));
+        let summary = run_with_standard(&root, "", main, "", &files, &JUDGED, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{summary:?}");
+        let own = "unverified: DerivedChanged: all of m.cpp: legacy::q()";
+        assert_eq!(causes(&root, &summary), [own]);
+        let refused = control(&summary).get("refused_stay").unwrap();
+        let [unit] = rows(refused, "units") else { panic!("{refused:?}") };
+        assert_eq!(get_str(unit, "name"), Some("legacy::Info"));
+        let [file] = rows(refused, "files") else { panic!("{refused:?}") };
+        assert_eq!(get_str(file, "reason"), Some("unverifiable"));
+        same_value(standard, &root, &summary, 40);
+    }
+}
