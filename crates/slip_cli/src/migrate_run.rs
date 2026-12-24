@@ -369,7 +369,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
     };
 
-    let judged_mode = a.judged_control || a.site_ladders;
+    let judged_mode = a.site_ladders;
     let sel_indices = if judged_mode {
         let mut sink = std::io::sink();
         selected_indices(&plan, &a.run, &mut sink)
@@ -378,7 +378,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     };
     if judged_mode && sel_indices.len() < plan.observers.len() {
         let selected_set: BTreeSet<usize> = sel_indices.iter().copied().collect();
-        let first_owned = plan
+        let first_unselected = plan
             .observers
             .iter()
             .enumerate()
@@ -390,6 +390,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let not_selected = plan.observers.len() - sel_indices.len();
         let total = plan.observers.len();
         let tool = commands::tool();
+        if let Some(patch_path) = &a.patch {
+            write_file_atomic(patch_path, b"")?;
+        }
+        if let Some(vfs_path) = &a.vfs {
+            match fs::remove_file(vfs_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(Failure::Input(format!(
+                        "migrate run: remove {}: {e}",
+                        vfs_path.display()
+                    )));
+                }
+            }
+        }
         if let Some(summary_path) = &a.summary {
             let doc = render_incomplete_selection_summary_json(
                 &plan_id,
@@ -399,7 +414,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 a.max_rounds,
                 not_selected,
                 total,
-                &first_owned,
+                &first_unselected,
             );
             let text = json::write_pretty(&doc)
                 .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -408,7 +423,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(
             err,
             "slip: migrate run: incomplete_verification: {not_selected} of {total} command(s) of \
-             the database not selected (first: {first_owned}); a judged run cannot verify part of \
+             the database not selected (first: {first_unselected}); a judged run cannot verify part of \
              a database because a command outside the selection may read an owned file; pass the \
              whole database without `--only` (or `--limit`) and choose what may change with \
              `--owned`",

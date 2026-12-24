@@ -627,6 +627,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     check_judge_limit(site_ladders, judge_rounds)?;
     let (from, to) = namespaces(from, to)?;
     if corpus == "llvm" && only.is_empty() {
+        if site_ladders {
+            return Err(
+                "`corpus migrate llvm` uses a partial `--only` selection over the full database, \
+                 which judged modes (`--site-ladders` / `--judged-control`) refuse; use \
+                 `cargo xtask corpus target run lib-support-slice` (or `support`) instead"
+                    .into(),
+            );
+        }
         only.extend(LLVM_DEFAULT_ONLY.iter().map(|s| (*s).to_owned()));
     }
     Ok((
@@ -4516,5 +4524,20 @@ mod store_lock_tests {
         assert!(matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock)));
         slip_run::remove_tree(&parent, &work).unwrap();
         assert!(!work.exists());
+    }
+
+    #[test]
+    fn llvm_judged_migrate_refuses_default_partial_selection_and_names_target_run() {
+        for flag in ["--site-ladders", "--judged-control"] {
+            let args: Vec<String> = ["llvm", "--from", "llvm", "--to", "mason", flag]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let err = parse_args(&args).unwrap_err();
+            assert!(
+                err.contains("corpus target run"),
+                "{flag}: expected `corpus target run` advice, got: {err}"
+            );
+        }
     }
 }

@@ -46,3 +46,8 @@ harness = false
 name = "wp530_driver"
 path = "tests/wp530_driver.rs"
 harness = false
+
+[[test]]
+name = "engine_preimage_loss"
+path = "tests/engine_preimage_loss.rs"
+harness = false
