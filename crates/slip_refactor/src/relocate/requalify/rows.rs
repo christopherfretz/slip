@@ -1089,12 +1089,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
-        let outcome = match outcome.proposal {
-            Proposal::Spell { view, .. } if self.declares_outside(chain, view) => {
-                Outcome::of(Proposal::Keep)
-            }
-            _ => outcome,
-        };
+        let outcome = self.keep_declared(chain, outcome);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -2309,6 +2304,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Ok(class)
     }
 
+    /// The keep of a name that [`Self::declares_outside`] the namespace that
+    /// `outcome` would spell toward, else `outcome`.
+    fn keep_declared(&self, chain: &[WrittenRefId], outcome: Outcome) -> Outcome {
+        match outcome.proposal {
+            Proposal::Spell { view, .. } if self.declares_outside(chain, view) => {
+                Outcome::of(Proposal::Keep)
+            }
+            _ => outcome,
+        }
+    }
+
     /// Whether the written name `chain` is the unqualified name of a
     /// declaration outside the namespace `view`, a friend's included. It is not
     /// a reference: `extern "C" int cf(int);` at file scope declares `cf` there,
@@ -2327,9 +2333,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         };
         declarator
             && r.qualifier.link() == QualLink::None
-            && refs.declared(id).is_some_and(|d| {
-                self.ast.enclosing_namespace(d) != self.ast.primary_context(view)
-            })
+            && refs
+                .declared(id)
+                .is_some_and(|d| self.ast.enclosing_namespace(d) != self.ast.primary_context(view))
     }
 
     /// Whether a name's terminal row makes the name class D (§11.3, RQ-14): a
