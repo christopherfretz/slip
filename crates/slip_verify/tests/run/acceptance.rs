@@ -6,10 +6,10 @@
 use slip_model::Counter;
 use slip_model::agreement::{How, Named, RuleUse, Use};
 use slip_model::digests::GroupClass;
-use slip_model::relaxed::{Accepted, CHANGED_OWNED, CHANGED_STRING, ChangedSite};
+use slip_model::relaxed::{Accepted, CHANGED_OWNED, CHANGED_PREMISE, CHANGED_STRING, ChangedSite};
 use slip_model::result::RunReason;
 use slip_verify::ownership::OwnershipFoldResult;
-use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
+use slip_verify::run::acceptance::{Acceptance, NotCompared, Reason, Tier};
 use slip_verify::run::migration::{MigrationReason, MigrationTier};
 
 use super::migration::{add_parse, input, overlay_only, rule_shard, with_overlay};
@@ -151,9 +151,9 @@ fn s7_4_every_observer_by_outcome_is_accepted() {
     assert_eq!((a.run, a.reasons.as_slice()), (Tier::ByOutcome, &[][..]));
     assert_eq!(a.mismatch_by_outcome(), 2);
     let a = plain(2, &[verified(1), verified(2)]).acceptance();
-    assert_eq!((a.run, a.counts()), (Tier::Strict, [2, 0, 0]));
+    assert_eq!((a.run, a.counts()), (Tier::Strict, [2, 0, 0, 0]));
     let a = plain(2, &[verified(1), tier_shard(2, 1, true)]).acceptance();
-    assert_eq!((a.run, a.counts()), (Tier::ByOutcome, [1, 1, 0]));
+    assert_eq!((a.run, a.counts()), (Tier::ByOutcome, [1, 1, 0, 0]));
 }
 
 /// §7.4: a `mismatch` outside the tier is not accepted, with its findings
@@ -275,18 +275,114 @@ fn s7_4_c3_an_owned_set_site_needs_the_closed_world() {
 }
 
 /// §7.4: a run that requested the closed world and did not complete it (an
-/// observer not selected) accepts nothing by outcome, as §9.3 says.
+/// observer not selected) is not accepted. An observer without a site that
+/// needs the premise keeps the tier that the open world gives it.
 #[test]
-fn s7_4_a_requested_incomplete_premise_accepts_nothing_by_outcome() {
+fn s7_4_a_requested_incomplete_premise_is_the_open_world() {
     let declared = existing_declared(&[], &[]);
     let mut r = overlay_only(existing_report(&declared, 3), true, false, vec![]);
     add_parse(&mut r, 0, rule_shard(1, &declared));
     add_parse(&mut r, 1, rule_tier_shard(2, &declared));
     r.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });
     let a = r.acceptance();
-    assert_eq!(tiers(&a), [Tier::Strict, Tier::NotAccepted]);
+    assert_eq!(tiers(&a), [Tier::Strict, Tier::ByOutcome]);
     assert_eq!(a.reasons, [RunReason::Partial, RunReason::PatternPremiseIncomplete]);
     assert_eq!(a.run, Tier::NotAccepted);
+}
+
+/// A run of three observers in the closed world, whose first has a site with
+/// `flags`: the second is in the tier of §4 step 5, the third is `last`.
+fn premise_run(migration: bool, first: Shard, flags: u64, last: Shard) -> Report {
+    let declared = existing_declared(&[], &[]);
+    let report = existing_report(&declared, 3);
+    let mut r = if migration {
+        with_overlay(report, true, false, vec![])
+    } else {
+        overlay_only(report, true, false, vec![])
+    };
+    add_parse(&mut r, 0, with_pattern(first, 1, flags));
+    add_parse(&mut r, 1, rule_tier_shard(2, &declared));
+    let folded_observers = 2 + u64::from(last.verdict.is_some());
+    add_parse(&mut r, 2, last);
+    r.set_ownership(OwnershipFoldResult { folded_observers, ..Default::default() });
+    r
+}
+
+/// §7.4 `provisional` (WP-730): an observer with a site that only the closed
+/// world lets pass, while another observer was not compared, is neither
+/// accepted nor refused, whatever its state. Its reason names the other one.
+/// Once every observer is compared it is accepted, and one that differs in
+/// anything else is refused as in the open world.
+#[test]
+fn wp730_an_observer_on_an_incomplete_premise_is_provisional() {
+    let declared = existing_declared(&[], &[]);
+    let rests = CHANGED_OWNED | CHANGED_PREMISE;
+    let broken = || {
+        let mut s = unparsed_shard(3, Status::Diagnosed, "e");
+        s.verdict = None;
+        s
+    };
+    let cause = Reason::ClosedWorldIncomplete {
+        n: 1,
+        first: Some(NotCompared {
+            observer: d(3),
+            main: b"/s/main.cpp".to_vec(),
+            state: State::NotParsed,
+        }),
+    };
+    for (first, accepted) in
+        [(rule_shard(1, &declared), Tier::Strict), (rule_tier_shard(1, &declared), Tier::ByOutcome)]
+    {
+        let lost = premise_run(false, first.clone(), rests, broken()).acceptance();
+        assert_eq!(tiers(&lost), [Tier::Provisional, Tier::ByOutcome, Tier::NotAccepted]);
+        assert_eq!(lost.observers[0].reasons, std::slice::from_ref(&cause));
+        assert_eq!((lost.run, lost.counts()), (Tier::NotAccepted, [0, 1, 1, 1]));
+        assert!(lost.reasons.contains(&RunReason::PatternPremiseIncomplete));
+        assert!(
+            lost.tier_line().contains("not_accepted 1, provisional 1; run"),
+            "{}",
+            lost.tier_line()
+        );
+        // The same site when the open world lets it pass: no premise.
+        let open = premise_run(false, first.clone(), CHANGED_OWNED, broken()).acceptance();
+        assert_eq!(tiers(&open), [accepted, Tier::ByOutcome, Tier::NotAccepted]);
+        let whole = premise_run(false, first, rests, rule_shard(3, &declared)).acceptance();
+        assert_eq!(tiers(&whole), [accepted, Tier::ByOutcome, Tier::Strict]);
+        assert_eq!(whole.run, Tier::ByOutcome);
+    }
+    // A finding of its own.
+    let mut other = rule_tier_shard(1, &declared);
+    other.by_outcome = None;
+    other.counters.retain(|c| c.name != "verify.outcome.waived");
+    let a = premise_run(false, other, rests, broken()).acceptance();
+    assert_eq!(tiers(&a), [Tier::NotAccepted, Tier::ByOutcome, Tier::NotAccepted]);
+}
+
+/// The migration's verdicts of such a run: the provisional observer is
+/// unverified for want of the premise alone and is no definite rejection. The
+/// others have the verdicts of the open world.
+#[test]
+fn wp730_the_migration_reads_a_provisional_observer() {
+    let declared = existing_declared(&[], &[]);
+    let broken = || unparsed_shard(3, Status::Diagnosed, "e");
+    let first = rule_shard(1, &declared);
+    for (flags, tier) in [
+        (CHANGED_OWNED | CHANGED_PREMISE, MigrationTier::Unverified),
+        (CHANGED_OWNED, MigrationTier::Verified),
+    ] {
+        let r = premise_run(true, first.clone(), flags, broken());
+        let mut given = input(&[]);
+        given.plan = header(vec![], 3).plan;
+        let judged = r.migration_verdicts(given).unwrap();
+        let tiers: Vec<_> = judged.observers.iter().map(|o| o.tier).collect();
+        assert_eq!(tiers, [tier, MigrationTier::VerifiedByOutcome, MigrationTier::Unverified]);
+        let missing = MigrationReason::OpenWorldEvidenceMissing;
+        let want = (tier == MigrationTier::Unverified).then_some(missing);
+        assert!(judged.observers[0].reasons.iter().copied().eq(want));
+        assert!(judged.observers.iter().skip(1).all(|o| !o.reasons.contains(&missing)));
+        assert_eq!(judged.run_wide_failure, tier == MigrationTier::Unverified);
+        assert!(r.migration_definite_rejections().rejected.iter().eq([&d(3)]));
+    }
 }
 
 /// §7.4: the tier is the comparison's, never the consumer's. The same run

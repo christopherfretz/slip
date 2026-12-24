@@ -294,7 +294,7 @@ fn every_reader_is_vetoed_when_a_shared_site_is_blinded_or_refuted() {
 }
 
 #[test]
-fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
+fn an_incomplete_closed_world_is_the_open_world_for_a_reader_without_its_premise() {
     for clean in [verified(2), tier_shard(2, 1, true)] {
         let sites = [site(&[(2, SiteAnswer::Confirmed)])];
         let mut closed = report(true, false);
@@ -302,9 +302,7 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         add_parse(&mut closed, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
         let judged = closed.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
-        assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
-        assert!(judged.observers[0].reasons.contains(&MigrationReason::OpenWorldEvidenceMissing));
-        assert!(judged.run_wide_failure);
+        let closed = (judged.observers[0].tier, judged.run_wide_failure);
 
         let expected = if clean.by_outcome.is_some() {
             MigrationTier::VerifiedByOutcome
@@ -316,6 +314,7 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         add_parse(&mut open, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
         let judged = open.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.observers[0].tier, expected);
+        assert_eq!(closed, (expected, judged.run_wide_failure));
     }
 }
 

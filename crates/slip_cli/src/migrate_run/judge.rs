@@ -82,7 +82,7 @@ impl Driver {
 
     /// Whether the image may be published where every reader counts. With
     /// ladders that is the answer of `gate::Judged::publishes`. Any other
-    /// comparison has its own gate and gives `Verdict::unaccepted` alone.
+    /// comparison has its own gate and gives `Verdict::accepts_all` alone.
     /// `readers` are those verify does not accept, for the report.
     pub(super) fn record(&mut self, image: Digest, accepted: bool, readers: &Unaccepted) {
         if accepted {
@@ -417,7 +417,7 @@ impl Basis<'_> {
                 None,
                 err,
             )?;
-            driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
+            driver.record(overlay_id, verdict.accepts_all(), &verdict.held_back_by);
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns,

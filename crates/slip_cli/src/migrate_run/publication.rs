@@ -118,12 +118,17 @@ pub(super) struct Verdict {
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
     /// The readers that verify accepts neither strictly nor by outcome
-    /// (`spec/verify.md` §7.4), the rejected ones among them. A reader of
+    /// (`spec/verify.md` §7.4), the rejected ones among them and the
+    /// `provisional` ones not: ask [`Verdict::accepts_all`]. A reader of
     /// tier `unchanged` is never one, and no other tier is exempt: verify
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
-    /// The same readers, for the report of a run they hold back.
+    /// The readers verify accepts once every reader is compared, which was
+    /// not so for this image. They bar it from being published and are not
+    /// charged with anything: the reader that was not compared is.
+    pub provisional: BTreeSet<Digest>,
+    /// Both of these sets, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
 }
 
@@ -166,12 +171,19 @@ pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
 
 impl Verdict {
     /// Nothing is certainly wrong. `unaccepted` is not asked: the ordinary
-    /// gate reports readers that verify cannot decide, and publishes.
+    /// gate reports readers that verify cannot decide, and publishes. A
+    /// provisional reader bars every gate.
     pub fn accepts(&self) -> bool {
         self.checked
             && self.missing.is_empty()
             && self.rejected.is_empty()
             && self.issues.is_empty()
+            && self.provisional.is_empty()
+    }
+
+    /// Verify accepts every reader, strictly or by outcome.
+    pub fn accepts_all(&self) -> bool {
+        self.unaccepted.is_empty() && self.provisional.is_empty()
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -271,7 +283,7 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
-        driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
+        driver.record(overlay_id, verdict.accepts_all(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
 }
@@ -311,16 +323,22 @@ pub(super) fn verdict_of(
             (observer, Rejection { points, files, units, unplaced })
         })
         .collect();
+    let (missing, complete) = report.migration_coverage();
+    let acceptance = report.acceptance();
+    let of = |tier| {
+        let rows = acceptance.observers.iter().filter(move |o| o.tier == tier);
+        rows.map(|o| o.observer).collect::<BTreeSet<_>>()
+    };
+    let (unaccepted, provisional) = (of(Tier::NotAccepted), of(Tier::Provisional));
     let unverified = checked
         .observers
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
+        .filter(|row| !provisional.contains(&row.observer))
         .map(|row| row.observer)
         .collect();
-    let (missing, complete) = report.migration_coverage();
-    let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
@@ -333,12 +351,8 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
-        unaccepted: acceptance
-            .observers
-            .iter()
-            .filter(|o| o.tier == Tier::NotAccepted)
-            .map(|o| o.observer)
-            .collect(),
+        unaccepted,
+        provisional,
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
     }
 }

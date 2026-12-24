@@ -39,7 +39,7 @@ impl Judged {
     /// This image may be published: it is `clean`, and verify accepts every
     /// changed reader, strictly or by outcome.
     pub fn publishes(&self) -> bool {
-        self.clean && self.verdict.unaccepted.is_empty()
+        self.clean && self.verdict.accepts_all()
     }
 
     /// NOT a leave to publish; ask `publishes` for that. Nothing refutes the

@@ -218,10 +218,10 @@ impl Engine<'_, '_> {
         }
         let publishes = only.is_none() && judged.publishes();
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
-        let unaccepted = &judged.verdict.unaccepted;
-        let unverified = unverified
-            .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
-            .collect();
+        let publication::Verdict { unaccepted, provisional, .. } = &judged.verdict;
+        let accepted = |id| !unaccepted.contains(id) && !provisional.contains(id);
+        let unverified =
+            unverified.map(|o| (o.observer, reasons(o), accepted(&o.observer))).collect();
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),

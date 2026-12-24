@@ -35,7 +35,7 @@ use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
-use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
+use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, CHANGED_PREMISE, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
     AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
@@ -1237,6 +1237,9 @@ struct PatternsFold {
     /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
     /// §7.4; WP-284).
     any_owned: bool,
+    /// The observers with a site that passes only under the closed world
+    /// (`CHANGED_PREMISE`), when the comparison requested it.
+    on_premise: BTreeSet<u64>,
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
@@ -1666,6 +1669,22 @@ impl Report {
             && self.selected > 0
             && self.selected == self.header.plan_observers
             && self.selected == self.compared
+    }
+
+    /// The comparison requested the closed world and did not complete it.
+    /// Its observers are read as the open-world comparison reads them, but
+    /// for those with a site that only the premise lets pass.
+    fn closed_world_lost(&self) -> bool {
+        self.pattern_premise.requested && !self.closed_world_complete()
+    }
+
+    /// The observer at `pos` is accepted once every observer of the plan is
+    /// compared, and not before (`spec/verify.md` §7.4 `provisional`). One
+    /// with a finding outside the tier is not: that finding is its own.
+    fn provisional(&self, pos: u64) -> bool {
+        self.closed_world_lost()
+            && self.patterns.on_premise.contains(&pos)
+            && (self.accepted.contains_key(&pos) || self.by_outcome.contains_key(&pos))
     }
 
     fn pattern_residue(&self) -> &BTreeMap<u64, PatternResidue> {
@@ -3301,6 +3320,9 @@ impl Report {
                 let owned = cs.flags & CHANGED_OWNED != 0;
                 self.patterns.any_owned |= owned;
                 let track = self.pattern_premise.requested;
+                if track && cs.flags & CHANGED_PREMISE != 0 {
+                    self.patterns.on_premise.insert(index);
+                }
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
                         entry.witnessed |= witnessed;
@@ -3533,7 +3555,7 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        (self.pattern_premise.requested && !self.closed_world_complete())
+        self.closed_world_lost()
             || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
@@ -3636,11 +3658,12 @@ impl Report {
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
-            return BTreeMap::new();
-        }
         let mut rows: BTreeMap<_, _> =
             self.by_outcome.iter().map(|(&pos, row)| (pos, (Some(row), 0))).collect();
+        if self.closed_world_lost() {
+            rows.retain(|pos, _| !self.patterns.on_premise.contains(pos));
+            return rows;
+        }
         for (&pos, &residue) in self.pattern_residue() {
             if self.pattern_outcome(pos, residue) {
                 rows.entry(pos).or_default().1 = residue.sites;
@@ -3657,7 +3680,7 @@ impl Report {
         match self.acceptance().run {
             acceptance::Tier::Strict => "verified",
             acceptance::Tier::ByOutcome => "verified_by_outcome",
-            acceptance::Tier::NotAccepted => "not_verified",
+            acceptance::Tier::NotAccepted | acceptance::Tier::Provisional => "not_verified",
         }
     }
 

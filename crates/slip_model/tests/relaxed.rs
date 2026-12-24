@@ -10,8 +10,8 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_PREMISE, CHANGED_STRING, ChangedSite,
+    frame_digest, pattern_digest, payload_digest, relaxed_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -352,7 +352,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     let mut bad_flags = sample_entry(GroupClass::Declared, 0x10);
     bad_flags.changed = vec![
         ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED | CHANGED_MAIN_FILE },
-        ChangedSite { index: 1, rows: 1, flags: 16 },
+        ChangedSite { index: 1, rows: 1, flags: 32 },
     ];
     let s_flags = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_flags]));
     assert_invalid(&s_flags, "sections.relaxed[0].changed[1]", "unknown flag");
@@ -361,6 +361,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     for (flag, strings, at, what) in [
         (CHANGED_EXPOSED, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
         (CHANGED_MAIN_FILE, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
+        (CHANGED_PREMISE, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
         (0, 0, "sections.relaxed[0]", "more string sites than strings"),
     ] {
         let mut string = sample_entry(GroupClass::Declared, 0x10);

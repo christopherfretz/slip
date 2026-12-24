@@ -6,7 +6,9 @@
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
 
 use crate::json::Value;
-use crate::relaxed::{Accepted, CHANGED_EXPOSED, CHANGED_FLAGS, CHANGED_MAIN_FILE, ChangedSite};
+use crate::relaxed::{
+    Accepted, CHANGED_EXPOSED, CHANGED_FLAGS, CHANGED_MAIN_FILE, CHANGED_PREMISE, ChangedSite,
+};
 use crate::verdict::VerdictKind;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -56,7 +58,7 @@ pub(super) struct Context {
 /// - each entry has `!changed.is_empty() || strings > 0`;
 /// - each entry's `changed` is strictly ascending by `index`;
 /// - each changed site's `flags` has no bit outside [`CHANGED_FLAGS`], and a
-///   string site none of a set site's two;
+///   string site none of a set site's three;
 /// - an entry has no more string sites than `strings`;
 /// - each entry's `name` is at most [`MESSAGE_MAX`] bytes.
 pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'static str)> {
@@ -99,7 +101,7 @@ pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'sta
         if let Some(j) = e.changed.iter().position(|c| c.flags & !CHANGED_FLAGS != 0) {
             return Some((Loc::Changed(i, j), "a changed set site has an unknown flag"));
         }
-        let of_sets = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+        let of_sets = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_PREMISE;
         if let Some(j) = e.changed.iter().position(|c| c.is_string() && c.flags & of_sets != 0) {
             return Some((Loc::Changed(i, j), "a changed string site has a flag of a set site"));
         }

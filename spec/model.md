@@ -1660,7 +1660,9 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     exemption, verify.md §4 step 2r),
                                     bit 2 owned (the template is defined in owned text in both images
                                     and the closed-world premise applies),
-                                    bit 3 string (a string site, never with bit 0 or 1); no other bit
+                                    bit 3 string (a string site, never with bit 0, 1 or 4),
+                                    bit 4 premise (a set site that passes only under the closed-world
+                                    premise, verify.md §7.4); no other bit
 ```
 
 Invariants checked after section 37 (`watched_rows`), in order:
@@ -1674,8 +1676,8 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
-| `changed[j].flags` has no bit above 3: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
-| a string site in `changed` has neither bit 0 nor bit 1 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed[j].flags` has no bit above 4: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| a string site in `changed` has none of the bits 0, 1 and 4 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | `changed` has at most `strings` string sites | first byte of entry `i` | `sections.relaxed[i]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 

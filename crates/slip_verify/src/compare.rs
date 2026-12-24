@@ -17,9 +17,10 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE,
+    CHANGED_STRING, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -1121,11 +1122,15 @@ fn site_passes(
             }
             // Lost elements (pre-only) of classes 2 and 3, and gained movers
             // (post-only class 2), require the main-file or closed-world exemption.
-            let lost_by_main =
-                differing_elems_pass(pre_s, post_s, true, owned, exemptions.created())?;
-            let gained_by_main =
-                differing_elems_pass(post_s, pre_s, false, owned, exemptions.created())?;
-            let by_main = lost_by_main || gained_by_main;
+            let by_main = |owned| {
+                let lost = differing_elems_pass(pre_s, post_s, true, owned, exemptions.created())?;
+                let gained =
+                    differing_elems_pass(post_s, pre_s, false, owned, exemptions.created())?;
+                Some(lost || gained)
+            };
+            // The premise counts only where the open-world rules refuse.
+            let open = by_main(false);
+            let by_main = if open.is_none() && owned { by_main(true)? } else { open? };
             // N-d: every changed set site can select a user-defined
             // function (WP-189's unexposed interims were retired at Kiln pin
             // `fba458ceb`: Kiln records no set where none can be selected).
@@ -1135,6 +1140,9 @@ fn site_passes(
             }
             if owned {
                 flags |= CHANGED_OWNED;
+            }
+            if open.is_none() {
+                flags |= CHANGED_PREMISE;
             }
             Some(SitePass::Changed(flags))
         }

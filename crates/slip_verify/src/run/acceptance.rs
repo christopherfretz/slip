@@ -10,6 +10,7 @@
 //! decides a tier of its own.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use slip_model::Digest;
 use slip_model::json::Value;
@@ -30,18 +31,30 @@ pub enum Tier {
     /// waives (§9.3).
     ByOutcome,
     NotAccepted,
+    /// Accepted when the closed world is complete, and this comparison did
+    /// not complete it: some observer of the plan was not compared
+    /// ([`Reason::ClosedWorldIncomplete`]). Not accepted, and nothing of the
+    /// observer itself is refused.
+    Provisional,
 }
 
 impl Tier {
     /// In code order.
-    pub const ALL: [Tier; 3] = [Tier::Strict, Tier::ByOutcome, Tier::NotAccepted];
+    pub const ALL: [Tier; 4] =
+        [Tier::Strict, Tier::ByOutcome, Tier::NotAccepted, Tier::Provisional];
 
-    /// Its name in the output (`strict`, `by_outcome`, `not_accepted`).
+    pub fn accepted(self) -> bool {
+        matches!(self, Tier::Strict | Tier::ByOutcome)
+    }
+
+    /// Its name in the output (`strict`, `by_outcome`, `not_accepted`,
+    /// `provisional`).
     pub fn name(self) -> &'static str {
         match self {
             Tier::Strict => "strict",
             Tier::ByOutcome => "by_outcome",
             Tier::NotAccepted => "not_accepted",
+            Tier::Provisional => "provisional",
         }
     }
 }
@@ -109,6 +122,17 @@ pub enum Reason {
     /// needs the reference's whole written range, and an edit of the name
     /// alone is not it. Counted apart from the findings it causes.
     StringQualifiedName { sites: u64 },
+    /// Why an observer is `provisional`: `n` observers of the plan were not
+    /// compared, the first of those selected in plan order.
+    ClosedWorldIncomplete { n: u64, first: Option<NotCompared> },
+}
+
+/// An observer that was not compared ([`Reason::ClosedWorldIncomplete`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NotCompared {
+    pub observer: Digest,
+    pub main: Vec<u8>,
+    pub state: State,
 }
 
 impl Reason {
@@ -129,6 +153,7 @@ impl Reason {
             Reason::PatternResidue { .. } => "pattern_residue",
             Reason::StringsChanged { .. } => "strings_changed",
             Reason::StringQualifiedName { .. } => "string_qualified_name",
+            Reason::ClosedWorldIncomplete { .. } => "closed_world_incomplete",
         }
     }
 
@@ -155,6 +180,14 @@ impl Reason {
             Reason::Spelling { obligation } => m.push(("obligation", uv(*obligation))),
             Reason::PatternResidue { sites } | Reason::StringQualifiedName { sites } => {
                 m.push(("sites", uv(*sites)));
+            }
+            Reason::ClosedWorldIncomplete { n, first } => {
+                m.push(("n", uv(*n)));
+                if let Some(first) = first {
+                    m.push(("observer", digest(&first.observer)));
+                    m.push(("main", bytes(&first.main)));
+                    m.push(("state", Value::Str(first.state.name().to_owned())));
+                }
             }
             Reason::Residue | Reason::OwnershipPending => {}
         }
@@ -241,8 +274,8 @@ pub struct Acceptance {
 
 impl Acceptance {
     /// The observers in each tier, in the order of [`Tier::ALL`].
-    pub fn counts(&self) -> [u64; 3] {
-        let mut n = [0u64; 3];
+    pub fn counts(&self) -> [u64; 4] {
+        let mut n = [0u64; 4];
         for o in &self.observers {
             n[o.tier as usize] += 1;
         }
@@ -262,11 +295,14 @@ impl Acceptance {
     /// observers in each tier, and the run-wide reasons if any. Strict
     /// and by outcome are labels: a by-outcome run is accepted.
     pub fn tier_line(&self) -> String {
-        let [strict, by_outcome, not_accepted] = self.counts();
+        let [strict, by_outcome, not_accepted, provisional] = self.counts();
         let mut line = format!(
             "tier {}: strict {strict}, by_outcome {by_outcome}, not_accepted {not_accepted}",
             self.run.name()
         );
+        if provisional > 0 {
+            let _ = write!(line, ", provisional {provisional}");
+        }
         if !self.reasons.is_empty() {
             let names: Vec<_> = self.reasons.iter().map(|r| r.name()).collect();
             line.push_str("; run reasons ");
@@ -320,7 +356,16 @@ impl Acceptance {
 
     /// The JSON form (§7.4).
     pub fn to_json(&self) -> Value {
-        let [strict, by_outcome, not_accepted] = self.counts();
+        let [strict, by_outcome, not_accepted, provisional] = self.counts();
+        let mut counts = vec![
+            ("strict", uv(strict)),
+            ("by_outcome", uv(by_outcome)),
+            ("not_accepted", uv(not_accepted)),
+        ];
+        // As `limits` below: only when there is one.
+        if provisional > 0 {
+            counts.push((Tier::Provisional.name(), uv(provisional)));
+        }
         let limits = self.limits.iter().map(Limit::to_json).collect::<Vec<_>>();
         let observers = self
             .observers
@@ -338,14 +383,7 @@ impl Acceptance {
             .collect();
         let mut json = obj(vec![
             ("run", Value::Str(self.run.name().to_owned())),
-            (
-                "counts",
-                obj(vec![
-                    ("strict", uv(strict)),
-                    ("by_outcome", uv(by_outcome)),
-                    ("not_accepted", uv(not_accepted)),
-                ]),
-            ),
+            ("counts", obj(counts)),
             (
                 "reasons",
                 Value::Array(
@@ -366,6 +404,20 @@ impl Acceptance {
 }
 
 impl Report {
+    /// The observers of the plan that were not compared.
+    fn closed_world_incomplete(&self) -> Reason {
+        let mut rows = self.not_verified.values().filter_map(|nv| {
+            let state = nv.independent.as_ref().map_or(nv.state, |(state, _)| *state);
+            let compared = matches!(state, State::Verified | State::Unchanged | State::Mismatch);
+            let main = nv.main.clone();
+            (!compared).then_some(NotCompared { observer: nv.observer, main, state })
+        });
+        let first = rows.next();
+        let not_selected = self.header.plan_observers.saturating_sub(self.selected);
+        let n = not_selected + u64::from(first.is_some()) + rows.count() as u64;
+        Reason::ClosedWorldIncomplete { n, first }
+    }
+
     /// The acceptance of the run (`spec/verify.md` §7.4, WP-284), from
     /// the fields the report holds:
     ///
@@ -375,7 +427,10 @@ impl Report {
     ///   a changed string literal in it (`strings_changed`, WP-285), or it
     ///   used a whole-entity change (`declared_entity`, WP-470);
     ///   `strict` when it is `verified` or `unchanged` with neither an
-    ///   unwitnessed pattern site nor such a literal; else `not_accepted`.
+    ///   unwitnessed pattern site nor such a literal; `provisional` when it
+    ///   would be one of these and the comparison did not complete the
+    ///   closed world that a site of it needs; else `not_accepted`. Without
+    ///   such a site an incomplete closed world is the open one.
     /// - The run is `strict` when [`Report::verdict`] is `verified`;
     ///   `by_outcome` when no observer is `not_accepted` and no run-wide
     ///   reason applies (`no_observer` says no observer is accepted);
@@ -389,7 +444,10 @@ impl Report {
     ///   them), else run-wide (`pattern_residue`).
     pub fn acceptance(&self) -> Acceptance {
         let outcome = self.outcome_observers();
-        let residue = self.pattern_residue();
+        let lost = self.closed_world_lost();
+        // Nothing attributes or waives a site of an incomplete closed world.
+        let none = BTreeMap::new();
+        let residue = if lost { &none } else { self.pattern_residue() };
         let mut extra = self.observer_reasons();
         let limits = self.limits();
         let positions = self.accepted.keys().chain(self.not_verified.keys());
@@ -399,13 +457,14 @@ impl Report {
             .into_iter()
             .map(|pos| {
                 let in_outcome = outcome.contains_key(&pos);
+                let provisional = self.provisional(pos);
                 let pattern = residue.get(&pos);
                 let mut reasons = Vec::new();
                 let (observer, main, state) = if let Some((o, m, s)) = self.accepted.get(&pos) {
                     (*o, m.clone(), *s)
                 } else {
                     let nv = &self.not_verified[&pos];
-                    if !in_outcome {
+                    if !in_outcome && !provisional {
                         reasons.extend(not_accepted_reasons(nv));
                     }
                     (nv.observer, nv.main.clone(), nv.state)
@@ -413,7 +472,10 @@ impl Report {
                 let strict = matches!(state, State::Verified | State::Unchanged);
                 let strings = self.strings_by_outcome.get(&pos).copied();
                 let entities = self.entities_by_outcome.get(&pos).copied();
-                let tier = if in_outcome {
+                let tier = if provisional {
+                    reasons.push(self.closed_world_incomplete());
+                    Tier::Provisional
+                } else if in_outcome {
                     Tier::ByOutcome
                 } else if strict && pattern.is_none() {
                     if strings.is_some() || entities.is_some() {
@@ -442,7 +504,7 @@ impl Report {
             })
             .collect::<Vec<_>>();
         let mut reasons = Vec::new();
-        if !observers.iter().any(|o| o.tier != Tier::NotAccepted) {
+        if !observers.iter().any(|o| o.tier.accepted()) {
             reasons.push(RunReason::NoObserver);
         }
         if self.selected != self.header.plan_observers {
@@ -471,14 +533,14 @@ impl Report {
         // A comparison that did not request the closed world does not
         // attribute its unwitnessed pattern sites to observers (§9.3), and
         // nothing waives them: any one bars the run (§7.4, C1).
-        let unattributed =
-            !self.pattern_premise.requested && self.patterns.by_site.values().any(|s| !s.witnessed);
+        let unattributed = (lost || !self.pattern_premise.requested)
+            && self.patterns.by_site.values().any(|s| !s.witnessed);
         if unattributed || residue.keys().any(|pos| !outcome.contains_key(pos)) {
             reasons.push(RunReason::PatternResidue);
         }
         let run = if self.verdict() == RunVerdict::Verified {
             Tier::Strict
-        } else if reasons.is_empty() && observers.iter().all(|o| o.tier != Tier::NotAccepted) {
+        } else if reasons.is_empty() && observers.iter().all(|o| o.tier.accepted()) {
             Tier::ByOutcome
         } else {
             Tier::NotAccepted

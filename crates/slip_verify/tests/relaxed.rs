@@ -12,9 +12,9 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
     payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -986,8 +986,68 @@ fn wp420_closed_world_scoped_elements() {
                 .unwrap();
             assert_eq!(cmp.findings.is_empty(), want, "class {scoped}, lost {lost}");
             if want {
-                assert_eq!(cmp.accepted[0].changed[0].flags, CHANGED_EXPOSED | CHANGED_OWNED);
+                let flags = CHANGED_EXPOSED | CHANGED_OWNED | CHANGED_PREMISE;
+                assert_eq!(cmp.accepted[0].changed[0].flags, flags);
             }
+        }
+    }
+}
+
+/// WP-730: the bit says that the open-world rules refuse the site, not that
+/// its template is owned. An element that passes without the premise, here at
+/// a site of the main file or as a gained existing member, does not set it.
+#[test]
+fn wp730_a_site_that_passes_in_the_open_world_does_not_rest_on_the_premise() {
+    let pre = group(GroupClass::Declared, b"/owned/in.cpp", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/owned/in.cpp", vec![u(1, 0x11)]);
+    let files = slip_model::transform::Ownership {
+        owned: vec![b"/owned".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let elem =
+        |scoped, name: &[u8]| SetElem { ref_bytes: name.to_vec(), key: Some(d(0x50)), scoped };
+    // The elements lost and gained, whether the site is in the main file, and
+    // the flags besides `CHANGED_EXPOSED` in the open and the closed world.
+    let owned = CHANGED_OWNED;
+    let premise = CHANGED_OWNED | CHANGED_PREMISE;
+    let by_main = CHANGED_MAIN_FILE;
+    for (lost, gained, main, open, closed) in [
+        (vec![SCOPED_RULE], vec![], true, Some(by_main), by_main | owned),
+        (vec![], vec![SCOPED_EXISTING], false, Some(0), owned),
+        (vec![SCOPED_RULE], vec![], false, None, premise),
+        (vec![SCOPED_RULE], vec![SCOPED_EXISTING], false, None, premise),
+        // One element needs the premise beside one that the main file admits.
+        (vec![SCOPED_RULE, SCOPED_STAYER], vec![], true, None, by_main | premise),
+    ] {
+        let elems = |of: &[u64], name: u8| -> Vec<_> {
+            of.iter().map(|&s| elem(s, &[name, s as u8])).collect()
+        };
+        let unit = |digest, elems| {
+            let site = RelaxedSite { main, ..set_site(false, 1, false, elems) };
+            relaxed_unit(GroupClass::Declared, 1, digest, b"same", vec![site])
+        };
+        let pre_r = [unit(0x10, elems(&lost, b'l'))];
+        let post_r = [unit(0x11, elems(&gained, b'g'))];
+        for (world, want) in [(None, open), (Some(&files), Some(closed))] {
+            let context = RelaxedContext {
+                pre: &pre_r,
+                post: &post_r,
+                has_namespace_rule: true,
+                pre_alternates: &[],
+                namespace_rule_used: true,
+                closed_world: world,
+                claim_holds: &|_| false,
+                pre_attempts: &[],
+                post_attempts: &[],
+            };
+            let cmp =
+                compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&context))
+                    .unwrap();
+            let flags = cmp.accepted.first().map(|a| a.changed[0].flags);
+            let what = format!("lost {lost:?} gained {gained:?} main {main}");
+            assert_eq!(flags, want.map(|w| CHANGED_EXPOSED | w), "{what}");
+            assert_eq!(cmp.findings.is_empty(), want.is_some(), "{what}");
         }
     }
 }
@@ -2299,7 +2359,7 @@ fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
         assert_eq!(rep.strings_changed(), 1);
         let a = rep.acceptance();
         assert_eq!(a.run, Tier::ByOutcome, "{}", a.tier_line());
-        assert_eq!(a.counts(), [0, 1, 0]);
+        assert_eq!(a.counts(), [0, 1, 0, 0]);
         assert_eq!(a.observers[0].tier, Tier::ByOutcome);
         assert_eq!(a.observers[0].reasons, vec![Reason::StringsChanged { n: 2 }]);
         assert!(a.reasons.is_empty(), "{:?}", a.reasons);

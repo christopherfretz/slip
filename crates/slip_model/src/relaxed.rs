@@ -181,8 +181,9 @@ pub struct ChangedSite {
     /// At a string site: 1 if an instantiation in this command decays the
     /// literal, else 0.
     pub rows: u64,
-    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`], [`CHANGED_OWNED`] and
-    /// [`CHANGED_STRING`]; no other bit (`spec/model.md` §8.11; WP-189 FR2).
+    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`], [`CHANGED_OWNED`],
+    /// [`CHANGED_STRING`] and [`CHANGED_PREMISE`]; no other bit
+    /// (`spec/model.md` §8.11; WP-189 FR2).
     pub flags: u64,
 }
 
@@ -205,7 +206,8 @@ pub const CHANGED_EXPOSED: u64 = 1;
 /// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
 pub const CHANGED_MAIN_FILE: u64 = 2;
 /// Every bit `ChangedSite::flags` may have.
-pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING;
+pub const CHANGED_FLAGS: u64 =
+    CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING | CHANGED_PREMISE;
 
 /// Bit 2: both pattern groups are in owned files under the closed-world premise.
 pub const CHANGED_OWNED: u64 = 4;
@@ -215,6 +217,11 @@ pub const CHANGED_OWNED: u64 = 4;
 /// residue, like a set site without a selection row (`spec/verify.md` §9.3).
 /// Never with [`CHANGED_EXPOSED`] or [`CHANGED_MAIN_FILE`].
 pub const CHANGED_STRING: u64 = 8;
+
+/// Bit 4: a set site that passes only under the closed-world premise; the
+/// open-world rules refuse it. An observer with such a site rests on every
+/// observer of the plan being compared (`spec/verify.md` §7.4; WP-730).
+pub const CHANGED_PREMISE: u64 = 16;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).

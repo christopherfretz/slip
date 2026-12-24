@@ -2542,7 +2542,8 @@ finding is emitted). Each changed set site records `flags` (`model.md`
 honours a record without it), and `main_file` (bit 1) when some element
 passed by the main-file exemption alone. `owned` (bit 2) records that the
 template is defined in owned text in both images under the effective
-closed-world premise. A site passes when its strict payloads are equal; or it is
+closed-world premise. `premise` (bit 4, WP-730) records that the site passes
+only by that premise: without it, condition 2 below refuses an element. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
@@ -5198,8 +5199,10 @@ Per observer, in plan order, a **tier** with its **reasons**:
 
 - `by_outcome`: the observer is in the outcome set: a `mismatch` in the
   tier of §4 step 5, or an observer whose unwitnessed pattern sites the
-  closed world waives (§9.3), both as `outcome_observers` gives them (none
-  when the comparison requested the closed world and it is not complete).
+  closed world waives (§9.3), both as `outcome_observers` gives them. When
+  the comparison requested the closed world and it is not complete, nothing
+  is waived, and an observer with a `premise` site (§4 step 2r) is not in
+  the set.
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
@@ -5211,6 +5214,15 @@ Per observer, in plan order, a **tier** with its **reasons**:
   unwaived one `not_accepted` with `pattern_residue`), and, without a
   namespace rule, no changed string literal accepted. No whole-entity
   change was used.
+- `provisional` (WP-730): the observer would be in one of the tiers above,
+  some site of it passes only under the closed world (`premise`), and the
+  comparison requested the closed world and is not complete: an observer of
+  the plan was not selected or not compared. That one may hold the
+  instantiation that refutes the site, so the observer is not accepted; and
+  nothing it holds is refused, so it is not `not_accepted` either. An
+  observer without a `premise` site has the tier that the open-world
+  comparison gives it, and one with a finding outside the tier of §4 step 5
+  is `not_accepted` for that finding.
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
@@ -5229,7 +5241,10 @@ without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
 `finding` as well), `pattern_residue` (sites: unwaived unwitnessed pattern
-sites); then the reasons that bar the run and leave the tier as the
+sites), `closed_world_incomplete` (of a `provisional` observer; n: the
+observers of the plan that were not compared, with the `observer`, `main`
+and `state` of the first selected one in plan order, if there is one); then
+the reasons that bar the run and leave the tier as the
 comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
 first observer in plan order that failed it, §10.3) and
 `ownership_pending` (§9.3: only when the declaration has a namespace
@@ -5255,7 +5270,7 @@ JSON report's `not_verified` entry of such an observer has
 `string_qualified_name` (its sites).
 
 The **run** tier: `strict` when the verdict is `verified`; else
-`by_outcome` when no observer is `not_accepted` and no run reason
+`by_outcome` when no observer is `not_accepted` or `provisional` and no run reason
 applies; else `not_accepted`. The run reasons, a closed list in this
 order (`RunReason` of `edits.md` §8.5):
 
@@ -5269,7 +5284,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
-| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world or did not complete it (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
 strict verdict is `Report::verdict`'s, and the stored result keeps its
@@ -5322,7 +5337,9 @@ for an observer in the outcome set; the observer is `by_outcome`, never
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
 
-and, only when some observer has a `consequence`, three more:
+with `, provisional <n>` after `not_accepted <n>` when it is not zero (the
+JSON `counts` likewise; `rename` and `check` request no closed world and
+have none), and, only when some observer has a `consequence`, three more:
 
 ```
 not accepted: <n> observer(s)
@@ -7653,7 +7670,9 @@ an independent observer. Once the closed-world premise is ineffective, an
 individual verdict may use evidence valid under the existing open-world
 comparison and acceptance rules. If the available evidence relied on
 closed-world exemptions, compare the same parsed image under the open-world
-rules. An observer without that evidence remains unverified. The whole-run
+rules. The `premise` bit of a changed site (§4 step 2r) is that comparison's
+answer: an observer with such a site is `provisional` (§7.4) and remains
+unverified, and is not a rejected one. The whole-run
 verdict and its failures remain as in §§7 and 9.4. For example, if A fails
 to parse and B
 is a clean reader of an independent, confirmed site, the run remains not
