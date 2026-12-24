@@ -172,6 +172,7 @@ impl<D: Driver> Search<'_, D> {
             let units = self.out.ledger.collect(offered, compounds);
             if units.is_empty() {
                 self.out.forward_stop = "nothing_to_propose";
+                self.last_resort(control)?;
                 break;
             }
             let before = self.out.judgments;
@@ -210,6 +211,63 @@ impl<D: Driver> Search<'_, D> {
                 break;
             }
         }
+        Ok(())
+    }
+
+    /// One judgment at most: the trial is not split if it fails, and nothing is
+    /// proposed after it.
+    fn last_resort(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
+        if control.rejected().is_empty() {
+            return Ok(());
+        }
+        let offered = self.driver.last_resort(control, &self.out.ledger)?;
+        let batch = self.out.ledger.collect(offered, Vec::new());
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let Some(image) = self.driver.project(control, &batch)? else {
+            self.out.ledger.decline(&batch, "projection_unavailable");
+            return Ok(());
+        };
+        let advertised = self.driver.identity(&image);
+        if advertised.plan != control.id.plan || advertised == control.id {
+            self.out.ledger.decline(&batch, "unchanged");
+            return Ok(());
+        }
+        self.out.states.push(State::Trial);
+        self.out.ledger.record(&batch, &Decision::InTrial);
+        let before = self.out.judgments;
+        let (id, judgment) = self.judgment(&image, advertised)?;
+        let mut trial = Trial {
+            control: Some(control.id),
+            units: batch.iter().map(|u| u.deltas.clone()).collect(),
+            image: Some(id),
+            ..Trial::default()
+        };
+        compare(&control.judgment, &judgment, false, &mut trial);
+        let better = trial.regressed.is_empty() && !trial.improved.is_empty();
+        if self.contradicted {
+            self.out.forward_stop = "judgments_disagreed";
+        }
+        if better && !self.contradicted {
+            self.out.states.push(State::Pass);
+            self.observe(&judgment);
+            self.out.ledger.commit(control, &batch, &judgment, self.driver.files(&image));
+            self.advertised = advertised;
+            replace(control, image, id, judgment);
+        } else {
+            trial.declined = Some("last_resort");
+            self.out.ledger.decline(&batch, "last_resort");
+        }
+        self.out.generations.push(Generation {
+            control: Some(control.id),
+            accepted: control.accepted.clone(),
+            proposed: batch,
+            trials: vec![trial],
+            judgments: self.out.judgments - before,
+            rejected: control.rejected(),
+            untargeted: 0,
+        });
         Ok(())
     }
 

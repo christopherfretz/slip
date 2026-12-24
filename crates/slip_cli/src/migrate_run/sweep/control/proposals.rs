@@ -32,6 +32,20 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
     })
 }
 
+impl Projection {
+    /// Remember the edits that the projection has at the places of `failures`.
+    /// A directive is left out: what it has to name can change when more of its
+    /// namespace stays.
+    pub(super) fn remember_refuted(&mut self, table: &Physical, failures: &BTreeSet<Site>) {
+        for at in failures.iter().filter(|at| !directive(table, at)) {
+            if let Some(l) = self.ladders.sites.get(at).filter(|l| *l.chosen() != Rung::Base) {
+                let edit = (ledger::SiteId::new(&self.ladders, at, l.chosen()), l.chosen().into());
+                self.trace.ledger.refuted_edits.insert(edit);
+            }
+        }
+    }
+}
+
 impl Engine<'_, '_> {
     /// Set the projection to the control and replay each step on it. A step
     /// must give exactly the content its delta names, in a half of a trial
@@ -49,11 +63,13 @@ impl Engine<'_, '_> {
     }
 
     /// For each site that the control's comparison refuted, the steps that
-    /// are left, in order.
+    /// are left, in order. Only the `last` ones include the original text of a
+    /// site whose entity moves.
     pub(super) fn wanted(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
+        last: bool,
     ) -> Vec<VecDeque<Step>> {
         m.frame.restore(self.p);
         let ladders = &self.p.ladders;
@@ -66,12 +82,12 @@ impl Engine<'_, '_> {
             if l.unit.is_some() || ladders.dropped.contains_key(at) {
                 continue;
             }
-            // The original spelling is no answer while the entity moves.
+            // The original spelling is seldom an answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
             // A directive names a scope, not the entity. Its original text
             // is right where part of the namespace stays behind, and it needs
             // no companion where the other part is not in this image.
-            let original = !moves || directive(self.context.table, at);
+            let original = last || !moves || directive(self.context.table, at);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
@@ -96,8 +112,9 @@ impl Engine<'_, '_> {
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
+        last: bool,
     ) -> Result<Vec<Unit>> {
-        let wanted = self.wanted(m, ledger);
+        let wanted = self.wanted(m, ledger, last);
         let (taken, left) = fit(wanted, |steps| {
             self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))

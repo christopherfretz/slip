@@ -181,7 +181,24 @@ impl protocol::Driver for Engine<'_, '_> {
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        self.next_units(&c.judgment.evidence, ledger, false)
+    }
+
+    /// The original text of a site whose entity moves. It is right where the
+    /// same bytes mean something else in another inclusion.
+    fn last_resort(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+        c.judgment.evidence.frame.restore(self.p);
+        self.p.remember_refuted(self.context.table, &c.judgment.evidence.failures);
+        if self.p.trace.originals_tried {
+            return Ok(Vec::new());
+        }
+        let units = self.next_units(&c.judgment.evidence, ledger, true)?;
+        // Without any edit there is nothing to judge.
+        if self.project(c, &units)?.is_none_or(|image| image.unchanged) {
+            return Ok(Vec::new());
+        }
+        self.p.trace.originals_tried = !units.is_empty();
+        Ok(units)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -225,6 +242,8 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    // The plan's own image has the edits that an earlier plan's judgments refuted.
+    let first_id = (!p.withhold_refuted()).then_some(first_id);
     let mut engine = Engine {
         counts,
         judges: judged,
@@ -244,11 +263,8 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first = if complete {
-        engine.prepare(Some(first_id))?
-    } else {
-        Err("incomplete_verification".into())
-    };
+    let first =
+        if complete { engine.prepare(first_id)? } else { Err("incomplete_verification".into()) };
     let searched = match first {
         Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),

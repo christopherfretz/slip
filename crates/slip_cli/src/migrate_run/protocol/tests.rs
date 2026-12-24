@@ -67,6 +67,9 @@ struct Lab {
     reversed: bool,
     /// How often it was asked for an extra repair.
     asked: usize,
+    /// The units of the last trial, and how often they were asked for.
+    last: Vec<Unit>,
+    asked_last: usize,
 }
 
 impl Lab {
@@ -86,6 +89,8 @@ impl Lab {
             discovered: BTreeMap::new(),
             reversed: false,
             asked: 0,
+            last: vec![],
+            asked_last: 0,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -154,6 +159,11 @@ impl Driver for Lab {
         assert_eq!(c.judgment.evidence, c.image.bits);
         self.seen.push((c.image.bits, c.judgment.readers.clone(), c.accepted.clone()));
         Ok(self.offers.get(self.seen.len() - 1).cloned().unwrap_or_default())
+    }
+    fn last_resort(&mut self, c: &TestControl, _: &Ledger) -> Result<Vec<Unit>, Infallible> {
+        assert!(c.judgment.readers.values().any(|r| !r.accepted));
+        self.asked_last += 1;
+        Ok(self.last.clone())
     }
     fn project(&mut self, c: &TestControl, units: &[Unit]) -> Result<Option<Image>, Infallible> {
         let mut bits = c.image.bits;
@@ -1793,4 +1803,100 @@ fn wp583_a_reconciled_answer_that_is_a_rejection_ends_the_search() {
     let out = lab.go();
     assert_eq!(out.forward_stop, "regression_without_difference");
     assert_eq!(out.control.unwrap().image.bits, 0);
+}
+
+/// Readers 0 and 1 accept only an image that has bit 0, or bit 1.
+fn two_readers(bits: u32) -> Answers {
+    let of = |i: u8| (digest(i.into()), reader(bits & (1 << i) != 0, i, bits & (1 << i)));
+    BTreeMap::from([of(0), of(1)])
+}
+
+fn with_last(
+    oracle: impl Fn(u32) -> Answers + 'static,
+    offers: Vec<Vec<Unit>>,
+    last: Vec<Unit>,
+) -> Lab {
+    let mut lab = Lab::new(oracle, offers);
+    lab.files[1] = 1;
+    lab.last = last;
+    lab
+}
+
+/// The last units are tried only when nothing else is proposed, all in one
+/// image. It is published like any other one.
+#[test]
+fn the_last_units_have_one_trial_after_all_others() {
+    let mut lab = with_last(two_readers, vec![vec![unit(0)]], vec![unit(1), unit(2)]);
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Published, 3, 1));
+    assert_eq!(out.control.unwrap().image.bits, 0b111);
+    assert_eq!(out.forward_stop, "nothing_to_propose");
+}
+
+/// An image that cures one reader of two is kept, though it is rejected. No
+/// unit is proposed after it.
+#[test]
+fn a_last_image_that_only_cures_is_kept_and_ends_the_search() {
+    let mut lab = with_last(two_readers, vec![vec![]], vec![unit(1)]);
+    lab.offers.push(vec![unit(0)]);
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Rejected, 2, 1));
+    assert_eq!(lab.seen.len(), 1);
+    let c = out.control.unwrap();
+    assert_eq!((c.image.bits, c.accepted.len()), (2, 1));
+}
+
+/// One that harms a reader, or cures none, is given up whole: its units are
+/// not tried apart though one of them alone is right.
+#[test]
+fn a_last_image_that_harms_or_cures_nobody_is_given_up_whole() {
+    let harms = |bits: u32| {
+        BTreeMap::from([
+            (digest(0), reader(bits & 1 != 0, 0, bits & 1)),
+            (digest(1), reader(bits & 2 == 0, 1, bits & 2)),
+        ])
+    };
+    let cures_nobody = |bits: u32| one(reader(bits == 1, 0, bits));
+    for lab in [
+        with_last(harms, vec![], vec![unit(0), unit(1)]),
+        with_last(cures_nobody, vec![], vec![unit(0), unit(1)]),
+    ] {
+        let mut lab = lab;
+        let out = lab.go();
+        assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Rejected, 2, 1));
+        let declined = Decision::Declined("last_resort");
+        for bit in [0, 1] {
+            assert_eq!(story(&out, &unit(bit)).last(), Some(&&declined));
+        }
+        assert_eq!(out.generations.last().unwrap().trials[0].declined, Some("last_resort"));
+        let c = out.control.unwrap();
+        assert_eq!((c.image.bits, c.accepted.len()), (0, 0));
+    }
+}
+
+/// Nobody asks for them if every reader accepts, if the budget is spent, or if
+/// the search ended for another reason. An image that cannot be made, one of
+/// another plan and the control's own one cost no judgment.
+#[test]
+fn the_last_units_cost_nothing_where_they_cannot_help() {
+    let accepted = |_| one(reader(true, 0, 0));
+    let mut lab = with_last(accepted, vec![], vec![unit(0)]);
+    let out = lab.go();
+    assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Published, 1, 0));
+
+    for (budget, asked, judgments) in [(1, 0, 1), (2, 1, 2)] {
+        let mut lab = with_last(two_readers, vec![], vec![unit(0)]);
+        let first = lab.image(0);
+        let readers = two_readers(0).into_keys().collect();
+        let out = run(&mut lab, first, readers, budget).unwrap();
+        assert_eq!((out.judgments, lab.asked_last), (judgments, asked));
+    }
+
+    for odd in [Some(Odd::Refused), Some(Odd::OtherPlan), None] {
+        let last = if odd.is_none() { withdraw(0) } else { insert(0) };
+        let mut lab = with_last(two_readers, vec![], vec![Unit::one(last)]);
+        lab.odd.extend(odd.map(|odd| (1, odd)));
+        let out = lab.go();
+        assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Rejected, 1, 1));
+    }
 }

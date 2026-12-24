@@ -156,6 +156,16 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
+    /// The units of one last trial, when nothing else is left to propose and a
+    /// reader is still rejected. They are tried all at once and only once. The
+    /// search takes the image if it cures a reader and harms none.
+    fn last_resort(
+        &mut self,
+        _control: &Control<Self::Image, Self::Evidence>,
+        _ledger: &Ledger,
+    ) -> Result<Vec<Unit>, Self::Error> {
+        Ok(Vec::new())
+    }
     /// Apply these units, in order, to the control's image and change nothing
     /// else. The deltas of one unit apply in the order of the set. A step
     /// takes the place of the accepted step at its site. A withdrawal removes

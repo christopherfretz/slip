@@ -547,7 +547,7 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
 
 /// The spellings that `wanted` offers, by site.
 fn offered(engine: &mut Engine<'_, '_>, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Rung>> {
-    let wanted = engine.wanted(m, ledger);
+    let wanted = engine.wanted(m, ledger, false);
     assert!(wanted.iter().flatten().all(|(delta, ..)| engine.steps.contains_key(delta)));
     wanted.into_iter().map(|steps| steps.into_iter().map(|(.., rung)| rung).collect()).collect()
 }
@@ -570,12 +570,68 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
                 assert!(engine.p.ladders.advance(&at(10)));
                 assert_eq!(offered(engine, m, &ledger), std::slice::from_ref(&left));
             }
-            let refused = Unit::one(engine.wanted(&by_reader, &ledger)[0][0].0.clone());
+            let refused = Unit::one(engine.wanted(&by_reader, &ledger, false)[0][0].0.clone());
             let mut ledger = protocol::Ledger::default();
             ledger.decline(&[refused], "tried");
             assert_eq!(offered(engine, &by_reader, &ledger), [&left[1..]]);
         });
     }
+}
+
+/// As the last thing of a search the original text is offered too, after the
+/// spellings that are left, though its subject moves.
+#[test]
+fn the_last_steps_of_a_moving_site_end_with_its_original_text() {
+    let p = projection();
+    let m = measured(&p, &[at(10)], &[]);
+    with_engine(&[], &[ENTITY], p, |engine| {
+        let last = engine.wanted(&m, &protocol::Ledger::default(), true);
+        let rungs: Vec<_> = last[0].iter().map(|(.., rung)| rung.clone()).collect();
+        assert_eq!(rungs, [write(b"::acme"), Rung::Base]);
+    });
+}
+
+/// An edit that was refused at its own place is not on the ladder of any later
+/// plan. One that a trial stepped past, one at another place and the original
+/// text are not remembered.
+#[test]
+fn a_refuted_edit_is_in_no_later_plan() {
+    let table = Physical::default();
+    let mut p = projection();
+    p.remember_refuted(&table, &BTreeSet::from([at(40)]));
+    assert!(p.trace.ledger.refuted_edits.is_empty() && !p.withhold_refuted());
+    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
+    let rungs = |p: &Projection| -> Vec<_> {
+        p.ladders.sites[&at(10)].rungs().iter().map(|(_, rung)| rung.clone()).collect()
+    };
+    // Two plans later as well as in the next one.
+    for _ in 0..2 {
+        let trace = std::mem::take(&mut p.trace);
+        p = projection();
+        p.trace = trace;
+        assert_eq!(p.ladders.sites[&at(10)].chosen(), &write(b"acme"));
+        assert!(p.withhold_refuted(), "the plan had it");
+        assert_eq!(p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
+        assert_eq!(rungs(&p), [write(b"::acme"), Rung::Base]);
+    }
+    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
+    let mut last = projection();
+    last.trace = std::mem::take(&mut p.trace);
+    assert!(last.withhold_refuted());
+    assert_eq!(rungs(&last), [Rung::Base]);
+    last.remember_refuted(&table, &BTreeSet::from([at(10)]));
+    assert_eq!(last.trace.ledger.refuted_edits.len(), 2);
+}
+
+/// What a directive has to name can change when more of its namespace stays.
+#[test]
+fn a_refuted_directive_is_not_remembered() {
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    let mut p = projection();
+    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
+    assert!(p.trace.ledger.refuted_edits.is_empty());
 }
 
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor
@@ -589,7 +645,7 @@ fn wp584_limit_a_site_of_a_group_or_a_dropped_site_is_offered_no_step() {
     for p in [group, dropped] {
         let m = measured(&p, &[at(10)], &[at(10)]);
         with_engine(&[], &[ENTITY], p, |engine| {
-            assert!(engine.wanted(&m, &protocol::Ledger::default()).is_empty());
+            assert!(engine.wanted(&m, &protocol::Ledger::default(), false).is_empty());
             assert!(engine.steps.is_empty());
         });
     }
@@ -603,7 +659,7 @@ fn wp584_a_trial_is_the_control_and_its_own_steps() {
     let m = measured(&p, &[at(10)], &[]);
     let control = p.ladders.clone();
     with_engine(&[], &[ENTITY], p, |engine| {
-        let step = engine.wanted(&m, &protocol::Ledger::default())[0][0].0.clone();
+        let step = engine.wanted(&m, &protocol::Ledger::default(), false)[0][0].0.clone();
         assert!(engine.apply(&m.frame, std::iter::once(&step)));
         assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
         assert!(engine.apply(&m.frame, std::iter::empty()));

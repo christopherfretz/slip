@@ -341,6 +341,8 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
+    /// Whether the original texts had their one trial in this run.
+    originals_tried: bool,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     blame: Vec<Value>,

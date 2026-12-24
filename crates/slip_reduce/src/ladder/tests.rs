@@ -545,3 +545,56 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
         |lo| Rung::replace(vec![Piece::Copy(Range { path: b"/t.h".to_vec(), lo, hi: lo + 1 })]);
     assert_eq!(count(copy(11), copy(12)), 3);
 }
+
+/// A withheld write is gone for good. The next one left is chosen in its
+/// place, and past the last one the original text, wherever it ranks.
+#[test]
+fn a_withheld_write_leaves_the_next_one_or_the_original_text() {
+    let texts: [&[u8]; 3] = [b"a", b"b", b"c"];
+    // The rank of the original text, the chosen write, those withheld, and
+    // then the choice: `None` is the original text.
+    for (rank, chosen, withheld, left) in [
+        (u32::MAX, 0, &[0][..], Some(1)),
+        (u32::MAX, 0, &[0, 1], Some(2)),
+        (u32::MAX, 1, &[0], Some(1)),
+        (u32::MAX, 1, &[2], Some(1)),
+        (u32::MAX, 2, &[2], None),
+        (u32::MAX, 1, &[0, 1, 2], None),
+        (0, 0, &[0], Some(1)),
+        (0, 2, &[2], None),
+        (0, 2, &[1, 2], None),
+    ] {
+        let s = site(1, 3);
+        let mut proposals = Proposals::default();
+        let rungs = (1..).zip(texts).map(|(rank, text)| (rank, write(text))).collect();
+        proposals.add(Proposal { site: s.clone(), rungs, subjects: vec![], unit: vec![] });
+        let mut ls = proposals.reduce(|_, _| Base { rank, start: false });
+        assert!(ls.retry(&s, &write(texts[chosen])));
+        let gone: Vec<_> = withheld.iter().map(|&i| write(texts[i])).collect();
+        let case = (rank, chosen, withheld);
+        assert_eq!(ls.withhold(&s, |r| gone.contains(r)), withheld.contains(&chosen), "{case:?}");
+        let want = left.map_or(Rung::Base, |i| write(texts[i]));
+        assert_eq!(ls.sites[&s].chosen(), &want, "{case:?}");
+        assert!(ls.sites[&s].rungs().iter().all(|(_, r)| !gone.contains(r)));
+        assert!(gone.iter().all(|r| !ls.retry(&s, r)));
+        // Nobody can withhold the original text.
+        ls.withhold(&s, |_| true);
+        assert_eq!(ls.sites[&s].rungs().len(), 1);
+        assert_eq!(ls.sites[&s].chosen(), &Rung::Base);
+    }
+}
+
+/// The members of an atomic group change together or not at all.
+#[test]
+fn a_group_keeps_its_writes() {
+    let (a, b) = (site(1, 2), site(3, 4));
+    let mut proposals = Proposals::default();
+    for at in [&a, &b] {
+        let unit = vec![a.clone(), b.clone()];
+        proposals.add(Proposal { unit, ..offer(at, 0, b"x", 1) });
+    }
+    let mut ls = proposals.reduce(terminal);
+    let before = ls.clone();
+    assert!(!ls.withhold(&a, |_| true) && !ls.withhold(&site(8, 9), |_| true));
+    assert_eq!(ls, before);
+}

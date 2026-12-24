@@ -221,6 +221,10 @@ pub(crate) struct Ledger {
     pub previous: Option<Baseline>,
     pub best: Option<Baseline>,
     pub would_skip: BTreeMap<u64, u64>,
+    /// Each edit that was still refuted at its own place when a search of this
+    /// run had nothing else to propose, by place and text. The judged control
+    /// writes it in no later plan. No directive is among them.
+    pub refuted_edits: BTreeSet<(SiteId, WriteId)>,
 }
 
 impl Ledger {
@@ -301,6 +305,23 @@ impl Ledger {
 }
 
 impl Projection {
+    /// Take the edits off the ladders that a judgment of an earlier plan
+    /// refuted. Says whether the plan's own image had one of them.
+    pub(super) fn withhold_refuted(&mut self) -> bool {
+        let refuted = &self.trace.ledger.refuted_edits;
+        let mut known = BTreeMap::<Site, Vec<Rung>>::new();
+        for (at, l) in &self.ladders.sites {
+            for (_, rung) in l.rungs() {
+                if refuted.contains(&(SiteId::new(&self.ladders, at, rung), rung.into())) {
+                    known.entry(at.clone()).or_default().push(rung.clone());
+                }
+            }
+        }
+        known
+            .iter()
+            .fold(false, |any, (at, rungs)| self.ladders.withhold(at, |r| rungs.contains(r)) || any)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_judgment(
         &mut self,
