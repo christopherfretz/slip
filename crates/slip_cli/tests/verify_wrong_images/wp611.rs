@@ -848,7 +848,9 @@ fn wp611_an_initialiser_in_source_without_a_pattern() {
     let (text, rows) = used_and_unused(&forms);
     let (right, wrong) = initialised("source", &text);
     assert_eq!(right.verdict, "verified", "{right:?}");
-    wrong.iter().for_each(|r| refused(r, &rows));
+    for r in &wrong {
+        refused(r, &rows);
+    }
 }
 
 /// The same of a member of a class specialised in its class, defined outside
@@ -869,7 +871,9 @@ fn wp611_an_initialiser_of_a_member_specialised_in_its_class() {
         right.causes.iter().all(|(c, _)| c.contains("spelling/specialisation-arguments")),
         "{right:?}"
     );
-    wrong.iter().for_each(|r| refused(r, &rows));
+    for r in &wrong {
+        refused(r, &rows);
+    }
 }
 
 /// The images of `uses`, whose `f` (`k` in the right twin) moves next to
@@ -1324,10 +1328,10 @@ fn wp611_two_lambdas_in_one_type() {
              template<class A, class B> struct P { static int go() { return A{}(); } };\n"
             .to_owned();
         for (n, [a, b]) in pairs.iter().enumerate() {
-            text += &format!(
+            text.extend([format!(
                 "int g{n}() {{ return P<decltype([] {{ return {a}; }}), \
                  decltype([] {{ return {b}; }})>::go(); }}\n"
-            );
+            )]);
         }
         let values: Vec<_> = (0..pairs.len()).map(|n| format!("g{n}()")).collect();
         text + &agree(&values) + "\nint main() { return g(); }\n"
