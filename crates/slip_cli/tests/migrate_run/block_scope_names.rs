@@ -120,6 +120,7 @@ fn run_mode(
         ("--store", root.join("store")),
         ("--declared", root.join("declared.decl")),
         ("--vfs", root.join("vfs.json")),
+        ("--patch", root.join("final.patch")),
         ("--summary", root.join("summary.json")),
     ] {
         args.extend([OsString::from(flag), path.into()]);
@@ -134,6 +135,8 @@ fn run_mode(
 }
 
 impl Ran {
+    /// Whether the run ended with an overlay. One that changes no file is not a
+    /// publication: [`Ran::assert_source_kept`].
     fn published(&self) -> bool {
         self.summary.get("overlay") != Some(&Value::Null)
     }
@@ -233,6 +236,20 @@ impl Ran {
             })
         };
         frozen.iter().filter_map(row).collect()
+    }
+
+    /// The run ended with the program as it was. The gate accepted the source
+    /// itself, so there is an overlay, but it changes no byte: this is not a
+    /// publication.
+    fn assert_source_kept(&self, standard: &str, files: &[(&str, &str)], tag: &str) {
+        assert_eq!(self.stop(), "base_verified", "{tag} {standard}");
+        assert!(self.published(), "{tag} {standard}");
+        self.assert_unmoved(files, tag);
+        let patch = fs::read_to_string(self.root.join("final.patch")).unwrap();
+        assert_eq!(patch, "", "{tag} {standard}");
+        for image in [false, true] {
+            assert_eq!(value(&self.root, standard, files, image), 7, "{tag} {standard}");
+        }
     }
 
     fn frozen(&self) -> Vec<&str> {
@@ -756,16 +773,24 @@ fn undecided() -> Vec<closures::Program> {
     programs
 }
 
+/// The programs where the closure is in the key of a member that would move.
+/// The plan refuses such a member (`unkeyed_unit`), and with it the namespace.
+fn closure_in_a_key(program: &closures::Program) -> bool {
+    ["closure-parameter-function-pointer", "measured-specialization", "measured-partial"]
+        .contains(&program.tag.as_str())
+}
+
 /// The judged engine publishes no form of these programs, right or wrong. The
 /// tests above check that the programs return 7, but for the form that only
 /// the engine runs.
 fn rejected_by_the_engine(
     form: &str,
     names: [&str; 2],
+    programs: &[closures::Program],
     text: impl Fn(&closures::Program) -> String,
 ) {
-    for program in undecided() {
-        let text = text(&program);
+    for program in programs {
+        let text = text(program);
         let files = [("m.cpp", text.as_str())];
         let tag = format!("{}-{form}", program.tag);
         for standard in ["c++20", "c++23"] {
@@ -781,17 +806,17 @@ fn rejected_by_the_engine(
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_that_finds_another_namespace() {
-    rejected_by_the_engine("wrong", LL, |program| program.text.clone());
+    rejected_by_the_engine("wrong", LL, &undecided(), |program| program.text.clone());
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_written_in_full() {
-    rejected_by_the_engine("rooted", LL, |program| program.directive("llvm::sys"));
+    rejected_by_the_engine("rooted", LL, &undecided(), |program| program.directive("llvm::sys"));
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
-    rejected_by_the_engine("alone", LL, |program| {
+    rejected_by_the_engine("alone", LL, &undecided(), |program| {
         let lines = program.text.lines().filter(|line| !line.starts_with("namespace msys {"));
         let text = lines.collect::<Vec<_>>().join("\n");
         assert!(text.len() < program.text.len(), "{}", program.tag);
@@ -801,7 +826,78 @@ fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
 
 #[test]
 fn the_engine_withholds_an_undecided_closure_that_moves() {
-    rejected_by_the_engine("moved", ["legacy", "acme"], holder_moves);
+    let mut programs = undecided();
+    programs.retain(|program| !closure_in_a_key(program));
+    assert_eq!(programs.len(), 15);
+    rejected_by_the_engine("moved", ["legacy", "acme"], &programs, holder_moves);
+}
+
+/// The other three programs of that form. The plan refuses the only edit before
+/// anything is judged, so the engine judges the source itself. No edit reaches
+/// its reader, which is `unchanged` (WP-623), and the run ends with the program
+/// as it was.
+///
+/// The report still says that something was withheld: the reason, the namespace
+/// block that keeps its name, and what stays. It has the place of the member
+/// with the closure as an undecided row of the reader. It does not say that this
+/// member is why the block was refused.
+#[test]
+fn the_engine_keeps_the_source_when_an_undecided_closure_is_in_a_key_that_would_move() {
+    let mut programs = undecided();
+    programs.retain(closure_in_a_key);
+    // For each program, the member with the closure in its key and what stays.
+    let pointer = "legacy::W<int (*)(void (*)(type-parameter-0-0 *))>";
+    let expected: [(&str, &[&str]); 3] = [
+        ("h(void (*)(", &["legacy::W", pointer, "legacy::g()", "legacy::z()"]),
+        ("W<decltype(", &["legacy::W", "legacy::z()"]),
+        ("W<T, sizeof(", &["legacy::W", "legacy::z()"]),
+    ];
+    assert_eq!(programs.len(), expected.len());
+    for (program, (member, stayers)) in programs.iter().zip(expected) {
+        let text = holder_moves(program);
+        let files = [("m.cpp", text.as_str())];
+        let tag = format!("{}-moved", program.tag);
+        for standard in ["c++20", "c++23"] {
+            let ran = run_mode(standard, &tag, ["legacy", "acme"], &files, None, ENGINE);
+            ran.assert_source_kept(standard, &files, &tag);
+            withheld_for_the_key(&ran.summary, &text, member, stayers, &tag);
+        }
+    }
+}
+
+/// What the report of an engine run that kept the source says of the refused
+/// block and of `member`, whose key has the closure.
+fn withheld_for_the_key(summary: &Value, text: &str, member: &str, stayers: &[&str], tag: &str) {
+    let rows = |v: &Value, name: &str| v.get(name).unwrap().as_array().unwrap().to_vec();
+    let [unit] = &rows(summary, "units")[..] else { panic!("{tag}") };
+    assert_eq!(unit.get("edited"), Some(&Value::Bool(false)), "{tag}");
+    let reasons = rows(unit, "final_refusal_reasons");
+    assert_eq!(reasons, [Value::Str("unkeyed_unit".into())], "{tag}");
+    let census = summary.get("stayer_census").unwrap();
+    let names = rows(census, "rows");
+    let mut names: Vec<_> = names.iter().map(|r| get_str(r, "name").unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, stayers, "{tag}");
+
+    let ladders = rows(summary, "rounds")[0].get("site_ladders").unwrap().clone();
+    let refused = [Value::Str("unkeyed_unit".into())];
+    let mut sites = rows(&ladders, "sites");
+    sites.retain(|site| rows(site, "classes") == refused);
+    let [site] = &sites[..] else { panic!("{tag}: {sites:?}") };
+    let at = usize::try_from(get_u64(site, "lo").unwrap()).unwrap();
+    assert!(text[at..].starts_with("namespace legacy {"), "{tag}");
+
+    let control = ladders.get("judged_control").unwrap();
+    assert_eq!(get_u64(control, "unchanged"), Some(1), "{tag}");
+    let [reader] = &rows(control, "overruled")[..] else { panic!("{tag}") };
+    let undecided = &rows(reader, "rows")[0];
+    let place = undecided.get("pre").unwrap();
+    assert_eq!(get_str(undecided, "kind"), Some("Indeterminate"), "{tag}");
+    assert_eq!(get_str(place, "what"), Some("unsupported local/closure-owner"), "{tag}");
+    let [line, column] =
+        ["line", "column"].map(|k| usize::try_from(get_u64(place, k).unwrap()).unwrap());
+    let line = text.lines().nth(line - 1).unwrap();
+    assert!(line[column - 1..].starts_with(member), "{tag}: {line}");
 }
 
 /// A loss against the runs before WP-602 (`spec/verify.md` §8): the function

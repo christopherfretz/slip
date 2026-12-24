@@ -342,6 +342,18 @@ fn s5_2_verified_at_the_sums() {
     assert_eq!(v.digests, m.digests);
 }
 
+// `spec/landed/migrate/WP-623.md` §3: only a job over an overlay says that its
+// unit has text for the linker. This one is over a tree.
+#[test]
+fn wp623_a_job_over_a_tree_does_not_count_linker_text() {
+    let tree = Tree::new("linker-text", &[("a.cpp", "int f() __asm__(\"g\");\n")]);
+    let o = tree.observer();
+    tree.map(&o);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Verified);
+    assert_eq!(counter(&v, slip_verify::run::LINKER_TEXT_COUNTER), None);
+}
+
 // §5.2 steps 4 to 6: a call that now resolves to another overload is a
 // mismatch, found by the comparison, named from the pre-image. Step 6
 // traces the post unit of step 1. Only step 4 needs another parse.

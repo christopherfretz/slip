@@ -14,6 +14,7 @@ use slip_model::migrate::MigrateRule;
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
+use slip_verify::run::IdenticalFold;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 use std::os::unix::ffi::OsStringExt as _;
@@ -451,6 +452,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         evidence: Evidence::new(),
         publishes: false,
         unverified: vec![],
+        unchanged: IdenticalFold::default(),
     }
 }
 

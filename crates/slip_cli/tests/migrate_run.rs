@@ -3480,6 +3480,8 @@ mod wp609_gate;
 
 #[path = "migrate_run/defaulted_comparison.rs"]
 mod defaulted_comparison;
+#[path = "migrate_run/wp623_unedited.rs"]
+mod wp623_unedited;
 
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
