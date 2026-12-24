@@ -5989,6 +5989,7 @@ pub(crate) mod ast {
         ("tu", Decision::Out),
         ("modules", Decision::Out),
         ("odr_uses", Decision::Out),
+        ("lexical_lists", Decision::Out),
         ("contract_semantic", Decision::Out),
         ("lang_c", Decision::Out),
         ("freestanding", Decision::Out),
