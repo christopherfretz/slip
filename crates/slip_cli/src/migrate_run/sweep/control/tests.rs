@@ -485,6 +485,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         publishes: false,
         unverified: vec![],
         unchanged: IdenticalFold::default(),
+        equal_rows: vec![],
     }
 }
 

@@ -35,6 +35,8 @@ pub(super) struct Measured {
     pub unverified: Vec<(Digest, String, bool)>,
     /// The readers of no edited file, whatever verify said of them.
     pub unchanged: slip_verify::run::IdenticalFold,
+    /// THROWAWAY. The readers accepted for equal undecided rows, and those.
+    pub equal_rows: Vec<(Digest, Vec<(String, String, u64)>)>,
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -148,7 +150,7 @@ impl Measured {
         stopped: Stopped,
         rejected: &BTreeSet<protocol::Digest>,
         tracks: &[UnitTrack],
-    ) -> [(String, Value); 2] {
+    ) -> [(String, Value); 3] {
         let stopped = stopped.into_iter().map(|(id, (reasons, rows))| {
             json_obj(vec![
                 ("observer", Value::Str(id.to_string())),
@@ -168,7 +170,26 @@ impl Measured {
             ])
         });
         let unverified = Value::Array(rows.collect());
-        [("unverified".into(), unverified), ("stopped_by_verify_alone".into(), stopped)]
+        let equal = self.equal_rows.iter().map(|(id, rows)| {
+            let rows = rows.iter().map(|(cause, kind, n)| {
+                json_obj(vec![
+                    ("cause", Value::Str(cause.clone())),
+                    ("kind", Value::Str(kind.clone())),
+                    ("keys", json_u64(*n)),
+                ])
+            });
+            json_obj(vec![
+                ("observer", Value::Str(id.to_string())),
+                ("main", main_of(tracks, *id)),
+                ("rows", Value::Array(rows.collect())),
+            ])
+        });
+        let equal = Value::Array(equal.collect());
+        [
+            ("unverified".into(), unverified),
+            ("stopped_by_verify_alone".into(), stopped),
+            ("accepted_for_equal_rows".into(), equal),
+        ]
     }
 
     /// How many readers are `unchanged`, and the rows of those that verify
@@ -312,6 +333,20 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
+        let equal_rows: Vec<_> = report
+            .equal_rows()
+            .map(|(id, rows)| {
+                let rows = rows.iter().map(|w| (w.cause.clone(), w.kind.clone(), w.keys));
+                (id, rows.collect::<Vec<_>>())
+            })
+            .collect();
+        for (id, rows) in &equal_rows {
+            let main = self.basis.tracks.iter().find(|t| t.observer == *id);
+            let main = main.map_or("?".into(), |t| String::from_utf8_lossy(&t.main_path));
+            let rows: Vec<_> = rows.iter().map(|(c, k, n)| format!("{c} ({k}) x{n}")).collect();
+            let line = format!("equal rows accepted, round {round}: {main}: {}", rows.join("; "));
+            let _ = writeln!(self.err, "{line}");
+        }
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
@@ -328,6 +363,7 @@ impl Engine<'_, '_> {
             publishes,
             unverified,
             unchanged: report.identical().clone(),
+            equal_rows,
         };
         Ok(protocol::Judgment { evidence, readers })
     }
