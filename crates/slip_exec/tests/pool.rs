@@ -467,6 +467,18 @@ fn open(dir: &Path) -> Store {
 // ---------------------------------------------------------------------------
 // §5.4: every row, the retry, the logs
 
+/// WP-758: why the fake worker of this behaviour gives no answer. One that could
+/// not do the job says so. One whose task panicked says that too, and it gives
+/// no answer either way.
+fn no_answer(behaviour: &str) -> Option<Unanswered> {
+    match behaviour {
+        "ok" | "diagnosed" | "fail:boom" | "late-output" => None,
+        "hang" => Some(Unanswered::Timeout),
+        "panic" => Some(Unanswered::Panic),
+        _ => Some(Unanswered::Crash),
+    }
+}
+
 /// §5.4 every row with the fake worker: `Done` → completed with the
 /// worker's shard; `Failed`, an exit, a signal, a protocol violation →
 /// crashed, retried once (two `Job` records), then a `failed` shard written
@@ -564,21 +576,8 @@ fn s5_4_every_row_retry_and_logs() {
 
     assert_eq!(s.statuses, [2, 1, 0, 9]);
     assert_eq!(s.ends, [3, 16, 0, 1, 0]);
-    // A worker that could not do the job says so. One whose task panicked says
-    // that too, and it gives no answer either way.
-    let unanswered: Vec<_> = behaviours
-        .into_iter()
-        .filter(|b| !["ok", "diagnosed", "fail:boom", "late-output"].contains(b))
-        .map(|b| {
-            let why = match b {
-                "hang" => Unanswered::Timeout,
-                "panic" => Unanswered::Panic,
-                _ => Unanswered::Crash,
-            };
-            (by[b].id, why)
-        })
-        .collect();
-    assert_eq!(s.unanswered, unanswered);
+    let unanswered = behaviours.into_iter().filter_map(|b| Some((by[b].id, no_answer(b)?)));
+    assert_eq!(s.unanswered, unanswered.collect::<Vec<_>>());
     // WP-018: the outcomes hold the first line of a message of several.
     let outcome = |b: &str| s.outcomes.iter().find(|x| x.observer == by[b].id).unwrap().clone();
     assert!(message("exit:3").contains('\n'));

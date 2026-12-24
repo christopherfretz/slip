@@ -1303,7 +1303,7 @@ fn point(worker: u32) -> PathBuf {
 }
 
 fn worker_probe(at: ParsePoint) {
-    // test-scratch: names the worker to its relay, in the case's own directory.
+    // test-scratch: one case owner: a file in the directory of the case that started this worker.
     let file = point(std::process::id());
     let Ok(end) = fs::read_to_string(&file) else { return };
     let name = match at {
