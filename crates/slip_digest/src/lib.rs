@@ -260,6 +260,7 @@ pub mod relax;
 pub mod relax_str;
 mod rule_use;
 pub mod spelling;
+pub mod start_up;
 mod stmt;
 mod stream;
 mod subst;

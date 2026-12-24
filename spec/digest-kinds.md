@@ -7028,7 +7028,8 @@ WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
-transient and off by default.
+transient and off by default. It is on only in the parses of
+`slip census start-up`, which are not digested (`spec/landed/exec/WP-651.md`).
 
 ### `kiln_ast::decl_extents::DeclExtents`
 
