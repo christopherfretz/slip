@@ -247,3 +247,84 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
         }
     }
 }
+
+/// WP-713 §1, §5 and §6: the compiler reads a second changed file that the
+/// front end's list does not have, and through it files of other directories
+/// by relative paths. Each round sees that file as its image has it, also
+/// where nothing else changed since the round before.
+///
+/// KNOWN LOSS: a third one that is reached through a directory where the
+/// front end read nothing is refused by name.
+#[test]
+fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("second-{compiler}{standard}"));
+            for sub in ["own", "beside", "far"] {
+                std::fs::create_dir(dir.join(sub)).unwrap();
+            }
+            let main = "#include \"own/a.h\"\n#if __GNUC__\n#include \"beside/b.h\"\n#endif\n\
+                        int g() { return legacy::f() + legacy::h(); }\n";
+            let main = write(&dir, "a.cpp", main);
+            let f = "namespace legacy { inline int f() { return 1; } }\n";
+            let first = write(&dir, "own/a.h", f);
+            let h = "#include \"near.h\"\n#include \"../far/c.h\"\n\
+                     namespace legacy { inline int h() { return NEAR + FAR; } }\n";
+            let second = write(&dir, "beside/b.h", h);
+            write(&dir, "beside/near.h", "#define NEAR 2\n");
+            write(&dir, "far/c.h", "#include \"../beside/d.h\"\n#define FAR 3\n");
+            let reader = observer(1, &dir, &[compiler, standard, "-O1", "a.cpp"]);
+            let third = write(&dir, "beside/d.h", "// d\n");
+            let judge = Judge::new(
+                dir.join("run"),
+                std::slice::from_ref(&reader),
+                &Compilers::default(),
+                Pool::none(),
+                Limits::default(),
+                0,
+                &mut |line| panic!("{line}"),
+            )
+            .unwrap();
+            let listed = [main.clone(), first.clone()].into();
+            let readers = [Reader { observer: &reader, inputs: Some(listed) }];
+            let map = |_: &Observer, more: &BTreeSet<PathBuf>| {
+                assert!(more.contains(&second), "{more:?}");
+                Ok(functions(&["legacy::f()", "legacy::h()"], &["g()"]))
+            };
+            // As the run gives them: the directories of the files it knows of.
+            let near = |_: &Observer, files: &BTreeSet<PathBuf>| {
+                files.iter().filter_map(|f| f.parent().map(Path::to_owned)).collect()
+            };
+            let ask = |second_text: &str, third_text: &str| {
+                let moved = |text: &str| {
+                    text.replace("namespace legacy", "namespace acme")
+                        + "namespace legacy = acme;\n"
+                };
+                let mut changed = vec![(&first, moved(f)), (&second, moved(second_text))];
+                if third_text != "// d\n" {
+                    changed.push((&third, third_text.to_owned()));
+                }
+                let changed = changed.into_iter();
+                let changed =
+                    changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
+                judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap()[&reader.id].clone()
+            };
+            let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
+            for _ in 0..2 {
+                let right = ask(h, "// d\n");
+                assert!(matches!(right, Answer::Same(_)), "{at}: {right:?}");
+                let said = ask(&wrong, "// d\n");
+                assert!(
+                    why(&said).starts_with("the compiler emits something else"),
+                    "{at}: {said:?}"
+                );
+            }
+            let lost = ask(h, "// changed\n");
+            assert!(
+                why(&lost).ends_with("beside/d.h of the source for the image"),
+                "{at}: {lost:?}"
+            );
+        }
+    }
+}
