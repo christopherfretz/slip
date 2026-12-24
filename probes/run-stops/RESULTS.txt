@@ -51,3 +51,23 @@ values: clang++-19 / clang++-22 / g++-13 / g++-14
 4d-type-alias-of-a-dependency-class        C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
 4e-alias-of-a-nested-dependency-namespace  C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
 4e-alias-of-a-nested-dependency-namespace  C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+2l-C-function-block-in-another-namespace   C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2l-C-function-block-in-another-namespace   C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2m-C-function-block-at-file-scope          C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2m-C-function-block-at-file-scope          C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2n-C-function-block-in-the-same-namespace  C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2n-C-function-block-in-the-same-namespace  C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2p-C-function-extern-in-a-block            C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2p-C-function-extern-in-a-block            C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5a-extern-function-unused                  C++17 engine   exit 3 published: nothing; 7/7/7/7 -> -
+5a-extern-function-unused                  C++23 engine   exit 3 published: nothing; 7/7/7/7 -> -
+5b-extern-variable-unused                  C++17 engine   exit 3 published: nothing; 7/7/7/7 -> -
+5b-extern-variable-unused                  C++23 engine   exit 3 published: nothing; 7/7/7/7 -> -
+5c-function-defined-in-another-owned-file  C++17 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5c-function-defined-in-another-owned-file  C++23 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5d-variable-defined-in-another-owned-file  C++17 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5d-variable-defined-in-another-owned-file  C++23 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5e-without-extern                          C++17 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5e-without-extern                          C++23 engine   exit 0 published: m.cpp, n.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+5h-most-vexing-parse                       C++17 engine   exit 3 published: nothing; 7/7/7/7 -> -
+5h-most-vexing-parse                       C++23 engine   exit 3 published: nothing; 7/7/7/7 -> -
