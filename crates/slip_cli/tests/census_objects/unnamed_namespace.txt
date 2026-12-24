@@ -1,0 +1,8 @@
+$ nm --defined-only unnamed_namespace.o
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T _Z1uv
+0000000000000000 b _ZN12_GLOBAL__N_11XIiE1mE
+$ nm --defined-only unnamed_namespace.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T u()
+0000000000000000 b (anonymous namespace)::X<int>::m
