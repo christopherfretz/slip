@@ -91,6 +91,11 @@ fn shapes() -> Vec<Shape> {
             deduces("tup(legacy::S{})"),
         ),
         shape(
+            "fold over ||",
+            with(tup("tup(E...) requires (bool(dc<E> * dc<E>) || ...);")),
+            deduces(TWO),
+        ),
+        shape(
             "a call, no fold",
             format!(
                 "{VALUES}template <class... T> constexpr bool all(B<T>...) {{ return true; }}\n\

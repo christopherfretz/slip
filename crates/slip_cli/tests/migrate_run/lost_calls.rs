@@ -376,15 +376,27 @@ fn published_with_another_value(tag: &str, dep: &str, main: &str, by_clang: i32,
             if strict {
                 verified_at(&root, &summary);
             }
-            let files = [(root.join("src/m.cpp"), 7, 7), (published(&root), by_clang, 50)];
-            for (file, clang, by_gcc) in files {
-                let value = code_at(standard, &root, oracle::oracle().link(), &file);
-                assert_eq!(value, Some(clang), "{at}, Clang");
-                if let Some(gcc) = &gcc {
-                    let value = code_at(standard, &root, with_linker(gcc), &file);
-                    assert_eq!(value, Some(by_gcc), "{at}, GCC");
-                }
-            }
+            published_value_changes(&at, standard, &root, by_clang, gcc.as_ref());
+        }
+    }
+}
+
+/// The program returns 7 as written. As published it returns `by_clang` with
+/// Clang and 50 with GCC.
+fn published_value_changes(
+    at: &str,
+    standard: &str,
+    root: &Path,
+    by_clang: i32,
+    gcc: Option<&oracle::Subject>,
+) {
+    let files = [(root.join("src/m.cpp"), 7, 7), (published(root), by_clang, 50)];
+    for (file, clang, by_gcc) in files {
+        let value = code_at(standard, root, oracle::oracle().link(), &file);
+        assert_eq!(value, Some(clang), "{at}, Clang");
+        if let Some(gcc) = gcc {
+            let value = code_at(standard, root, with_linker(gcc), &file);
+            assert_eq!(value, Some(by_gcc), "{at}, GCC");
         }
     }
 }
@@ -522,4 +534,62 @@ int *second = &St<int>::v;
 int main() { return n; }
 ";
     published_with_another_value("alignof-function", dep, main, 7, false);
+}
+
+/// KNOWN WRONG in the ordinary mode, not a wanted result. `foo` is no member,
+/// and g++ goes on into the arguments of the call: it completes `K<int>` there,
+/// which instantiates `St<int>::v` first. Clang 19 and the front end stop at
+/// `foo`, so no row says that something changed. g++ 13, 14 and 16 return 50.
+/// The judged engine and the site ladders publish none of the three.
+#[test]
+fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E : B { int v; }; }
+int asked = hit(legacy::E{});
+int *first = &St<long>::v;
+int *second = &St<int>::v;
+int main() { return n; }
+";
+    let gcc = gcc("the arguments of a failed member call");
+    for (name, argument, asked) in [
+        ("object", "static_cast<U &&>(u)", "K<int>"),
+        ("reference", "static_cast<U &&>(u)", "K<int> &"),
+        ("sizeof", "sizeof(*u)", "K<int> *"),
+    ] {
+        let dep = format!(
+            "#pragma once
+inline int n = 7;
+template <class T> struct St {{ static int v; }};
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K {{ char c[&St<T>::v ? 1 : 2]; int m; }};
+struct B {{ }};
+template <class T, class U>
+concept C = requires (T t, U u) {{ static_cast<T &&>(t).foo({argument}); }};
+constexpr int hit(const B &) {{ return 1; }}
+namespace legacy {{ }}
+namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
+"
+        );
+        for standard in ["c++20", "c++23"] {
+            for (mode, stop) in [
+                (&["--judged-control"][..], "rejected"),
+                (&["--site-ladders"], "reader_not_accepted"),
+                (&[], "refusal_free"),
+            ] {
+                let at = format!("member-call-{name}-{standard}{}", mode.concat());
+                let root = test_root(&at);
+                let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
+                let options = [mode, &["--declared", &declared]].concat();
+                let extra = [("dep/dep.h", dep.as_str())];
+                let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
+                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
+                if mode.is_empty() {
+                    published_value_changes(&at, standard, &root, 7, gcc.as_ref());
+                } else {
+                    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                    assert!(patch.is_empty(), "{at}: published\n{patch}");
+                }
+            }
+        }
+    }
 }
