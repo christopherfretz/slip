@@ -613,7 +613,12 @@ impl Site {
 }
 
 impl Offers {
-    pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
+    pub(super) fn propose(
+        &self,
+        proposals: &mut slip_reduce::ladder::Proposals,
+        captured: &BTreeSet<Vec<u8>>,
+    ) {
+        let lift = std::env::var_os("U_KEEP").is_some();
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, texts) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
@@ -641,6 +646,39 @@ impl Offers {
                     // Uncontested keeps are comparison points. A refused
                     // site may also use another reader's alternatives.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    // Throwaway: written first, the full spelling once the
+                    // image refutes it. Any other reader's write goes first.
+                    if !lift || readers.values().any(|o| o.original != Stance::Keep) {
+                        continue;
+                    }
+                    let texts: Vec<_> = offer
+                        .candidates
+                        .iter()
+                        .filter(|c| c.rung >= JudgeRung::Full)
+                        .filter_map(|c| match &c.action {
+                            JudgeAction::Replace(bytes) => Some((1 + c.rung as u32, bytes)),
+                            JudgeAction::Keep => None,
+                        })
+                        .filter(|(_, text)| text.len() != (site.hi - site.lo) as usize)
+                        .collect();
+                    let first = texts.iter().any(|(_, text)| {
+                        let at = text.windows(2).rposition(|w| w == b"::").map_or(0, |i| i + 2);
+                        captured.contains(&text[at..])
+                    });
+                    if !texts.is_empty() && !first {
+                        proposals.later.insert(site.physical());
+                    }
+                    proposals.add(Proposal {
+                        site: site.physical(),
+                        rungs: texts
+                            .into_iter()
+                            .map(|(rank, text)| {
+                                (rank, Rung::replace(vec![Part::Literal(text.clone())]))
+                            })
+                            .collect(),
+                        subjects: Vec::new(),
+                        unit: Vec::new(),
+                    });
                     continue;
                 }
                 let rungs = offer

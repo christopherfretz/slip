@@ -113,6 +113,8 @@ struct Entry {
 pub struct Proposals {
     entries: BTreeMap<Site, Entry>,
     ties: Ties,
+    /// Throwaway: sites that keep their name first, with later spellings.
+    pub later: BTreeSet<Site>,
 }
 
 impl Proposals {
@@ -304,7 +306,10 @@ impl Proposals {
         let mut units: BTreeMap<Digest, Vec<Site>> = BTreeMap::new();
         for (site, entry) in self.entries {
             let Entry { mut candidates, subjects, reasons } = entry;
-            let Base { rank, start } = base(&site, &reasons);
+            let Base { mut rank, start } = base(&site, &reasons);
+            if self.later.contains(&site) && reasons.is_empty() {
+                rank = 0;
+            }
             candidates.insert(Rung::Base, rank);
             let mut rungs: Vec<_> = candidates.into_iter().map(|(r, p)| (p, r)).collect();
             rungs.sort_unstable_by(|(pa, a), (pb, b)| {

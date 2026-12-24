@@ -485,6 +485,10 @@ pub(super) fn judge_spellings(
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
         let rung = form.rung();
+        // Throwaway: a name of the unit itself has no full form without `::`.
+        if form != Form::FullRooted && target.is_some_and(|t| t.1 == ask.unit.ast().tu) {
+            continue;
+        }
         if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
             let candidate = build(form);
             if candidate.0 == rung {
