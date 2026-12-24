@@ -1,0 +1,10 @@
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:239:69 (DeclRefExpr)  key=0d8e9ba55521 reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:156:68 (DeclRefExpr)  key=19c3d8b07a9c reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:159:21 (DeclRefExpr)  key=7baab05beb25 reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:148:21 (DeclRefExpr)  key=89631faed223 reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:167:57 (declarations)  key=9e671e61197f reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:155:68 (DeclRefExpr)  key=ceb84b66c37b reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:163:21 (DeclRefExpr)  key=d1210557f33b reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerIntPair.h:152:21 (DeclRefExpr)  key=fcd7785060fa reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerUnion.h:298:19 (DeclRefExpr)  key=46532c4ab578 reader=019d79c3398d
+    17  src/llvm/include/llvm/ADT/PointerUnion.h:213:33 (DeclRefExpr)  key=4ffb6198e7c8 reader=019d79c3398d

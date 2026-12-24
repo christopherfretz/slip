@@ -1,0 +1,29 @@
+{
+  "reader": "0c55e413b6802f0ad040dc8c0c2eb49962a46709b2cdd18c2fd5abdba2d2b3f5",
+  "reason": "diagnostic",
+  "blame": "edited",
+  "target": {
+    "path": "src/clang/include/clang/Basic/TokenKinds.def",
+    "lo": 5347,
+    "hi": 5355,
+    "slot": null
+  },
+  "evidence": {
+    "message": "expected identifier",
+    "sites": [
+      {
+        "kind": "Caret",
+        "path": "src/clang/include/clang/Basic/TokenKinds.def",
+        "lo": 5347,
+        "hi": 5347
+      },
+      {
+        "kind": "Expansion",
+        "path": "src/clang/include/clang/Basic/TokenKinds.def",
+        "lo": 5336,
+        "hi": 5385
+      }
+    ],
+    "first": true
+  }
+}

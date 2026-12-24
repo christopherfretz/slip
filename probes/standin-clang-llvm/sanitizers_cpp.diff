@@ -1,0 +1,51 @@
+--- a/src/clang/lib/Basic/Sanitizers.cpp
++++ b/src/clang/lib/Basic/Sanitizers.cpp
+@@ -21,11 +21,11 @@
+ // Once LLVM switches to C++17, the constexpr variables can be inline and we
+ // won't need this.
+-#define SANITIZER(NAME, ID) constexpr SanitizerMask SanitizerKind::ID;
++#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;
+ #define SANITIZER_GROUP(NAME, ID, ALIAS)                                       \
+-  constexpr SanitizerMask SanitizerKind::ID;                                   \
+-  constexpr SanitizerMask SanitizerKind::ID##Group;
++  constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \
++  constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;
+ #include "clang/Basic/Sanitizers.def"
+ 
+-SanitizerMask clang::parseSanitizerValue(StringRef Value, bool AllowGroups) {
++::llvm::SanitizerMask llvm::parseSanitizerValue(StringRef Value, bool AllowGroups) {
+   SanitizerMask ParsedKind = llvm::StringSwitch<SanitizerMask>(Value)
+ #define SANITIZER(NAME, ID) .Case(NAME, SanitizerKind::ID)
+@@ -37,5 +37,5 @@
+ }
+ 
+-void clang::serializeSanitizerSet(SanitizerSet Set,
++void llvm::serializeSanitizerSet(SanitizerSet Set,
+                                   SmallVectorImpl<StringRef> &Values) {
+ #define SANITIZER(NAME, ID)                                                    \
+@@ -45,5 +45,5 @@
+ }
+ 
+-SanitizerMask clang::expandSanitizerGroups(SanitizerMask Kinds) {
++::llvm::SanitizerMask llvm::expandSanitizerGroups(SanitizerMask Kinds) {
+ #define SANITIZER(NAME, ID)
+ #define SANITIZER_GROUP(NAME, ID, ALIAS)                                       \
+@@ -54,9 +54,9 @@
+ }
+ 
+-llvm::hash_code SanitizerMask::hash_value() const {
++llvm::hash_code llvm::SanitizerMask::hash_value() const {
+   return llvm::hash_combine_range(&maskLoToHigh[0], &maskLoToHigh[kNumElem]);
+ }
+ 
+-namespace clang {
++namespace llvm {
+ unsigned SanitizerMask::countPopulation() const {
+   unsigned total = 0;
+@@ -66,5 +66,5 @@
+ }
+ 
+-llvm::hash_code hash_value(const clang::SanitizerMask &Arg) {
++llvm::hash_code hash_value(const llvm::SanitizerMask &Arg) {
+   return Arg.hash_value();
+ }

@@ -1,0 +1,56 @@
+--- a/src/clang/lib/Basic/Targets/Lanai.cpp
++++ b/src/clang/lib/Basic/Targets/Lanai.cpp
+@@ -18,5 +18,5 @@
+ using namespace clang::targets;
+ 
+-const char *const LanaiTargetInfo::GCCRegNames[] = {
++const char *const llvm::targets::LanaiTargetInfo::GCCRegNames[] = {
+     "r0",  "r1",  "r2",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9",  "r10",
+     "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21",
+@@ -24,26 +24,26 @@
+ };
+ 
+-ArrayRef<const char *> LanaiTargetInfo::getGCCRegNames() const {
++::llvm::ArrayRef<const char *> llvm::targets::LanaiTargetInfo::getGCCRegNames() const {
+   return llvm::ArrayRef(GCCRegNames);
+ }
+ 
+-const TargetInfo::GCCRegAlias LanaiTargetInfo::GCCRegAliases[] = {
++const TargetInfo::GCCRegAlias llvm::targets::LanaiTargetInfo::GCCRegAliases[] = {
+     {{"pc"}, "r2"},   {{"sp"}, "r4"},   {{"fp"}, "r5"},   {{"rv"}, "r8"},
+     {{"rr1"}, "r10"}, {{"rr2"}, "r11"}, {{"rca"}, "r15"},
+ };
+ 
+-ArrayRef<TargetInfo::GCCRegAlias> LanaiTargetInfo::getGCCRegAliases() const {
++::llvm::ArrayRef<TargetInfo::GCCRegAlias> llvm::targets::LanaiTargetInfo::getGCCRegAliases() const {
+   return llvm::ArrayRef(GCCRegAliases);
+ }
+ 
+-bool LanaiTargetInfo::isValidCPUName(StringRef Name) const {
++bool llvm::targets::LanaiTargetInfo::isValidCPUName(StringRef Name) const {
+   return llvm::StringSwitch<bool>(Name).Case("v11", true).Default(false);
+ }
+-void LanaiTargetInfo::fillValidCPUList(
++void llvm::targets::LanaiTargetInfo::fillValidCPUList(
+     SmallVectorImpl<StringRef> &Values) const {
+   Values.emplace_back("v11");
+ }
+ 
+-bool LanaiTargetInfo::setCPU(const std::string &Name) {
++bool llvm::targets::LanaiTargetInfo::setCPU(const std::string &Name) {
+   CPU = llvm::StringSwitch<CPUKind>(Name).Case("v11", CK_V11).Default(CK_NONE);
+ 
+@@ -51,10 +51,10 @@
+ }
+ 
+-bool LanaiTargetInfo::hasFeature(StringRef Feature) const {
++bool llvm::targets::LanaiTargetInfo::hasFeature(StringRef Feature) const {
+   return llvm::StringSwitch<bool>(Feature).Case("lanai", true).Default(false);
+ }
+ 
+-void LanaiTargetInfo::getTargetDefines(const LangOptions &Opts,
+-                                       MacroBuilder &Builder) const {
++void llvm::targets::LanaiTargetInfo::getTargetDefines(const ::clang::LangOptions &Opts,
++                                       ::clang::MacroBuilder &Builder) const {
+   // Define __lanai__ when building for target lanai.
+   Builder.defineMacro("__lanai__");

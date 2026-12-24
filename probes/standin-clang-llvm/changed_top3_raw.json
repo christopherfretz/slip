@@ -1,0 +1,89 @@
+[
+  {
+    "reader": "019d79c3398d7d147371f1c3676ef23787c428f678b36784bba1336e35437e33",
+    "reason": "finding",
+    "blame": "unattributed",
+    "target": null,
+    "evidence": {
+      "kind": "Changed",
+      "key": "0d8e9ba55521551bfd259dc8662096507f459b8a50cbc17d5ba988f87973591d",
+      "file": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+      "pre": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 8395,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 239,
+        "column": 69,
+        "node": "DeclRefExpr",
+        "what": ""
+      },
+      "post": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 8395,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 239,
+        "column": 69,
+        "node": "DeclRefExpr",
+        "what": ""
+      }
+    }
+  },
+  {
+    "reader": "019d79c3398d7d147371f1c3676ef23787c428f678b36784bba1336e35437e33",
+    "reason": "finding",
+    "blame": "unattributed",
+    "target": null,
+    "evidence": {
+      "kind": "Changed",
+      "key": "19c3d8b07a9caebcc53687ad04d91cb81f2ef020912ec243a38b276ec346531e",
+      "file": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+      "pre": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 5309,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 156,
+        "column": 68,
+        "node": "DeclRefExpr",
+        "what": ""
+      },
+      "post": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 5309,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 156,
+        "column": 68,
+        "node": "DeclRefExpr",
+        "what": ""
+      }
+    }
+  },
+  {
+    "reader": "019d79c3398d7d147371f1c3676ef23787c428f678b36784bba1336e35437e33",
+    "reason": "finding",
+    "blame": "unattributed",
+    "target": null,
+    "evidence": {
+      "kind": "Changed",
+      "key": "7baab05beb25ce589400d47ac2bf4e39a9f1084a42ea48524dd63b9d1fc04005",
+      "file": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+      "pre": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 5396,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 159,
+        "column": 21,
+        "node": "DeclRefExpr",
+        "what": ""
+      },
+      "post": {
+        "path": "src/llvm/include/llvm/ADT/PointerIntPair.h",
+        "offset": 5396,
+        "content": "1e09e136efbcffc7fdf0f9a886aee54a036a9a29ba8d51cc9c7e8a5df8652642",
+        "line": 159,
+        "column": 21,
+        "node": "DeclRefExpr",
+        "what": ""
+      }
+    }
+  }
+]

@@ -1,0 +1,36 @@
+--- a/src/clang/include/clang/Basic/OpenCLOptions.h
++++ b/src/clang/include/clang/Basic/OpenCLOptions.h
+@@ -18,8 +18,8 @@
+ #include "llvm/ADT/StringMap.h"
+ 
+-namespace clang {
+-
+-class DiagnosticsEngine;
+-class TargetInfo;
++namespace llvm {
++
++} namespace clang { class DiagnosticsEngine;
++class TargetInfo; } namespace llvm {
+ 
+ namespace {
+@@ -57,5 +57,5 @@
+ // Check if OpenCL C version is contained in a given encoded OpenCL C version
+ // mask.
+-static inline bool isOpenCLVersionContainedInMask(const LangOptions &LO,
++static inline bool isOpenCLVersionContainedInMask(const ::clang::LangOptions &LO,
+                                                   unsigned Mask) {
+   auto CLVer = LO.getOpenCLCompatibleVersion();
+@@ -67,5 +67,5 @@
+ 
+ /// OpenCL supported extensions and optional core features
+-class OpenCLOptions {
++} namespace clang { class OpenCLOptions {
+ 
+ public:
+@@ -213,5 +213,5 @@
+ 
+   OpenCLOptionInfoMap OptMap;
+-};
++}; } namespace llvm {
+ 
+ } // end namespace clang
