@@ -7,6 +7,8 @@
 //! real verify task (`verify_job::verify`), and real `slip_verify::run::Report`.
 
 mod common;
+#[path = "gstr/wp549.rs"]
+mod wp549;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -4226,6 +4228,37 @@ fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
     );
     assert_mismatch_changed("pre-qualifier wrong", &wrong);
     assert_eq!(qualified(&wrong), None, "{:?}", wrong.counters);
+}
+
+/// WP-526: the same two edits in a call that depends on a template
+/// parameter, with no namespace rule. The rename of the name is accepted in
+/// the pattern and the instantiation; the qualified name is refused in both,
+/// and both sites are counted.
+#[test]
+fn wp526_a_qualifier_in_a_dependent_call_is_changed_and_counted() {
+    for (tag, call, accepted, sites) in
+        [("plain", "zz()", true, None), ("qualified", "::zz()", false, Some(2))]
+    {
+        let src = format!(
+            "int rep(const char *, int);\n#define ONE(x) rep(#x, x)\nint zz();\n\
+             template <class T> int hw(T);\n\
+             template <class T> int check() {{ return ONE(hw<T>({call})); }}\n\
+             int use() {{ return check<int>(); }}\n"
+        );
+        let fx = Fx::new(&format!("wp526-{tag}"), &[("a.cpp", &src)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key = fx.pre_key(&o, "zz()");
+        let edits = vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))];
+        let shard = wp285_verify(&fx, &o, key, edits, wp285_rename_declared(&o, "zz()", "yy"));
+        if accepted {
+            assert_verified_with_strings(tag, &shard);
+        } else {
+            assert_mismatch_changed(tag, &shard);
+        }
+        let count = shard.counters.iter().find(|c| c.name == "verify.strings.qualified_name");
+        assert_eq!(count.map(|c| c.value), sites, "{tag}: {:?}", shard.counters);
+    }
 }
 
 #[test]

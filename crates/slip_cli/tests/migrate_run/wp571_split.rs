@@ -4,7 +4,7 @@
 use super::wp438_judge::run_expecting;
 use super::wp463_ladders::rows;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const OPEN: &str = "#define OPEN namespace legacy\n";
 pub(super) const USER: &str = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
@@ -135,8 +135,37 @@ fn values_with(
         let out = proc::program(root.join("prog")).output().unwrap();
         (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
     });
+    steps_change_files(tag, &root, &summary);
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
     (Run { root, summary, patch, code: values[0].0, declared }, values)
+}
+
+/// How many steps the judged control judged (WP-610). The search tells whether
+/// a reader's input changed by the files alone, but an image has obligations
+/// and a declaration too. So every step has to change the text of a file.
+pub(super) fn steps_change_files(tag: &str, root: &Path, summary: &Value) -> usize {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let files = |image: &Value| -> BTreeMap<_, _> {
+        let id = Digest::from_hex(get_str(image, "overlay").unwrap()).unwrap();
+        let raw = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+        let files = Overlay::from_bytes(&raw).unwrap().files;
+        files.into_iter().filter(|f| f.pre != f.post).map(|f| (f.path, f.post)).collect()
+    };
+    let mut steps = 0;
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).into_iter().flatten();
+    let controls = rounds.filter_map(|r| r.get("site_ladders")?.get("judged_control"));
+    for trial in controls
+        .filter_map(|c| c.get("generations")?.as_array())
+        .flatten()
+        .filter_map(|g| g.get("trials")?.as_array())
+        .flatten()
+        .filter(|t| matches!(t.get("declined"), None | Some(Value::Null)))
+    {
+        let [before, after] = ["control", "image"].map(|side| get_field(trial, side).unwrap());
+        assert_ne!(files(before), files(after), "{tag}: {trial:?}");
+        steps += 1;
+    }
+    steps
 }
 
 impl Run {

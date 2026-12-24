@@ -856,14 +856,15 @@ After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
 tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
-`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 3 (WP-155;
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 5 (WP-631;
 `digest.md` §11).
 A unit's key is `digest.md` §3's, with the kinds and name forms of
 `digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
 form by its number and refuses one the table does not list, a
 `reserved` row included (`KeyKind` 34, `Name` 16). WP-156 added
 `KeyKind` 35 and `Name` 17 (`operands`, the operand unit) under the
-same `scheme`, as ruled in its fix round 1 (`digest.md` §11).
+same `scheme`, as ruled in its fix round 1 (`digest.md` §11). WP-602
+added `KeyKind` 36 (`nominee`, with `Name` 10) under the same `scheme`.
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`
 field).
@@ -871,14 +872,14 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (3) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (5) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |
 | 5b | `indeterminate` ≤ `count` | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6a | `units` strictly ascending by `(key, digest)` | the later unit's first byte | `sections.digests.groups[i].units[j]` |
 | 6b | the length of `units` is `count` | the list's count (the byte after the `opt` tag) | `sections.digests.groups[i].units` |
-| 6c | every `flags` has no bit but bits 0 (indeterminate), 1 (emitted unreferenced, WP-155) and 2 (operand unit, WP-156): 0 to 7 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
+| 6c | every `flags` has no bit but bits 0 (indeterminate), 1 (emitted unreferenced, WP-155), 2 (operand unit, WP-156), 3 (substitution attempt, WP-318) and 4 (a friend that an instantiation defines, WP-631), and bit 4 only on an indeterminate unit of the `tu` group: 0 to 31 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |
@@ -923,7 +924,7 @@ field).
 | 2 | `reason`; each finding's `name`, then `where.pre.node`, `where.pre.what`, `where.post.node`, `where.post.what`: at most 4096 bytes | the field | `sections.verdict.reason`, `….findings[i].name`, `….findings[i].where.<pre\|post>.<node\|what>` |
 | 3 | by `kind`, checking in field order: `verified`: `pre` not all zero, `reason` empty, `total` 0, `findings` empty; `mismatch`: `pre` not all zero, `reason` empty, `total` ≥ 1; `unverifiable`: `reason` non-empty, `total` 0, `findings` empty (only `unverifiable` may have no pre shard: `pre` all zero) | the `pre` field, the `reason` field, the `total` field, the `findings` list's count | `sections.verdict.pre`, `.reason`, `.total`, `.findings` |
 | 4a | `findings` has at most `total` elements | the first finding beyond `total` | `sections.verdict.findings[total]` |
-| 4b | for each finding in turn: ascending by `(rank, file, key)`, where `rank` is that of the finding's kind (`verify.md` §6: `changed` 0, `removed` 1, `added` 2, `derived_changed` 3, `derived_only_pre` 4, `derived_only_post` 5, `indeterminate` 6, `derived_indeterminate` 7; not the kind's number), an absent key first (not strictly: findings with no key may tie); then, if it has a key, no earlier finding has the same `(kind, key)` | that finding's first byte | `sections.verdict.findings[i]` |
+| 4b | for each finding in turn: ascending by `(rank, file, key)`, where `rank` is that of the finding's kind (`verify.md` §6: `changed` 0, `removed` 1, `added` 2, `derived_changed` 3, `derived_only_pre` 4, `derived_only_post` 5, `side_effect_unplaced` 6, `indeterminate` 7, `derived_indeterminate` 8; not the kind's number), an absent key first (not strictly: findings with no key may tie); then, if it has a key, no earlier finding has the same `(kind, key)` | that finding's first byte | `sections.verdict.findings[i]` |
 | 5 | for each finding in turn: `key` absent only for `indeterminate`; an `added` or `derived_only_post` finding has no `pre`; a `removed` or `derived_only_pre` finding has no `post` (the two kinds since WP-155) | the `opt` tag of `key`, `pre`, `post` | `sections.verdict.findings[i].key`, `.pre`, `.post` |
 | 6 | `used` strictly ascending | the later element | `sections.verdict.used[j]` |
 | 7 | in each `Site` (pre, then post), `line` is 0 exactly when `column` is 0 | the `line` field | `sections.verdict.findings[i].where.<pre\|post>.line` |
@@ -1638,19 +1639,23 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                relaxed: digest      equal relaxed(U) of both sides
                pattern: digest      H("slip.relaxed.pattern.v1", uv(class), key, frame,
                                       count(set_payloads), (pre_payload, post_payload)*)
-               changed: list<ChangedSite>   set sites whose payloads differ, strictly ascending by index
-               strings: uv          count of string sites whose payloads differ
+               changed: list<ChangedSite>   set sites whose payloads differ, and changed string sites a
+                                    pattern defers (WP-526), strictly ascending by index
+               strings: uv          count of string sites whose payloads differ, those in changed included
                file:    bytes       as a finding's file (verify.md §6.1)
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
-                                    rows is the post-image's selection row count (kind 1 or 2);
+                                    rows is the post-image's selection row count (kind 1 or 2); at a
+                                    string site 1 if an instantiation in this command decays the
+                                    literal, else 0;
                                     flags bit 0 exposed (always set since Kiln pin fba458ceb retired
                                     WP-189's non_overloadable and constraint_spine sites; a reader
                                     honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r),
                                     bit 2 owned (the template is defined in owned text in both images
-                                    and the closed-world premise applies); no other bit
+                                    and the closed-world premise applies),
+                                    bit 3 string (a string site, never with bit 0 or 1); no other bit
 ```
 
 Invariants checked after section 37 (`watched_rows`), in order:
@@ -1664,7 +1669,9 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
-| `changed[j].flags` has no bit above 2: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed[j].flags` has no bit above 3: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| a string site in `changed` has neither bit 0 nor bit 1 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed` has at most `strings` string sites | first byte of entry `i` | `sections.relaxed[i]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,

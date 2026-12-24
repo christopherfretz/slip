@@ -658,6 +658,7 @@ fn fold_results(
             "verify.findings.derived_indeterminate",
             "verify.findings.derived_only_pre",
             "verify.findings.derived_only_post",
+            "verify.findings.side_effect_unplaced",
         ]
         .iter()
         .map(|&name| Counter { name: name.to_owned(), value: 0 })

@@ -46,6 +46,34 @@ impl Ran {
         get_u64(get_field(&rounds_of(&self.summary)[0], "sites_by_reason").unwrap(), reason)
     }
 
+    /// The run plans as WP-569 has it and publishes nothing, because the program
+    /// defines the friend `name` by an instantiation (WP-631, `spec/migrate.md`
+    /// §8.3). `sites` are the refused sites of round 1, and `planned` the edits of
+    /// round 2 and the units that move and stay in it.
+    fn refused_for_its_friend(
+        &self,
+        tag: &str,
+        name: &str,
+        sites: &[(&str, i128)],
+        planned: [u64; 3],
+    ) {
+        assert_eq!(self.stop(), "verify_rejected", "{tag}: {:?}", self.summary);
+        assert!(self.lines.is_empty(), "{tag}: {:?}", self.lines);
+        let [first, second, ..] = rounds_of(&self.summary) else { panic!("{:?}", self.summary) };
+        let Some(Value::Object(counts)) = get_field(first, "sites_by_reason") else {
+            panic!("{tag}: {first:?}");
+        };
+        let refused: Vec<_> = counts.iter().filter(|(_, n)| *n != Value::Int(0)).cloned().collect();
+        let sites: Vec<_> = sites.iter().map(|&(s, n)| (s.into(), Value::Int(n))).collect();
+        assert_eq!(refused, sites, "{tag}");
+        let count = |key| get_u64(second, key).unwrap();
+        assert_eq!(["edits", "movers", "stayers"].map(count), planned, "{tag}: {second:?}");
+        let rows = second.get("publication").and_then(|p| p.get("unplaced")?.as_array());
+        let [row] = rows.unwrap() else { panic!("{tag}: {second:?}") };
+        assert_eq!(get_str(row, "name"), Some(&*format!("{name}::<injected_friend>")), "{tag}");
+        assert_eq!(get_str(row, "cause"), Some("unaccounted effects/injected-friend"), "{tag}");
+    }
+
     /// The string literals verify reports as changed.
     fn changed_strings(&self) -> Option<u64> {
         get_u64(get_field(&self.report, "strings").unwrap(), "changed")
@@ -927,6 +955,12 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
 /// instantiation's argument, whose type a friend function carries out to the
 /// alias): the using-declaration stays, as one of any entity with no key does,
 /// and the run goes on.
+///
+/// WP-631, "Injected friend definitions", is why no image is asserted here: verify
+/// refuses each image in which an instantiation defines a friend that is declared
+/// elsewhere too, also this right one, and the friend is what carries the type
+/// out. Should that rule let this program through, the run ends `refusal_free`
+/// with `FE` the only unit of its line that stays.
 #[test]
 fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
     let source = format!(
@@ -934,19 +968,8 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
          template struct Q<{ENUMERATOR}()>; auto get(); using FE = decltype(get());"
     );
     let run = ran("using-no-unit", &macro_using(&source, ""), &[], 4, &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.refused("unkeyed_unit"), Some(2), "{:?}", run.summary);
-    let kept = source.replace(" using FE = decltype(get());", "");
-    assert_eq!(
-        run.lines,
-        [
-            format!(
-                "namespace acme {{ {kept} }} namespace legacy {{ using FE = \
-                 decltype(::acme::get()); }} namespace acme {{ }}"
-            ),
-            MOVED.to_owned()
-        ]
-    );
+    let sites = [("macro_body", 1), ("shadow_declined", 1), ("unkeyed_unit", 2)];
+    run.refused_for_its_friend("no-unit", "legacy::get()", &sites, [3, 4, 2]);
 }
 
 /// What only the tie to a closure no unit holds decides (`spec/migrate.md`
@@ -960,8 +983,11 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
 ///   declaration is tied to each unit before it there, one of which has no key,
 ///   and the extract stops the run (`unit_unknown`).
 ///
-/// Verify does not account for a lambda with no unit (`unsupported
-/// local/closure-owner`), tie or no tie, so the runs are `not_verified`.
+/// The counts of the plan show the tie. No image is asserted because of WP-631, as
+/// in the test above: the friend `get` of each program ends the run. Should that
+/// rule let these programs through, their runs end `refusal_free`, `not_verified`
+/// (verify does not account for a lambda with no unit, `unsupported
+/// local/closure-owner`), and the images are to be asserted.
 #[test]
 fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
     let carried = |lambda: &str| {
@@ -972,11 +998,10 @@ fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
     };
     let user = "// apart\n// apart\nnamespace legacy { inline int g() { return USE; } }\n\
                 int main() { return legacy::g(); }";
-    let main = "int main() { return acme::g(); }";
-    let empty = carried("enum E {}; return E();");
-    for (tag, body, written, lines) in [
+    for (tag, friend, body, written, sites, planned) in [
         (
             "alias",
+            "legacy::get()",
             format!(
                 "#define UE using decltype(get())::T::a;\n\
                  namespace legacy {{ namespace in {{ enum E {{ a = 4 }}; }} }}\n\
@@ -984,38 +1009,32 @@ fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
                 carried("struct L { using T = in::E; }; return L();")
             ),
             "static_cast<int>(a)",
-            vec![
-                "namespace acme { inline int g() { return static_cast<int>(::legacy::a); } }"
-                    .to_owned(),
-                main.to_owned(),
-            ],
+            ("unkeyed_unit", 1),
+            [4, 2, 5],
         ),
         (
             "empty",
+            "legacy::get()",
             format!(
                 "#define UE using enum FE;\n\
-                 namespace legacy {{ {empty} using FE = decltype(get()); }}\n"
+                 namespace legacy {{ {} using FE = decltype(get()); }}\n",
+                carried("enum E {}; return E();")
             ),
             "static_cast<int>(get()) + 4",
-            vec![
-                format!(
-                    "namespace acme {{ {empty} }} namespace legacy {{ using FE = \
-                     decltype(::acme::get()); }} namespace acme {{ }}"
-                ),
-                "namespace acme { inline int g() { return static_cast<int>(get()) + 4; } }"
-                    .to_owned(),
-                main.to_owned(),
-            ],
+            ("macro_body", 1),
+            [5, 5, 1],
         ),
         (
             "nested",
+            "legacy::in::get()",
             format!(
                 "#define UE using in::a;\nnamespace legacy {{ namespace in {{ {} \
                  using FE = decltype(get()); using FE::a; }} }}\n",
                 carried("enum E { a = 4 }; return a;")
             ),
             "static_cast<int>(a)",
-            vec![],
+            ("unkeyed_unit", 3),
+            [1, 1, 6],
         ),
     ] {
         let body = format!(
@@ -1023,9 +1042,7 @@ fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
             user.replace("USE", written)
         );
         let run = ran(&format!("only-tie-{tag}"), &body, &[], 4, &[]);
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        assert_eq!(run.lines, [lines, vec![MOVED.to_owned()]].concat(), "{tag}");
-        assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
+        run.refused_for_its_friend(tag, friend, &[sites], planned);
     }
 }
 

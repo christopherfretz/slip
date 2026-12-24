@@ -7,7 +7,7 @@ fn paths(args: &mut Vec<OsString>, flags: &[(&str, &Path)]) {
     }
 }
 
-fn verify(root: &Path, plan: &str, overlay: Digest) -> (i32, Value) {
+pub(super) fn verify(root: &Path, plan: &str, overlay: Digest) -> (i32, Value) {
     let report = root.join("verify.json");
     let mut args = os(&["verify", "--plan", plan, "--overlay", &overlay.to_string(), "-j", "1"]);
     paths(
