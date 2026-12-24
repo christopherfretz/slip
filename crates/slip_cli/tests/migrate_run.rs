@@ -3437,6 +3437,8 @@ mod using_enum;
 mod one_image_addition;
 #[path = "migrate_run/one_image_definition.rs"]
 mod one_image_definition;
+#[path = "migrate_run/zz_nested_bodies.rs"]
+mod zz_nested_bodies;
 
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;

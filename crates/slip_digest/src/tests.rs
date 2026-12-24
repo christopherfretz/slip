@@ -1365,3 +1365,26 @@ fn kiln_marks_a_friends_default_and_keeps_attributes_on_the_pattern() {
         }
     });
 }
+
+/// The bodies inside the call operator of a generic lambda: a member function
+/// of a local class, another generic lambda, and a plain lambda.
+#[test]
+fn zz_a_body_inside_a_generic_lambda_adds() {
+    let cold = "extern __attribute__((cold)) void g(int);";
+    for body in [
+        format!("struct S {{ static void f() {{ {cold} }} }}; S::f();"),
+        format!("[](auto) {{ {cold} }}(1);"),
+        format!("[] {{ {cold} }}();"),
+    ] {
+        let src = format!(
+            "void g(int); inline constexpr auto l = [](auto) {{ {body} }}; void use() {{ l(1); }}"
+        );
+        with_walk(&src, |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            let g = w.entity(g[0]);
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            assert!(!s.as_bytes().is_empty(), "{body}");
+        });
+    }
+}
