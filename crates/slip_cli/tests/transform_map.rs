@@ -21,6 +21,8 @@ mod pack;
 mod proc;
 #[path = "transform_map/refusal.rs"]
 mod refusal;
+#[path = "transform_map/short_expr_ranges.rs"]
+mod short_expr_ranges;
 
 use std::collections::BTreeMap;
 use std::io::Read;
