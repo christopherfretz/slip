@@ -16,7 +16,6 @@ use slip_exec::worker::{Job, Post, PostImage, Task};
 use slip_model::declared::Declared;
 use slip_model::digests::tu_digest;
 use slip_model::formats::content_id;
-use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::transform::Ownership;
 use slip_model::verdict::{FindingKind, VerdictKind};
@@ -690,6 +689,7 @@ fn s5_2_pre_shard_altered_fails_the_job() {
 // compared with them, although its text is the same.
 #[test]
 fn s5_2_pre_shard_of_an_older_scheme_fails_the_job() {
+    use slip_model::hash::content_digest;
     let tree = Tree::new("older-scheme", &[("a.cpp", "int f(int = 1);\nint a = f();\n")]);
     let o = tree.observer();
     let m = tree.map(&o);
