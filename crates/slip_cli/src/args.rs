@@ -11,7 +11,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
+
+use super::emitted::Compilers;
 
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
 /// `__panic` are not listed.
@@ -539,6 +542,8 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    /// `--compiler` and `--allow-not-compiled` (WP-713).
+    pub(crate) compilers: Compilers,
     pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
@@ -1637,6 +1642,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judge-rounds",
         "--site-ladders",
         "--judged-control",
+        "--compiler",
+        "--allow-not-compiled",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1649,7 +1656,16 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
         &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
+        &[
+            "--db",
+            "--only",
+            "--owned",
+            "--readonly",
+            "--rebuilt",
+            "--unobserved",
+            "--compiler",
+            "--allow-not-compiled",
+        ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
     let closed_world = values.flag("--closed-world");
@@ -1681,6 +1697,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
+    }
+    let compilers = parse_compilers(&values)?;
+    if compilers != Compilers::default() && !site_ladders {
+        return usage("`--compiler` and `--allow-not-compiled` require `--site-ladders`");
     }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
@@ -1720,6 +1740,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control,
+        compilers,
         no_old_spelling_aliases,
         patch,
         vfs,
@@ -1729,6 +1750,27 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         relative_to,
         run: values.run()?,
     }))
+}
+
+/// `--compiler <as written>=<path>` and `--allow-not-compiled=<as written>`.
+fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
+    let mut compilers = Compilers::default();
+    for value in values.all("--compiler") {
+        let bytes = value.as_encoded_bytes();
+        let Some(at) = bytes.iter().rposition(|b| *b == b'=').filter(|at| *at > 0) else {
+            return usage("`--compiler` needs `<compiler as written>=<path>`");
+        };
+        let path = PathBuf::from(OsString::from_vec(bytes[at + 1..].to_vec()));
+        if !path.is_absolute() {
+            return usage("`--compiler` needs an absolute path after `=`");
+        }
+        if compilers.named.insert(bytes[..at].to_vec(), path).is_some() {
+            return usage("`--compiler` names one compiler twice");
+        }
+    }
+    let allowed = values.all("--allow-not-compiled").map(|v| v.as_encoded_bytes().to_vec());
+    compilers.not_compiled.extend(allowed);
+    Ok(compilers)
 }
 
 fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {

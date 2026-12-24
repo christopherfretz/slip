@@ -3460,6 +3460,8 @@ mod defaulted_comparison;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/emitted_images.rs"]
+mod emitted_images;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 

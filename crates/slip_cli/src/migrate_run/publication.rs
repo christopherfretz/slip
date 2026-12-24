@@ -130,6 +130,9 @@ pub(super) struct Verdict {
     pub held_back_by: super::unaccepted::Unaccepted,
     /// Why each rejected or unverified reader is not verified.
     pub why: BTreeMap<Digest, Why>,
+    /// The readers of `unaccepted` that the comparison of what is emitted
+    /// refuses, and verify does not (WP-713).
+    pub emitted: BTreeMap<Digest, super::second::Refusal>,
 }
 
 /// What verify says of a reader it did not accept (WP-609).
@@ -253,6 +256,7 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
+        let mut evidence = driver.second.is_some().then(super::judge::evidence_with_inputs);
         let (_, report) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
@@ -262,11 +266,11 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
-            None,
+            evidence.as_mut(),
             None,
             err,
         )?;
-        let (_, verdict) = super::pending::judge(
+        let (_, mut verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),
             &report,
@@ -282,6 +286,10 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
+        if let Some(evidence) = &evidence {
+            let movers = self.fold.mover_units.iter().copied().collect();
+            driver.compare(self, (overlay_id, &image.1, &movers), evidence, round, &mut verdict)?;
+        }
         driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
@@ -363,6 +371,7 @@ pub(super) fn verdict_of(
             .collect(),
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
         why,
+        emitted: BTreeMap::new(),
     }
 }
 

@@ -1,0 +1,264 @@
+//! An image laid out for a compiler (`spec/landed/migrate/WP-713.md` §5).
+//!
+//! No compiler takes an overlay from every command line, so the image is a
+//! tree of directories below one root: the changed files are written, and
+//! everything else is a link to the source. A command is then turned into
+//! the same command on that tree, with the option that takes the root out
+//! of the paths a program can see.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use slip_model::Command;
+
+use crate::image::{Next, path_part};
+
+/// The image of one overlay. Dropping it removes the tree.
+#[derive(Debug)]
+pub(super) struct Tree {
+    root: PathBuf,
+    /// The directories that are no links.
+    dirs: BTreeSet<PathBuf>,
+    changed: BTreeSet<PathBuf>,
+}
+
+/// `/a/b` as `a/b`.
+fn below(path: &Path) -> &Path {
+    path.strip_prefix("/").unwrap_or(path)
+}
+
+impl Tree {
+    /// Lays the image out at `root`, which must not exist. `changed` are real
+    /// paths with their new contents; `dirs`, real paths too, are the
+    /// directories whose files a command may reach by a relative path.
+    pub fn build(
+        root: PathBuf,
+        changed: &BTreeMap<PathBuf, Vec<u8>>,
+        dirs: impl IntoIterator<Item = PathBuf>,
+    ) -> io::Result<Self> {
+        let mut all = BTreeSet::from([PathBuf::from("/")]);
+        for dir in changed.keys().filter_map(|f| f.parent().map(Path::to_owned)).chain(dirs) {
+            for dir in dir.ancestors() {
+                if !all.insert(dir.to_owned()) {
+                    break;
+                }
+            }
+        }
+        fs::create_dir_all(&root)?;
+        let root = fs::canonicalize(root)?;
+        let tree = Self { root, dirs: all, changed: changed.keys().cloned().collect() };
+        for dir in &tree.dirs {
+            tree.lay(dir)?;
+        }
+        for (path, bytes) in changed {
+            let to = tree.root.join(below(path));
+            fs::write(&to, bytes)?;
+            // `__TIMESTAMP__` is no difference of the image.
+            let time = fs::metadata(path)?.modified()?;
+            fs::File::options().write(true).open(&to)?.set_modified(time)?;
+        }
+        Ok(tree)
+    }
+
+    fn lay(&self, dir: &Path) -> io::Result<()> {
+        let to = self.root.join(below(dir));
+        if dir != Path::new("/") {
+            fs::create_dir(&to)?;
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if self.dirs.contains(&path) || self.changed.contains(&path) {
+                continue;
+            }
+            let link = entry.file_type()?.is_symlink();
+            let target = link.then(|| fs::canonicalize(&path).ok()).flatten();
+            let target = target.and_then(|t| self.place(&t)).unwrap_or(path);
+            symlink(target, to.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+
+    /// Where the tree has the real path `path`, if not only by a link to a
+    /// whole directory.
+    fn place(&self, path: &Path) -> Option<PathBuf> {
+        let own = self.dirs.contains(path)
+            || self.changed.contains(path)
+            || (!path.is_dir() && path.parent().is_some_and(|p| self.dirs.contains(p)));
+        own.then(|| self.root.join(below(path)))
+    }
+
+    /// The path in the source of a file of the tree, given by its real path.
+    pub fn source_path(&self, path: &Path) -> Option<PathBuf> {
+        path.strip_prefix(&self.root).ok().map(|p| Path::new("/").join(p))
+    }
+
+    /// `line` on the tree.
+    pub fn line(&self, line: &Line) -> Line {
+        let mut maps: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+        maps.insert(self.root.join(""), PathBuf::from("/"));
+        let here = fs::canonicalize(&line.directory).ok().and_then(|d| self.place(&d));
+        let directory = here.unwrap_or_else(|| line.directory.clone());
+        if directory != line.directory {
+            maps.insert(directory.join(""), line.directory.join(""));
+        }
+        let mut next = Next::None;
+        let mut argv = line.argv.clone();
+        for (i, word) in line.argv.iter().enumerate().skip(1) {
+            let at = match i.cmp(&line.options) {
+                Ordering::Less => path_part(word, &mut next).map(|(at, _)| at),
+                Ordering::Equal => None,
+                Ordering::Greater => Some(0),
+            };
+            let Some(at) = at.filter(|at| *at < word.len()) else { continue };
+            let written = Path::new(OsStr::from_bytes(&word[at..]));
+            let Some(new) = self.word(written, &line.directory, &directory) else { continue };
+            argv[i] = [&word[..at], new.as_os_str().as_bytes()].concat();
+            // A file names those that it includes by its own directory.
+            let of = |path: &Path| match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                Some(parent) => parent.join(""),
+                None => PathBuf::new(),
+            };
+            if new.is_dir() {
+                maps.insert(new.join(""), written.join(""));
+            } else {
+                maps.insert(of(&new), of(written));
+            }
+        }
+        // Of two that fit, gcc takes the last and clang the longest.
+        let mut maps: Vec<_> = maps.into_iter().collect();
+        maps.sort_by_key(|(new, _)| new.as_os_str().len());
+        let maps = maps.iter().map(|(new, written)| {
+            let (new, written) = (new.as_os_str().as_bytes(), written.as_os_str().as_bytes());
+            [b"-ffile-prefix-map=", new, b"=", written].concat()
+        });
+        let mut line = Line { directory, argv, options: line.options };
+        line.add(maps);
+        line
+    }
+
+    /// What to write for the path `written`, if it leads elsewhere now.
+    fn word(&self, written: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+        let real = settled(&from.join(written))?;
+        let place = self.place(&real).unwrap_or(real);
+        (settled(&to.join(written)).as_ref() != Some(&place)).then_some(place)
+    }
+}
+
+/// The path with no link in it but its last part, if that is a file: a
+/// compiler looks beside the name a file was opened by.
+fn settled(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return fs::canonicalize(path).ok();
+    }
+    Some(fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?))
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        // What is left is removed with the run's scratch directory.
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A command line in its directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Line {
+    pub directory: PathBuf,
+    pub argv: Vec<Vec<u8>>,
+    /// Where the options end: at `--`, or at the end.
+    options: usize,
+}
+
+/// Options that say what to write and where, with the number of words that
+/// belong to each.
+const OUTPUT: [(&[u8], usize); 14] = [
+    (b"-c", 1),
+    (b"-S", 1),
+    (b"-E", 1),
+    (b"-fsyntax-only", 1),
+    (b"-emit-llvm", 1),
+    (b"-o", 2),
+    (b"-MF", 2),
+    (b"-MT", 2),
+    (b"-MQ", 2),
+    (b"-MJ", 2),
+    (b"--serialize-diagnostics", 2),
+    (b"-dumpdir", 2),
+    (b"-dumpbase", 2),
+    (b"-dumpbase-ext", 2),
+];
+
+/// How many words from this one on do not change what is emitted, or say
+/// where it goes.
+fn left_out(word: &[u8]) -> usize {
+    if let Some((_, n)) = OUTPUT.iter().find(|(option, _)| word == *option) {
+        return *n;
+    }
+    let joined: [&[u8]; 7] =
+        [b"-o", b"-M", b"-save-temps", b"-ftime-trace", b"-fdiagnostics-color", b"-ggdb", b"-g"];
+    let kept: [&[u8]; 2] = [b"-gcc-", b"-objcmt"];
+    let warning = word.starts_with(b"-W") && !word.starts_with(b"-Wp,");
+    let out =
+        joined.iter().any(|j| word.starts_with(j)) && !kept.iter().any(|k| word.starts_with(k));
+    usize::from(warning || out)
+}
+
+impl Line {
+    /// The command that writes the assembly text of `command`.
+    pub fn of(command: &Command) -> Self {
+        let mut argv = Vec::with_capacity(command.argv.len() + 8);
+        let mut words = command.argv.iter();
+        argv.extend(words.next().cloned());
+        let mut next = Next::None;
+        let mut options = None;
+        while let Some(word) = words.next() {
+            // The value of an option is no option itself.
+            let value = next != Next::None;
+            if options.is_some() || value {
+                next = Next::None;
+                argv.push(word.clone());
+                continue;
+            }
+            if word == b"--" {
+                options = Some(argv.len());
+                argv.push(word.clone());
+                continue;
+            }
+            let _ = path_part(word, &mut next);
+            match left_out(word) {
+                0 => argv.push(word.clone()),
+                1 => next = Next::None,
+                _ => {
+                    next = Next::None;
+                    words.next();
+                }
+            }
+        }
+        let options = options.unwrap_or(argv.len());
+        let directory = PathBuf::from(std::ffi::OsString::from_vec(command.directory.clone()));
+        let mut line = Self { directory, argv, options };
+        if !line.argv.iter().any(|w| w.starts_with(b"-frandom-seed")) {
+            line.add([b"-frandom-seed=slip".to_vec()]);
+        }
+        let add: [&[u8]; 4] = [b"-w", b"-fno-lto", b"-fno-verbose-asm", b"-S"];
+        line.add(add.map(<[u8]>::to_vec));
+        line
+    }
+
+    /// Adds options after the others.
+    pub fn add(&mut self, words: impl IntoIterator<Item = Vec<u8>>) {
+        let before = self.argv.len();
+        self.argv.splice(self.options..self.options, words);
+        self.options += self.argv.len() - before;
+    }
+}
+
+#[cfg(test)]
+mod tests;

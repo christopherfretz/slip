@@ -50,6 +50,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
+               [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]…
                [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
@@ -119,6 +120,8 @@ pub struct Options {
     /// Forward `--judged-control`; sets `site_ladders` too.
     pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
+    /// Forwarded: `--compiler` and `--allow-not-compiled` with their values.
+    pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
@@ -526,6 +529,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut site_ladders = false;
     let mut judged_control = false;
     let mut no_old_spelling_aliases = false;
+    let mut compilers = Vec::new();
     let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
@@ -549,6 +553,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
+            "--compiler" | "--allow-not-compiled" => compilers.extend([arg.clone(), value()?]),
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
@@ -645,6 +650,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             site_ladders,
             judged_control,
             no_old_spelling_aliases,
+            compilers,
             passes,
             judge_rounds,
             jobs,
@@ -1290,6 +1296,7 @@ fn execute_run(
     if opts.judged_control {
         m_args.push("--judged-control".into());
     }
+    m_args.extend(opts.compilers.iter().map(Into::into));
     if let Some(n) = opts.passes {
         m_args.extend(["--passes".into(), n.to_string().into()]);
     }
@@ -1322,7 +1329,10 @@ fn execute_run(
     {
         return Err(ExecuteFailure::UnlistedFiles(stderr.trim().to_owned()));
     }
-    if !matches!(m_out.status.code(), Some(0 | 1)) {
+    // Status 4: commands of an allowed compiler were not compiled.
+    let incomplete = m_out.status.code() == Some(4)
+        && opts.compilers.iter().any(|a| a == "--allow-not-compiled");
+    if !matches!(m_out.status.code(), Some(0 | 1)) && !incomplete {
         return Err(
             format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
         );
@@ -1363,8 +1373,18 @@ fn execute_run(
         aliases.push(("alias_count", u64_val(count)));
         let _ = write!(judge_label, " old_spelling_aliases={enabled} alias_count={count}");
     }
+    if incomplete {
+        let lines = summary_val.get("not_compiled").and_then(Value::as_array);
+        let lines = lines
+            .filter(|l| !l.is_empty())
+            .ok_or_else(|| "migration summary does not name what was not compiled".to_owned())?;
+        for line in lines.iter().filter_map(Value::as_str) {
+            let _ = write!(judge_label, " [{line}]");
+        }
+        aliases.push(("not_compiled", Value::Array(lines.to_vec())));
+    }
     let fold_failed = summary.stop_reason == "fold_error";
-    if !m_out.status.success() && !fold_failed {
+    if !m_out.status.success() && !fold_failed && !incomplete {
         return Err(
             format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
         );

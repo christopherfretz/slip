@@ -1,0 +1,409 @@
+//! The comparison of what is emitted as the second judge of a ladder run
+//! (`spec/landed/migrate/WP-713.md` §1, §7 and §8): which readers it is
+//! asked about, the entity map of each, and what it said of each image.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use slip_exec::process::{self, Limits};
+use slip_exec::store::Store;
+use slip_model::keys::KeyKind;
+use slip_model::migrate::{
+    FACT_KIND_OWNERSHIP, FactBlob, MigrateRule, OwnershipFact, local_unit_key,
+};
+use slip_model::overlay::Overlay;
+use slip_model::transform::Ownership;
+use slip_model::{Digest, Observer, Phase, Shard};
+
+use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
+use super::MigrateRunArgs;
+use super::judge::Basis;
+use super::publication::Verdict;
+use super::{Failure, Result, Value, commands, json_obj, json_u64};
+
+/// What the comparison said of one image.
+#[derive(Debug, Default)]
+struct Said {
+    /// The readers of the run, and those that it was asked about.
+    readers: usize,
+    asked: BTreeSet<Digest>,
+    /// By reader; a reader of nothing that the image changes has none.
+    answers: BTreeMap<Digest, Answer>,
+}
+
+/// What the comparison said of each image it was asked about.
+#[derive(Debug, Default)]
+pub(super) struct Images(BTreeMap<Digest, Said>);
+
+/// One entity under `--from` in one file.
+#[derive(Debug)]
+struct Row {
+    /// What moves it: its own unit, or the one it is part of.
+    unit: Digest,
+    kind: KeyKind,
+    path: String,
+    display: String,
+}
+
+/// The entities of each command, from its own parse.
+#[derive(Debug, Default)]
+pub(super) struct Entities {
+    files: HashMap<Digest, Arc<Vec<Row>>>,
+    observers: BTreeMap<Digest, Vec<Arc<Vec<Row>>>>,
+}
+
+impl Entities {
+    /// Reads the round-0 shard of one command.
+    pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
+        let mut own = Vec::new();
+        for id in shard.facts.iter().flat_map(|f| &f.blobs) {
+            let rows = if let Some(rows) = self.files.get(id) {
+                Arc::clone(rows)
+            } else {
+                let bytes = store
+                    .read_blob(id)
+                    .map_err(|e| commands::store_failure(store.root(), &e))?
+                    .ok_or_else(|| Failure::Input(format!("the facts {id} are missing")))?;
+                let rows = rows(&bytes).map_err(|e| Failure::Input(format!("facts {id}: {e}")))?;
+                let rows = Arc::new(rows);
+                self.files.insert(*id, Arc::clone(&rows));
+                rows
+            };
+            if !rows.is_empty() {
+                own.push(rows);
+            }
+        }
+        self.observers.insert(shard.observer, own);
+        Ok(())
+    }
+}
+
+fn rows(bytes: &[u8]) -> std::result::Result<Vec<Row>, String> {
+    let blob = FactBlob::from_bytes(bytes).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in blob.rows.iter().filter(|r| r.kind == FACT_KIND_OWNERSHIP) {
+        let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| e.to_string())?;
+        let own = fact.entities.iter().map(|e| (e.key, e));
+        let local = fact.local.iter().map(|e| (local_unit_key(&e.key, &blob.file), e));
+        for (key, e) in own.chain(local) {
+            // What has no path is followed by no name.
+            let (kind, path) = match &e.designator {
+                Some(d) => (e.kind, d.full_rendering_string()),
+                None => (KeyKind::Field, e.name.clone()),
+            };
+            let unit = if e.is_unit { key } else { e.unit.unwrap_or(key) };
+            out.push(Row { unit, kind, path, display: e.name.clone() });
+        }
+    }
+    Ok(out)
+}
+
+/// Why the comparison refuses a reader's image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Refusal {
+    pub why: String,
+    pub first: Option<String>,
+}
+
+impl Refusal {
+    pub fn text(&self) -> String {
+        match &self.first {
+            Some(first) => format!("{}, first at `{first}`", self.why),
+            None => self.why.clone(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Second {
+    judge: Judge,
+    from: String,
+    to: String,
+    ownership: Ownership,
+    entities: Entities,
+}
+
+fn joined(path: &[Vec<u8>]) -> String {
+    path.iter().map(|p| String::from_utf8_lossy(p)).collect::<Vec<_>>().join("::")
+}
+
+fn path(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(OsString::from_vec(bytes.to_vec()))
+}
+
+/// Looks up the compiler of every command, before the run does any work.
+pub(super) fn judge(
+    args: &MigrateRunArgs,
+    store: &Store,
+    observers: &[Observer],
+    err: &mut dyn Write,
+) -> Result<Judge> {
+    let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+    let pool = commands::token_pool(args.run.jobs);
+    let options = commands::pool_options(&args.run, pool.jobs(), &mut std::io::sink());
+    let budget = options.admission.budget;
+    let limits = Limits {
+        address_space: None,
+        timeout: options.observer_timeout,
+        rss_cap: options.admission.observer_memory.or((budget > 0).then_some(budget)),
+    };
+    let mut say = |line: &str| {
+        let _ = writeln!(err, "slip: {line}");
+    };
+    let dir = scratch.join("emitted");
+    Judge::new(dir, observers, &args.compilers, pool, limits, budget, &mut say)
+        .map_err(|e| Failure::Input(format!("migrate run: {e}")))
+}
+
+impl Second {
+    pub fn new(
+        judge: Judge,
+        rule: &MigrateRule,
+        ownership: &Ownership,
+        entities: Entities,
+    ) -> Self {
+        Self {
+            judge,
+            from: joined(&rule.from),
+            to: joined(&rule.to),
+            ownership: ownership.clone(),
+            entities,
+        }
+    }
+
+    /// Asks about the readers that verify accepts of an image that moves
+    /// the units `movers`, and refuses in `verdict` those whose comparison
+    /// does not say `equal`. A pass that edits the image of an earlier one
+    /// is not asked about: the last gate compares the flat image with the
+    /// original source.
+    pub fn compare(
+        &self,
+        images: &mut Images,
+        basis: &Basis<'_>,
+        (id, overlay, movers): (Digest, &Overlay, &BTreeSet<Digest>),
+        inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
+        round: u64,
+        verdict: &mut Verdict,
+    ) -> Result<()> {
+        if basis.pass.is_some_and(|p| p.bank.is_some()) {
+            return Ok(());
+        }
+        let stored = |e| commands::store_failure(basis.store.root(), &e);
+        let mut changed = BTreeMap::new();
+        for file in overlay.files.iter().filter(|f| f.pre != f.post) {
+            let bytes = basis.store.read_blob(&file.post.content).map_err(stored)?;
+            let bytes = bytes.ok_or_else(|| {
+                Failure::Input(format!("the image of {} is missing", path(&file.path).display()))
+            })?;
+            changed.insert(path(&file.path), bytes);
+        }
+        let refused =
+            |id: &Digest| verdict.unaccepted.contains(id) || verdict.rejected.contains_key(id);
+        let readers: Vec<Reader<'_>> = basis
+            .selected
+            .iter()
+            .filter(|o| !refused(&o.id))
+            .map(|observer| Reader {
+                observer,
+                inputs: inputs
+                    .get(&observer.id)
+                    .map(|files| files.iter().map(|f| path(f)).collect()),
+            })
+            .collect();
+        let dirs = self.directories(&readers, &changed);
+        let moved = |observer: &Observer| {
+            let rows = self.entities.observers.get(&observer.id);
+            let rows = rows.ok_or_else(|| "the survey has no entities for it".to_owned())?;
+            let entities = rows.iter().flat_map(|rows| rows.iter()).map(|row| Entity {
+                kind: row.kind,
+                path: &row.path,
+                display: &row.display,
+                moved: movers.contains(&row.unit),
+            });
+            Ok(Moved::new(&self.from, &self.to, entities))
+        };
+        let stringized = |observer: &Observer| {
+            let bytes =
+                basis.store.read_shard(&basis.plan_id, Phase::Verify, round, &observer.id).ok();
+            let shard = bytes.flatten().and_then(|b| Shard::from_bytes(&b).ok());
+            let accepted = shard.and_then(|s| s.relaxed).unwrap_or_default();
+            accepted.iter().map(|a| a.strings).sum()
+        };
+        let answers = self
+            .judge
+            .compare(&readers, &changed, &dirs, &moved, &stringized)
+            .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
+        if process::shutting_down() {
+            return Err(Failure::Interrupted);
+        }
+        for (observer, answer) in &answers {
+            let Answer::Refused { why, first, movers } = answer else { continue };
+            let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
+            let refusal = Refusal { why: why.clone(), first: first.clone() };
+            verdict.unaccepted.insert(*observer);
+            verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
+            verdict.emitted.insert(*observer, refusal);
+        }
+        let asked = readers.iter().map(|r| r.observer.id);
+        images.add(id, basis.selection.len(), asked, answers);
+        Ok(())
+    }
+
+    /// The directories a command may reach by a relative path from a file
+    /// the image changes, or from its own.
+    fn directories(
+        &self,
+        readers: &[Reader<'_>],
+        changed: &BTreeMap<PathBuf, Vec<u8>>,
+    ) -> BTreeSet<PathBuf> {
+        let o = &self.ownership;
+        let listed: Vec<PathBuf> =
+            o.owned.iter().chain(&o.readonly).chain(&o.rebuilt).map(|p| path(p)).collect();
+        let mut dirs = BTreeSet::new();
+        for reader in readers {
+            let Some(inputs) = &reader.inputs else { continue };
+            if !changed.keys().any(|f| inputs.contains(f)) {
+                continue;
+            }
+            let main = path(&reader.observer.main.path);
+            dirs.extend(main.parent().map(Path::to_owned));
+            dirs.extend(std::fs::canonicalize(path(&reader.observer.command.directory)).ok());
+            let own = inputs.iter().filter(|f| listed.iter().any(|l| f.starts_with(l)));
+            dirs.extend(own.filter_map(|f| f.parent().map(Path::to_owned)));
+        }
+        dirs
+    }
+}
+
+impl Images {
+    /// A run of `readers` readers asked about those of `asked`, perhaps
+    /// again about one that verify did not accept at first.
+    pub fn add(
+        &mut self,
+        image: Digest,
+        readers: usize,
+        asked: impl IntoIterator<Item = Digest>,
+        answers: BTreeMap<Digest, Answer>,
+    ) {
+        let said = self.0.entry(image).or_default();
+        said.readers = readers;
+        said.asked.extend(asked);
+        said.answers.extend(answers);
+    }
+
+    /// Whether the comparison was asked about every reader of `image`.
+    pub fn compared(&self, image: Digest) -> bool {
+        self.0.get(&image).is_some_and(|said| said.asked.len() == said.readers)
+    }
+
+    /// Whether `reader` was compiled for `image` and the comparison says
+    /// `equal`. A command that was not compiled, or a reader that was not
+    /// asked about, is no `equal`.
+    pub fn same(&self, image: Digest, reader: Digest) -> bool {
+        let said = self.0.get(&image).and_then(|said| said.answers.get(&reader));
+        matches!(said, Some(Answer::Same(_)))
+    }
+
+    /// A line for each compiler whose commands were not compiled for a
+    /// published image.
+    pub fn not_compiled(&self, image: Digest) -> Vec<String> {
+        let mut commands: BTreeMap<&str, u64> = BTreeMap::new();
+        for answer in self.0.get(&image).into_iter().flat_map(|s| s.answers.values()) {
+            if let Answer::NotCompiled { compiler } = answer {
+                *commands.entry(compiler).or_default() += 1;
+            }
+        }
+        let line = |(compiler, n): (&str, u64)| format!("NOT COMPILED: {n} commands, {compiler}");
+        commands.into_iter().map(line).collect()
+    }
+
+    /// What the comparison said of `image`, for the summary.
+    pub fn json(&self, image: Digest, observers: &[Observer]) -> Value {
+        let Some(Said { answers, .. }) = self.0.get(&image) else { return Value::Null };
+        let rows = observers.iter().filter_map(|o| Some((o, answers.get(&o.id)?)));
+        let rows = rows.map(|(observer, answer)| {
+            let mut fields = vec![
+                ("observer", Value::Str(observer.id.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(&observer.main.path).into_owned())),
+            ];
+            match answer {
+                Answer::Same(same) => fields.extend(same_json(same)),
+                Answer::NotCompiled { compiler } => {
+                    fields.push(("result", Value::Str("not compiled".into())));
+                    fields.push(("compiler", Value::Str(compiler.clone())));
+                }
+                Answer::Refused { why, first, .. } => {
+                    fields.push(("result", Value::Str("refused".into())));
+                    fields.push(("reason", Value::Str(why.clone())));
+                    fields.push(("first", first.clone().map_or(Value::Null, Value::Str)));
+                }
+            }
+            json_obj(fields)
+        });
+        Value::Array(rows.collect())
+    }
+}
+
+fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
+    let text = |((a, b), changed): (&(String, String), &Changed), paired: bool| {
+        let mut fields = vec![
+            ("before", Value::Str(a.clone())),
+            ("after", Value::Str(b.clone())),
+            ("uses", json_u64(changed.uses)),
+        ];
+        let lengths = changed.lengths.iter();
+        let lengths: Vec<_> =
+            lengths.map(|&(a, b)| Value::Array(vec![json_u64(a), json_u64(b)])).collect();
+        if !lengths.is_empty() {
+            fields.push(("lengths", Value::Array(lengths)));
+        }
+        if !paired {
+            let how = "accepted by verify's stringization rule, pairing not checked";
+            fields.push(("note", Value::Str(how.into())));
+        }
+        json_obj(fields)
+    };
+    let texts = same.texts.iter().map(|t| text(t, true));
+    let texts = texts.chain(same.unpaired.iter().map(|t| text(t, false))).collect();
+    let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
+    vec![
+        ("result", Value::Str("equal".into())),
+        ("compiler", Value::Str(same.compiler.clone())),
+        ("version", Value::Str(same.version.clone())),
+        ("library", library.unwrap_or(Value::Null)),
+        ("entities", json_u64(same.entities)),
+        ("moved_entities", json_u64(same.moved)),
+        ("texts", Value::Array(texts)),
+    ]
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// An answer: `equal`, `no compiler`, or a refusal.
+    pub fn said(what: &str) -> Answer {
+        match what {
+            "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
+            "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
+            why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+        }
+    }
+
+    /// WP-713 §8: what was not compiled is listed by compiler.
+    #[test]
+    fn wp713_the_listing_counts_what_was_not_compiled() {
+        let image = Digest([9; 32]);
+        let answers = ["equal", "no compiler", "no compiler", "no"].into_iter().zip(1..);
+        let answers: BTreeMap<_, _> =
+            answers.map(|(what, n)| (Digest([n; 32]), said(what))).collect();
+        let mut images = Images::default();
+        images.add(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
+        assert_eq!(images.not_compiled(image), ["NOT COMPILED: 2 commands, /no/c++"]);
+        assert!(images.not_compiled(Digest([8; 32])).is_empty());
+    }
+}

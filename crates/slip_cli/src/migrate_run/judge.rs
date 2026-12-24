@@ -26,6 +26,7 @@ use slip_verify::run::migration::{
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
+use super::second::{Images, Second};
 use super::unaccepted::Unaccepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
@@ -35,6 +36,7 @@ use crate::commands::{Failure, Result};
 use crate::image::Image;
 use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
+use crate::verify_diagnostics::Evidence;
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
 pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
@@ -54,6 +56,11 @@ pub(super) struct Driver {
     accepted: BTreeSet<Digest>,
     /// The readers verify does not accept of the other images, for the report.
     unaccepted: BTreeMap<Digest, Unaccepted>,
+    /// Whether the run publishes only an image of which what every reader's
+    /// compiler emits was compared (WP-713): with ladders always.
+    needs_second: bool,
+    pub(super) second: Option<Second>,
+    pub(super) images: Images,
 }
 
 impl Default for Driver {
@@ -66,13 +73,39 @@ impl Default for Driver {
             every_reader: false,
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
+            needs_second: false,
+            second: None,
+            images: Images::default(),
         }
     }
 }
 
 impl Driver {
     pub fn new(site_ladders: bool) -> Self {
-        Self { every_reader: site_ladders, ..Self::default() }
+        Self { every_reader: site_ladders, needs_second: site_ladders, ..Self::default() }
+    }
+
+    /// Asks the second judge, if the run has one, about the readers of an
+    /// image that verify accepts, and refuses in `verdict` those it refuses.
+    pub(super) fn compare(
+        &mut self,
+        basis: &Basis<'_>,
+        image: (Digest, &Overlay, &BTreeSet<Digest>),
+        evidence: &Evidence,
+        round: u64,
+        verdict: &mut publication::Verdict,
+    ) -> Result<()> {
+        let Some(second) = &self.second else { return Ok(()) };
+        let none = BTreeMap::new();
+        let inputs = evidence.inputs.as_ref().unwrap_or(&none);
+        second.compare(&mut self.images, basis, image, inputs, round, verdict)
+    }
+
+    /// Whether the compiler of `reader` emits the same for `image` as for
+    /// the source. It is for a rule that accepts more only on that ground.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no rule accepts on this ground yet"))]
+    pub fn emits_the_same(&self, image: Digest, reader: Digest) -> bool {
+        self.images.same(image, reader)
     }
 
     /// From an image that split a mover on, the run needs every reader.
@@ -103,10 +136,14 @@ impl Driver {
     /// openings the plan refused, and a pin which repairs a split changes
     /// the plan too, so those runs publish only an image of which verify
     /// accepts every reader. A set refused in `state` keeps its own stop.
+    /// This is the one place that asks whether what is emitted was compared,
+    /// whichever way the image took (WP-713).
     pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
         state == SetState::Accepted
             && self.every_reader
-            && !image.is_some_and(|id| self.accepted.contains(&id))
+            && !image.is_some_and(|id| {
+                self.accepted.contains(&id) && (!self.needs_second || self.images.compared(id))
+            })
     }
 
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
@@ -350,6 +387,7 @@ impl Basis<'_> {
             return Ok((None, counts));
         }
         let classes = refusal_classes(self.ordinary);
+        let movers = self.fold.mover_units.iter().copied().collect();
         let mut make_declared = Some(make_declared);
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
@@ -411,7 +449,7 @@ impl Basis<'_> {
             let round = driver.take_judge_round(self.store)?;
             let (report, checked, verdict, verify_cpu_ns) = self.compare(
                 (&mut *driver, round),
-                (overlay_id, &image),
+                (overlay_id, &image, &movers),
                 (declared, *declared_id),
                 (&sites, super::pending::survey(self.tracks)),
                 None,
@@ -567,15 +605,18 @@ impl Basis<'_> {
     pub(super) fn compare(
         &self,
         (driver, round): (&mut Driver, u64),
-        image: (Digest, &Image),
+        image: (Digest, &Image, &BTreeSet<Digest>),
         declaration: (&Declared, Digest),
         readers: (&[CandidateSite], impl Fn(Digest) -> Option<super::pending::Survey>),
-        evidence: Option<&mut crate::verify_diagnostics::Evidence>,
+        mut evidence: Option<&mut Evidence>,
         err: &mut dyn Write,
     ) -> Result<(slip_verify::run::Report, MigrationReport, publication::Verdict, u64)> {
         let (sites, survey) = readers;
-        let (overlay_id, image) = image;
+        let (overlay_id, image, movers) = image;
         let (declared, declared_id) = declaration;
+        if let Some(evidence) = evidence.as_deref_mut().filter(|_| driver.second.is_some()) {
+            evidence.inputs.get_or_insert_default();
+        }
         let args = VerifyArgs {
             plan: OsString::from(self.plan_id.to_string()),
             round,
@@ -601,14 +642,14 @@ impl Basis<'_> {
             self.selected,
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             true,
-            evidence,
+            evidence.as_deref_mut(),
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };
-        let (checked, verdict) = super::pending::judge(
+        let (checked, mut verdict) = super::pending::judge(
             self.store,
             survey,
             &report,
@@ -624,6 +665,9 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
+        if let Some(evidence) = evidence {
+            driver.compare(self, (overlay_id, overlay, movers), evidence, round, &mut verdict)?;
+        }
         Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
 
@@ -725,6 +769,11 @@ impl Basis<'_> {
         }
         Ok(gaps)
     }
+}
+
+/// Evidence that also lists the files each reader opened.
+pub(super) fn evidence_with_inputs() -> Evidence {
+    Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() }
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
@@ -906,8 +955,32 @@ pub(super) mod tests {
         assert!(withholds(&ladders, None));
         ladders.record(refused, false, &verdict.held_back_by);
         ladders.record(accepted, true, &verdict.held_back_by);
+        // Verify's answer alone is not enough with ladders (WP-713 §1).
+        assert!(withholds(&ladders, Some(refused)) && withholds(&ladders, Some(accepted)));
+        ladders.images.add(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
         assert!(!withholds(&Driver::new(false), None));
+    }
+
+    /// WP-713 §1: an image is compared once every reader was asked about,
+    /// and only a real comparison says that a reader emits the same.
+    #[test]
+    fn wp713_an_image_is_compared_reader_by_reader() {
+        use crate::migrate_run::second::tests::said;
+        let [image, other] = [1, 2].map(|n| Digest([n; 32]));
+        let [same, missing, refused, unread, late] = [3, 4, 5, 6, 7].map(|n| Digest([n; 32]));
+        let mut driver = Driver::new(true);
+        let withheld = |driver: &Driver| driver.withholds(SetState::Accepted, Some(image));
+        let first = [(same, said("equal")), (missing, said("no compiler")), (refused, said("no"))];
+        driver.record(image, true, &publication::Verdict::default().held_back_by);
+        driver.images.add(image, 5, [same, missing, refused, unread], first.into());
+        assert!(withheld(&driver));
+        driver.images.add(image, 5, [late], [(late, said("equal"))].into());
+        assert!(!withheld(&driver));
+        let readers = [same, missing, refused, unread, late];
+        let emits = readers.map(|reader| driver.emits_the_same(image, reader));
+        assert_eq!(emits, [true, false, false, false, true]);
+        assert!(!driver.emits_the_same(other, same));
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.

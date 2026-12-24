@@ -18,6 +18,7 @@ pub mod args;
 pub(crate) mod census;
 pub mod commands;
 pub mod declare;
+pub(crate) mod emitted;
 pub(crate) mod enumerate;
 pub mod image;
 pub mod locate;

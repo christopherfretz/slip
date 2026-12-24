@@ -1,0 +1,141 @@
+//! `spec/landed/migrate/WP-713.md` §2.
+
+use super::*;
+
+fn entity(kind: KeyKind, display: &'static str, moved: bool) -> Entity<'static> {
+    let own = display.split("::friend ").last().unwrap();
+    Entity { kind, path: own.split(['(', '<']).next().unwrap(), display, moved }
+}
+
+fn renamed(map: &Moved, text: &str) -> Result<String, Vec<String>> {
+    let mut unknown = BTreeSet::new();
+    let out = map.rename(text, &mut unknown);
+    if unknown.is_empty() { Ok(out) } else { Err(unknown.into_iter().collect()) }
+}
+
+fn map() -> Moved {
+    let rows = [
+        entity(KeyKind::Class, "old::lib::Moves", true),
+        entity(KeyKind::Class, "old::lib::Stays", false),
+        entity(KeyKind::Function, "old::lib::f(const old::lib::Moves &)", true),
+        entity(KeyKind::Function, "old::lib::f(int)", false),
+        entity(KeyKind::Field, "old::lib::Moves::size", false),
+    ];
+    Moved::new("old::lib", "new_::lib", rows.into_iter())
+}
+
+#[test]
+fn wp713_a_name_follows_its_entity_wherever_it_stands() {
+    let map = map();
+    for (text, want) in [
+        ("old::lib::Moves::run()", "new_::lib::Moves::run()"),
+        ("old::lib::Stays::run()", "old::lib::Stays::run()"),
+        ("vtable for old::lib::Moves", "vtable for new_::lib::Moves"),
+        ("g(old::lib::Moves, old::lib::Stays)", "g(new_::lib::Moves, old::lib::Stays)"),
+        ("std::vector<old::lib::Moves*>::size()", "std::vector<new_::lib::Moves*>::size()"),
+        ("old::lib::f(old::lib::Moves const&)", "new_::lib::f(new_::lib::Moves const&)"),
+        ("old::lib::f(int)", "old::lib::f(int)"),
+        ("old::lib::Moves[abi:x]::run()", "new_::lib::Moves[abi:x]::run()"),
+        // Another namespace that ends with the same words.
+        ("x::old::lib::Moves::run()", "x::old::lib::Moves::run()"),
+        ("very_old::lib::Moves", "very_old::lib::Moves"),
+        ("old::library::Moves", "old::library::Moves"),
+    ] {
+        assert_eq!(renamed(&map, text), Ok(want.to_owned()), "{text}");
+    }
+}
+
+#[test]
+fn wp713_a_name_the_map_does_not_settle_is_named() {
+    let map = map();
+    for text in ["old::lib::absent()", "old::lib::f(long)", "old::lib::f<int>(int)"] {
+        assert_eq!(renamed(&map, text), Err(vec![text.to_owned()]));
+    }
+}
+
+/// A friend first declared in a class goes where the class goes.
+#[test]
+fn wp713_a_friend_goes_with_its_class() {
+    let rows = |moved| {
+        [
+            entity(KeyKind::Class, "a::S", moved),
+            Entity {
+                kind: KeyKind::Function,
+                path: "a::made",
+                display: "a::S::friend made(int)",
+                moved: false,
+            },
+        ]
+    };
+    let map = |moved| Moved::new("a", "b", rows(moved).into_iter());
+    assert_eq!(renamed(&map(true), "a::made(int)"), Ok("b::made(int)".to_owned()));
+    assert_eq!(renamed(&map(false), "a::made(int)"), Ok("a::made(int)".to_owned()));
+}
+
+/// A symbol no demangler reads is renamed only where that is exact.
+#[test]
+fn wp713_a_mangled_name_is_renamed_only_where_that_is_exact() {
+    let map = map();
+    let ok = |s: &str| Ok(s.to_owned());
+    let not = |s: &str| Err(vec![s.to_owned()]);
+    for (symbol, want) in [
+        ("_Z1gN3old3lib5MovesE_?", ok("_Z1gN4new_3lib5MovesE_?")),
+        ("_Z1gN3old3lib5StaysE_?", ok("_Z1gN3old3lib5StaysE_?")),
+        // Nothing of the root in it.
+        ("_Z1g_?", ok("_Z1g_?")),
+        // A shortened name stands for something before it. Behind one that is
+        // the root, what moves can follow.
+        ("_Z1gN3old3lib5StaysES1_?", ok("_Z1gN3old3lib5StaysES1_?")),
+        ("_Z1gN3old3lib5StaysENS1_5MovesE_?", not("_Z1gN3old3lib5StaysENS1_5MovesE_?")),
+        // One that stays, beside one that moves.
+        ("_Z1gN3old3lib5MovesEN3old3lib5StaysE_?", not("_Z1gN3old3lib5MovesEN3old3lib5StaysE_?")),
+        // The root as the end of a longer name.
+        ("_Z1gN9N3old3lib5MovesE_?", not("_Z1gN9N3old3lib5MovesE_?")),
+        // The last word of the root in another namespace.
+        ("_Z1gN3lib5MovesE_?", not("_Z1gN3lib5MovesE_?")),
+    ] {
+        assert_eq!(renamed(&map, symbol), want, "{symbol}");
+    }
+}
+
+/// A symbol of `std::pair` as clang writes it for C++20. The shortened names
+/// in it stand for the root, for the class or for what is not renamed. The
+/// class has a constructor that is no unit; what holds it says where it goes.
+#[test]
+fn wp713_a_shortened_name_follows_what_it_stands_for() {
+    let map = |stays: &'static str| {
+        let rows = [
+            entity(KeyKind::Class, "old::lib::p::Arg", true),
+            entity(KeyKind::Function, "old::lib::p::Arg::Arg(int)", false),
+            entity(KeyKind::Class, stays, false),
+            entity(KeyKind::StaticAssert, "old::lib::p::", false),
+        ];
+        Moved::new("old::lib", "old::newer", rows.into_iter())
+    };
+    let symbol = |lib: &str, rest: &str| {
+        format!("_ZNSt4pairIN3old{lib}1p3ArgEiEC2IRS3_iQaacl2okITL0__TL0_0_EEEEOT_OT0_{rest}")
+    };
+    let source = symbol("3lib", "");
+    assert_eq!(renamed(&map("old::lib::Other"), &source), Ok(symbol("5newer", "")));
+    // `S1_` is `old::lib::p`, and the other class in it stays.
+    let source = symbol("3lib", "NS1_5OtherE");
+    assert_eq!(renamed(&map("old::lib::p::Other"), &source), Err(vec![source.clone()]));
+    // What stays keeps its name, unless what moved can be meant too.
+    let stays = |rest: &str| symbol("3lib", "").replace("3Arg", "5Other") + rest;
+    let map = map("old::lib::p::Other");
+    assert_eq!(renamed(&map, &stays("")), Ok(stays("")));
+    assert_eq!(renamed(&map, &stays("NS1_3ArgE")), Err(vec![stays("NS1_3ArgE")]));
+    // An unnamed type may be what stays without a name.
+    let source = symbol("3lib", "NS1_UlvE_E");
+    assert_eq!(renamed(&map, &source), Err(vec![source.clone()]));
+}
+
+#[test]
+fn wp713_parameters_have_one_spelling() {
+    let one = |s| parameters(s).unwrap();
+    assert_eq!(one("(const old::S &, int)"), one("(old::S const&, int)"));
+    assert_eq!(one("(std::map<int, long>)"), one("(std::map<int,long>)"));
+    assert_ne!(one("(int, long)"), one("(long, int)"));
+    assert_ne!(one("(const S *)"), one("(S *)"));
+    assert_eq!(parameters("::x"), None);
+}

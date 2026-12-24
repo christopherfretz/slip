@@ -91,6 +91,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 mod repairs;
 mod requal_chains;
 mod rollback;
+mod second;
 mod sweep;
 mod unaccepted;
 
@@ -389,6 +390,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
+    let second = a.site_ladders.then(|| second::judge(a, &store, &selected, err)).transpose()?;
+
     let files_bytes = ownership.to_bytes();
     let files_id =
         store.publish_blob(&files_bytes).map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -412,6 +415,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
+    let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
@@ -434,6 +438,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             track.round0_status = shard.outcome.status;
             if a.site_ladders && shard.outcome.status == Status::Ok {
+                entities.observe(&store, &shard)?;
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
@@ -620,6 +625,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders);
+    judge_driver.second =
+        second.map(|judge| second::Second::new(judge, &rule, &ownership, entities));
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -2024,8 +2031,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
         };
+        let movers = moved.mover_units.iter().copied().collect();
+        let declared = &frame.declared;
         let mut checked =
-            passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+            passes::gate(&basis, &current.overlay, &movers, declared, &mut judge_driver, err)?;
         #[cfg(test)]
         passes::driver::challenge(
             &basis,
@@ -2145,6 +2154,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let apply_start = Instant::now();
     let published_creations =
         final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
+    // What the listing, the patch and the last line say of it (WP-713).
+    let not_compiled = judged
+        .filter(|_| final_edit_set.is_some())
+        .map_or_else(Vec::new, |image| judge_driver.images.not_compiled(image));
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
@@ -2232,9 +2245,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 declared,
                 || {
                     if let Some(patch_path) = &a.patch
-                        && let Some(refused) =
-                            write_patch(&store, &built, patch_path, a.relative_to.as_deref())
-                                .map_err(crate::transform::failure)?
+                        && let Some(refused) = write_patch(
+                            &store,
+                            &built,
+                            patch_path,
+                            a.relative_to.as_deref(),
+                            &not_compiled.iter().map(|l| format!("{l}\n")).collect::<String>(),
+                        )
+                        .map_err(crate::transform::failure)?
                     {
                         let (name, _) = crate::transform::apply::refused_name(&refused);
                         return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
@@ -2347,6 +2365,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
+            let emitted = judged.map_or(Value::Null, |id| judge_driver.images.json(id, &selected));
+            fields.push(("emitted".into(), emitted));
+            let lines = not_compiled.iter().cloned().map(Value::Str).collect();
+            fields.push(("not_compiled".into(), Value::Array(lines)));
         }
         if a.passes > 1 {
             if overlay_id.is_some()
@@ -2397,6 +2419,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    for line in &not_compiled {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&mut lines);
@@ -2433,7 +2458,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         write_not_verified(gate, out);
     }
-    Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+    Ok(if final_stop_reason == "fold_error" {
+        status::FINDINGS
+    } else if not_compiled.is_empty() {
+        status::OK
+    } else {
+        status::INCOMPLETE
+    })
 }
 
 fn alias_key_published(

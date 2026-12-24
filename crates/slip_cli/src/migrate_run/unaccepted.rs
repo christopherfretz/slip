@@ -2,26 +2,63 @@
 //! back (`spec/landed/migrate/WP-477.md`, "Reporting and stops"). A report:
 //! no gate reads it.
 use super::{Value, json_obj, json_u64};
-use slip_verify::run::acceptance::{Acceptance, ObserverAcceptance, Reason, Tier};
+use slip_model::Digest;
+use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
 
 /// How many readers the list names.
 const LISTED: usize = 64;
+
+/// One reader and the first reason.
+#[derive(Clone, Debug)]
+struct Row {
+    main: Vec<u8>,
+    observer: Digest,
+    state: &'static str,
+    reason: Value,
+}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Unaccepted {
     count: usize,
     /// The first by main file, then by observer.
-    listed: Vec<ObserverAcceptance>,
+    listed: Vec<Row>,
 }
 
 impl Unaccepted {
     pub fn of(acceptance: Acceptance) -> Self {
-        let mut listed = acceptance.observers;
-        listed.retain(|o| o.tier == Tier::NotAccepted);
-        let count = listed.len();
-        listed.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
-        listed.truncate(LISTED);
-        Self { count, listed }
+        let refused = acceptance.observers.into_iter().filter(|o| o.tier == Tier::NotAccepted);
+        let listed: Vec<_> = refused
+            .map(|o| Row {
+                observer: o.observer,
+                state: o.state.name(),
+                reason: o.reasons.first().map_or(Value::Null, Reason::to_json),
+                main: o.main,
+            })
+            .collect();
+        let mut out = Self { count: listed.len(), listed };
+        out.order();
+        out
+    }
+
+    fn order(&mut self) {
+        self.listed.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
+        self.listed.truncate(LISTED);
+    }
+
+    /// A reader that verify accepts and the comparison of what is emitted
+    /// does not (WP-713).
+    pub fn add(&mut self, observer: Digest, main: &[u8], refusal: &super::second::Refusal) {
+        let mut reason = vec![
+            ("reason", Value::Str("emitted".into())),
+            ("detail", Value::Str(refusal.why.clone())),
+        ];
+        if let Some(first) = &refusal.first {
+            reason.push(("name", Value::Str(first.clone())));
+        }
+        let (main, reason) = (main.to_vec(), json_obj(reason));
+        self.listed.push(Row { main, observer, state: "accepted", reason });
+        self.count += 1;
+        self.order();
     }
 
     pub fn json(&self) -> Value {
@@ -29,8 +66,8 @@ impl Unaccepted {
             json_obj(vec![
                 ("observer", Value::Str(o.observer.to_string())),
                 ("main", Value::Str(String::from_utf8_lossy(&o.main).into_owned())),
-                ("state", Value::Str(o.state.name().to_owned())),
-                ("reason", o.reasons.first().map_or(Value::Null, Reason::to_json)),
+                ("state", Value::Str(o.state.to_owned())),
+                ("reason", o.reason.clone()),
             ])
         });
         json_obj(vec![
@@ -52,8 +89,8 @@ impl Unaccepted {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slip_model::Digest;
     use slip_verify::run::State;
+    use slip_verify::run::acceptance::ObserverAcceptance;
 
     fn reader(position: u64, main: &str, id: u8, tier: Tier) -> ObserverAcceptance {
         ObserverAcceptance {

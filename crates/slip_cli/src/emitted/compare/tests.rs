@@ -1,0 +1,426 @@
+//! `spec/landed/migrate/WP-713.md` §3 and §4 on texts written by hand, so
+//! that each of them differs in one thing.
+
+use slip_model::keys::KeyKind;
+
+use super::super::names::Entity;
+use super::*;
+
+/// What `c++filt` says of the few symbols used here.
+fn demangle(names: &[&str]) -> Result<Vec<String>, String> {
+    let read = |name: &&str| {
+        let Some((path, tail)) = name.strip_prefix("_ZN").and_then(|r| r.rsplit_once('E')) else {
+            return (*name).to_owned();
+        };
+        let (mut parts, mut rest) = (Vec::new(), path);
+        while !rest.is_empty() {
+            if let Some(n) = rest.strip_prefix("UlvE") {
+                let (n, after) = n.split_once('_').unwrap();
+                let n = n.parse::<u32>().map_or(1, |n| n + 2);
+                parts.push(format!("{{lambda()#{n}}}"));
+                rest = after;
+                continue;
+            }
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let end = digits + rest[..digits].parse::<usize>().unwrap();
+            parts.push(rest[digits..end].to_owned());
+            rest = &rest[end..];
+        }
+        let list = match tail {
+            "" => return parts.join("::"),
+            "v" => "",
+            "i" => "int",
+            "l" => "long",
+            other => panic!("{other}"),
+        };
+        format!("{}({list})", parts.join("::"))
+    };
+    Ok(names.iter().map(read).collect())
+}
+
+/// `legacy` to `acme`: the entities that moved and those that stayed.
+fn map(moved: &[&'static str], stayed: &[&'static str]) -> Moved {
+    let entity = |name: &'static str, moved| Entity {
+        kind: KeyKind::Function,
+        path: name.split('(').next().unwrap(),
+        display: name,
+        moved,
+    };
+    let all = moved.iter().map(|n| entity(n, true)).chain(stayed.iter().map(|n| entity(n, false)));
+    Moved::new("legacy", "acme", all)
+}
+
+fn function(symbol: &str, body: &[&str]) -> String {
+    let body: String = body.iter().map(|l| format!("\t{l}\n")).collect();
+    format!(
+        "\t.text\n\t.globl\t{symbol}\n\t.type\t{symbol}, @function\n{symbol}:\n.LFB0:\n{body}\
+         .LFE0:\n\t.size\t{symbol}, .-{symbol}\n"
+    )
+}
+
+fn literal(label: &str, text: &str) -> String {
+    format!("\t.section\t.rodata.str1.1,\"aMS\",@progbits,1\n{label}:\n\t.string\t\"{text}\"\n")
+}
+
+fn said(source: &str, image: &str, map: &Moved) -> Comparison {
+    compare(source, image, map, demangle).unwrap()
+}
+
+#[track_caller]
+fn differs(found: &Comparison, entity: &str, part: &str) {
+    match &found.verdict {
+        Verdict::Differs { first, why, .. } => {
+            assert_eq!(first, entity, "{why}");
+            assert!(why.contains(part), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// §4: a program whose entities only took the new name is the same, whatever
+/// the numbers of the compiler's own labels are.
+#[test]
+fn wp713_a_rename_and_other_label_numbers_are_equal() {
+    let map = map(&["legacy::f()"], &["legacy::g()"]);
+    let source = function("_ZN6legacy1fEv", &["call\t_ZN6legacy1gEv", "jmp\t.L2", ".L2:", "ret"]);
+    let image = function("_ZN4acme1fEv", &["call\t_ZN6legacy1gEv", "jmp\t.L7", ".L7:", "ret"]);
+    let found = said(&source, &image, &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+    assert_eq!((found.entities, found.moved), (1, 1));
+}
+
+/// §4: the destination's own function of the same name is another one.
+#[test]
+fn wp713_a_call_that_took_the_namesake_differs() {
+    let map = map(&["legacy::f()"], &["legacy::g()"]);
+    let source = function("_ZN6legacy1fEv", &["call\t_ZN6legacy1gEv", "ret"]);
+    let image = function("_ZN4acme1fEv", &["call\t_ZN4acme1gEv", "ret"]);
+    differs(&said(&source, &image, &map), "acme::f()", "legacy::g()` became `call acme::g()");
+    // And where both are emitted, one of them moved to the place of the other.
+    let two = format!("{source}{}", function("_ZN4acme1fEv", &["ret"]));
+    let found = said(&two, &image, &map);
+    let Verdict::Differs { why, .. } = &found.verdict else { panic!("{found:?}") };
+    assert!(why.contains("two entities"), "{why}");
+}
+
+/// §2: a name of which the map does not know whether it moved is no answer.
+#[test]
+fn wp713_a_name_the_map_does_not_have_gives_no_answer() {
+    let map = map(&["legacy::f()"], &[]);
+    let source = function("_ZN6legacy1fEv", &["call\t_ZN6legacy1qEv", "ret"]);
+    let image = function("_ZN4acme1fEv", &["call\t_ZN6legacy1qEv", "ret"]);
+    let found = said(&source, &image, &map);
+    let Verdict::NoAnswer { first, .. } = &found.verdict else { panic!("{found:?}") };
+    assert_eq!(first, "legacy::q()");
+}
+
+/// §2: of two overloads one moved; the parameters tell which.
+#[test]
+fn wp713_overloads_are_told_apart_by_their_parameters() {
+    let map = map(&["legacy::f()", "legacy::h(int)"], &["legacy::h(long)"]);
+    let source = function("_ZN6legacy1fEv", &["call\t_ZN6legacy1hEi", "call\t_ZN6legacy1hEl"]);
+    let image = |a: &str, b: &str| function("_ZN4acme1fEv", &[a, b]);
+    let right = image("call\t_ZN4acme1hEi", "call\t_ZN6legacy1hEl");
+    assert_eq!(said(&source, &right, &map).verdict, Verdict::Equal);
+    let wrong = image("call\t_ZN4acme1hEi", "call\t_ZN4acme1hEl");
+    differs(&said(&source, &wrong, &map), "acme::f()", "h(long)");
+}
+
+fn printing(function_name: &str, size: &str, text: &str, more: &str) -> String {
+    let body = [&format!("leaq\t.LC0(%rip), %rdi") as &str, size, more, "call\tputs"];
+    let body: Vec<&str> = body.into_iter().filter(|l| !l.is_empty()).collect();
+    format!("{}{}", literal(".LC0", text), function(function_name, &body))
+}
+
+const OLD: &str = "legacy::f() == 4";
+
+/// §4, rule 8: the entity map gives the new text exactly.
+#[test]
+fn wp713_a_text_the_map_explains_is_equal_and_listed() {
+    let map = map(&["legacy::f()"], &[]);
+    let source = printing("_ZN6legacy1fEv", "", OLD, "");
+    let found = said(&source, &printing("_ZN4acme1fEv", "", "acme::f() == 4", ""), &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+    let pair = (OLD.to_owned(), "acme::f() == 4".to_owned());
+    assert_eq!(found.texts.keys().collect::<Vec<_>>(), [&pair]);
+    assert!(found.unexplained.is_empty());
+}
+
+/// §4, rule 8b: any other new text is left to what verify said of the reader,
+/// as long as nothing else differs.
+#[test]
+fn wp713_another_text_is_unexplained_and_hides_no_instruction() {
+    let map = map(&["legacy::f()"], &[]);
+    let source = printing("_ZN6legacy1fEv", "", OLD, "");
+    let rooted = "::acme::f() == 4";
+    let found = said(&source, &printing("_ZN4acme1fEv", "", rooted, ""), &map);
+    assert_eq!(found.verdict, Verdict::Strings);
+    assert_eq!(found.unexplained.len(), 1);
+    let more = printing("_ZN4acme1fEv", "", rooted, "nop");
+    differs(&said(&source, &more, &map), "acme::f()", "nop");
+}
+
+/// §4: an operand may follow the length of the text it stands beside.
+#[test]
+fn wp713_an_operand_that_is_the_length_of_the_text_is_listed() {
+    let map = map(&["legacy::f()"], &[]);
+    let size = |n: usize| format!("movl\t${n}, %esi");
+    for new in ["acme::f() == 4", "::acme::f() == 4"] {
+        for end in [0, 1] {
+            let source = printing("_ZN6legacy1fEv", &size(OLD.len() + end), OLD, "");
+            let image = printing("_ZN4acme1fEv", &size(new.len() + end), new, "");
+            // Of one length there is nothing to accept.
+            let lengths: Vec<_> = (OLD.len() != new.len())
+                .then_some(((OLD.len() + end) as u64, (new.len() + end) as u64))
+                .into_iter()
+                .collect();
+            let found = said(&source, &image, &map);
+            assert!(matches!(found.verdict, Verdict::Equal | Verdict::Strings), "{found:?}");
+            let changed = found.texts.values().chain(found.unexplained.values()).next().unwrap();
+            assert_eq!(changed.lengths.iter().copied().collect::<Vec<_>>(), lengths);
+        }
+    }
+}
+
+/// §4: the number has to be both lengths, of one text, that the entity uses.
+#[test]
+fn wp713_a_number_that_is_not_the_length_differs() {
+    let map = map(&["legacy::f()", "legacy::k()"], &[]);
+    let new = "acme::f() == 4";
+    let size = |n: usize| format!("movl\t${n}, %esi");
+    let source = printing("_ZN6legacy1fEv", &size(OLD.len()), OLD, "");
+    let old_only = printing("_ZN4acme1fEv", &size(new.len() + 5), new, "");
+    differs(&said(&source, &old_only, &map), "acme::f()", "16 became 19");
+    // One end counts the final zero and the other does not.
+    let mixed = printing("_ZN4acme1fEv", &size(new.len() + 1), new, "");
+    differs(&said(&source, &mixed, &map), "acme::f()", "16 became 15");
+    // The right numbers in a function that does not use the text.
+    let beside = |f: &str, k: &str, text: &str| {
+        let number = size(text.len());
+        format!("{}{}", printing(f, "", text, ""), function(k, &[&number, "ret"]))
+    };
+    let source = beside("_ZN6legacy1fEv", "_ZN6legacy1kEv", OLD);
+    let image = beside("_ZN4acme1fEv", "_ZN4acme1kEv", new);
+    differs(&said(&source, &image, &map), "acme::k()", "16 became 14");
+}
+
+/// §4: a length that stands in data, not in code, stays a difference.
+#[test]
+fn wp713_a_length_in_data_differs() {
+    let map = map(&["legacy::f()", "legacy::v"], &[]);
+    let view = |v: &str, text: &str| {
+        format!(
+            "{}\t.data\n\t.globl\t{v}\n{v}:\n\t.quad\t{}\n\t.quad\t.LC0\n",
+            literal(".LC0", text),
+            text.len()
+        )
+    };
+    let found = said(&view("_ZN6legacy1vE", OLD), &view("_ZN4acme1vE", "acme::f() == 4"), &map);
+    differs(&found, "acme::v", ".quad 16");
+}
+
+/// §3: local functions that only their number tells apart are compared by
+/// what they point to at each use.
+#[test]
+fn wp713_two_lambdas_of_one_type_swapped_differ() {
+    let map = map(&["legacy::f()"], &[]);
+    let lambda = |space: &str, n: &str, value: u8| {
+        let symbol = format!("_ZN{space}UlvE{n}_4_FUNEv");
+        let body = format!("movl\t${value}, %eax");
+        let text = function(&symbol, &[&body, "ret"]);
+        text.replace(&format!("\t.globl\t{symbol}\n"), "")
+    };
+    let program = |space: &str, used: &str, first: u8, second: u8| {
+        let f = format!("_ZN{space}1fEv");
+        let used = format!("leaq\t_ZN{space}UlvE{used}_4_FUNEv(%rip), %rax");
+        format!(
+            "{}{}{}",
+            lambda(space, "", first),
+            lambda(space, "0", second),
+            function(&f, &[&used, "ret"])
+        )
+    };
+    let source = program("6legacy", "", 1, 2);
+    let same = said(&source, &program("4acme", "", 1, 2), &map);
+    assert_eq!(same.verdict, Verdict::Equal);
+    // The numbers may change as long as the use follows.
+    assert_eq!(said(&source, &program("4acme", "0", 2, 1), &map).verdict, Verdict::Equal);
+    let swapped = said(&source, &program("4acme", "0", 1, 2), &map);
+    assert!(matches!(swapped.verdict, Verdict::Differs { .. }), "{swapped:?}");
+}
+
+/// §4: two uses of one text share a constant, and two texts do not.
+#[test]
+fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str, labels: [&str; 2]| {
+        let uses = labels.map(|label| format!("leaq\t{label}(%rip), %rdi"));
+        let mut text = function(&format!("_ZN{space}1fEv"), &[&uses[0], &uses[1], "ret"]);
+        for (label, own) in [(labels[0], "legacy"), (labels[1], "acme")] {
+            if own == "legacy" || labels[0] != labels[1] {
+                text += &format!(
+                    "\t.type\t{label},@object\n\t.section\t.rodata.str1.1,\"aMS\",@progbits,1\n\
+                     {label}:\n\t.asciz\t\"{own}::f()\"\n"
+                );
+            }
+        }
+        text
+    };
+    let source = program("6legacy", [".L.str", ".L.str"]);
+    let image = program("4acme", [".L.str", ".L.str.1"]);
+    let found = said(&source, &image, &map);
+    // One use keeps its text, and the map explains the other.
+    assert_eq!(found.verdict, Verdict::Equal, "{found:?}");
+    assert_eq!(found.texts.values().map(|changed| changed.uses).collect::<Vec<_>>(), [1]);
+    // A constant that is no text any more, and an object that is none.
+    let number = image.replace("\t.asciz\t\"acme::f()\"", "\t.long\t7");
+    let found = said(&source, &number, &map);
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+    let table = "\t.type\t.L.table,@object\n";
+    differs(&said(&source, &(image + table), &map), "(attributes)", ".type .L,@object");
+}
+
+/// §3: an object without a value has no label. Here two of them, which
+/// clang names by the first member of an unnamed union.
+#[test]
+fn wp713_a_local_object_without_a_value_is_what_it_points_to() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str, size: u8| {
+        let object = format!("_ZN{space}1aE");
+        let read = format!("movl\t{object}(%rip), %eax");
+        format!(
+            "{}\t.local\t{object}\n\t.comm\t{object},{size},4\n",
+            function(&format!("_ZN{space}1fEv"), &[&read, "ret"])
+        )
+    };
+    let source = program("6legacy", 4);
+    assert_eq!(said(&source, &program("4acme", 4), &map).verdict, Verdict::Equal);
+    differs(&said(&source, &program("4acme", 8), &map), "acme::f()", ".comm 4,4");
+    // Seen by other files, its name counts.
+    let shown = |text: &str| text.replace("\t.local\t", "\t.globl\t");
+    let found = said(&shown(&source), &shown(&program("4acme", 4)), &map);
+    assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+}
+
+/// §3: two objects of the same size stay two: a use that took the other one
+/// is seen, and so is another alignment.
+#[test]
+fn wp713_two_local_objects_that_change_places_differ() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let program = |space: &str, used: [&str; 3], value: &str| {
+        let object = |name: &str| format!("_ZN{space}1{name}E");
+        let add = |name: &str| format!("incl\t{}(%rip)", object(name));
+        let f = function(&format!("_ZN{space}1fEv"), &[&add(used[0]), &add(used[1]), "ret"]);
+        let g = function(&format!("_ZN{space}1gEv"), &[&add(used[2]), "ret"]);
+        let define = |name: &str| value.replace("NAME", &object(name));
+        format!("{f}{g}{}{}", define("a"), define("b"))
+    };
+    let empty = "\t.local\tNAME\n\t.comm\tNAME,4,4\n";
+    let set = "\t.data\n\t.align\t4\nNAME:\n\t.long\t1\n";
+    for value in [empty, set] {
+        let source = program("6legacy", ["a", "b", "a"], value);
+        let right = said(&source, &program("4acme", ["a", "b", "a"], value), &map);
+        assert_eq!(right.verdict, Verdict::Equal, "{value}");
+        // All three uses may take the other name together.
+        let renamed = said(&source, &program("4acme", ["b", "a", "b"], value), &map);
+        assert_eq!(renamed.verdict, Verdict::Equal, "{value}");
+        let wrong = said(&source, &program("4acme", ["a", "b", "b"], value), &map);
+        differs(&wrong, "acme::g()", "another local object");
+        let one = said(&source, &program("4acme", ["a", "a", "a"], value), &map);
+        assert!(matches!(one.verdict, Verdict::Differs { .. }), "{value}: {one:?}");
+        let wide = value.replace(",4,4", ",4,16").replace(".align\t4", ".align\t16");
+        let wide = said(&source, &program("4acme", ["a", "b", "a"], &wide), &map);
+        assert!(matches!(wide.verdict, Verdict::Differs { .. }), "{value}: {wide:?}");
+    }
+}
+
+/// §3: g++ on AArch64 reaches objects by their distance from a place in the
+/// section, so what stands there counts, in its order.
+#[test]
+fn wp713_a_place_in_a_section_is_what_stands_there() {
+    let map = map(&["legacy::f()", "legacy::a", "legacy::b"], &[]);
+    let program = |space: &str, objects: [(&str, u8); 2]| {
+        let use_it = ["adrp\tx1, .LANCHOR0", "ldr\tw0, [x1, #:lo12:.LANCHOR0]", "ret"];
+        let mut text = function(&format!("_ZN{space}1fEv"), &use_it);
+        text += "\t.data\n\t.set\t.LANCHOR0,. + 0\n";
+        for (name, value) in objects {
+            text += &format!("_ZN{space}1{name}E:\n\t.word\t{value}\n");
+        }
+        text
+    };
+    let source = program("6legacy", [("a", 1), ("b", 2)]);
+    let right = said(&source, &program("4acme", [("a", 1), ("b", 2)]), &map);
+    assert_eq!(right.verdict, Verdict::Equal);
+    differs(&said(&source, &program("4acme", [("b", 2), ("a", 1)]), &map), "acme::f()", "acme::a");
+}
+
+/// §2: a symbol that the demangler does not read, of a class that moved and
+/// of one that stayed: an image that leaves the first or takes the second is
+/// not equal.
+#[test]
+fn wp713_an_unread_symbol_follows_its_class() {
+    let symbol = |space: &str| format!("_ZNSt4pairIN{space}3ArgEiEC2IRS2_iQaacl2okITL0_EEEEOT_");
+    let program = |space: &str| function(&symbol(space), &["ret"]);
+    let compared = |source: &str, image: &str, map: &Moved| {
+        compare(source, image, map, |names| Ok(names.iter().map(|n| (*n).to_owned()).collect()))
+            .unwrap()
+            .verdict
+    };
+    let (old, new) = (program("6legacy"), program("4acme"));
+    let (moved, stayed) = (map(&["legacy::Arg"], &[]), map(&[], &["legacy::Arg"]));
+    assert_eq!(compared(&old, &new, &moved), Verdict::Equal);
+    assert_eq!(compared(&old, &old, &stayed), Verdict::Equal);
+    for (image, map) in [(&old, &moved), (&new, &stayed)] {
+        let found = compared(&old, image, map);
+        assert!(matches!(found, Verdict::Differs { .. }), "{found:?}");
+    }
+    let found = compared(&old, &new, &map(&[], &[]));
+    assert!(matches!(found, Verdict::NoAnswer { .. }), "{found:?}");
+}
+
+/// §2: the map holds what the image moves. One that leaves something of it
+/// where it was, or moves more, is not equal.
+#[test]
+fn wp713_an_image_that_moves_less_or_more_than_the_map_differs() {
+    let source = format!(
+        "{}{}",
+        function("_ZN6legacy1fEv", &["call\t_ZN6legacy1gEv", "ret"]),
+        function("_ZN6legacy1gEv", &["ret"])
+    );
+    let image = |f: &str, call: &str, g: &str| {
+        let call = format!("call\t_ZN{call}1gEv");
+        format!(
+            "{}{}",
+            function(&format!("_ZN{f}1fEv"), &[&call, "ret"]),
+            function(&format!("_ZN{g}1gEv"), &["ret"])
+        )
+    };
+    let (old, new) = ("6legacy", "4acme");
+    let both = map(&["legacy::f()", "legacy::g()"], &[]);
+    let one = map(&["legacy::f()"], &["legacy::g()"]);
+    assert_eq!(said(&source, &image(new, new, new), &both).verdict, Verdict::Equal);
+    assert_eq!(said(&source, &image(new, old, old), &one).verdict, Verdict::Equal);
+    for (map, image) in [(&both, image(new, old, old)), (&one, image(new, new, new))] {
+        let found = said(&source, &image, map).verdict;
+        assert!(matches!(found, Verdict::Differs { .. }), "{found:?}");
+    }
+}
+
+/// §3: the same without the local binding is no answer.
+#[test]
+fn wp713_a_global_symbol_the_map_does_not_have_is_not_compared_by_contents() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str| {
+        let lambda = format!("_ZN{space}UlvE_4_FUNEv");
+        format!("{}{}", function(&lambda, &["ret"]), function(&format!("_ZN{space}1fEv"), &["ret"]))
+    };
+    let found = said(&program("6legacy"), &program("4acme"), &map);
+    assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+}
+
+#[test]
+fn wp713_the_length_of_a_text_counts_its_escapes_once() {
+    for (text, n) in [("abc", 3), ("a\\nb", 3), ("\\0011", 2), ("\\\\\\\"", 2), ("\\x41", 1)] {
+        assert_eq!(length(text), n, "{text}");
+    }
+}

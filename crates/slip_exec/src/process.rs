@@ -107,6 +107,47 @@ impl Sampler for ProcSampler {
     }
 }
 
+/// The whole process group of a child, for one that starts others and waits
+/// for them, as a compiler driver does. The processes are listed once for
+/// all callers in each [`SAMPLE_INTERVAL`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GroupSampler;
+
+/// When the processes were listed, and those of each group.
+type Groups = Option<(Instant, std::collections::HashMap<u32, Vec<u32>>)>;
+
+static GROUPS: Mutex<Groups> = Mutex::new(None);
+
+impl Sampler for GroupSampler {
+    fn sample(&self, pid: u32) -> Sample {
+        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
+        if groups.as_ref().is_none_or(|(at, _)| at.elapsed() >= SAMPLE_INTERVAL) {
+            *groups = Some((Instant::now(), process_groups()));
+        }
+        let members = groups.as_ref().and_then(|(_, g)| g.get(&pid).cloned());
+        drop(groups);
+        // The sum of the peaks is not the peak of the sum.
+        let members = members.unwrap_or_else(|| vec![pid]);
+        let rss = members.iter().map(|member| ProcSampler.sample(*member).rss).sum();
+        Sample { rss, hwm: rss }
+    }
+}
+
+/// The processes of `/proc` by their group.
+fn process_groups() -> std::collections::HashMap<u32, Vec<u32>> {
+    let mut groups = std::collections::HashMap::<u32, Vec<u32>>::new();
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse().ok()) else { continue };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+        // After the name, which may hold anything: state, parent, group.
+        let group = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(2));
+        if let Some(group) = group.and_then(|g| g.parse().ok()) {
+            groups.entry(group).or_default().push(pid);
+        }
+    }
+    groups
+}
+
 /// The standard streams of a child.
 #[derive(Debug)]
 pub struct Io {

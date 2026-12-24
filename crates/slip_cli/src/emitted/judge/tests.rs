@@ -1,0 +1,186 @@
+use std::path::Path;
+
+use super::super::tests::{functions, observer, scratch, script, write};
+use super::*;
+
+fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
+    let pairs = unexplained.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned()));
+    Comparison {
+        verdict,
+        entities: 3,
+        moved: 2,
+        texts: BTreeMap::new(),
+        unexplained: pairs.map(|pair| (pair, Changed::default())).collect(),
+    }
+}
+
+fn why(answer: &Answer) -> &str {
+    match answer {
+        Answer::Refused { why, .. } => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// WP-713 §4: changed texts that the entity map does not explain pass only
+/// with as many accepted changes of a stringised argument, and nothing else
+/// does.
+#[test]
+fn wp713_texts_need_as_many_changes_that_verify_accepted() {
+    let pairs = [("legacy::f(1)", "::acme::f(1)"), ("legacy::g(1)", "::acme::g(1)")];
+    let settle = |verdict, n| settle(found(verdict, &pairs), n, Same::default());
+    let Answer::Same(same) = settle(Verdict::Strings, 2) else { panic!() };
+    assert_eq!((same.entities, same.moved, same.unpaired.len(), same.texts.len()), (3, 2, 2, 0));
+    assert_eq!(settle(Verdict::Strings, 3), Answer::Same(same));
+    assert_eq!(
+        why(&settle(Verdict::Strings, 1)),
+        "only string constants changed, 2 of them: \"legacy::f(1)\" -> \"::acme::f(1)\"; \
+         verify accepted 1 changes of a stringised argument"
+    );
+    for verdict in [
+        Verdict::Differs { first: "acme::f()".into(), why: "one".into(), movers: BTreeSet::new() },
+        Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into() },
+    ] {
+        let Answer::Refused { why, first, .. } = settle(verdict, 9) else { panic!() };
+        assert_eq!(first.as_deref(), Some("acme::f()"));
+        assert!(why.starts_with("the compiler emits") || why.starts_with("what the compiler"));
+    }
+}
+
+/// The start of a run for one command on the compiler `argv0`.
+fn start(dir: &Path, argv0: &str, options: &Compilers) -> (Result<Judge, String>, Vec<String>) {
+    let mut said = Vec::new();
+    let judge = Judge::new(
+        dir.join("run"),
+        &[observer(1, dir, &[argv0, "a.cpp"])],
+        options,
+        Pool::none(),
+        Limits::default(),
+        0,
+        &mut |line| said.push(line.to_owned()),
+    );
+    (judge, said)
+}
+
+/// WP-713 §7: a command whose compiler is not here stops the run before its
+/// work, unless the command line says what to do.
+#[test]
+fn wp713_a_missing_compiler_stops_the_run_at_its_start() {
+    let dir = scratch("missing");
+    let refused = start(&dir, "/no/c++", &Compilers::default()).0.unwrap_err();
+    for part in ["`/no/c++` (1 commands)", "`--compiler <as written>=", "`--allow-not-compiled="] {
+        assert!(refused.contains(part), "{refused}");
+    }
+    let allowed = |name: &str| Compilers {
+        not_compiled: [name.as_bytes().to_vec()].into(),
+        ..Compilers::default()
+    };
+    let (judge, said) = start(&dir, "/no/c++", &allowed("/no/c++"));
+    assert!(judge.is_ok());
+    assert_eq!(said, ["NOT COMPILED: 1 commands, /no/c++"]);
+    let refused = start(&dir, "/no/c++", &allowed("c++")).0.unwrap_err();
+    assert_eq!(refused, "no command names the compiler `c++`");
+    // One that is here but does not answer is not missing.
+    let mute = script(&dir, "mute", "exit 0").display().to_string();
+    assert!(start(&dir, &mute, &Compilers::default()).0.unwrap_err().ends_with("`--version`"));
+}
+
+/// WP-713 §7: another compiler stands in only with the same major version;
+/// the lines name both.
+#[test]
+fn wp713_another_compiler_has_the_same_major_version() {
+    let dir = scratch("major");
+    let of =
+        |name: &str, version: &str| script(&dir, name, &format!("echo 'a compiler {version}'"));
+    let own = of("own", "14.2.0").display().to_string();
+    let named = |argv0: &str, path: &Path| Compilers {
+        named: [(argv0.as_bytes().to_vec(), path.to_owned())].into(),
+        ..Compilers::default()
+    };
+    let near = of("near", "14.1.0");
+    let (judge, said) = start(&dir, &own, &named(&own, &near));
+    assert!(judge.is_ok());
+    let near = near.display();
+    let lines = [
+        format!("`{own}` is run as {near} (a compiler 14.1.0)"),
+        format!("{own} is a compiler 14.2.0"),
+    ];
+    assert_eq!(said, lines);
+    let far = of("far", "13.4.0");
+    let mut options = named(&own, &far);
+    let refused = start(&dir, &own, &options).0.unwrap_err();
+    assert!(refused.contains("another major version"), "{refused}");
+    assert!(refused.contains("13.4.0") && refused.contains("14.2.0"), "{refused}");
+    options.not_compiled.insert(own.as_bytes().to_vec());
+    assert!(start(&dir, &own, &options).0.is_ok());
+    // Without a compiler of its own there is nothing to hold it against.
+    let (judge, said) = start(&dir, "/no/c++", &named("/no/c++", &far));
+    assert!(judge.is_ok() && said.len() == 1, "{said:?}");
+}
+
+/// WP-713 §1, §7 and §8, with the compiler this machine has: a reader that
+/// reads no changed file has no answer, one without a list of its files is
+/// refused, and so is a change of what is emitted.
+#[test]
+fn wp713_each_reader_of_a_change_has_an_answer() {
+    let dir = scratch("readers");
+    let header = write(&dir, "a.h", "namespace legacy { inline int f() { return 1; } }\n");
+    let text = "#include \"a.h\"\nint g() { return NS::f(); }\n";
+    let readers = [("a.cpp", "-DNS=legacy"), ("b.cpp", "-DNS=acme"), ("c.cpp", "-DNS=legacy")];
+    let observers: Vec<Observer> = (1..)
+        .zip(readers)
+        .map(|(n, (name, define))| {
+            write(&dir, name, text);
+            observer(n, &dir, &["clang++-19", "-std=c++20", "-O1", define, name])
+        })
+        .collect();
+    let mut judge = Judge::new(
+        dir.join("run"),
+        &observers,
+        &Compilers::default(),
+        Pool::none(),
+        Limits::default(),
+        0,
+        &mut |line| panic!("{line}"),
+    )
+    .unwrap();
+    let asked = |inputs: [Option<&[&str]>; 3]| {
+        let files = |names: &[&str]| names.iter().map(|n| dir.join(n)).collect();
+        let readers = observers.iter().zip(inputs);
+        readers
+            .map(|(observer, inputs)| Reader { observer, inputs: inputs.map(files) })
+            .collect::<Vec<_>>()
+    };
+    let map = |_: &Observer| Ok(functions(&["legacy::f()"], &["g()"]));
+    let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
+        let changed = [(header.clone(), text.as_bytes().to_vec())].into();
+        let dirs = [dir.to_path_buf()].into();
+        judge.compare(readers, &changed, &dirs, &map, &|_| 0).unwrap()
+    };
+    let both = |value: u8| {
+        format!(
+            "namespace acme {{ inline int f() {{ return {value}; }} }}\nnamespace legacy = acme;\n"
+        )
+    };
+    let readers = asked([Some(&["a.cpp", "a.h"]), Some(&["b.cpp"]), None]);
+    let said = ask(&judge, &readers, &both(1));
+    let [first, _, third] = [1, 2, 3].map(|n| said.get(&Digest([n; 32])));
+    let Some(Answer::Same(same)) = first else { panic!("{said:?}") };
+    // `f` is inlined: nothing that holds a name that moved is left.
+    assert_eq!((same.entities, same.moved, &same.library), (1, 0, &None));
+    assert!(same.version.contains("clang version 19"), "{same:?}");
+    assert_eq!(said.len(), 2);
+    assert_eq!(why(third.unwrap()), "the front end does not say which files it read");
+
+    let readers = asked([Some(&["a.cpp", "a.h"]), Some(&["b.cpp", "a.h"]), Some(&["c.cpp"])]);
+    let said = ask(&judge, &readers, &both(2));
+    assert!(why(&said[&Digest([1; 32])]).starts_with("the compiler emits something else: "));
+    // The source of the second does not compile.
+    let second = why(&said[&Digest([2; 32])]);
+    assert!(second.starts_with("source: does not compile: "), "{second}");
+
+    let name = (b"clang++-19".to_vec(), None);
+    judge.compilers.insert(name, Found::Missing);
+    let said = ask(&judge, &readers, &both(1));
+    let not_compiled = Answer::NotCompiled { compiler: "clang++-19".into() };
+    assert_eq!(said[&Digest([1; 32])], not_compiled);
+}

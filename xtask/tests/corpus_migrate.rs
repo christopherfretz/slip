@@ -9343,3 +9343,30 @@ fn wp480_iteration_rejected_verify_shard_with_errors_is_not_refused() {
         "a Rejected verify shard must not hit the Diagnosed refusal: {msg}"
     );
 }
+
+/// WP-713, `spec/landed/migrate/WP-713.md` §8: the options reach the run, and
+/// a result with commands that were not compiled says so.
+#[test]
+fn wp713_a_run_with_commands_not_compiled_is_recorded_as_such() {
+    let fx = target_fixture();
+    let path = fx.stage.join("summary.json");
+    let mut args = fixture_args(&fx, "1");
+    fs::write(fx.stage.join("migrate-exit"), "4").unwrap();
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).is_err());
+    args.extend(strs(&["--compiler", "g++=/opt/g++", "--allow-not-compiled", "icc"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).is_err(), "nothing is named");
+    let lines = Value::Array(vec![Value::Str("NOT COMPILED: 2 commands, icc".into())]);
+    let mut summary = read_json(&path);
+    let Value::Object(fields) = &mut summary else { unreachable!() };
+    fields.push(("not_compiled".into(), lines.clone()));
+    write_json(&path, &summary);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let cmd = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(cmd.contains(" --compiler g++=/opt/g++ --allow-not-compiled icc"), "{cmd}");
+    assert!(String::from_utf8(out).unwrap().contains("[NOT COMPILED: 2 commands, icc]"));
+    for path in [result_path(&fx.repo, "mini", "legacy", "acme"), history_path(&fx.repo, "mini")] {
+        assert_eq!(read_json(&path).get("not_compiled"), Some(&lines));
+    }
+}

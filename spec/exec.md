@@ -632,7 +632,9 @@ pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport>;
 - **Sampling.** While a child runs, its resident size is read from
   `/proc/<pid>/status` (`VmRSS`, `VmHWM`) at an interval (default 50 ms). The
   process sampled is the child itself (after the wrapper's `exec` that is the
-  program); its descendants are not sampled, and workers start none. On a
+  program); its descendants are not sampled, and workers start none. A
+  compiler driver does (`spec/landed/migrate/WP-713.md`): there the sum over
+  the child's process group counts, listed at most once per interval. On a
   system without `/proc` every measurement is 0 ("unknown") and
   resident-size caps are not enforced.
 - **Killing.** `SIGKILL` to the process group. A child killed for exceeding a

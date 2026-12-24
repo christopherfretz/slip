@@ -1385,7 +1385,7 @@ impl Projection {
             // already include any shifts made by the preceding passes.
             let (report, checked, verdict, cpu) = basis.compare(
                 (&mut *driver, round),
-                (overlay_id, &image),
+                (overlay_id, &image, &movers.difference(applied).copied().collect()),
                 (&declared, declared_id),
                 (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),

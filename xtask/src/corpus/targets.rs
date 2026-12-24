@@ -43,7 +43,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only]
+       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--plan-only]
                [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
@@ -920,6 +920,8 @@ pub struct RunOptions {
     pub site_ladders: bool,
     pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
+    /// Forwarded: `--compiler` and `--allow-not-compiled` with their values.
+    pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub no_tests: bool,
@@ -964,6 +966,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
                 o.no_old_spelling_aliases = true;
             }
+            "--compiler" | "--allow-not-compiled" => o.compilers.extend([arg.clone(), value()?]),
             "--passes" if o.passes.is_none() => {
                 o.passes =
                     Some(if bare_passes { 2 } else { migrate::parse_limit(arg, &value()?, 1)? });
@@ -1166,6 +1169,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         site_ladders: o.site_ladders,
         judged_control: o.judged_control,
         no_old_spelling_aliases: o.no_old_spelling_aliases,
+        compilers: o.compilers.clone(),
         passes: o.passes,
         judge_rounds: o.judge_rounds,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
