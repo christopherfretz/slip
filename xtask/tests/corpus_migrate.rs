@@ -9281,6 +9281,45 @@ fn wp584_harness_forwards_the_judged_control_and_its_budget() {
     }
 }
 
+/// Both corpus commands print how many units stay for how many rejected
+/// readers, and the history point has the searches that the numbers are from.
+#[test]
+fn wp636_harness_prints_what_stays_after_a_rejection() {
+    let trace = br#"{"judge_rounds":4,"judged_control":{"stop":"published","stays":[
+        {"units":[{"key":"a"}],"unpublished":{"readers":[{"observer":"m"},{"observer":"n"}]}},
+        {"units":[{"key":"b"},{"key":"c"}],"unpublished":{"readers":[{"observer":"m"}]}}]}}"#;
+    let trace = json::parse(trace).unwrap();
+    for target in [true, false] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(4);
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        *edit_field(rounds.last_mut().unwrap(), "site_ladders") = trace.clone();
+        write_json(&path, &summary);
+        let mut out = Vec::new();
+        let (history, prefix) = if target {
+            let slip = fx.slip.display().to_string();
+            let flags = ["mini-all", "--no-tests", "--slip", &slip, "-j", "1"];
+            let more = ["--history-dir", "curves", "--judged-control"];
+            let opts = targets::parse_run_args(&strs(&[&flags[..], &more].concat())).unwrap();
+            assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+            (fx.repo.join("curves/mini-all.jsonl"), "target=")
+        } else {
+            let args = [fixture_args(&fx, "1"), strs(&["--judged-control"])].concat();
+            assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+            (history_path(&fx.repo, "mini"), "outcomes ")
+        };
+        let text = String::from_utf8(out).unwrap();
+        let line = text.lines().find(|l| l.starts_with(prefix)).unwrap();
+        assert!(line.contains(" stay_after_reject=3/2"), "{line}");
+        let judged = trace.get("judged_control").unwrap().clone();
+        let point = read_json(&history);
+        assert_eq!(point.get("judged_control"), Some(&Value::Array(vec![judged])));
+    }
+}
+
 /// WP-480 r4 (F8): the F5 refusal is scoped strictly to `Status::Diagnosed`
 /// verify shards (the only status with migration diagnostic sidecars). A
 /// `Status::Rejected` verify shard with `errors > 0` (driver error) has no

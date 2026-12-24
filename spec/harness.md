@@ -2061,6 +2061,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `--site-ladders` to disable that repair. The per-round
   `site_ladders.aliases` lists its insertions and their requesting sites.
 
+  **Stays after a rejection ([WP-636](landed/migrate/WP-636.md)).** With
+  `--judged-control` the harness line has `stay_after_reject=<units>/<readers>`:
+  the units that stay because a judgment rejected an image, and the readers
+  that rejected it. Each counts once in a run. It is `0/0` if nothing was
+  rejected, or if nothing stays for it. `movers` does not show the difference,
+  so a high moved share is read together with it. The counts come from the
+  `judged_control` field of the history point; the line of a point without
+  that field has no `stay_after_reject`.
+
   **Ladder counts (WP-495, WP-501).** For each owned unit in a published
   image, use the declarations in the final post-image judgment. The unit
   moved if the judgment saw it in the destination namespace and every

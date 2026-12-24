@@ -5,7 +5,9 @@ use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
     LADDERS, OPEN, Run, USER, migrate_at, migrate_limited, migrate_within, programs,
 };
-use super::wp636_stays::{Then, first_answer, first_search, parts, stays, values};
+use super::wp636_stays::{
+    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays, values,
+};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -54,12 +56,7 @@ fn steps(control: &Value) -> Vec<&str> {
 }
 
 /// Nothing is published. Returns the rows of the one rejected reader, by
-/// its reason and whether a site is named.
-fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str, bool)> {
-    held_back(summary, patch, main, ["nothing_to_propose", "rejected"])
-}
-
-/// The same with the ends of the search and of the run.
+/// its reason and whether a site is named. `stop` is the end of the run.
 fn held_back<'a>(
     summary: &'a Value,
     patch: &str,
@@ -86,12 +83,6 @@ const SPENT: [&str; 2] = ["budget", "budget_exhausted"];
 /// The rows of the reader that the first search rejected in `m.cpp`.
 fn first_rows(run: &Run) -> Vec<(&str, bool)> {
     held_back(&run.summary, &run.patch, "/m.cpp", SPENT)
-}
-
-fn run(tag: &str, source: &str, extra: &[(&str, &str)]) -> (Value, String) {
-    let root = test_root(tag);
-    let summary = run_with_standard(&root, "40", source, "", extra, JUDGED, "c++23");
-    (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
 }
 
 const USE: &str = "namespace legacy { int k(){return 7;} }
@@ -216,10 +207,20 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
         ("dep/d.h", "namespace legacy { int dep(); }\n"),
         ("dep/other.h", "namespace legacy { namespace sub { int keep(); } }\n"),
     ];
-    let (summary, patch) = run("wp584-follower", source, &extra);
-    let left = unpublished(&summary, &patch, "/m.cpp");
-    assert!(!left.is_empty() && left.iter().all(|(why, _)| *why == "finding"), "{left:?}");
-    let c = control(&summary);
+    let run = |rounds: u64, mark: &str| {
+        let root = test_root(&format!("wp584-follower-{mark}"));
+        let rounds = rounds.to_string();
+        let summary = run_with_standard(&root, &rounds, source, "", &extra, JUDGED, "c++23");
+        (root, summary)
+    };
+    let (root, all) = run(40, "stays");
+    let first = ["m.cpp: finding: Added", "m.cpp: finding: Removed"];
+    let stays = ["finding: Removed: all that m.cpp reads: legacy::g(); legacy::sub::f()"];
+    answered(&root, &all, &first, "base_verified", &stays);
+    let (root, summary) = bounded(&all, |(root, summary)| (root, summary), run);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    held_back(&summary, &patch, "/m.cpp", SPENT);
+    let c = control_at(&summary, "budget");
     assert_eq!(get_u64(c, "judgments"), Some(2));
     let last = rows(c, "generations").last().unwrap();
     assert_eq!(rows(&rows(last, "trials")[0], "changed").len(), 1);
@@ -311,7 +312,8 @@ fn wp584_a_split_between_two_readers_is_not_published() {
 
 /// Two directives claim one name under this rule, so one reader has no plan
 /// at all. It is judged and rejected. The other readers go on to their own
-/// answers, and only the missing plan holds back the image.
+/// answers, and only the missing plan holds back the image. Then all that this
+/// reader reads stays, and the rest is published.
 #[test]
 fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
     let directives = "using namespace legacy;\nusing namespace sys;\n";
@@ -328,33 +330,48 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
 ";
     let extra = [("a.h", header), ("d.cpp", definition), ("n.cpp", user)];
     let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
-    let run = |tag: &str, main: &str| {
-        let root = test_root(tag);
+    let run = |rounds, tag: &str, main: &str| {
         let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
-        let summary = run_with_standard(&root, "20", &main, "", &extra, &options, "c++23");
-        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+        let tag = format!("wp584-unplanned-{tag}");
+        migrate_within(rounds, &tag, &main, &extra, "", &options, None)
     };
     let programs = [
-        ("global", format!("{directives}int g() {{ return f(); }}\n")),
-        ("qualuse", format!("{directives}int g() {{ return sys::f(); }}\n")),
+        ("global", "f", 55..58, format!("{directives}int g() {{ return f(); }}\n")),
+        ("qualuse", "sys", 55..58, format!("{directives}int g() {{ return sys::f(); }}\n")),
         (
             "withext",
+            "f",
+            98..101,
             format!(
                 "namespace legacy {{ int h() {{ return 0; }} }}\n{directives}\
                  int g() {{ return f() + h(); }}\n"
             ),
         ),
     ];
-    for (name, main) in programs {
-        let (summary, patch) = run(&format!("wp584-unplanned-{name}"), &main);
-        let left = unpublished(&summary, &patch, "/m.cpp");
-        assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
-        assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
-        assert_eq!(steps(control(&summary)), ["accepted"], "{name}");
+    let then = Then {
+        stop: "refusal_free",
+        stays: &["diagnostic: expected namespace name: all that m.cpp reads: legacy::sys::f()"],
+        value: 7,
+    };
+    for (name, lost, at, main) in programs {
+        let first = [
+            "m.cpp: diagnostic: expected namespace name",
+            &format!("m.cpp: diagnostic: use of undeclared identifier '{lost}'"),
+            &format!(
+                "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+{}..{} \
+                 meets a claim of the plan (fail closed)",
+                at.start, at.end
+            ),
+        ];
+        let run = first_answer_of("c++23", &first, &then, parts, |rounds, mark| {
+            run(rounds, &format!("{name}-{mark}"), &main)
+        });
+        held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
+        assert_eq!(steps(control_at(&run.summary, "budget")), ["accepted"], "{name}");
     }
-    let (summary, patch) = run("wp584-unplanned-twin", "int g() { return legacy::sys::f(); }\n");
-    assert_eq!(get_str(control(&summary), "stop"), Some("published"));
-    assert_eq!(steps(control(&summary)), ["accepted"]);
+    let Run { summary, patch, .. } = &run(20, "twin", "int g() { return legacy::sys::f(); }\n");
+    assert_eq!(get_str(control(summary), "stop"), Some("published"));
+    assert_eq!(steps(control(summary)), ["accepted"]);
     for line in ["int q() { return legacy::msys::f(); }", "msys { int moved() { return 2; } } }"] {
         assert!(patch.lines().any(|l| l.starts_with('+') && l.ends_with(line)), "{patch}");
     }
@@ -414,11 +431,22 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
 
 /// The directive's new spelling finds `w::msys`, so the operator is lost: 7
 /// before the move and 50 after it. Verify cannot decide `g`, but what the
-/// directive names has a finding of its own (WP-602).
+/// directive names has a finding of its own (WP-602). When nothing moves, the
+/// run is rejected all the same, for the answer that verify cannot give
+/// (WP-623).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    let run = bound(5, "wrong", "namespace msys { }", JUDGED[0]);
-    assert_eq!(unpublished(&run.summary, &run.patch, "/m.cpp"), [("finding", false)]);
+    let run = |rounds, mark: &str| {
+        bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", JUDGED[0])
+    };
+    let then = Then {
+        stop: "rejected",
+        stays: &["finding: Removed: all that m.cpp reads: \
+             legacy::sys::f(); legacy::sys::operator+(U, U)"],
+        value: 7,
+    };
+    let run = first_answer_of("c++23", &["m.cpp: finding: Removed"], &then, parts, run);
+    assert_eq!(held_back(&run.summary, &run.patch, "/m.cpp", SPENT), [("finding", false)]);
 }
 
 /// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,

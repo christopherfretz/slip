@@ -1,17 +1,17 @@
 //! WP-636. A function that argument-dependent lookup found and the class it was
 //! found through do not stay on one side of the move. Only a template of
 //! another library calls the function, so no unit is named, and the judged
-//! control keeps everything of the file, or proposes nothing.
+//! control keeps everything of the file, or all that the file reads.
 //!
-//! KNOWN LOSS, WP-702: with one of the two kept, more is published. Each test
-//! has that policy line.
+//! KNOWN LOSS, WP-702: if the file declares both, more is published with one of
+//! them kept. The first test has that policy line.
 //!
 //! The programs are COPIES of `hash_template`, `eq_base`, `lt_conv`, `std_swap`
 //! and `class_moves` in `derived_rows/standard_library.txt`, and of
 //! `w_independent` in `derived_rows/lookup_records.txt` (WP-609). A tree that
 //! has those files does not need this one.
 use super::wp438_judge::run_with_standard;
-use super::wp636_stays::{causes, same_value};
+use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
 /// The program, its policy, how many movers its file holds, and what a policy
@@ -149,20 +149,17 @@ fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
 }
 
 /// The function that is found is in a header, and the rejected file has no
-/// mover of its own. So nothing is proposed, and the independent file is held
-/// back too.
+/// mover of its own. All that it reads stays, which is that function, and the
+/// independent file moves.
 #[test]
-fn wp636_known_loss_a_function_of_a_header_that_is_found_after_the_move() {
+fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
     let files = [("a.h", W_HEADER), ("a.cpp", W_OTHER)];
     for standard in ["c++20", "c++23"] {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"));
-        assert!(causes(&root, &summary).is_empty());
-        same_value(standard, &root, &summary, 7);
-
-        let policy = "stay llvm::sys::w_independent::f\n";
-        let (root, summary) = run("header-cured", standard, policy, W_MAIN, &files);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let first = ["m.cpp: unverified: DerivedChanged"];
+        let stays = "unverified: DerivedChanged: all that m.cpp reads: \
+                     llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
+        answered(&root, &summary, &first, "refusal_free", &[stays]);
         assert_eq!(movers(&summary), Some(1));
         same_value(standard, &root, &summary, 7);
     }

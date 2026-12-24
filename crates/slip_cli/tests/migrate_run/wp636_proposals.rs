@@ -7,15 +7,14 @@
 //! to stay (WP-694).
 use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
-use super::wp636_stays::{Then, causes, control, first_answer, parts, rejection, same_value};
+use super::wp636_stays::{Then, causes, first_answer, parts, same_value};
 use super::{get_field, get_str, get_u64};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The run that has only the judgments of the first search, and how it stops:
 /// with the rejection of that search. [`ENDS`] has the end of the full run.
-/// A program that is not there has nothing that can stay, so its first search
-/// is the whole run.
+/// A program that is not there has no rejected reader, so nothing stays for it.
 pub(super) fn first_run(
     standard: &str,
     tag: &str,
@@ -32,8 +31,7 @@ pub(super) fn first_run(
     };
     let judge = |rounds: u64, mark: &str| {
         let run = migrate(rounds, mark, policy);
-        let unpublished = control(&run.summary).get("unpublished").map(rejection);
-        sides.borrow_mut().insert(mark.to_owned(), (stayers(&run), unpublished));
+        sides.borrow_mut().insert(mark.to_owned(), stayers(&run));
         run
     };
     let name = tag.strip_prefix("wp603-").unwrap();
@@ -42,7 +40,7 @@ pub(super) fn first_run(
         let first = first_answer(standard, then, parts, judge);
         // Every unit stays in the run that ends with the rejection.
         let sides = sides.into_inner();
-        let (((all, _), _), ((stay, count), row)) = (&sides["first"], &sides["stays"]);
+        let ((all, _), (stay, count)) = (&sides["first"], &sides["stays"]);
         let moves: BTreeSet<_> = all.difference(stay).map(String::as_str).collect();
         let published = PUBLISHED.iter().find(|(program, ..)| *program == name);
         assert_eq!(published.is_some(), then.stop == "refusal_free", "{tag}");
@@ -51,10 +49,7 @@ pub(super) fn first_run(
             assert_eq!(moves, moving.iter().copied().collect(), "{tag}");
             assert_eq!(moves.len() as u64, *count, "{tag}");
         }
-        let rejected = REJECTED.iter().find(|(program, ..)| *program == name);
-        assert_eq!(rejected.is_some(), then.stop == "rejected", "{tag}");
-        if let Some((_, target, moving, last)) = rejected {
-            assert_eq!(*row, Some(BTreeSet::from([last.map(str::to_owned)])), "{tag}");
+        if let Some((_, target, moving)) = CURED.iter().find(|(program, ..)| *program == name) {
             let cured = migrate(40, "cured", &format!("{policy}stay {target}\n"));
             assert_eq!(cured.stop(), "refusal_free", "{tag}: {:?}", cured.summary);
             assert_eq!(stayers(&cured), (BTreeSet::from([(*target).to_owned()]), 1), "{tag}");
@@ -66,8 +61,7 @@ pub(super) fn first_run(
     let run = judge(40, "only");
     let stays = causes(&run.root, &run.summary);
     assert!(stays.is_empty(), "{tag}: {} {stays:?}", run.stop());
-    let stop = if run.stop() == "gate_rejected" { "gate_rejected" } else { "rejected" };
-    (run, stop)
+    (run, "gate_rejected")
 }
 
 /// The names of the units that stay, and how many move.
@@ -127,52 +121,16 @@ const HEADERS: [&str; 23] = [
 
 /// STATED LIMIT, not wanted behaviour (WP-694). The unit with the rejected name
 /// stays, or its file does. What does harm is the entity that the name denotes,
-/// and that still moves with its header. The run ends with the row given here.
-/// If a policy line keeps that entity (the first name), the other unit moves
-/// and the image is right.
-const REJECTED: &[(&str, &str, &str, [&str; 4])] = &[
-    // WP-694. Cured by hand: `stay llvm::Intrinsic::ID`.
-    (
-        "limits-kept-constant",
-        "llvm::Intrinsic::ID",
-        "llvm::spare",
-        ["m.cpp", "diagnostic", "", "no member named 'first' in namespace 'llvm::Intrinsic'"],
-    ),
-    // WP-694. Cured by hand: `stay llvm::is_contained`.
-    (
-        "argument-taken-better-overload",
-        "llvm::is_contained",
-        "llvm::V",
-        ["m.cpp", "finding", "Changed", ""],
-    ),
-    // WP-694. Cured by hand: `stay llvm::is_contained`.
-    (
-        "argument-taken-better-overload-uninstantiated",
-        "llvm::is_contained",
-        "llvm::V",
-        ["m.cpp", "finding", "Changed", ""],
-    ),
-    // WP-694. Cured by hand: `stay llvm::is_contained`.
-    (
-        "argument-taken-function",
-        "llvm::is_contained",
-        "llvm::V",
-        ["m.cpp", "finding", "Changed", ""],
-    ),
-    // WP-694. Cured by hand: `stay llvm::is_contained`.
-    (
-        "argument-taken-using-declaration",
-        "llvm::is_contained",
-        "llvm::V",
-        ["m.cpp", "finding", "Changed", ""],
-    ),
-    // WP-694. Cured by hand: `stay llvm::is_contained`.
-    (
-        "argument-taken-one-of-two-readers",
-        "llvm::is_contained",
-        "llvm::V",
-        ["k.cpp", "finding", "Changed", ""],
-    ),
+/// and that stays only with all that the reader reads, so nothing moves. If a
+/// policy line keeps that entity (the first name), the other unit moves and the
+/// image is right.
+const CURED: &[(&str, &str, &str)] = &[
+    ("limits-kept-constant", "llvm::Intrinsic::ID", "llvm::spare"),
+    ("argument-taken-better-overload", "llvm::is_contained", "llvm::V"),
+    ("argument-taken-better-overload-uninstantiated", "llvm::is_contained", "llvm::V"),
+    ("argument-taken-function", "llvm::is_contained", "llvm::V"),
+    ("argument-taken-using-declaration", "llvm::is_contained", "llvm::V"),
+    ("argument-taken-one-of-two-readers", "llvm::is_contained", "llvm::V"),
 ];
 
 const ENDS: &[(&str, Then)] = &[
@@ -400,32 +358,301 @@ const ENDS: &[(&str, Then)] = &[
             value: 53,
         },
     ),
-    // Still rejected: [`REJECTED`].
+    // Nothing else moves, since all that the reader reads stays.
     (
-        "limits-kept-constant",
+        "body-taken-variable",
         Then {
-            stop: "rejected",
+            stop: "base_verified",
             stays: &[
-                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all of m.cpp: llvm::spare",
+                "diagnostic: redefinition of 'detail' as different kind of symbol: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "body-taken-alias",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: redefinition of 'detail' as different kind of symbol: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "keeps-entity-function",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "keeps-entity-template",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "keeps-entity-dependent-call",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "keeps-entity-read-only-competitor",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "keeps-entity-one-of-two-readers",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that k.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 33,
+        },
+    ),
+    (
+        "keeps-entity-one-of-two-readers-uninstantiated",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that k.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 33,
+        },
+    ),
+    (
+        "writes-import-macro-in-one-reader",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that k.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 6,
+        },
+    ),
+    (
+        "writes-import-macro-defined-late",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "writes-import-body-names-a-base-class",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::H; llvm::detail::Q",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "writes-import-body-token-would-join-a-colon",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "writes-import-macro-parameter-named-like-the-new-root",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "argument-taken-better-overload",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: llvm::V",
+                "finding: Changed: all that m.cpp reads: llvm::is_contained",
             ],
             value: 0,
         },
     ),
     (
-        "argument-taken-better-overload",
-        Then { stop: "rejected", stays: &["finding: llvm::V"], value: 0 },
+        "argument-taken-better-overload-uninstantiated",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: llvm::V",
+                "finding: Changed: all that m.cpp reads: llvm::is_contained",
+            ],
+            value: 0,
+        },
     ),
     (
-        "argument-taken-better-overload-uninstantiated",
-        Then { stop: "rejected", stays: &["finding: llvm::V"], value: 0 },
+        "argument-taken-function",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: llvm::V",
+                "finding: Changed: all that m.cpp reads: llvm::is_contained",
+            ],
+            value: 0,
+        },
     ),
-    ("argument-taken-function", Then { stop: "rejected", stays: &["finding: llvm::V"], value: 0 }),
     (
         "argument-taken-using-declaration",
-        Then { stop: "rejected", stays: &["finding: llvm::V"], value: 0 },
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: llvm::V",
+                "finding: Changed: all that m.cpp reads: llvm::is_contained",
+            ],
+            value: 0,
+        },
     ),
     (
         "argument-taken-one-of-two-readers",
-        Then { stop: "rejected", stays: &["finding: llvm::V"], value: 0 },
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: llvm::V",
+                "finding: Changed: all that k.cpp reads: llvm::is_contained",
+            ],
+            value: 0,
+        },
+    ),
+    (
+        "limits-literal-as-an-array",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 25,
+        },
+    ),
+    (
+        "limits-literal-read-at-compile-time",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "limits-literal-with-a-pasted-prefix",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "limits-literal-size",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
+            ],
+            value: 25,
+        },
+    ),
+    (
+        "limits-kept-constant",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all of m.cpp: llvm::spare",
+                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all that m.cpp reads: llvm::Intrinsic::ID",
+            ],
+            value: 0,
+        },
+    ),
+    (
+        "limits-body-writes-a-using-declaration",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Q; llvm::detail::S",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "limits-body-writes-an-operator-name",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::O; llvm::detail::Q",
+            ],
+            value: 10,
+        },
+    ),
+    (
+        "limits-body-writes-the-qualifier-of-a-dependent-name",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: reference to 'detail' is ambiguous: all that m.cpp reads: llvm::detail::Q; llvm::detail::Tr",
+            ],
+            value: 4,
+        },
+    ),
+    (
+        "limits-macro-names-the-inner-namespace",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "limits-macro-opens-the-inner-namespace",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: reference to 'detail' is ambiguous: all that m.cpp reads: llvm::detail::Take(long)",
+            ],
+            value: 3,
+        },
+    ),
+    (
+        "limits-body-leaves-out-an-inline-namespace",
+        Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::Q; llvm::Take(long)",
+            ],
+            value: 3,
+        },
     ),
 ];

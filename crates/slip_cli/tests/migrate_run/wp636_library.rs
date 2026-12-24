@@ -3,7 +3,7 @@
 //! files is the cause. The program has three such causes, so that it says
 //! something of the shape and not of one cause.
 use super::wp438_judge::{run_configured, run_with_standard};
-use super::wp636_stays::{causes, control, same_value};
+use super::wp636_stays::{answered, causes, control, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -81,18 +81,18 @@ fn wp636_a_file_that_a_skipped_include_stops_stays_and_the_rest_moves() {
     check("skipped", SKIPPED, false, &then);
 }
 
-/// Known limit. The file also uses a function of a shared header. Only its
-/// own file stays, so it still holds a moved name, and nothing is published.
-/// All that it reads stays only for a cause that is there before the edits
-/// too. This one is asked of the edited image alone, and stands for a build
-/// that is not in the run: a file without a moved name loses the row, not the
-/// reason for it. With WP-242 all three move.
+/// The file also uses a function of a shared header. Its own function stays
+/// first, and it still holds a moved name. Then all that it reads stays, and
+/// what it does not read moves. With WP-242 all three move.
 #[test]
-fn wp636_limit_a_skipped_include_and_a_shared_function_publish_nothing() {
+fn wp636_a_shared_function_stays_for_a_file_that_a_skipped_include_stops() {
     let then = Then {
-        stop: "rejected",
-        stays: &["unverified: Indeterminate: all of t.cpp: legacy::q()"],
-        moves: &[],
+        stop: "refusal_free",
+        stays: &[
+            "unverified: Indeterminate: all of t.cpp: legacy::q()",
+            "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
+        ],
+        moves: &["legacy::g()"],
     };
     check("skipped", SKIPPED, true, &then);
 }
@@ -158,37 +158,37 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
     }
 }
 
-/// KNOWN WRONG, WP-242. The skipped include names an owned file. `q()` stays,
-/// so the file holds no moved name and is not asked about the include. The run
-/// returns the same value, and a build with `LIB_OWN` gets another one: `lib`
-/// finds the function of the library and not that of `b.h`, which moved.
-#[test]
-fn wp636_known_wrong_a_skipped_include_of_an_owned_file_is_forgotten() {
+/// The skipped include names an owned file. What `q()` calls stays, so the file
+/// holds no moved name and is not asked about the include. The run returns the
+/// same value, and a build with `LIB_OWN` gets another one: `lib` finds the
+/// function of the library and not that of `b.h`, which moved.
+fn forgets_the_include(name: &str, include: &str, call: &str, stays: &[&str]) {
     let lib = "#pragma once\nnamespace legacy { inline int g(...) { return 40; } }
 #if LIB_OWN\n#include \"../b.h\"\nnamespace legacy { inline int lib() { return g(1) - 2; } }
 #else\nnamespace legacy { inline int lib() { return 5; } }\n#endif\n";
+    let test = format!(
+        "#include \"dep/lib.h\"\n{include}namespace legacy {{ static int q() {{ return {call}; }} }}
+int t() {{ return legacy::q(); }}\n"
+    );
     let files = [
         ("dep/lib.h", lib),
+        ("a.h", "#pragma once\nnamespace legacy { int f(); }\n"),
+        ("a.cpp", "#include \"a.h\"\nnamespace legacy { int f() { return 0; } }\n"),
         ("b.h", "#pragma once\nnamespace legacy { int g(int); }\n"),
         ("b.cpp", "#include \"b.h\"\nnamespace legacy { int g(int) { return 7; } }\n"),
-        (
-            "t.cpp",
-            "#include \"dep/lib.h\"\nnamespace legacy { static int q() { return lib(); } }
-int t() { return legacy::q(); }\n",
-        ),
+        ("t.cpp", &test),
     ];
     let main = "#include \"b.h\"\nint t();\nint main() { return legacy::g(1) + t(); }\n";
     for standard in ["c++20", "c++23"] {
-        let root = test_root(&format!("wp636-library-owned-{standard}"));
+        let root = test_root(&format!("wp636-library-{name}-{standard}"));
         let options = ["--judged-control"];
         let summary = run_configured(&root, "", main, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_OWN=0\"");
             fs::write(db, raw.replace("\"-std=c++20\"", &flags)).unwrap();
         });
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let stay = "unverified: Indeterminate: all of t.cpp: legacy::q()";
-        assert_eq!(causes(&root, &summary), [stay]);
+        let first = ["t.cpp: unverified: Indeterminate"];
+        answered(&root, &summary, &first, "refusal_free", stays);
         same_value(standard, &root, &summary, 12);
         // `same_value` wrote the image. The library is beside it, as in the tree.
         let image = root.join("image");
@@ -197,13 +197,34 @@ int t() { return legacy::q(); }\n",
         for (dir, value) in [(root.join("src"), 12), (image, 45)] {
             let mut clang = oracle::oracle().link();
             clang.args([&format!("-std={standard}"), "-DLIB_OWN=1", "-I"]).arg(&dir);
-            clang.args(["b.cpp", "m.cpp", "t.cpp"].map(|unit| dir.join(unit)));
+            clang.args(["a.cpp", "b.cpp", "m.cpp", "t.cpp"].map(|unit| dir.join(unit)));
             let out = clang.arg("-o").arg(root.join("prog")).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let status = proc::program(root.join("prog")).status().unwrap();
             assert_eq!(status.code(), Some(value));
         }
     }
+}
+
+/// KNOWN WRONG, WP-242.
+#[test]
+fn wp636_known_wrong_a_skipped_include_of_an_owned_file_is_forgotten() {
+    let stays = ["unverified: Indeterminate: all of t.cpp: legacy::q()"];
+    forgets_the_include("owned", "", "lib()", &stays);
+}
+
+/// KNOWN WRONG, WP-242: the open world, in which another build may take the
+/// include that this run skips. The file also calls a function of a shared
+/// header, which has to stay before the file is asked nothing any more. With
+/// WP-242 the image is withheld in the open world (`gate_rejected`), and this
+/// test pins that end.
+#[test]
+fn wp636_known_wrong_open_world_a_skipped_include_beside_a_shared_header() {
+    let stays = [
+        "unverified: Indeterminate: all of t.cpp: legacy::q()",
+        "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
+    ];
+    forgets_the_include("owned-shared", "#include \"a.h\"\n", "lib() + f()", &stays);
 }
 
 const STREAM_H: &str = "#ifndef DEP_D_H

@@ -4,6 +4,7 @@ use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::{causes, control, same_value, stays};
 use super::*;
+use std::collections::BTreeSet;
 
 /// With the default budget. The program returns `value` before and after.
 fn run(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32) -> Run {
@@ -40,7 +41,8 @@ int n() { return legacy::solo() + legacy::Alone{2}.v; }\n";
 /// tried.
 #[test]
 fn wp636_a_rejected_reader_costs_what_it_reads_and_not_the_run() {
-    let alias = "#include \"h.h\"\nnamespace L = legacy;\nint n();\nint main() { return L::h() + n(); }\n";
+    let alias =
+        "#include \"h.h\"\nnamespace L = legacy;\nint n();\nint main() { return L::h() + n(); }\n";
     let own = "#include \"h.h\"\nnamespace L = legacy;
 namespace legacy { int mine() { return 0; } }\nint n();
 int main() { return L::h() + legacy::mine() + n(); }\n";
@@ -183,5 +185,126 @@ fn wp636_two_searches_share_one_budget_and_one_count() {
         assert_eq!(get_u64(control, "judgments"), Some(1));
         assert_eq!(get_u64(&rows(control, "stays")[0], "judgments"), Some(1));
         assert_eq!(passes(&run), 2);
+    }
+}
+
+/// A script that reads only the summary sees that an image was rejected, by
+/// which reader, for which row, and what stayed for it. That is so if nothing
+/// is left to publish, which ends like a run with nothing to do, and if
+/// the rest is published.
+#[test]
+fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
+    let use_ = "#include \"h.h\"\nnamespace L = legacy;\n";
+    let alone = format!("{use_}int main() {{ return L::h(); }}\n");
+    let beside = format!("{use_}int n();\nint main() {{ return L::h() + n(); }}\n");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (name, main, extra, stop, movers, value) in [
+            ("fields-none", &alone, &[("h.h", OWN)][..], "base_verified", 0, 2),
+            ("fields-rest", &beside, &[("h.h", OWN), ("n.cpp", ALONE)], "refusal_free", 2, 5),
+        ] {
+            let run = run(name, standard, main, extra, value);
+            let summary = &run.summary;
+            assert_eq!(run.stop(), stop, "{name}: {summary:?}");
+            assert_eq!(run.side("movers").len(), movers, "{name}");
+            assert_eq!(rows(summary, "changed_files").is_empty(), movers == 0, "{name}");
+            let [stay] = rows(control(summary), "stays") else { panic!("{summary:?}") };
+            let file = run.root.join("src/m.cpp");
+            let file = file.to_str().unwrap();
+            let [unit] = rows(stay, "units") else { panic!("{stay:?}") };
+            assert_eq!(
+                ["name", "reason"].map(|key| get_str(unit, key).unwrap()),
+                ["legacy::h()", "inputs"]
+            );
+            let [of] = rows(stay, "files") else { panic!("{stay:?}") };
+            assert_eq!(
+                ["main", "reason", "why"].map(|key| get_str(of, key).unwrap()),
+                [file, "inputs", "diagnostic: expected namespace name"]
+            );
+            assert_eq!(get_u64(of, "held"), Some(1));
+            let why = stay.get("unpublished").unwrap();
+            assert_eq!(why.get("publishable"), Some(&Value::Bool(false)));
+            let [reader] = rows(why, "readers") else { panic!("{stay:?}") };
+            assert_eq!(get_str(reader, "main"), Some(file));
+            let [row] = rows(reader, "rows") else { panic!("{reader:?}") };
+            assert_eq!(get_str(row, "row"), Some("ROW"), "{row:?}");
+            assert_eq!(get_str(row, "reason"), Some("diagnostic"));
+            let evidence = row.get("evidence").unwrap();
+            assert_eq!(get_str(evidence, "message"), Some("expected namespace name"));
+            let [site] = rows(evidence, "sites") else { panic!("{row:?}") };
+            assert_eq!(get_str(site, "path"), Some(file));
+            assert_eq!(get_u64(site, "lo"), main.find("legacy").map(|at| at as u64), "{site:?}");
+        }
+    }
+}
+
+/// The lines about the judged control that the run printed.
+fn said(run: &Run) -> String {
+    let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+    let ours = |l: &&str| ["judged control:", "first rejected"].iter().any(|s| l.starts_with(s));
+    let lines: Vec<_> = text.lines().filter(ours).collect();
+    lines.join("\n").replace(run.root.join("src").to_str().unwrap(), "")
+}
+
+/// A run that writes nothing does not print that it published. The reader is
+/// named with the cause if its file is what stays, and with the kind of its
+/// first row if a unit is. A run with nothing to move has no reader to name.
+#[test]
+fn wp636_a_run_that_writes_nothing_does_not_print_published() {
+    let file = "#include \"h.h\"\nnamespace L = legacy;\nint main() { return L::h(); }\n";
+    let unit = "#include \"dep/dep.h\"\nnamespace legacy { int f() { return K() + 1; } }
+int main() { return legacy::f(); }\n";
+    let nothing = "#include \"dep/dep.h\"\nint main() { return legacy::only() + 1; }\n";
+    let extra = [("h.h", OWN), ("dep/dep.h", ONLY)];
+    for standard in ["c++20", "c++23"] {
+        for (name, main, extra, lines) in [
+            (
+                "said-file",
+                file,
+                &extra[..1],
+                "judged control: nothing to publish, 1 judgment(s)
+first rejected /m.cpp: diagnostic: expected namespace name",
+            ),
+            (
+                "said-unit",
+                unit,
+                &extra[1..],
+                "judged control: nothing to publish, 1 judgment(s)
+first rejected /m.cpp: diagnostic",
+            ),
+            (
+                "said-nothing",
+                nothing,
+                &extra[1..],
+                "judged control: nothing to publish, 1 judgment(s)",
+            ),
+        ] {
+            let run = run(name, standard, main, extra, 2);
+            assert_eq!(said(&run), lines, "{name}");
+            assert_eq!(run.stop(), "base_verified", "{name}: {:?}", run.summary);
+            assert_eq!(get_str(control(&run.summary), "stop"), Some("published"), "{name}");
+        }
+    }
+}
+
+/// Of several passes the lines are about the one that is published. The last
+/// one here has nothing to move any more, and that is not said of the run.
+#[test]
+fn wp636_a_pass_with_nothing_to_move_does_not_hide_the_published_one() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return K(); } int g() { return 1; } }
+int main() { return legacy::f() + legacy::g(); }\n";
+    let options = ["--judged-control", "--passes", "3"];
+    let extra = [("dep/dep.h", ONLY)];
+    for standard in ["c++20", "c++23"] {
+        let flags = [&*format!("-std={standard}")];
+        let tag = format!("wp636-readers-passes-{standard}");
+        let run = migrate_limited("40", &flags, &tag, main, &extra, "", &options);
+        same_value(standard, &run.root, &run.summary, 2);
+        let passes = rows(&run.summary, "passes");
+        let states: Vec<_> = passes.iter().map(|pass| get_str(pass, "state").unwrap()).collect();
+        assert_eq!(states, ["banked", "no_advance"]);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(said(&run), "judged control: published, 1 judgment(s)");
+        assert_eq!(run.side("movers").len(), 1);
     }
 }

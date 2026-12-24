@@ -3,6 +3,7 @@
 //! after ([`migrate_at`]).
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, steps_change_files};
+use super::wp636_stays::answered;
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -30,13 +31,32 @@ struct Program<'a> {
     name: &'a str,
     header: &'a str,
     units: [&'a str; 3],
-    /// The macros that the published image has the new name in, in both
-    /// ladder modes. Without one, no mode publishes anything.
-    macros: &'a [&'a str],
+    end: End<'a>,
 }
 
-const STAYS: &[&str] = &[];
-const MOVES: &[&str] = &["EXPECT_TAKE"];
+/// How a program ends, in both ladder modes.
+#[derive(Clone, Copy)]
+enum End<'a> {
+    /// The published image has the new name in these macros.
+    Moves(&'a [&'a str]),
+    /// Nothing is published. The judged control rejected an image for these
+    /// rows, and then this stays.
+    Stays(&'a [&'a str], &'a str),
+}
+use End::{Moves, Stays};
+
+const MOVES: End = Moves(&["EXPECT_TAKE"]);
+/// The second reader selects another overload in the image.
+const CHANGED: &[&str] = &["b.cpp: finding: Changed"];
+const STAYS: End = Stays(CHANGED, BOTH_STAY);
+const BOTH_STAY: &str = "finding: Changed: all that b.cpp reads: \
+legacy::detail::Take(int); legacy::detail::Take(long)";
+/// No reader finds the old namespace.
+const NO_LEGACY: &[&str] = &[
+    "b.cpp: diagnostic: use of undeclared identifier 'legacy'",
+    "c.cpp: diagnostic: use of undeclared identifier 'legacy'",
+    "m.cpp: diagnostic: use of undeclared identifier 'legacy'",
+];
 
 /// The macros that the patch writes again.
 fn macros(run: &Run) -> Vec<&str> {
@@ -50,15 +70,19 @@ impl Program<'_> {
         let extra =
             [("t.h", self.header), ("lib.cpp", LIB), ("b.cpp", &units[1]), ("c.cpp", &units[2])];
         for standard in STANDARDS {
-            for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
-            {
-                let stop = if self.macros.is_empty() { stop } else { "refusal_free" };
+            for mode in ["--judged-control", "--site-ladders"] {
+                let (stop, written) = match self.end {
+                    Moves(written) => ("refusal_free", written),
+                    Stays(..) => ("base_verified", &[][..]),
+                };
                 let tag = format!("wp610-{}-{standard}{mode}", self.name);
                 let run = migrate_at(standard, &tag, &units[0], &extra, "", &[mode], None);
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
-                assert_eq!(macros(&run), self.macros, "{tag}: {}", run.patch);
-                assert_eq!(run.patch.is_empty(), self.macros.is_empty(), "{tag}: {}", run.patch);
+                assert_eq!(macros(&run), written, "{tag}: {}", run.patch);
+                assert_eq!(run.patch.is_empty(), written.is_empty(), "{tag}: {}", run.patch);
+                if let (Stays(first, stays), "--judged-control") = (self.end, mode) {
+                    answered(&run.root, &run.summary, first, stop, &[stays]);
+                }
             }
         }
     }
@@ -76,7 +100,7 @@ fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
         name: "one-of-two",
         header: &format!("{STR}{TWO}"),
         units: [MAIN, &b, "int c() { return EXPECT_TAKE(1L); }\n"],
-        macros: STAYS,
+        end: Stays(&["b.cpp: finding: Changed x2"], BOTH_STAY),
     }
     .check();
 }
@@ -93,8 +117,8 @@ fn wp610_a_better_match_in_an_operand_of_sizeof_counts() {
   return 1;
 }
 int c() { return EXPECT_TAKE(1L) + d<char>() + d<int>(); }\n";
-    Program { name: "sizeof", header: &format!("{STR}{TWO}"), units: [MAIN, &b, c], macros: STAYS }
-        .check();
+    let end = Stays(&["b.cpp: binding", "b.cpp: finding: Changed"], BOTH_STAY);
+    Program { name: "sizeof", header: &format!("{STR}{TWO}"), units: [MAIN, &b, c], end }.check();
 }
 
 const TEMPLATES: &str = "namespace legacy { namespace detail {
@@ -115,10 +139,14 @@ int c() { return EXPECT_TAKE('a'); }\n";
 template <class T> inline int Take(const T *) { return 9; }
 } }\n";
     let b = "int b() { const int v = 1; return EXPECT_TAKE(&v); }\n";
-    for (name, b, macros) in
-        [("specialization", b, MOVES), ("better-template", &format!("{better}{b}"), STAYS)]
+    let stays = Stays(
+        CHANGED,
+        "finding: Changed: all that b.cpp reads: legacy::detail::Take; legacy::detail::Take",
+    );
+    for (name, b, end) in
+        [("specialization", b, MOVES), ("better-template", &format!("{better}{b}"), stays)]
     {
-        Program { name, header: &format!("{STR}{TEMPLATES}"), units: [MAIN, b, c], macros }.check();
+        Program { name, header: &format!("{STR}{TEMPLATES}"), units: [MAIN, b, c], end }.check();
     }
 }
 
@@ -141,7 +169,7 @@ fn wp610_an_expansion_through_another_macro() {
             name,
             header: &format!("{STR}{TWO}{WRAPPERS}"),
             units: [MAIN, b, "int c() { return EXPECT_TAKE(1L); }\n"],
-            macros: MOVES,
+            end: MOVES,
         }
         .check();
     }
@@ -160,10 +188,16 @@ fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
     let int = "int c() { return EXPECT_TAKE(2); }\n";
     let deep = "int b(); int c();
 int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
-    for (name, declared, units, macros) in [
-        ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], STAYS),
-        ("one-inner", one, [MAIN, INNER, int], &["INNER", "EXPECT_TAKE"][..]),
-        ("one-self", one, [MAIN, "int b() { return EXPECT_TAKE(EXPECT_TAKE(1)); }\n", int], STAYS),
+    let stays = Stays(CHANGED, "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)");
+    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
+    let all = format!(
+        "{undeclared} m.cpp reads; {undeclared} b.cpp reads; {undeclared} c.cpp reads: \
+         legacy::detail::Take(int); legacy::detail::Take(long)"
+    );
+    for (name, declared, units, end) in [
+        ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], stays),
+        ("one-inner", one, [MAIN, INNER, int], Moves(&["INNER", "EXPECT_TAKE"])),
+        ("one-self", one, [MAIN, "int b() { return EXPECT_TAKE(EXPECT_TAKE(1)); }\n", int], stays),
         (
             "deep",
             TWO,
@@ -172,10 +206,10 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
                 "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
                 "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
             ],
-            STAYS,
+            Stays(NO_LEGACY, &all),
         ),
     ] {
-        Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, macros }.check();
+        Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, end }.check();
     }
 }
 
@@ -187,7 +221,7 @@ fn wp610_a_nested_call_with_a_better_match() {
         name: "nested-better",
         header: &format!("{STR}{TWO}{WRAPPERS}"),
         units: [MAIN, &b, "int c() { return SECOND(1L); }\n"],
-        macros: STAYS,
+        end: STAYS,
     }
     .check();
 }
@@ -212,13 +246,8 @@ inline int Take({ty}) {{ return 9; }}
 int c() {{ return legacy::q::in(); }}\n",
         shadow("long")
     );
-    Program {
-        name: "shadow",
-        header: &format!("{STR}{TWO}"),
-        units: [MAIN, &b, &c],
-        macros: MOVES,
-    }
-    .check();
+    Program { name: "shadow", header: &format!("{STR}{TWO}"), units: [MAIN, &b, &c], end: MOVES }
+        .check();
 }
 
 /// `SHOW` puts the text in a string and calls nothing.
@@ -233,7 +262,7 @@ fn wp610_a_string_of_another_macro_without_the_call() {
             "int b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n",
             "int c() { return EXPECT_TAKE(1L); }\n",
         ],
-        macros: MOVES,
+        end: MOVES,
     }
     .check();
 }
@@ -247,11 +276,16 @@ fn wp610_a_dependent_call_with_a_better_match() {
         format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
     let b = format!("{SHORT}{template}int b() {{ return d(short(1)) + d(1L); }}\n");
     let c = format!("{template}int c() {{ return d(1L); }}\n");
-    for (name, units) in [
-        ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"]),
-        ("only-dependent", [&main, &b, &c]),
+    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
+    let all = format!(
+        "{undeclared} b.cpp reads; {undeclared} m.cpp reads; {undeclared} c.cpp reads: \
+         legacy::detail::Take(int); legacy::detail::Take(long)"
+    );
+    for (name, units, end) in [
+        ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], STAYS),
+        ("only-dependent", [&main, &b, &c], Stays(NO_LEGACY, &all)),
     ] {
-        Program { name, header: &format!("{STR}{TWO}"), units, macros: STAYS }.check();
+        Program { name, header: &format!("{STR}{TWO}"), units, end }.check();
     }
 }
 
@@ -262,11 +296,11 @@ fn wp610_two_names_in_one_text() {
     let main = "int b(); int c(); int main() { return BOTH(1L, 1) * 10 + b() + c(); }\n";
     let c = "int c() { return BOTH(1, 1) + BOTH(1L, 1L) + EXPECT_TAKE(1L); }\n";
     let better = format!("{SHORT}int b() {{ return BOTH(1, short(1)) + 7; }}\n");
-    for (name, b, macros) in [
-        ("two-names", "int b() { return BOTH(1, 1L) + 5; }\n", &["EXPECT_TAKE", "BOTH"][..]),
+    for (name, b, end) in [
+        ("two-names", "int b() { return BOTH(1, 1L) + 5; }\n", Moves(&["EXPECT_TAKE", "BOTH"])),
         ("two-names-better", &better, STAYS),
     ] {
-        Program { name, header: &format!("{STR}{TWO}{both}"), units: [main, b, c], macros }.check();
+        Program { name, header: &format!("{STR}{TWO}{both}"), units: [main, b, c], end }.check();
     }
 }
 
@@ -313,11 +347,19 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
     let b = unit("int b() { return EXPECT_TAKE(1L); }\n");
     let extra = [("t.h", &*header), ("lib.cpp", LIB), ("b.cpp", &b), ("dep/m.h", own)];
     for standard in STANDARDS {
-        for (mode, stop) in [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
-        {
+        for mode in ["--judged-control", "--site-ladders"] {
             let tag = format!("wp610-read-only-{standard}{mode}");
             let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
-            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+            assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
+            if mode == "--judged-control" {
+                let undeclared = "diagnostic: use of undeclared identifier 'legacy'";
+                let stays = format!(
+                    "{undeclared}: all that m.cpp reads; {undeclared}: all that b.cpp reads: \
+                     legacy::detail::Take(int); legacy::detail::Take(long)"
+                );
+                let first = [NO_LEGACY[0], NO_LEGACY[2]];
+                answered(&run.root, &run.summary, &first, "base_verified", &[&stays]);
+            }
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
         }
     }
@@ -357,14 +399,18 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
                 if name == "own-both" {
                     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-                    assert_eq!(macros(&run), MOVES, "{tag}: {}", run.patch);
+                    assert_eq!(macros(&run), ["EXPECT_TAKE"], "{tag}: {}", run.patch);
                     continue;
                 }
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
+                    let stays =
+                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
+                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
                     let control = report(&run.summary).get("judged_control").unwrap();
-                    let [issue] = rows(control.get("unpublished").unwrap(), "issues") else {
+                    let first = rows(control, "stays")[0].get("unpublished").unwrap();
+                    let [issue] = rows(first, "issues") else {
                         panic!("{tag}: {control:?}");
                     };
                     let what = ["cause", "why"].map(|key| get_str(issue, key).unwrap());

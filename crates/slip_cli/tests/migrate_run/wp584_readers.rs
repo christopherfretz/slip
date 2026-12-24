@@ -4,7 +4,7 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::judged_image;
-use super::wp636_stays::{Then, first_answer, refused_by_gcc, stays};
+use super::wp636_stays::{Then, first_answer, refused_by_gcc, rejection, stays};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -59,6 +59,13 @@ fn judge_within(
     Judged { root, summary, patch }
 }
 
+/// What of [`LIBRARY`] can stay, after what the rejected files declare.
+const REST: &str = "legacy::helper(); \
+legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
+legacy::swap(legacy::Arg &, legacy::Arg &); legacy::swaps; legacy::text()";
+/// The row and the stay of a file whose comparison of two `Arg` is lost.
+const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
+
 /// The first answer of a run that is rejected. It then ends as `then` says.
 fn first(
     tag: &str,
@@ -84,6 +91,11 @@ fn file_name(reader: &Value) -> &str {
 impl Judged {
     fn control(&self) -> &Value {
         report(&self.summary).get("judged_control").unwrap()
+    }
+
+    /// Why the image is not published.
+    fn why(&self) -> &Value {
+        self.control().get("unpublished").unwrap()
     }
 
     fn published(&self) {
@@ -113,7 +125,7 @@ impl Judged {
             let text = get_str(evidence, "kind").or_else(|| get_str(evidence, "message"));
             (get_str(r, "reason").unwrap(), text.unwrap())
         };
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers");
+        let readers = rows(self.why(), "readers");
         readers.iter().map(|r| (file_name(r), rows(r, "rows").iter().map(row).collect())).collect()
     }
 
@@ -162,12 +174,14 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let then = (
-        "rejected",
-        &["unverified: DerivedChanged: \
-           all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)"][..],
-    );
+    let stays = [
+        "unverified: DerivedChanged: \
+         all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
+        &format!("unverified: DerivedChanged: all that m.cpp reads: {REST}"),
+    ];
+    let then = ("base_verified", &stays[..]);
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
+    assert_eq!(rejection(split.why()), ["m.cpp: unverified: DerivedChanged"]);
     let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
     assert_eq!(split.stopped("budget_exhausted"), wanted);
     let c = split.control();
@@ -198,42 +212,35 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
-    let both = run(
-        "blind-changed",
-        changes,
-        breaks,
-        (
-            "rejected",
-            &[
-                "diagnostic: legacy::eq()",
-                "unverified: DerivedChanged: \
-                 all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
-            ],
-        ),
-    );
+    let changed = "unverified: DerivedChanged: all";
+    let lost = format!("diagnostic: {OPERANDS}: all that b.cpp reads: {REST}");
+    let row = format!("b.cpp: diagnostic: {OPERANDS}");
+    let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
+    let all = format!("{changed} that m.cpp reads; {lost}");
+    let stays = ["diagnostic: legacy::eq()", &own, &all];
+    let both = run("blind-changed", changes, breaks, ("base_verified", &stays[..]));
+    assert_eq!(rejection(both.why()), [&*row, "m.cpp: unverified: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
     assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
-    let blind =
-        run("blind-only", "swap(a, b)", breaks, ("rejected", &["diagnostic: legacy::eq()"]));
+    let then = ("refusal_free", &["diagnostic: legacy::eq()", &*lost][..]);
+    let blind = run("blind-only", "swap(a, b)", breaks, then);
+    assert_eq!(rejection(blind.why()), [&*row]);
     let rejected = blind.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
     assert_eq!(blind.unverified(), ("site_blinded", true));
 
-    let alone = run(
-        "changed-only",
-        changes,
-        "a == b",
-        (
-            "rejected",
-            &["unverified: DerivedChanged: \
-               all of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"],
-        ),
+    let own = format!(
+        "{changed} of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"
     );
+    let all = format!("{changed} that m.cpp reads; {}", lost.replace("legacy::Arg'", "Arg'"));
+    let stays = [&*own, &*all];
+    let alone = run("changed-only", changes, "a == b", ("base_verified", &stays[..]));
+    assert_eq!(rejection(alone.why()), ["m.cpp: unverified: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
 
@@ -513,7 +520,7 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
         }
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
         assert_eq!(run.rejected(), wanted, "{name}");
-        let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+        let readers = rows(run.why(), "readers");
         let evidence = get_field(&rows(&readers[0], "rows")[0], "evidence").unwrap();
         for side in ["pre", "post"] {
             let what = get_str(get_field(evidence, side).unwrap(), "what");
@@ -637,7 +644,7 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
 fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, &[&str])) {
     let run = first(name, main, &[("dep/dep.h", DEPK)], policy, then);
     assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-    let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+    let readers = rows(run.why(), "readers");
     assert_eq!(readers.len(), 1, "{name}: {readers:?}");
     let found = rows(&readers[0], "rows").iter().any(|row| {
         let message = get_field(row, "evidence").and_then(|e| get_str(e, "message"));

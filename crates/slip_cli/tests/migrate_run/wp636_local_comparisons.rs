@@ -76,7 +76,8 @@ fn wp636_known_wrong_a_three_way_comparison_made_of_two_operators() {
 template <class T> bool operator<(const T &, const T &) { return false; }
 namespace legacy { inline bool operator<(const ext::G &a, const ext::G &b) { return a.v < b.v; } }
 ";
-    let local = "struct L { ext::G g; std::weak_ordering operator<=>(const L &) const = default; };";
+    let local =
+        "struct L { ext::G g; std::weak_ordering operator<=>(const L &) const = default; };";
     let main = [EQUAL, less, &function(local, "L{{1}} < L{{2}} ? 0 : 40"), CALL].concat();
     known_wrong("two-operators", &main, &[], F, 4);
 }
@@ -140,7 +141,8 @@ namespace legacy { inline bool operator==(const ext::G &a, const ext::G &b) { re
 fn wp636_known_wrong_a_defaulted_equality_in_a_header() {
     let f = function(LOCAL, "L{{1}} == L{{2}} ? 40 : 0").replace("int f()", "inline int f()");
     let header = ["#pragma once\n", EQUAL, &f].concat();
-    let alone = "namespace legacy { int solo() { return 1; } }\nint n() { return legacy::solo(); }\n";
+    let alone =
+        "namespace legacy { int solo() { return 1; } }\nint n() { return legacy::solo(); }\n";
     let main = "#include \"f.h\"\nint n();\nint main() { return legacy::f() + n(); }\n";
     known_wrong("header", main, &[("f.h", &header), ("n.cpp", alone)], F, 5);
 }
