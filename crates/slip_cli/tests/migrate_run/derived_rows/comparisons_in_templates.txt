@@ -1,14 +1,17 @@
-Published with another exit value by the ordinary mode. With site ladders all are
-held: verify does not accept them, wrong image or right.
+The image would return another value. A directive in the lambda names a namespace
+that a header that is not owned has opened, and its row rejects the program
+(WP-602). In an `outer_` program the directive is outside the lambda: the ordinary
+mode publishes the wrong image, and with site ladders it is held, as a right one
+would be, for verify does not accept it. A `control_` program moves.
 The front end selects another `operator==` than g++ and clang++ (WP-650, the
 front end's WP-5557): in an instantiation a defaulted comparison finds the
 operators of its members by argument-dependent lookup only, and the unqualified
 lookup from its `= default` is missing. So it does not see the function that the
 directive finds in the destination. Both images have the same wrong selection,
-and no row can differ. These are the places we hold programs for, not all there
-are: any defaulted comparison inside a template instantiation is suspect until the
-pin holds the front end's WP-5557. The same lambdas outside a template and not
-generic are refused (`defaulted_in_types.txt`).
+and no row of the comparison can differ. These are the places we hold programs
+for, not all there are: any defaulted comparison inside a template instantiation
+is suspect until the pin holds the front end's WP-5557. The same lambdas outside
+a template and not generic are refused (`defaulted_in_types.txt`).
 A name says where the lambda stands; `generic_`: the lambda is generic, in no
 template or in one; `member_`: a member function of the local class compares.
 In an enumerator and in an array bound g++ 14 and clang++ 19 give 7 and then 50.

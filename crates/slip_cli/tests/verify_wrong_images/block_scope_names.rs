@@ -471,8 +471,8 @@ fn a_block_scope_using_declaration_names_a_set() {
 
 /// A member using-declaration of a local class that stands in a function has
 /// shadow units, which compare what it names; the function does not repeat it.
-/// In a lambda it has none
-/// (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`).
+/// In a lambda it has none: only what a defaulted comparison finds is compared
+/// (`a_member_using_declaration_in_a_lambda_that_changes_a_defaulted_comparison_is_rejected`).
 #[test]
 fn a_using_declaration_in_a_local_class_is_compared() {
     let program = |at: &str, spelled: &str| {
