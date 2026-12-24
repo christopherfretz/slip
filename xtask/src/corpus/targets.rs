@@ -1371,6 +1371,9 @@ fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String
                 point.get("alias_count").and_then(Value::as_u64).map(|n| n.to_string()),
             );
         }
+        if let Some(searches) = point.get("judged_control").and_then(Value::as_array) {
+            put("stay_after_reject", Some(migrate::stay_after_reject(searches)));
+        }
     }
 }
 

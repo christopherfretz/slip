@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj,
-    json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj, json_u64,
+    protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
