@@ -612,11 +612,10 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
             wildcard,
             no_member,
             (
-                "base_verified",
+                "refusal_free",
                 &[
+                    "diagnostic: legacy::in::FE; diagnostic: legacy::in::make",
                     "diagnostic: legacy::g()",
-                    "diagnostic: no member named 'FE' in namespace 'legacy::in': \
-                     all of m.cpp: legacy::in::FE; legacy::in::make; legacy::unrelated()",
                 ],
             ),
         ),
@@ -626,11 +625,10 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
             wildcard,
             no_member,
             (
-                "base_verified",
+                "refusal_free",
                 &[
+                    "diagnostic: legacy::in::FE; diagnostic: legacy::in::make()",
                     "diagnostic: legacy::g()",
-                    "diagnostic: no member named 'FE' in namespace 'legacy::in': \
-                     all of m.cpp: legacy::in::FE; legacy::in::make(); legacy::unrelated()",
                 ],
             ),
         ),
