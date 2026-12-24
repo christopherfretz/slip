@@ -624,6 +624,7 @@ is a **dependency entity** if
   matched a key of the translation unit, an unmapped dependency key
   included (`spec/landed/verify/WP-180.md` §9, "Deferral";
   `skipped-v17`, `ownership_observers.rs::wp180_fr3_shared_header_refuses_only_the_matching_tu`).
+  A directive that the change turned (below) is not deferred.
   A first match after the walk decided (a route that keys after it)
   stops the walk (`walk/late-first-match`), in every build. The
   deferral is of a class to keep in view, **a per-translation-unit
@@ -652,18 +653,32 @@ is a **dependency entity** if
   - *Why these directives are enough.* Two preprocessings of one text part
     first at a directive that both reach and that reads something the change
     edited. Any other directive turns only after one of these did, so the
-    reader is already refused. A `__LINE__`, `__COUNTER__` or file name read in an
-    edited file counts as such a read, and so does a definition that
-    `pop_macro` gives back when an edit wrote one of that name. Where an edit may itself have written a
-    directive (its text has a `#`), the read-only openers of rule (2) are
-    asked too.
+    reader is already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
+    `__INCLUDE_LEVEL__` where a file of the reader was edited, and a
+    definition that `pop_macro` gives back when an edit wrote one of that
+    name.
+  - *What an edit takes away.* A `#define` that an edit removes, comments out
+    or undefines leaves nothing to read in the after image. So where the
+    directives of an edited file are not the ones it had, every directive of
+    owned text is compared, and every one that reads a name which owned text
+    defines or undefines in either image. Whether they are is said by the
+    front end's raw tokens of the file's two texts, never by its bytes:
+    directives are compared in order, token by token, and only the text after
+    the name of a `#define` may differ, because the rule above covers it. An
+    edit of the text between directives (a name, a qualifier, a namespace
+    block, a comment) changes no list and asks nothing. A written literal
+    `#include` asks only for the directives that read a name which the file it
+    brings in defines or undefines. A directive found this way whose place the
+    before image never reached is not refused for that: an earlier one
+    decides, and is compared itself.
+  - *Limit.* A removed use of a macro whose replacement holds
+    `_Pragma("pop_macro(...)")` is not seen as a directive.
   - *How it is matched.* A directive is the same one in both images by its
     file, its place in the unedited text and the number of times the
     translation unit reached that place. A file included twice has two
     outcomes and both count; an entry that the before image did not have is
     another outcome. A hand-made tree (`--post`) says no places, so there the
-    lines that differ count as edited. A `#define` that such a tree deletes is
-    not covered: nothing in the after image reads it.
+    lines that differ count as edited.
   - *The before image.* The map shard does not record outcomes, so the before
     image is preprocessed once more, for a reader that has such a directive and
     once however many it has. A reader without one costs nothing.
@@ -672,8 +687,9 @@ is a **dependency entity** if
     directive.
   - The refutation names the edit of the macro, so the ladders can withdraw
     that one edit and publish the rest.
-  - Without a relocation rule nothing is declared that the cause could speak
-    of, and `slip verify` does not ask.
+  - The cause holds for such a reader whether or not a rule matched one of its
+    keys. Without a relocation rule nothing is declared that the cause could
+    speak of, and `slip verify` does not ask.
   **Where the closed world holds** (`migrate.md` §1.1), rule (2)
   makes nothing indeterminate for the builds that are not shown, and section 44
   does not name it (WP-710): every build is an observer of the run, so what

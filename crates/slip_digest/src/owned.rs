@@ -43,7 +43,7 @@ use slip_model::keys::KeyKind;
 use slip_model::ownership::{SkippedGroup, SkippedInclude, SkippedIncludes};
 use slip_model::transform::{FileClass, Ownership};
 
-use crate::openers::{self, BeforeImage, Id, Opener};
+use crate::openers::{self, Asked, BeforeImage, Id, Opener};
 
 use crate::Cause;
 use crate::keys::{KEY_CYCLE, KeyRes, Role, info};
@@ -402,6 +402,9 @@ pub(crate) struct OwnedState {
     /// the walk knows whether a rule matched a key of the translation unit
     /// (`spec/digest.md` §3.4, WP-180 fix round 3; `Walk::apply_pending_taints`).
     pub(crate) pending: Vec<Cause>,
+    /// The change turned a directive: the pending causes hold though no rule
+    /// matched a key.
+    pub(crate) turned: bool,
     pending_opener: Option<(Vec<u8>, u64, u64)>,
     pending_groups: BTreeMap<PendingPlace, PendingEvidence>,
     /// The pending causes were applied.
@@ -1840,6 +1843,7 @@ impl Walk<'_> {
             let row = |&(row, _): &(u32, _)| Some((Id::Row(row), inc.rows.get(row as usize)?.hash));
             hits.extend(res.inclusions.iter().filter_map(row));
             let mut turned = self.turned_openers(inc, res, &hits);
+            self.owned_state.turned |= !turned.is_empty();
             for (id, loc) in hits {
                 let read = turned.iter().position(|t| t.0 == id).map(|i| turned.remove(i).2);
                 if read.is_none() && self.closed_world() {
@@ -1873,7 +1877,9 @@ impl Walk<'_> {
     /// reach and that reads a definition the change edited, so only those are
     /// asked for, in owned and in read-only text. Where the change wrote a
     /// directive of its own, the openers of read-only text that an owned macro
-    /// decides are asked for too (`hits` and [`WalkResult::decided`]).
+    /// decides are asked for too (`hits` and [`WalkResult::decided`]), and
+    /// where it may have taken one away, all that owned text can decide
+    /// ([`openers::asked`]).
     ///
     /// [`WalkResult::decided`]: crate::macro_walk::WalkResult::decided
     fn turned_openers(
@@ -1884,22 +1890,28 @@ impl Walk<'_> {
     ) -> Vec<(Id, Loc, Vec<u32>)> {
         let Some(policy) = self.read_only.skipped else { return Vec::new() };
         let (sm, path) = (self.sm, self.subject_path);
-        let (mut asked, wrote_directive) = openers::asked(inc, sm, path, policy.before);
-        if wrote_directive {
+        let mut owned = |file: FileId| self.file_class(file) != Class::ReadOnly;
+        let found = openers::asked(inc, sm, path, policy.before, &mut owned);
+        let (mut asked, mut others) = (found.read, found.others);
+        if found.wrote_directive {
             for id in hits.iter().map(|h| h.0).chain(res.decided.iter().map(|&c| Id::Cond(c))) {
                 asked.entry(id).or_insert_with(|| res.roots_of(id));
             }
         }
-        if asked.is_empty() {
+        if asked.is_empty() && others.is_empty() {
             return Vec::new();
         }
-        let ids: HashSet<Id> = asked.keys().copied().collect();
+        others.extend(asked.keys().map(|&id| (id, Asked::Always)));
+        // An opener without a place is refused only where it had to be found.
+        let ids = others;
         let (found, openers): (Vec<Id>, Vec<Opener>) =
-            openers::decided(inc, sm, path, &ids).into_iter().unzip();
+            openers::decided(inc, sm, path, ids).into_iter().unzip();
         let answers = if openers.is_empty() { Vec::new() } else { policy.before.same(&openers) };
         for (id, same) in found.into_iter().zip(answers) {
             if same {
                 asked.remove(&id);
+            } else {
+                asked.entry(id).or_insert_with(|| res.roots_of(id));
             }
         }
         let mut turned: Vec<(Id, Loc, Vec<u32>)> = Vec::new();

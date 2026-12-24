@@ -234,6 +234,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             .filter(|p| p.shard.outcome.status == Status::Ok)
             .and_then(|p| p.shard.inputs.as_deref()),
         pre.as_ref().map(|p| &p.buffers),
+        params.declared.files(),
     );
     let walk = VerifyWalk {
         ladders,
@@ -3690,7 +3691,7 @@ mod tests {
             params: &params,
             observer: &observer,
             pre: None,
-            before: &openers::Before::new(&params.image, &observer, 0, None, None),
+            before: &openers::Before::new(&params.image, &observer, 0, None, None, None),
             active_openings: &[],
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),

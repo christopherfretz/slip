@@ -256,8 +256,9 @@ fn changed(a: &[&[u8]], b: &[&[u8]]) -> Vec<Change> {
     changes(a.len(), b.len(), &common(&ai, &bi))
 }
 
-/// The lines that differ between two texts of one file, as the spans an
-/// overlay would give for them.
+/// The lines that differ between two texts of one file, without what the old
+/// and the new ones begin and end with alike, as the spans an overlay would
+/// give for them.
 pub fn line_spans(pre: &[u8], post: &[u8]) -> Vec<OverlaySpan> {
     let (a, b) = (lines(pre), lines(post));
     let starts = |lines: &[&[u8]]| -> Vec<u64> {
@@ -269,13 +270,36 @@ pub fn line_spans(pre: &[u8], post: &[u8]) -> Vec<OverlaySpan> {
         std::iter::once(0).chain(ends).collect()
     };
     let (sa, sb) = (starts(&a), starts(&b));
-    let span = |c: Change| OverlaySpan {
-        pre_lo: sa[c.alo],
-        pre_hi: sa[c.ahi],
-        post_lo: sb[c.blo],
-        post_hi: sb[c.bhi],
+    let span = |c: Change| {
+        let (pre_lo, pre_hi) = (sa[c.alo], sa[c.ahi]);
+        let (post_lo, post_hi) = (sb[c.blo], sb[c.bhi]);
+        let old = &pre[pre_lo as usize..pre_hi as usize];
+        let new = &post[post_lo as usize..post_hi as usize];
+        let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let (old, new) = (&old[head..], &new[head..]);
+        let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        let (head, tail) = (head as u64, tail as u64);
+        OverlaySpan {
+            pre_lo: pre_lo + head,
+            pre_hi: pre_hi - tail,
+            post_lo: post_lo + head,
+            post_hi: post_hi - tail,
+        }
     };
-    changed(&a, &b).into_iter().map(span).collect()
+    let mut out = Vec::new();
+    for c in changed(&a, &b) {
+        if c.ahi - c.alo != c.bhi - c.blo {
+            out.push(span(c));
+            continue;
+        }
+        // As many lines as before: each stands for its own.
+        for (alo, blo) in (c.alo..c.ahi).zip(c.blo..c.bhi) {
+            if a[alo] != b[blo] {
+                out.push(span(Change { alo, ahi: alo + 1, blo, bhi: blo + 1 }));
+            }
+        }
+    }
+    out
 }
 
 /// The file section of one file: its two header lines and its hunks.
@@ -428,8 +452,10 @@ mod tests {
             spans.map(|s| [s.pre_lo, s.pre_hi, s.post_lo, s.post_hi]).collect()
         };
         assert_eq!(spans("a\nb\n", "a\nb\n"), [[0; 4]; 0]);
-        assert_eq!(spans("a\nb\nc\n", "a\nxyz\nc\n"), [[2, 4, 2, 6]]);
-        assert_eq!(spans("a\nb\nc\nd", "a\nc\nd\ne"), [[2, 4, 2, 2], [6, 7, 4, 7]]);
+        assert_eq!(spans("a\nb\nc\n", "a\nxyz\nc\n"), [[2, 3, 2, 5]]);
+        assert_eq!(spans("#if a::b\n", "#if a::c::b\n"), [[7, 7, 7, 10]]);
+        assert_eq!(spans("ab\ncd\n", "ax\ncy\n"), [[1, 2, 1, 2], [4, 5, 4, 5]]);
+        assert_eq!(spans("a\nb\nc\nd", "a\nc\nd\ne"), [[2, 4, 2, 2], [7, 7, 5, 7]]);
         assert_eq!(spans("", "a\n"), [[0, 0, 0, 2]]);
         assert_eq!(spans("a", ""), [[0, 1, 0, 0]]);
     }

@@ -188,7 +188,14 @@ fn post_fields(
     // The stored walk's rows of skipped includes are in its TU digest (WP-242).
     options.resolve_skipped_includes |= !params.declared.rules().is_empty();
     let named = params.skipped_includes.owned_named(params.declared.files(), &params.image);
-    let before = Before::new(&params.image, observer, pre.round, pre.inputs.as_deref(), None);
+    let before = Before::new(
+        &params.image,
+        observer,
+        pre.round,
+        pre.inputs.as_deref(),
+        None,
+        params.declared.files(),
+    );
     let policy = params.skipped_includes.policy(&named, &before);
     let (after, fields) = params
         .image

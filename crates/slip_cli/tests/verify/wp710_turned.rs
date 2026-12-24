@@ -15,9 +15,12 @@ const STAYS: &str = "#if __has_include(DEP_S(dep/x/OWN_NS.h))\n#include \"k.h\"\
 const TURNS: &str = "#if __has_include(DEP_S(dep/y/OWN_NS.h))\n#include \"k.h\"\n#endif\n";
 const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
 
-/// Four readers: `u0` asks only a macro of its command line, the two openers of `u1` stay, one of
-/// `u2` turns, and so does one of `u3`, which includes nothing. The front-end runs of each, and how many the report
-/// counts as verified, as different and as not to be compared.
+/// Six readers. `u0` asks only a macro of its command line, and the two openers
+/// of `u1` stay. One opener turns in each of the others: in a header for `u2`,
+/// in the unit itself for `u3`, by a moved line for `u4` and by an `#include`
+/// that the change wrote for `u5`. The answer is the front-end runs of each,
+/// and how many the report counts as verified, as different and as not to be
+/// compared.
 /// `touch`: the before image is written again after the map.
 fn readers(std: &str, touch: bool) -> (Vec<u64>, [u64; 3]) {
     let f = Fixture::new(&format!("wp710-turned-{std}-{touch}"));
@@ -54,6 +57,22 @@ fn readers(std: &str, touch: bool) -> (Vec<u64>, [u64; 3]) {
         "{{\"directory\": \"{dir}\", \"file\": \"u3.cpp\", \
          \"command\": \"clang++ -std={std} -I. -c u3.cpp\"}}"
     ));
+    // `u4`: no macro is edited, but the line that a condition reads moves.
+    f.write("s/u4.cpp", "#if __LINE__ == 1\n#endif\nint u4(int v) { return v; }\n");
+    f.write("post/u4.cpp", "\n#if __LINE__ == 1\n#endif\nint u4(int v) { return v; }\n");
+    // `u5`: the change writes an `#include`, and what that file defines, which
+    // it does not edit, turns a group of a read-only header.
+    f.both("own/x.h", "#define OWN_X\n");
+    f.both("dep/asks.h", "#ifdef OWN_X\n#include \"k.h\"\n#endif\n");
+    f.write("s/u5.cpp", "#include \"dep/asks.h\"\nint u5(int v) { return v; }\n");
+    let text = "#include \"own/x.h\"\n#include \"dep/asks.h\"\nint u5(int v) { return v; }\n";
+    f.write("post/u5.cpp", text);
+    for unit in ["u4", "u5"] {
+        entries.push(format!(
+            "{{\"directory\": \"{dir}\", \"file\": \"{unit}.cpp\", \
+             \"command\": \"clang++ -std={std} -I. -c {unit}.cpp\"}}"
+        ));
+    }
     f.write("cdb.json", &format!("[{}]", entries.join(",")));
     f.write("t.txt", "relocate old => :: fresh\n");
     let plan = f.parse();
@@ -73,12 +92,14 @@ fn readers(std: &str, touch: bool) -> (Vec<u64>, [u64; 3]) {
     // the place in the first of the readers.
     let named: Vec<&str> =
         out.stdout.lines().filter_map(|l| l.strip_prefix("cause unsupported ")).collect();
-    let observers = if touch { 1 } else { 2 };
+    let observers = if touch { 3 } else { 4 };
     assert_eq!(named.len(), 1, "{std}: {out:?}");
     let refused = format!("{CAUSE} groups 1 observers {observers} ");
     assert!(named[0].starts_with(&refused), "{std}: {out:?}");
     let first = |place: &str| out.stdout.contains(&format!("{place} order "));
-    assert!(first("/s/u3.cpp:5:1") || !touch && first("/s/dep/turns.h:10:1"), "{std}: {out:?}");
+    let turned = ["/s/u3.cpp:5:1", "/s/u4.cpp:2:1", "/s/dep/asks.h:1:1"];
+    let in_header = !touch && first("/s/dep/turns.h:10:1");
+    assert!(in_header || turned.into_iter().any(first), "{std}: {out:?}");
     let record = Fixture::run_record(&out);
     let mut units = f.observers(&plan);
     units.sort_by(|a, b| a.1.cmp(&b.1));
@@ -89,20 +110,21 @@ fn readers(std: &str, touch: bool) -> (Vec<u64>, [u64; 3]) {
     (runs, ["verified", "mismatch", "unverifiable"].map(count))
 }
 
-/// `u1` is parsed once more for its two openers. The third parse of `u2` and
-/// `u3` is the one that every refused reader has, for the places of the report.
+/// `u1` is parsed once more for its two openers. The third parse of
+/// `u2` to `u5` is the one that every refused reader has, for the places of the report.
 #[test]
 fn one_more_parse_for_a_reader_whose_directives_the_change_could_turn() {
     for std in ["c++17", "c++20", "c++23"] {
-        assert_eq!(readers(std, false), (vec![1, 2, 3, 3], [2, 2, 0]), "{std}");
+        assert_eq!(readers(std, false), (vec![1, 2, 3, 3, 3, 3], [2, 4, 0]), "{std}");
     }
 }
 
-/// The before image no longer reads what the map did: `u1` is not accepted
-/// though its openers stay, and `u0`, which asks nothing, is.
+/// The before image no longer reads what the map did: where the change stands
+/// is not known, and no reader is accepted, though the openers of `u1` stay and
+/// `u0` asks nothing that the change wrote.
 #[test]
 fn a_before_image_with_other_inputs_than_the_map_is_not_compared() {
     for std in ["c++17", "c++20", "c++23"] {
-        assert_eq!(readers(std, true), (vec![1, 3, 3, 3], [1, 1, 2]), "{std}");
+        assert_eq!(readers(std, true), (vec![3; 6], [0, 3, 3]), "{std}");
     }
 }

@@ -8,17 +8,15 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use slip_digest::{BeforeImage, Edits, Opener};
+use slip_digest::{BeforeImage, Edits, Opener, directive_edits};
 use slip_kiln::{ParseOptions, observer_frontend_runs};
 use slip_model::hash::content_digest;
 use slip_model::overlay::{OverlaySpan, kept_pre_offset};
+use slip_model::transform::{FileClass, Ownership};
 use slip_model::{FileRef, Observer, Phase, Status};
 
 use super::first_difference;
 use crate::image::{Image, Side};
-
-/// The changed places of one file.
-type Spans = Arc<[OverlaySpan]>;
 
 /// One reader's before image, asked by every walk of its after image.
 pub(crate) struct Before<'a> {
@@ -29,8 +27,10 @@ pub(crate) struct Before<'a> {
     inputs: Option<&'a [FileRef]>,
     /// The files that an earlier pass changed.
     buffers: Option<&'a BTreeMap<Vec<u8>, Arc<[u8]>>>,
-    /// The changed lines of a tree's files, `None` where they are not known.
-    lines: Mutex<BTreeMap<Vec<u8>, Option<Spans>>>,
+    /// Whose files are read-only.
+    ownership: Option<&'a Ownership>,
+    /// The edits of every file asked for.
+    known: Mutex<BTreeMap<Vec<u8>, Edits>>,
     /// The last question and its answer: a later walk of the same after image
     /// asks the same.
     said: Mutex<Option<(Vec<Opener>, Vec<bool>)>>,
@@ -44,9 +44,10 @@ impl<'a> Before<'a> {
         round: u64,
         inputs: Option<&'a [FileRef]>,
         buffers: Option<&'a BTreeMap<Vec<u8>, Arc<[u8]>>>,
+        ownership: Option<&'a Ownership>,
     ) -> Self {
-        let (lines, said, runs) = (Mutex::default(), Mutex::default(), AtomicU64::new(0));
-        Before { image, observer, round, inputs, buffers, lines, said, runs }
+        let (known, said, runs) = (Mutex::default(), Mutex::default(), AtomicU64::new(0));
+        Before { image, observer, round, inputs, buffers, ownership, known, said, runs }
     }
 
     /// The front-end runs made for the answers.
@@ -60,7 +61,7 @@ impl<'a> Before<'a> {
             asked.iter().map(|opener| self.unedited(opener)).collect();
         let known: Vec<Opener> = placed.iter().flatten().cloned().collect();
         if known.is_empty() {
-            return None;
+            return Some(asked.iter().map(|o| !o.must_match()).collect());
         }
         let entries: Vec<_> = self
             .buffers
@@ -81,7 +82,11 @@ impl<'a> Before<'a> {
             None,
             |unit, _| {
                 let paths = |file| unit.real_path(file).map(<[u8]>::to_vec).unwrap_or_default();
-                Some(slip_digest::same_outcomes(unit.inclusions()?, unit.sm(), &paths, &known))
+                let owned = |path: &[u8]| {
+                    self.ownership.is_none_or(|o| o.class(path) != FileClass::ReadOnly)
+                };
+                let (inc, sm) = (unit.inclusions()?, unit.sm());
+                Some(slip_digest::same_outcomes(inc, sm, &paths, &owned, &known))
             },
         );
         self.runs.fetch_add(observer_frontend_runs() - before, Ordering::Relaxed);
@@ -91,58 +96,59 @@ impl<'a> Before<'a> {
             return None;
         }
         let mut same = same.flatten()?.into_iter();
-        Some(placed.iter().map(|p| p.is_some() && same.next() == Some(true)).collect())
+        // An opener that the edit itself wrote has no outcome before.
+        let same = |(p, o): (&Option<Opener>, &Opener)| match p {
+            Some(_) => same.next() == Some(true),
+            None => !o.must_match(),
+        };
+        Some(placed.iter().zip(asked).map(same).collect())
     }
 
     /// The opener at its place in the before image, when no edit wrote it.
     fn unedited(&self, opener: &Opener) -> Option<Opener> {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let Edits::At { spans, .. } = known.get(&opener.file)? else { return None };
         let mut out = opener.clone();
-        out.offset = kept_pre_offset(&self.known_edits(&opener.file)?, opener.offset)?;
+        out.offset = kept_pre_offset(spans, opener.offset)?;
         Some(out)
     }
 
-    /// The edits of a file that [`BeforeImage::edits`] was asked for, where
-    /// they are known.
-    fn known_edits(&self, file: &[u8]) -> Option<Spans> {
-        if self.image.overlay_of().is_none() {
-            return self.lines.lock().unwrap_or_else(PoisonError::into_inner).get(file)?.clone();
+    /// The edits of `file`, whose after image is `text`. `None`: the reader did
+    /// not read it before, or it is no longer what the map read.
+    fn changed(&self, file: &[u8], text: &str) -> Option<Edits> {
+        let listed = self.image.overlay_of().map(|(_, o)| o.find(file).map(|i| &o.files[i]));
+        if matches!(listed, Some(None)) {
+            return Some(Edits::none());
         }
-        if let Edits::At(spans) = self.edits(file, "") { Some(spans) } else { None }
-    }
-
-    /// The lines that a tree's `file` changed. `None`: the reader did not read
-    /// it before, or it is no longer what the map read.
-    fn changed_lines(&self, file: &[u8], text: &str) -> Option<Spans> {
         let inputs = self.inputs?;
         let at = inputs.binary_search_by(|f| f.path.as_slice().cmp(file)).ok()?;
         let before = inputs[at].content;
         if before == content_digest(text.as_bytes()) {
-            return Some(Arc::from([]));
+            return Some(Edits::none());
         }
         let bytes = match self.buffers.and_then(|buffers| buffers.get(file)) {
             Some(bytes) => Arc::clone(bytes),
             None => std::fs::read(std::ffi::OsStr::from_bytes(file)).ok()?.into(),
         };
-        (content_digest(&bytes) == before)
-            .then(|| slip_apply::line_spans(&bytes, text.as_bytes()).into())
+        if content_digest(&bytes) != before {
+            return None;
+        }
+        let spans: Arc<[OverlaySpan]> = match listed.flatten() {
+            // Version 1 does not say where.
+            Some(file) if file.spans.is_empty() && file.pre != file.post => return None,
+            Some(file) => file.spans.as_slice().into(),
+            None => slip_apply::line_spans(&bytes, text.as_bytes()).into(),
+        };
+        let directives = directive_edits(&bytes, text.as_bytes(), &spans);
+        Some(Edits::At { spans, directives })
     }
 }
 
 impl BeforeImage for Before<'_> {
     fn edits(&self, file: &[u8], text: &str) -> Edits {
-        if let Some((_, overlay)) = self.image.overlay_of() {
-            return overlay.find(file).map_or_else(
-                || Edits::At([].into()),
-                |i| match &overlay.files[i] {
-                    // Version 1 does not say where.
-                    file if file.spans.is_empty() && file.pre != file.post => Edits::Unknown,
-                    file => Edits::At(file.spans.as_slice().into()),
-                },
-            );
-        }
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = lines.entry(file.to_vec()).or_insert_with(|| self.changed_lines(file, text));
-        known.clone().map_or(Edits::Unknown, Edits::At)
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let edits = || self.changed(file, text).unwrap_or(Edits::Unknown);
+        known.entry(file.to_vec()).or_insert_with(edits).clone()
     }
 
     /// `false` where the two cannot be compared: there is no map shard, the

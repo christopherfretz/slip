@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use slip_kiln::inclusions::{InclusionOutcome, Inclusions, PpDef, PpEventKind};
 use slip_kiln::kiln::pp::CondOutcome;
-use slip_kiln::kiln::source::{FileId, SourceManager};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_kiln::scan::{Directive, directives};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::overlay::OverlaySpan;
@@ -34,38 +35,78 @@ pub trait BeforeImage: Sync {
 #[derive(Clone, Debug)]
 pub enum Edits {
     /// These, ascending; none where the file is as it was.
-    At(Arc<[OverlaySpan]>),
+    At { spans: Arc<[OverlaySpan]>, directives: DirectiveEdits },
     /// It differs, and where is not known.
     Unknown,
+}
+
+/// What the edits of a file do to its directives ([`directive_edits`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirectiveEdits {
+    /// The file no longer has the directives it had.
+    pub changed: bool,
+    /// An edit wrote a directive.
+    pub wrote: bool,
 }
 
 impl Edits {
     /// Whether the file may differ.
     pub(crate) fn any(&self) -> bool {
-        !matches!(self, Edits::At(spans) if spans.is_empty())
+        !matches!(self, Edits::At { spans, .. } if spans.is_empty())
+    }
+
+    /// The file is as it was.
+    #[must_use]
+    pub fn none() -> Edits {
+        Edits::At { spans: Arc::from([]), directives: DirectiveEdits::default() }
     }
 
     /// Whether an edit wrote in `lo..hi` of the after image, or removed text
-    /// there or at `lo`.
+    /// there or at one of its two ends.
     pub(crate) fn touch(&self, lo: u64, hi: u64) -> bool {
         match self {
-            Edits::At(spans) => {
-                spans.iter().any(|s| s.post_lo < hi && s.post_hi.max(s.post_lo + 1) > lo)
-            }
-            Edits::Unknown => true,
-        }
-    }
-
-    /// Whether an edit may have written a directive in `text`.
-    pub(crate) fn wrote_directive(&self, text: &str) -> bool {
-        match self {
-            Edits::At(spans) => spans.iter().any(|s| {
-                let written = text.as_bytes().get(s.post_lo as usize..s.post_hi as usize);
-                written.is_none_or(|written| written.contains(&b'#'))
+            Edits::At { spans, .. } => spans.iter().any(|s| {
+                let removed = s.pre_lo < s.pre_hi && (lo..=hi).contains(&s.post_lo);
+                removed || s.post_lo < hi && s.post_hi > lo
             }),
             Edits::Unknown => true,
         }
     }
+
+    fn directives(&self) -> DirectiveEdits {
+        match self {
+            Edits::At { directives, .. } => *directives,
+            Edits::Unknown => DirectiveEdits { changed: true, wrote: true },
+        }
+    }
+}
+
+/// What the edits `spans` do to the directives of a file, by the front end's
+/// raw tokens of its two texts ([`directives`]). Two lists that say the same
+/// are no change, the text after the name of a `#define` apart, and neither
+/// is a literal `#include` that an edit wrote.
+#[must_use]
+pub fn directive_edits(pre: &[u8], post: &[u8], spans: &[OverlaySpan]) -> DirectiveEdits {
+    let mut out = DirectiveEdits::default();
+    for trigraphs in [false, true] {
+        let (Some(before), Some(after)) = (directives(pre, trigraphs), directives(post, trigraphs))
+        else {
+            return DirectiveEdits { changed: true, wrote: true };
+        };
+        let written = |d: &Directive| {
+            let lo = d.lo as u64;
+            spans.iter().any(|s| (s.post_lo..s.post_hi).contains(&lo))
+        };
+        out.wrote |= after.iter().any(written);
+        let mut before = before.iter().peekable();
+        for d in &after {
+            if before.next_if(|old| d.like(old)).is_none() {
+                out.changed |= !(d.literal_include && written(d));
+            }
+        }
+        out.changed |= before.next().is_some();
+    }
+    out
 }
 
 /// A reader that the change does not touch.
@@ -74,7 +115,7 @@ pub struct Untouched;
 
 impl BeforeImage for Untouched {
     fn edits(&self, _: &[u8], _: &str) -> Edits {
-        Edits::At([].into())
+        Edits::none()
     }
 
     fn same(&self, asked: &[Opener]) -> Vec<bool> {
@@ -103,6 +144,32 @@ pub struct Opener {
     /// How often this translation unit reached the place before.
     nth: u32,
     outcome: Outcome,
+    /// When another outcome counts.
+    asked: Asked,
+}
+
+impl Opener {
+    /// Whether an answer is wanted even where the before image did not reach
+    /// the opener.
+    #[must_use]
+    pub fn must_match(&self) -> bool {
+        self.asked == Asked::Always
+    }
+}
+
+/// Why an opener is compared, and with it when it has turned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// It read what the change edited: unless the before image has the same
+    /// outcome.
+    Always,
+    /// The change may have taken away or written what decides it: if the
+    /// before image has another outcome. Where that never reached it, an
+    /// earlier directive decides.
+    IfReached,
+    /// The same, if owned text of the before image defines or undefines one
+    /// of these names, which it read.
+    IfOwned(Vec<Box<str>>),
 }
 
 /// An opener by its index in the record: a conditional or an inclusion row.
@@ -115,28 +182,42 @@ pub(crate) enum Id {
 /// The subject path of a file of the image.
 type Paths<'a> = &'a dyn Fn(FileId) -> Vec<u8>;
 
-/// The conditionals and inclusion rows that read a definition the change
-/// edited, each with those definitions, and whether an edit may have written a
-/// directive in a file that was read.
+/// The openers to compare, by [`asked`].
+pub(crate) struct AskedFor {
+    /// Those that read a definition the change edited, with it.
+    pub read: HashMap<Id, Vec<u32>>,
+    /// Those that a directive decides which the change may have taken away or
+    /// written.
+    pub others: HashMap<Id, Asked>,
+    /// An edit may have written a directive in a file that was read.
+    pub wrote_directive: bool,
+}
+
+/// The conditionals and computed inclusion rows that the change could turn.
 pub(crate) fn asked(
     inc: &Inclusions,
     sm: &SourceManager,
     paths: Paths<'_>,
     before: &dyn BeforeImage,
-) -> (HashMap<Id, Vec<u32>>, bool) {
+    owned: &mut dyn FnMut(FileId) -> bool,
+) -> AskedFor {
     let mut files: HashMap<FileId, Edits> = HashMap::new();
-    let mut edits = |file: FileId| {
-        let known = files.entry(file);
-        known.or_insert_with(|| before.edits(&paths(file), sm.text(file))).clone()
+    let read_files = inc.main_file.into_iter().chain(inc.rows.iter().filter_map(|r| r.file));
+    // Each is asked for, so that `before` can place the openers.
+    for file in read_files {
+        files.entry(file).or_insert_with(|| before.edits(&paths(file), sm.text(file)));
+    }
+    let wrote_directive = files.values().any(|edits| edits.directives().wrote);
+    let any = files.values().any(Edits::any);
+    let touched = |lo: Loc, hi: Loc| {
+        let Some((file, lo)) = sm.offset_of(lo) else { return false };
+        let hi = sm.offset_of(hi).map_or(lo, |(_, hi)| hi);
+        files.get(&file).is_some_and(|e| e.touch(u64::from(lo), u64::from(hi.max(lo + 1))))
     };
     let stream = &inc.stream;
-    let edited = |def: &PpDef| {
-        // No edit reaches a `-D` or a macro of the front end.
-        let written = def.file.filter(|_| !def.cmdline);
-        let Some((file, lo)) = written.and(sm.offset_of(def.directive.0)) else { return false };
-        let hi = sm.offset_of(def.directive.1).map_or(lo, |(_, hi)| hi);
-        edits(file).touch(u64::from(lo), u64::from(hi.max(lo + 1)))
-    };
+    // No edit reaches a `-D` or a macro of the front end.
+    let edited =
+        |d: &PpDef| d.file.is_some() && !d.cmdline && touched(d.directive.0, d.directive.1);
     let edited: Vec<bool> = stream.defs.iter().map(edited).collect();
     let mut edited_of: HashMap<u32, Vec<u32>> = HashMap::new();
     for (def, _) in edited.iter().enumerate().filter(|&(_, &edited)| edited) {
@@ -158,31 +239,88 @@ pub(crate) fn asked(
         out.dedup();
         out
     };
-    let mut asked = HashMap::new();
+    let mut read = HashMap::new();
     for event in &stream.events {
         let PpEventKind::Cond { cond, reads_lo, reads_hi, .. } = event.kind else { continue };
         let reads = stream.reads.get(reads_lo as usize..reads_hi as usize).unwrap_or_default();
-        let read = edited_reads(&mut reads.iter().filter_map(|r| r.def));
-        // `__LINE__` of a file whose lines the change may have moved.
-        let moved = reads.iter().any(|r| r.state) && event.file.is_some_and(|f| edits(f).any());
-        if !read.is_empty() || moved {
-            asked.insert(Id::Cond(cond), read);
+        let defs = edited_reads(&mut reads.iter().filter_map(|r| r.def));
+        // `__LINE__` and `__COUNTER__` follow what stands before.
+        if !defs.is_empty() || any && reads.iter().any(|r| r.state) {
+            read.insert(Id::Cond(cond), defs);
         }
     }
-    for (&row, read) in &stream.inc_defs {
-        let read = edited_reads(&mut read.iter().copied());
-        if !read.is_empty() {
-            asked.insert(Id::Row(row), read);
+    for (&row, defs) in &stream.inc_defs {
+        let defs = edited_reads(&mut defs.iter().copied());
+        if !defs.is_empty() {
+            read.insert(Id::Row(row), defs);
         }
     }
-    let read_files = inc.main_file.into_iter().chain(inc.rows.iter().filter_map(|r| r.file));
-    let read_files: HashSet<FileId> = read_files.collect();
-    // `before` is asked for every file, so that it can place the openers.
-    let mut wrote_directive = false;
-    for file in read_files {
-        wrote_directive |= edits(file).wrote_directive(sm.text(file));
+    let changed = files.values().any(|edits| edits.directives().changed);
+    let mut others = HashMap::new();
+    if changed || wrote_directive {
+        // Whether an event stands in a file that a written `#include` brought
+        // in, and the names that this owned text or a written directive says.
+        let mut brought = Vec::with_capacity(stream.events.len());
+        let (mut depth, mut entering) = (0u32, false);
+        let (mut written, mut said) = (HashSet::new(), HashSet::new());
+        for event in &stream.events {
+            let name = match event.kind {
+                PpEventKind::Enter => {
+                    depth += u32::from(depth > 0 || entering);
+                    None
+                }
+                PpEventKind::Leave => {
+                    depth = depth.saturating_sub(1);
+                    None
+                }
+                PpEventKind::Define { def } => stream.defs.get(def as usize).map(|d| d.name),
+                PpEventKind::Undef { name, .. } | PpEventKind::Stack { name } => Some(name),
+                _ => None,
+            };
+            let here = touched(event.at, event.at);
+            entering = here && matches!(event.kind, PpEventKind::Inc { .. });
+            brought.push(depth > 0);
+            if let Some(name) = name.filter(|_| event.file.is_some_and(&mut *owned)) {
+                said.insert(name);
+                if here || depth > 0 {
+                    written.insert(name);
+                }
+            }
+        }
+        for (event, &brought) in stream.events.iter().zip(&brought) {
+            let (id, names) = match event.kind {
+                PpEventKind::Cond { cond, reads_lo, reads_hi, .. } => {
+                    let reads = stream.reads.get(reads_lo as usize..reads_hi as usize);
+                    (Id::Cond(cond), reads.unwrap_or_default().iter().map(|r| r.name).collect())
+                }
+                PpEventKind::Inc { row }
+                    if stream.incs.get(row as usize).is_some_and(|i| i.computed) =>
+                {
+                    let defs = stream.inc_defs.get(&row).into_iter().flatten();
+                    let name = |&d: &u32| stream.defs.get(d as usize).map(|d| d.name);
+                    (Id::Row(row), defs.filter_map(name).collect::<Vec<u32>>())
+                }
+                _ => continue,
+            };
+            if read.contains_key(&id) {
+                continue;
+            }
+            let ask = if !brought && names.iter().any(|name| written.contains(name))
+                || changed
+                    && (event.file.is_some_and(&mut *owned)
+                        || names.iter().any(|name| said.contains(name)))
+            {
+                Asked::IfReached
+            } else if changed && !names.is_empty() {
+                let text = |&name: &u32| stream.name_strs.get(name as usize).cloned();
+                Asked::IfOwned(names.iter().filter_map(text).collect())
+            } else {
+                continue;
+            };
+            others.insert(id, ask);
+        }
     }
-    (asked, wrote_directive)
+    AskedFor { read, others, wrote_directive }
 }
 
 /// Every opener at one of `places`, each time it was reached, in
@@ -230,7 +368,8 @@ fn at_places(
         let times = reached.entry((path.clone(), offset)).or_default();
         let nth = *times;
         *times += 1;
-        out.push((id, Opener { file: path.clone(), offset, text: *text, nth, outcome }));
+        let asked = Asked::Always;
+        out.push((id, Opener { file: path.clone(), offset, text: *text, nth, outcome, asked }));
     }
     Some(out)
 }
@@ -241,7 +380,7 @@ pub(crate) fn decided(
     inc: &Inclusions,
     sm: &SourceManager,
     paths: Paths<'_>,
-    ids: &HashSet<Id>,
+    mut ids: HashMap<Id, Asked>,
 ) -> Vec<(Id, Opener)> {
     let mut places: BTreeMap<Vec<u8>, HashSet<u64>> = BTreeMap::new();
     for event in &inc.stream.events {
@@ -250,7 +389,7 @@ pub(crate) fn decided(
             PpEventKind::Inc { row } => Id::Row(row),
             _ => continue,
         };
-        if !ids.contains(&id) {
+        if !ids.contains_key(&id) {
             continue;
         }
         let Some((file, offset)) = sm.offset_of(event.at) else { continue };
@@ -260,27 +399,58 @@ pub(crate) fn decided(
         }
     }
     let mut found = at_places(inc, sm, paths, &places).unwrap_or_default();
-    found.retain(|(id, _)| ids.contains(id));
+    found.retain_mut(|(id, opener)| {
+        let asked = ids.remove(id);
+        asked.map(|asked| opener.asked = asked).is_some()
+    });
     found
 }
 
 /// For each of `asked`, openers of the after image with their offsets in the
-/// before image, whether the before image (`inc`) reached the same place as
-/// often before and had the same outcome there.
+/// before image, whether it did not turn: the before image (`inc`) reached the
+/// same place as often before and had the same outcome there, or the opener is
+/// asked for a reason that does not hold ([`Asked`]). `owned`: whether a file
+/// of the before image is not read-only.
 pub fn same_outcomes(
     inc: &Inclusions,
     sm: &SourceManager,
     paths: Paths<'_>,
+    owned: &dyn Fn(&[u8]) -> bool,
     asked: &[Opener],
 ) -> Vec<bool> {
     let mut places: BTreeMap<Vec<u8>, HashSet<u64>> = BTreeMap::new();
     for opener in asked {
         places.entry(opener.file.clone()).or_default().insert(opener.offset);
     }
-    let found = at_places(inc, sm, paths, &places).unwrap_or_default();
+    let Some(found) = at_places(inc, sm, paths, &places) else { return vec![false; asked.len()] };
     let before: HashMap<_, _> =
         found.iter().map(|(_, o)| ((&o.file, o.offset, o.nth), &o.outcome)).collect();
-    asked.iter().map(|o| before.get(&(&o.file, o.offset, o.nth)) == Some(&&o.outcome)).collect()
+    let stream = &inc.stream;
+    let mut known: HashMap<FileId, bool> = HashMap::new();
+    let mut said: HashSet<&str> = HashSet::new();
+    for event in &stream.events {
+        let name = match event.kind {
+            PpEventKind::Define { def } => stream.defs.get(def as usize).map(|d| d.name),
+            PpEventKind::Undef { name, .. } | PpEventKind::Stack { name } => Some(name),
+            _ => None,
+        };
+        let (Some(name), Some(file)) = (name, event.file) else { continue };
+        if *known.entry(file).or_insert_with(|| owned(&paths(file))) {
+            said.extend(stream.name_strs.get(name as usize).map(|name| &**name));
+        }
+    }
+    let same = |o: &Opener| {
+        let outcome = before.get(&(&o.file, o.offset, o.nth));
+        match &o.asked {
+            Asked::Always => outcome == Some(&&o.outcome),
+            Asked::IfReached => outcome.is_none_or(|&before| *before == o.outcome),
+            Asked::IfOwned(names) => {
+                outcome.is_none_or(|&before| *before == o.outcome)
+                    || !names.iter().any(|name| said.contains(&**name))
+            }
+        }
+    };
+    asked.iter().map(same).collect()
 }
 
 #[cfg(test)]
@@ -291,30 +461,95 @@ mod tests {
 
     #[test]
     fn an_edit_touches_the_bytes_it_wrote_or_removed_text_at() {
-        let span = |post_lo, post_hi| OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo, post_hi };
-        let written = Edits::At([span(4, 7)].into());
+        let at = |pre_hi, post_lo, post_hi| Edits::At {
+            spans: [OverlaySpan { pre_lo: 0, pre_hi, post_lo, post_hi }].into(),
+            directives: DirectiveEdits::default(),
+        };
+        let written = at(0, 4, 7);
         let touched: Vec<u64> = (0..10).filter(|&i| written.touch(i, i + 1)).collect();
         assert_eq!(touched, [4, 5, 6]);
         assert!(written.touch(0, 10) && !written.touch(0, 4));
-        let removed = Edits::At([span(4, 4)].into());
+        // Text removed at the end of a range was its last.
+        let removed = at(1, 4, 4);
         let touched: Vec<u64> = (0..10).filter(|&i| removed.touch(i, i + 1)).collect();
-        assert_eq!(touched, [4]);
-        assert!(!Edits::At([].into()).touch(0, 10) && Edits::Unknown.touch(0, 1));
-        assert!(written.any() && Edits::Unknown.any() && !Edits::At([].into()).any());
+        assert_eq!(touched, [3, 4]);
+        assert!(removed.touch(0, 4) && !removed.touch(0, 3) && !removed.touch(5, 9));
+        assert!(at(1, 4, 7).touch(0, 4));
+        assert!(!Edits::none().touch(0, 10) && Edits::Unknown.touch(0, 1));
+        assert!(written.any() && Edits::Unknown.any() && !Edits::none().any());
+        let directives = DirectiveEdits { changed: true, wrote: true };
+        assert_eq!(Edits::Unknown.directives(), directives);
+        assert_eq!(Edits::none().directives(), DirectiveEdits::default());
+    }
+
+    /// Whether the edit of `text` in `{-` removed `-}` and `{+` written `+}`
+    /// changes the directives, and whether it writes one.
+    fn edited(text: &str) -> (bool, bool) {
+        let (mut pre, mut post, mut spans) = (String::new(), String::new(), Vec::new());
+        let mut rest = text;
+        while let Some(at) = rest.find("{-").into_iter().chain(rest.find("{+")).min() {
+            let removed = rest[at..].starts_with("{-");
+            let end = rest[at + 2..].find(if removed { "-}" } else { "+}" }).unwrap() + at + 2;
+            pre.push_str(&rest[..at]);
+            post.push_str(&rest[..at]);
+            let (pre_lo, post_lo) = (pre.len() as u64, post.len() as u64);
+            if removed { &mut pre } else { &mut post }.push_str(&rest[at + 2..end]);
+            let (pre_hi, post_hi) = (pre.len() as u64, post.len() as u64);
+            spans.push(OverlaySpan { pre_lo, pre_hi, post_lo, post_hi });
+            rest = &rest[end + 2..];
+        }
+        pre.push_str(rest);
+        post.push_str(rest);
+        let out = directive_edits(pre.as_bytes(), post.as_bytes(), &spans);
+        (out.changed, out.wrote)
     }
 
     #[test]
-    fn a_written_hash_may_be_a_directive() {
-        let text = "ab\n#x cd";
-        let wrote = |post_lo, post_hi| {
-            let span = OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo, post_hi };
-            Edits::At([span].into()).wrote_directive(text)
-        };
-        assert!(wrote(0, 4) && wrote(3, 4) && !wrote(0, 3) && !wrote(4, 8));
-        // Not a range of the text: nothing is known.
-        assert!(wrote(7, 9));
-        assert!(Edits::Unknown.wrote_directive("") && !Edits::At([].into()).wrote_directive("#"));
+    fn an_edit_changes_the_directives_of_a_file_or_does_not() {
+        for text in [
+            "",
+            "namespace {-old-}{+fresh+} {}\n#undef A\n",
+            "#define A{- old::b-} {+fresh::b+}\n",
+            "#define A(x{+, y+}) x\n",
+            "#define A 7{- - 7-}\n",
+            "{+namespace x {\n+}#undef A\n{+}\n+}",
+            "// It{+ is+}.\n#undef A\n",
+            "f({+\n+}\"#x\", {-/* #y */-} #z);\n",
+        ] {
+            assert_eq!(edited(text), (false, false), "{text}");
+        }
+        for text in ["{+#include \"a.h\"\n+}#undef A\n", "int a;\n{+#include <a.h>\n\n+}int b;\n"] {
+            assert_eq!(edited(text), (false, true), "{text}");
+        }
+        for text in [
+            "{-#undef A\n-}",
+            "{+/*+}\n#undef A\n{+*/+}\n",
+            "{+//+}#undef A\n",
+            "// It{+ \\+}\n#undef A\n",
+            "//{-\n-}#undef A\n",
+            "#{-un-}{+ +}def A\n",
+            "#define {-A-}{+B+} 1\n",
+            "#define A{+B+} 1\n",
+            "#include \"{-a-}{+b+}.h\"\n",
+            "#if {-1-}{+0+}\n#endif\n",
+            "{-?-}??=undef A\n",
+            "auto s = R{-\"-}(\n#undef A\n)\";\n",
+            "{-_Pragma(\"pop_macro(\\\"A\\\")\")\n-}",
+            "#define P {-_Pragma(\"once\")-}\n",
+        ] {
+            assert_eq!(edited(text), (true, false), "{text}");
+        }
+        for text in [
+            "{+#undef A\n+}",
+            "{+%:undef A\n+}",
+            "{+#define A\n+}",
+            "{+#include A\n+}",
+            "{+#if 0\n+}#undef A\n{+#endif\n+}",
+        ] {
+            assert_eq!(edited(text), (true, true), "{text}");
+        }
     }
+
     /// Parses `main.cpp` over `h.h`, for `f` with the record of its openers.
     fn parsed<T>(
         main: &str,
@@ -346,11 +581,14 @@ mod tests {
                 PpEventKind::Inc { row } => Some(Id::Row(row)),
                 _ => None,
             });
-            let mut found = decided(inc, sm, paths, &ids.collect());
+            let ids = ids.map(|id| (id, Asked::Always)).collect();
+            let mut found = decided(inc, sm, paths, ids);
             found.retain(|(_, opener)| opener.file == b"h.h");
             found.into_iter().map(|(_, opener)| opener).collect::<Vec<_>>()
         });
-        let same = parsed(before, header, |inc, sm, paths| same_outcomes(inc, sm, paths, &asked));
+        let same = parsed(before, header, |inc, sm, paths| {
+            same_outcomes(inc, sm, paths, &|_| true, &asked)
+        });
         let line = |o: &Opener| header[..o.offset as usize].matches('\n').count() + 1;
         asked.iter().zip(same).map(|(o, same)| (line(o), o.nth, same)).collect()
     }

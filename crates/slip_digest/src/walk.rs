@@ -467,7 +467,8 @@ pub(crate) struct Walk<'a> {
     /// §3.4): set by [`Walk::map_rule`], [`Walk::map_rule_traced`] and
     /// [`Walk::note_key`], the only routes by which the walk asks the
     /// table. The pending ownership taints (`OwnedState::pending`) apply
-    /// only when it is set.
+    /// only when it is set, or when the change turned a directive
+    /// (`OwnedState::turned`).
     pub rule_matched: std::cell::Cell<bool>,
     /// Set once the walk has decided the pending taints (`run_decided`):
     /// a first match after it would be a cause decided before every match
@@ -2166,7 +2167,7 @@ fn run_decided<R>(
     if !w.rules.is_empty() {
         w.init_inclusions();
     }
-    if force || w.rule_matched.get() {
+    if force || w.rule_matched.get() || w.owned_state.turned {
         w.apply_pending_taints();
     }
     crate::units::apply_taints(&w, &mut written);
