@@ -12,16 +12,19 @@ const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy 
 const CLEAR: &str = "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
     namespace legacy { int owned_fn() { return 1; } }\n\
     int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
-// WP-350's discarded partial match leaves an operand row miss. R2
+// WP-350's discarded substitution leaves an operand row miss. R2
 // can waive it unless this reader also used a relaxed pair. Moving
 // the function changes its stringized name, providing that pair until
 // the rollback restores the call. Neither condition alone blocks R2.
 const DISCARDED: &str = "template<class...> using void_t = void;\n\
-    template<class T> T &&dv();\n\
-    struct Agg { using X = Agg; };\n\
+    template<class T> T &dv();\n\
+    struct NoBase { int m; };\n\
+    struct B1 { struct NoBase { int m; }; };\n\
+    struct B2 { struct NoBase { int m; }; };\n\
+    struct Derived : B1, B2 {};\n\
     template<class T, class = void> struct P { static constexpr int v = 0; };\n\
-    template<class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr int v = 1; };\n\
-    static_assert(P<int>::v == 0);\n";
+    template<class T> struct P<T, void_t<decltype(dv<T>().NoBase::m)>> { static constexpr int v = 1; };\n\
+    static_assert(P<Derived>::v == 0);\n";
 
 fn logged(name: &str) -> String {
     format!(

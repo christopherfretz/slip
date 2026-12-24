@@ -1523,13 +1523,28 @@ CD<n::S> x;
 /// WP-350: the waivable class of Kiln's spec-row miss.
 const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
 
-/// A partial specialisation whose match fails for `P<int>` at a
-/// pseudo-destructor reached through the builtin `->` on a pointer
-/// (`dv<int *>()->~X()`), a site Kiln cannot record (spec/ast.md
-/// §18.14.2): the builtin `->` row is recorded only on success, so the
-/// failed key stays charged and Kiln frames the miss of `~X`'s row as
-/// discarded. Until Kiln WP-5030 this was `LATE_DESTRUCTOR_SRC`.
+/// A partial specialisation whose match fails for `P<Derived>` when
+/// re-looking up the member qualifier `NoBase::` in `Derived` finds an
+/// ambiguous base member (`B1::NoBase` and `B2::NoBase`), poisoning the
+/// partial-match key scope (`spec/ast.md` §18.14.2) so Kiln frames the
+/// miss as `DiscardedNoKey`. Until Kiln WP-5603 this was
+/// `BUILTIN_ARROW_DESTRUCTOR_SRC`.
 const DISCARDED_SRC: &str = "\
+template <class...> using void_t = void;
+template <class T> T &dv();
+struct NoBase { int m; };
+struct B1 { struct NoBase { int m; }; };
+struct B2 { struct NoBase { int m; }; };
+struct Derived : B1, B2 {};
+template <class T, class = void> struct P { static constexpr int v = 0; };
+template <class T> struct P<T, void_t<decltype(dv<T>().NoBase::m)>> { static constexpr int v = 1; };
+static_assert(P<Derived>::v == 0);
+";
+
+/// `DISCARDED_SRC` until Kiln WP-5603: a pseudo-destructor reached through
+/// the builtin `->` on a pointer (`dv<int *>()->~X()`) now records its `->`
+/// row and failed root slots on the failed attempt, so nothing is missed.
+const BUILTIN_ARROW_DESTRUCTOR_SRC: &str = "\
 template <class...> using void_t = void;
 template <class T> T &&dv();
 struct Agg { using X = Agg; };
@@ -1537,6 +1552,17 @@ template <class T, class = void> struct P { static constexpr int v = 0; };
 template <class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr int v = 1; };
 static_assert(P<int>::v == 0);
 ";
+
+/// Kiln WP-5603: a pseudo-destructor reached through the builtin `->` on a
+/// pointer that fails in a partial match commits its failed key, so the
+/// image owes no spec-row miss, nor any other cause.
+#[test]
+fn wp350_a_builtin_arrow_pseudo_destructor_is_a_row_of_its_failed_key() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", BUILTIN_ARROW_DESTRUCTOR_SRC)], "main.cpp", &empty, &[]);
+    assert!(miss_keys(&out).is_empty(), "{:?}", out.all_causes);
+    assert!(out.causes.is_empty(), "{:?}", out.causes);
+}
 
 /// `DISCARDED_SRC` until Kiln WP-5030: a late `~X` on a scalar object
 /// (`dv<int &>().~X()`) reads no class, so the failed attempt commits a

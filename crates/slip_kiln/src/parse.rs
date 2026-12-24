@@ -2127,12 +2127,10 @@ mod tests {
             void pick(...) {}
             #define ARG 1
             void use() { pick(0, ARG); }
-            template<class...> using Void = void;
-            template<class T> T &&dv();
-            struct Agg { using X = Agg; };
-            template<class T, class = void> struct P {};
-            template<class T> struct P<T, Void<decltype(dv<T *>()->~X())>> {};
-            P<int> probe;
+            struct DnkTag {};
+            template<class T, class L = decltype([]{})> auto dnk_miss_fn(int) -> typename T::missing;
+            template<class T> long dnk_miss_fn(...);
+            inline int r_dnk = sizeof(dnk_miss_fn<DnkTag>(0));
         ";
         std::fs::write(root.join("main.cpp"), src).unwrap();
         let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
@@ -2381,7 +2379,7 @@ mod tests {
 
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-363");
+        let base = test_dir("pch-370");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2400,12 +2398,12 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &363u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xf466_8ea7_e50f_941du64.to_le_bytes());
+        assert_eq!(&header[..4], &370u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x055f_96e0_833e_e452u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
         // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that
-        // the current PCH is loaded while stale format 362 and policy "5"
+        // the current PCH is loaded while stale format 369 and policy "5"
         // snapshots are not reused.
         let attempt_policy = b"written-reference attempt evidence";
         assert!(
@@ -2416,19 +2414,19 @@ mod tests {
         let fresh_note = pch_load_note(&base, &output);
         assert!(
             fresh_note.contains("snapshot matches; restoring it"),
-            "expected current format 363 PCH to be used, got:\n{fresh_note}"
+            "expected current format 370 PCH to be used, got:\n{fresh_note}"
         );
 
-        let old_pch = base.join("p_old_362.pch");
+        let old_pch = base.join("p_old_369.pch");
         let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
-            sec[8..12].copy_from_slice(&362u32.to_le_bytes());
+            sec[8..12].copy_from_slice(&369u32.to_le_bytes());
         });
         std::fs::write(&old_pch, &stale_ver).unwrap();
         let old_ver_note = pch_load_note(&base, &old_pch);
         assert!(
-            old_ver_note.contains("not used: its section has format version 362, expected 363")
+            old_ver_note.contains("not used: its section has format version 369, expected 370")
                 && !old_ver_note.contains("snapshot matches; restoring it"),
-            "expected stale format 362 PCH not to be reused, got:\n{old_ver_note}"
+            "expected stale format 369 PCH not to be reused, got:\n{old_ver_note}"
         );
 
         let old_pol_pch = base.join("p_old_pol5.pch");
@@ -2490,14 +2488,14 @@ mod tests {
         assert_eq!(code, 0, "precompiling module interface failed");
 
         let bytes = std::fs::read(&pcm).unwrap();
-        assert_eq!(&bytes[8..12], &3u32.to_le_bytes(), "expected current capsule format 3");
+        assert_eq!(&bytes[8..12], &4u32.to_le_bytes(), "expected current capsule format 4");
         let mut capsule = kiln_pp::bmi::read(&bytes).unwrap();
         let img = capsule
             .sections
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &238u32.to_le_bytes(), "expected current image format 238");
+        assert_eq!(&img.bytes[..4], &242u32.to_le_bytes(), "expected current image format 242");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -2510,12 +2508,12 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln image format advanced through WP-5764 to 238. Since Kiln
-        // WP-5111, a source capsule with an incompatible declaration image
-        // replays its source instead of diagnosing, while a truncated image
-        // section that bypasses the header gate still fails in sema with
-        // `unsupported version`.
-        img.bytes[..4].copy_from_slice(&237u32.to_le_bytes());
+        // Kiln image format advanced through WP-5603 to 242 (capsule format 4
+        // since WP-5749). Since Kiln WP-5111, a source capsule with an
+        // incompatible declaration image replays its source instead of
+        // diagnosing, while a truncated image section that bypasses the header
+        // gate still fails in sema with `unsupported version`.
+        img.bytes[..4].copy_from_slice(&241u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let replayed = parse_with_pcm(&old_pcm);
         assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
@@ -2526,7 +2524,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        img.bytes = 237u32.to_le_bytes().to_vec();
+        img.bytes = 241u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
