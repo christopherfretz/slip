@@ -30,10 +30,13 @@ struct Case<'a> {
     publishes: Vec<&'a str>,
     fold_error: Vec<&'a str>,
     losses: Vec<&'a str>,
-    wrong: Option<Option<i32>>,
+    wrong: Option<Wrong>,
     policy: String,
     files: Vec<(&'a str, &'a str)>,
 }
+
+/// What GCC's program of a wrong image returns, if it builds.
+struct Wrong(Option<i32>);
 
 fn parse(text: &str) -> Case<'_> {
     let mut parts = text.split("--- ");
@@ -51,8 +54,8 @@ fn parse(text: &str) -> Case<'_> {
             "publishes" => case.publishes = rest.split(' ').filter(|m| !m.is_empty()).collect(),
             "fold_error" => case.fold_error = rest.split(' ').collect(),
             "loss" => case.losses.push(rest.split_once(": ").expect("the cause").0),
-            "wrong" => case.wrong = Some(value(rest)),
-            "stay" => case.policy += &format!("{line}\n"),
+            "wrong" => case.wrong = Some(Wrong(value(rest))),
+            "stay" => case.policy.extend([line, "\n"]),
             _ => panic!("{}: {line}", case.name),
         }
     }
@@ -64,8 +67,12 @@ fn check(text: &str) {
     for case in text.split("=== ").skip(1).map(parse) {
         let main = case.files.iter().find(|f| f.0 == "m.cpp").unwrap().1;
         let others: Vec<_> = case.files.iter().copied().filter(|f| f.0 != "m.cpp").collect();
-        let units: Vec<_> =
-            case.files.iter().map(|f| f.0).filter(|name| name.ends_with(".cpp")).collect();
+        let units: Vec<_> = case
+            .files
+            .iter()
+            .map(|f| f.0)
+            .filter(|name| name.strip_suffix(".cpp").is_some())
+            .collect();
         // Images GCC has judged: two modes often publish the same one.
         let mut judged = Vec::new();
         for (mode, options) in MODES {
@@ -86,7 +93,11 @@ fn check(text: &str) {
                 continue;
             }
             if let Some(codes) = gcc_or_none(&run, &tag, STANDARD, &units) {
-                let after = if published { case.wrong.unwrap_or(case.gcc) } else { case.gcc };
+                let after = if published {
+                    case.wrong.as_ref().map_or(case.gcc, |w| w.0)
+                } else {
+                    case.gcc
+                };
                 assert_eq!(codes, [case.gcc, after], "{tag}: {}", run.patch);
             }
             judged.push(run.patch);

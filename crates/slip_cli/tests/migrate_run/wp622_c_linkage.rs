@@ -366,9 +366,7 @@ fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
                 let run =
                     migrate_flags(&[standard], &tag, &main, &[("dep/d.h", &dep)], "", options);
                 assert_eq!(run.code, 1, "{tag}: {:?}", run.summary);
-                if mode != "ordinary" {
-                    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-                } else {
+                if mode == "ordinary" {
                     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
                     assert!(
                         run.patch.contains("+namespace acme { int moves()"),
@@ -380,6 +378,8 @@ fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
                         "{tag}: {}",
                         run.patch
                     );
+                } else {
+                    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 }
                 if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
                     assert_eq!(codes, [with_gcc; 2], "{tag}: {}", run.patch);
