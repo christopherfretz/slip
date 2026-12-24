@@ -627,6 +627,13 @@ pub(crate) enum PendingEdit {
         decls: Vec<DeclId>,
         stmt: StmtId,
     },
+    /// The keys of the members a class lists, each with whether it is a
+    /// `static_assert` (WP-782): one site for each that has a relaxed digest.
+    Members {
+        start: usize,
+        end: usize,
+        keys: Vec<(Digest, bool)>,
+    },
     /// A G-str string site (WP-188), final when recorded: byte `2` and its
     /// marked content replace the strict payload.
     String {
@@ -1133,6 +1140,17 @@ impl Walk<'_> {
         }
     }
 
+    /// Records the member list `s.as_bytes()[start..]` of a class.
+    pub(crate) fn relax_members(&mut self, s: &Stream, start: usize, keys: Vec<(Digest, bool)>) {
+        if !keys.iter().any(|&(_, assertion)| assertion) || !self.relax_in_unit_stream(s) {
+            return;
+        }
+        if let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) {
+            ur.has_pending_site = true;
+            ur.pending_edits.push(PendingEdit::Members { start, end: s.as_bytes().len(), keys });
+        }
+    }
+
     /// Records a `StringLiteral` candidate whose strict payload (type, kind,
     /// string) occupies `s.as_bytes()[start..end]`.
     pub(crate) fn relax_string_candidate(
@@ -1339,8 +1357,15 @@ pub(crate) fn collect_relaxed(
             None
         };
 
+    // A class that lists assertions needs their relaxed digests first.
+    let lists = |i: &usize| {
+        matches!(written[*i].relaxed(), Some(UnitRelaxOut::Pending(p))
+            if p.edits.iter().any(|e| matches!(e, PendingEdit::Members { .. })))
+    };
+    let (classes, others): (Vec<usize>, Vec<usize>) = candidates.into_iter().partition(lists);
+    let mut asserted: HashMap<Digest, Digest> = HashMap::new();
     let mut finalized: Vec<(usize, RelaxedDraft)> = Vec::new();
-    for i in candidates {
+    for i in others.into_iter().chain(classes) {
         match written[i].relaxed() {
             Some(UnitRelaxOut::Ready(draft)) => {
                 finalized.push((i, draft.clone()));
@@ -1350,7 +1375,10 @@ pub(crate) fn collect_relaxed(
                     (Some(rs), Some(specs)) if rs.has_used_ns_rule() => Some((rs, specs)),
                     _ => None,
                 };
-                if let Some(draft) = finalize_pending_unit(w, pending, scope) {
+                if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
+                    if written[i].kind == KeyKind::StaticAssert {
+                        asserted.insert(written[i].key, draft.relaxed);
+                    }
                     finalized.push((i, draft));
                 }
             }
@@ -1409,6 +1437,7 @@ fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
     scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
+    asserted: &HashMap<Digest, Digest>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1492,6 +1521,51 @@ fn finalize_pending_unit(
                     stream_prime.extend_from_slice(payload_bytes);
                 }
                 cursor = *end;
+            }
+            PendingEdit::Members { start, end, keys } => {
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                cursor = *end;
+                // (relaxed digest, key); two that are alike have no single
+                // counterpart, and stay strict.
+                let mut found: Vec<(Digest, Digest)> = keys
+                    .iter()
+                    .filter(|&&(_, assertion)| assertion)
+                    .filter_map(|(key, _)| Some((*asserted.get(key)?, *key)))
+                    .collect();
+                found.sort_unstable();
+                let alike: Vec<Digest> =
+                    found.windows(2).filter(|p| p[0].0 == p[1].0).map(|p| p[0].0).collect();
+                found.retain(|(relaxed, _)| !alike.contains(relaxed));
+                if found.is_empty() {
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
+                    continue;
+                }
+                stream_prime.push(3);
+                let mut list = Encoder::new();
+                let kept = keys.iter().filter(|(k, _)| !found.iter().any(|(_, f)| f == k));
+                list.count(keys.len() - found.len());
+                for (key, _) in kept {
+                    list.digest(key);
+                }
+                list.count(found.len());
+                for (relaxed, key) in found {
+                    list.digest(&relaxed);
+                    sites.push(RelaxedSite {
+                        kind: SiteKind::Member,
+                        payload: key,
+                        keep: false,
+                        rows: 0,
+                        hider: false,
+                        clear: false,
+                        hider_refs: Vec::new(),
+                        elems: Vec::new(),
+                        main: false,
+                        marks: Vec::new(),
+                    });
+                }
+                stream_prime.extend_from_slice(list.as_bytes());
+                has_stream_site = true;
             }
             PendingEdit::String { start, end, kind_tag, elem_type_digest, parts, site } => {
                 assert!(

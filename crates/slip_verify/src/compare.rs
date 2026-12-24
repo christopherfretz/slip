@@ -1099,6 +1099,7 @@ fn site_passes(
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     owned: bool,
+    members: bool,
 ) -> Option<SitePass> {
     if pre_s.kind != post_s.kind {
         return None;
@@ -1107,6 +1108,10 @@ fn site_passes(
         return Some(SitePass::Equal);
     }
     match pre_s.kind {
+        // The caller has judged the two members as one pair.
+        SiteKind::Member => {
+            members.then_some(SitePass::Changed(if owned { CHANGED_OWNED } else { 0 }))
+        }
         SiteKind::Set => {
             if pre_s.keep || post_s.keep {
                 return None;
@@ -1161,7 +1166,9 @@ fn site_passes(
 /// with differing strict digests in `pk` and `qk`.
 #[allow(clippy::too_many_arguments)]
 fn try_step_2r(
+    pre_key: Digest,
     key: Digest,
+    members: bool,
     pk: &[Occ<'_>],
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
@@ -1183,7 +1190,7 @@ fn try_step_2r(
         return Ok(None);
     }
     let class = pk[0].class;
-    let Some(pre_u) = find_relaxed(cx.pre, class, key, pk[0].digest) else {
+    let Some(pre_u) = find_relaxed(cx.pre, class, pre_key, pk[0].digest) else {
         return Ok(None);
     };
     let Some(post_u) = find_relaxed(cx.post, class, key, qk[0].digest) else {
@@ -1202,11 +1209,17 @@ fn try_step_2r(
     // THROWAWAY: the closed-world premise covers read-only text too.
     let owned = cx.closed_world.is_some();
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
-        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
+        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned, members) else {
             stats.refused += 1;
             return Ok(None);
         };
-        if pre_s.kind == SiteKind::Set {
+        if pre_s.kind == SiteKind::Member {
+            set_payloads.push((pre_s.payload, post_s.payload));
+            if let SitePass::Changed(flags) = differs {
+                // The pair of the members has the selections.
+                changed.push(ChangedSite { index: idx as u64, rows: 1, flags });
+            }
+        } else if pre_s.kind == SiteKind::Set {
             set_payloads.push((pre_s.payload, post_s.payload));
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
@@ -1310,13 +1323,103 @@ pub fn compare_groups_full(
     // The keys of step 1b's findings, ascending.
     let mut injected: Vec<Digest> = Vec::new();
 
+    // The keys of classes and of the assertions they list that were judged
+    // together (THROWAWAY, WP-782), ascending.
+    let mut settled: Vec<Digest> = Vec::new();
+    if let Some(cx) = relaxed {
+        let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
+        runs(&before.declared, &after.declared, |o| o.key, |key, pk, qk| {
+            declared.push((key, pk, qk));
+        });
+        let of = |key: Digest| match declared.binary_search_by_key(&key, |&(k, _, _)| k) {
+            Ok(i) => (declared[i].1, declared[i].2),
+            Err(_) => (&[][..], &[][..]),
+        };
+        let clean = |key: Digest| {
+            let (pk, qk) = of(key);
+            let (vp, vq) = derived_runs(key);
+            vp.is_empty()
+                && vq.is_empty()
+                && !pk.iter().chain(qk).any(|o| o.injected_friend || o.indeterminate)
+                && [&exemptions.sites, &exemptions.changed, &exemptions.created, &exemptions.removed]
+                    .iter()
+                    .all(|l| l.binary_search(&key).is_err())
+        };
+        for &(key, pk, qk) in &declared {
+            let ([p], [q]) = (pk, qk) else { continue };
+            if p.digest == q.digest || p.class != q.class || !clean(key) {
+                continue;
+            }
+            let (Some(pre_u), Some(post_u)) = (
+                find_relaxed(cx.pre, p.class, key, p.digest),
+                find_relaxed(cx.post, q.class, key, q.digest),
+            ) else {
+                continue;
+            };
+            if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+                continue;
+            }
+            let pairs: Vec<(Digest, Digest)> = pre_u
+                .sites
+                .iter()
+                .zip(&post_u.sites)
+                .filter(|(a, b)| a.kind == SiteKind::Member && a.payload != b.payload)
+                .map(|(a, b)| (a.payload, b.payload))
+                .collect();
+            if pairs.is_empty() {
+                continue;
+            }
+            let mut stats = RelaxedStats::default();
+            let mut together = Vec::new();
+            for &(gone, new) in &pairs {
+                let ((gp, gq), (np, nq)) = (of(gone), of(new));
+                if gp.len() != 1 || !gq.is_empty() || !np.is_empty() || nq.len() != 1 {
+                    break;
+                }
+                if !clean(gone) || !clean(new) || alt_keys.binary_search(&gone).is_ok() {
+                    break;
+                }
+                // The names its operands write, which its key has too.
+                let (written, _) = derived_runs(Key::operands_of(gone).id());
+                let (_, writes) = derived_runs(Key::operands_of(new).id());
+                if !unit_equal(written, writes) {
+                    break;
+                }
+                let differs = (&[gp[0].digest][..], &[nq[0].digest][..]);
+                let judged = try_step_2r(
+                    gone, new, false, gp, nq, differs, &alt_keys, cx, exemptions, &mut stats,
+                )?;
+                let Some(judged) = judged else { break };
+                together.push(judged);
+            }
+            if together.len() != pairs.len() {
+                continue;
+            }
+            let differs = (&[p.digest][..], &[q.digest][..]);
+            if let Some(class) =
+                try_step_2r(key, key, true, pk, qk, differs, &alt_keys, cx, exemptions, &mut stats)?
+            {
+                settled.push(key);
+                settled.extend(pairs.iter().flat_map(|&(gone, new)| [gone, new]));
+                accepted.push(class);
+                accepted.extend(together);
+                relaxed_stats.accepted += stats.accepted;
+                relaxed_stats.patterns += stats.patterns;
+                relaxed_stats.strings += stats.strings;
+                relaxed_stats.deferred_strings += stats.deferred_strings;
+                relaxed_stats.unwitnessed_strings += stats.unwitnessed_strings;
+            }
+        }
+        settled.sort_unstable();
+    }
+
     // §4 steps 1b, 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
         &after.declared,
         |o| o.key,
         |key, pk, qk| {
-            if step2r_err.is_some() {
+            if step2r_err.is_some() || settled.binary_search(&key).is_ok() {
                 return;
             }
             // Step 1b: an instantiation defines this friend, in either image.
@@ -1374,6 +1477,8 @@ pub fn compare_groups_full(
             {
                 match try_step_2r(
                     key,
+                    key,
+                    false,
                     pk,
                     qk,
                     (&r, &a),
@@ -1644,7 +1749,7 @@ fn compare_derived(
                 if let Some(cx) = relaxed
                     && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
                     && let Some(acc) =
-                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                        try_step_2r(key, key, false, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
                 {
                     accepted.push(acc);
                     continue;

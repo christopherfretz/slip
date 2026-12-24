@@ -39,6 +39,9 @@ pub enum SiteKind {
     DeferredString = 3,
     /// Same as `DeferredString`, with only deferred holders in this unit.
     UnwitnessedString = 4,
+    /// A `static_assert` that a class lists (THROWAWAY, WP-782): `payload` is
+    /// its key, whose digest changes with the content.
+    Member = 5,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,
