@@ -2875,7 +2875,7 @@ fn holder_and_found(
     rooted: bool,
 ) -> Pins {
     if let Some(subjects) = classifier.alias_subjects(id) {
-        return Pins { paired_movers: subjects.to_vec(), ..Pins::default() };
+        return Pins { paired_fallback: subjects.to_vec(), ..Pins::default() };
     }
     let r = ast.written_refs.get(id);
     let mut units: Vec<DeclId> = classifier

@@ -5,6 +5,8 @@
 //!
 //! Every program returns 7 before and after the move, as C++20 and C++23.
 use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp630_flipped_value::hand_image;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -408,6 +410,76 @@ int main() { return app::t(); }
     let captured = "namespace app::acme::in { inline int f() { return 50; } }\n";
     let line = "namespace app { namespace L = ::acme::in; int t() { return L::f(); } }";
     whole("captured", JUDGED, captured, main, &[line]);
+}
+
+/// A macro in the moved opening leaves the target without a certified spelling, and a
+/// dependent call there names what stays, a second name without one. Each is tried by the
+/// judge, and one does not wait for the other. The program returns 7 with each compiler.
+#[test]
+fn an_alias_beside_another_name_without_a_spelling_moves() {
+    let dep = "#pragma once
+namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
+#define SAME(x) x
+";
+    let gcc = both_gcc();
+    let rows = vec![vec![7; gcc.len() + 1]; 2];
+    let moved = [
+        "namespace acme::in {",
+        "template <class T> void s(T &v) { legacy::sys::swap(v); }",
+        "namespace L = acme::in;",
+    ];
+    for call in ["swap(v)", "swap<T>(v)"] {
+        let source = format!(
+            "#include \"dep/dep.h\"\nnamespace legacy::in {{\n\
+             inline int f(int v) {{ return SAME(v); }}\n\
+             template <class T> void s(T &v) {{ sys::{call}; }}\n}}\n\
+             namespace L = legacy::in;\n\
+             int main() {{ int v = 5; L::s(v); return L::f(v) + 1; }}\n"
+        );
+        for standard in ["c++17", "c++20", "c++23"] {
+            let tag = format!("alias-beside-{}-{standard}", call.len());
+            let (patch, _, summary, values) =
+                migrated_with(&gcc, &tag, standard, JUDGED, &source, dep);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {patch}");
+            assert_eq!(values, rows, "{tag}");
+            let lines = patch.lines().filter_map(|l| l.strip_prefix('+'));
+            let lines: Vec<_> = lines.filter(|l| !l.starts_with("++")).collect();
+            assert_eq!(lines, moved.map(|l| l.replace("swap(v)", call)), "{tag}");
+        }
+    }
+}
+
+/// The namespace that moves has another function of the same name in the destination, and
+/// one of the two uses through the alias would call it: the image is refused at that use.
+#[test]
+fn an_alias_through_which_one_use_changes_its_meaning_is_not_published() {
+    let dep = "namespace acme::in { inline int g(int) { return 50; } }\n";
+    let source = "#include \"dep/dep.h\"
+namespace legacy::in { inline int f() { return 3; } inline int g(long) { return 4; } }
+namespace L = legacy::in;
+int main() { return L::f() + L::g(1); }
+";
+    let gcc = both_gcc();
+    let row = |value| vec![value; gcc.len() + 1];
+    for standard in ["c++17", "c++23"] {
+        let tag = format!("alias-one-use-{standard}");
+        for (mode, options, end) in [
+            ("ordinary", &[][..], "base_verified"),
+            ("engine", JUDGED, "rejected"),
+            ("ladders", LADDERS, "base_verified"),
+        ] {
+            let tag = format!("{tag}-{mode}");
+            let (patch, _, summary, values) =
+                migrated_with(&gcc, &tag, standard, options, source, dep);
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!((stop, &*patch), (Some(end), ""), "{tag}");
+            assert_eq!(values[0], row(7), "{tag}");
+        }
+        let (verdict, findings, values) = hand_image(&gcc, &tag, standard, source, dep);
+        assert_eq!(values, row(53), "{tag}: the edit changes the value");
+        assert_eq!(verdict, "not_verified", "{tag}");
+        assert_eq!(findings, ["changed main()"], "{tag}");
+    }
 }
 
 /// A STATED LIMIT, not wanted behaviour. The new namespace is not declared before the

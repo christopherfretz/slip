@@ -15,7 +15,7 @@ use super::*;
 
 /// `slip verify` of the program with every `legacy` replaced by `acme`: the verdict, the
 /// findings as `kind name`, and what the image returns with each compiler, Clang last.
-fn hand_image(
+pub(super) fn hand_image(
     others: &[oracle::Subject],
     tag: &str,
     standard: &str,
