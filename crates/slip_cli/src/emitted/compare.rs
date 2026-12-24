@@ -252,7 +252,7 @@ pub(crate) fn compare(
         let mut here = BTreeSet::new();
         let renamed = moved.rename(read, &mut here);
         if !here.is_empty() {
-            doubtful.push((symbol, read));
+            doubtful.push((symbol, read, renamed));
             continue;
         }
         if !taken.insert(renamed.clone()) {
@@ -265,9 +265,10 @@ pub(crate) fn compare(
         after.0.iter().map(|(symbol, read)| (symbol.clone(), Name::Kept(read.clone()))).collect();
     if !doubtful.is_empty() {
         let (here, there) = (asm::locals(source), asm::locals(image));
-        for (symbol, read) in doubtful {
-            // What the image calls it, if it moved and if it did not.
-            let can_be = [read.clone(), moved.rename_doubtful(read)];
+        for (symbol, read, stayed) in doubtful {
+            // What the image calls it, if what the map cannot tell stayed and
+            // if it moved. What the map knows is as it says in both.
+            let can_be = [stayed, moved.rename_doubtful(read)];
             let mut now = after.0.iter().filter(|(_, other)| {
                 can_be.iter().any(|name| unnumbered(name) == unnumbered(other))
             });

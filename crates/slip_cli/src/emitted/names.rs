@@ -37,6 +37,17 @@ fn followed(kind: KeyKind) -> bool {
     )
 }
 
+fn is_template(kind: KeyKind) -> bool {
+    matches!(
+        kind,
+        KeyKind::FunctionTemplate
+            | KeyKind::ClassTemplate
+            | KeyKind::PartialSpecialisation
+            | KeyKind::VariableTemplate
+            | KeyKind::AliasTemplate
+    )
+}
+
 /// Whether the entities of one name moved: some did, some did not.
 #[derive(Clone, Copy, Debug, Default)]
 struct Sides {
@@ -62,6 +73,8 @@ pub(crate) struct Moved {
     from: String,
     to: String,
     names: BTreeMap<String, Sides>,
+    /// The templates of `names` alone: only one of them has arguments.
+    templates: BTreeMap<String, Sides>,
     /// By path and parameters, for a name of which some overloads moved.
     overloads: BTreeMap<(String, String), Sides>,
     /// By last word, whatever the kind; empty for what has no name.
@@ -261,6 +274,11 @@ fn code(path: &str) -> String {
     path.split("::").flat_map(|part| [part.len().to_string(), part.to_owned()]).collect()
 }
 
+/// The inline namespace of the library's strings with its length. Its last
+/// two digits and the length of the name behind it, `7__cxx1112basic_string`,
+/// read like a length of 1112.
+const LIBRARY: &str = "7__cxx11";
+
 /// The number `s` begins with, and how many digits it has.
 fn length_at(s: &str) -> Option<(usize, usize)> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -288,6 +306,7 @@ impl Moved {
             }
         }
         let mut names: BTreeMap<String, Sides> = BTreeMap::new();
+        let mut templates: BTreeMap<String, Sides> = BTreeMap::new();
         let mut overloads: BTreeMap<(String, String), Sides> = BTreeMap::new();
         for e in &rows {
             let mut moved = e.moved;
@@ -298,6 +317,9 @@ impl Moved {
                 moved = classes.get(class).and_then(|c| c.only()) == Some(true);
             }
             names.entry(e.path.to_owned()).or_default().add(moved);
+            if is_template(e.kind) {
+                templates.entry(e.path.to_owned()).or_default().add(moved);
+            }
             let last = e.path.rsplit("::").next().unwrap_or(e.path);
             if let Some(at) = e.display.rfind(&format!("{last}("))
                 && let Some(params) = parameters(&e.display[at + last.len()..])
@@ -310,7 +332,7 @@ impl Moved {
             word.moved |= sides.moved;
             word.stayed |= sides.stayed;
         }
-        Self { from: from.to_owned(), to: to.to_owned(), names, overloads, words }
+        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, words }
     }
 
     /// Whether the entity that `text` begins with moved; `None`: the map
@@ -329,6 +351,10 @@ impl Moved {
             name.push_str(&plain(&text[start..end]));
             let Some(sides) = self.names.get(&name) else { continue };
             if let Some(moved) = sides.only() {
+                return Some((name, moved));
+            }
+            if text[end..].starts_with('<') {
+                let moved = self.templates.get(&name).and_then(|sides| sides.only())?;
                 return Some((name, moved));
             }
             let list = parameters(&text[end..])?;
@@ -390,16 +416,25 @@ impl Moved {
         }
         let roots: Vec<usize> = symbol.match_indices(&from).map(|(at, _)| at).collect();
         // Every text that could be a name: one that covers a root makes the
-        // root a part of a longer name.
-        let covered = |root: usize| {
+        // root a part of a longer name. `known` are texts that are names, so
+        // no length begins inside them.
+        let covers = |known: &[usize], root: usize| {
             symbol.char_indices().take_while(|&(at, _)| at < root).any(|(at, _)| {
                 let digits = symbol[at..].bytes().take_while(u8::is_ascii_digit).count().min(4);
                 !symbol[at..].starts_with('0')
+                    && !known.iter().any(|&name| name < at && at < name + LIBRARY.len())
                     && (1..=digits).any(|n| {
                         symbol[at..at + n].parse::<usize>().is_ok_and(|len| at + n + len > root)
                     })
             })
         };
+        let mut known = Vec::new();
+        for (at, _) in symbol.match_indices(LIBRARY) {
+            if !covers(&known, at) {
+                known.push(at);
+            }
+        }
+        let covered = |root: usize| covers(&known, root);
         // The root begins a nested name (`N`, not the end of the operators
         // `aN` and `oN`) or an alias in a reflection.
         let begins = |root: usize| {

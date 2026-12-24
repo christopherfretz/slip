@@ -59,7 +59,13 @@ impl Program<'_> {
     /// A run whose database names `compiler`. `mode` is empty for the
     /// ordinary mode.
     fn run(&self, compiler: &Compiler, standard: &str, mode: &str) -> Ran {
-        let at = format!("wp713-{}-{}-{standard}{mode}", self.tag, compiler.name);
+        self.run_with(compiler, standard, mode, &[])
+    }
+
+    /// The same with `flags` in the command.
+    fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
+        let tag = format!("{}{}", self.tag, flags.concat());
+        let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
         let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
         let extra = [("dep/dep.h", self.dep)];
@@ -67,7 +73,9 @@ impl Program<'_> {
         let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
-            fs::write(db, raw.replace("c++20", standard)).unwrap();
+            let more: String = flags.iter().map(|flag| format!("\",\"{flag}")).collect();
+            let options = format!("-std={standard}{more}");
+            fs::write(db, raw.replace("-std=c++20", &options)).unwrap();
         });
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let said = fs::read_to_string(root.join("summary.json")).unwrap();
@@ -223,6 +231,74 @@ int main() { return n; }
             // The limit that §5 states: GCC builds another program of it.
             for gcc in &gccs {
                 ran.published(gcc, standard, [7, 50]);
+            }
+        }
+    }
+}
+
+/// §3: the text that a macro makes of its argument gets shorter by the move
+/// and goes to the pool of short strings, where g++ puts the constants before
+/// and after it. So g++ does not come back to that pool, and does not write
+/// its short form as it does in the source. The code is the same.
+#[test]
+fn wp713_a_text_that_changes_its_pool_is_published() {
+    let main = "const char *volatile last;
+namespace legacy { inline int f(int, int, int) { return 7; } }
+#define TRY(x) said(#x, x)
+__attribute__((noinline)) static int said(const char *text, int value) {
+  last = \"before\";
+  last = text;
+  last = \"behind\";
+  return value;
+}
+int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
+";
+    let program = Program { tag: "pool", dep: "", main };
+    for compiler in gccs("the pools of short and of long strings") {
+        for standard in ["c++17", "c++20", "c++23"] {
+            for flags in [&["-O2"][..], &["-O2", "-ffunction-sections"]] {
+                for mode in LADDERS {
+                    let ran = program.run_with(&compiler, standard, mode, flags);
+                    ran.published(&compiler, standard, [7, 7]);
+                    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+                    assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
+                }
+            }
+        }
+    }
+}
+
+/// §2, a limit: clang writes the kind of the `auto` parameter into the name of
+/// `h`, which `c++filt` does not read. `h` moves, and `k`, which the name
+/// holds shortened, stays. So this right image is refused by name with
+/// clang, and published with g++.
+#[test]
+fn wp713_known_loss_a_symbol_that_the_demangler_does_not_read() {
+    let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
+    let main = "constexpr int g(int) { return 7; }
+namespace legacy {
+template <auto F> int h() { return F(); }
+inline int k() { return h<[] { return g(0); }>(); }
+}
+int main() { return legacy::k(); }
+";
+    let program = Program { tag: "unread", dep, main };
+    let mut compilers = gccs("a lambda as a template argument");
+    compilers.push(clang());
+    for standard in STANDARDS {
+        for compiler in &compilers {
+            let ran = program.run(compiler, standard, "--judged-control");
+            let at = &ran.at;
+            if compiler.name == "clang" {
+                assert_eq!(ran.patch, "", "{at}");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                let first = get_str(reader, "first").unwrap();
+                assert!(why.contains("the entity map does not tell whether it moved"), "{why}");
+                assert!(first.starts_with("_ZN6legacy1hITnDa"), "{at}: {first}");
+            } else {
+                ran.published(compiler, standard, [7, 7]);
+                assert!(ran.patch.contains("inline int k()"), "{at}: {}", ran.patch);
             }
         }
     }

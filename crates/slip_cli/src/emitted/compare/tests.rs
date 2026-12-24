@@ -252,6 +252,50 @@ fn wp713_two_lambdas_of_one_type_swapped_differ() {
     assert!(matches!(swapped.verdict, Verdict::Differs { .. }), "{swapped:?}");
 }
 
+/// §3: a local function of a class that moved, with a lambda that no entity
+/// tells whether it moved. What is known of its name holds in the image, and
+/// the rest is compared by what it points to.
+#[test]
+fn wp713_a_local_function_of_a_moved_class_with_a_lambda_is_compared() {
+    let program = |class: &str, lambda: &str, value: u8| {
+        let local = |symbol: &str, body: &[&str]| {
+            function(symbol, body).replace(&format!("\t.globl\t{symbol}\n"), "")
+        };
+        let (r, call) = (format!("_ZR{class}_{lambda}"), format!("_ZC{lambda}"));
+        let own = local(&r, &[&format!("callq\t{call}"), "ret"]);
+        let inner = local(&call, &[&format!("movl\t${value}, %eax"), "ret"]);
+        function("main", &[&format!("callq\t{r}"), "ret"]) + &own + &inner
+    };
+    // As clang numbers a lambda outside of a function.
+    let read = |names: &[&str]| {
+        let read = names.iter().map(|name| match name.as_bytes().get(2) {
+            Some(b'R') => {
+                let (class, lambda) = name[3..].split_once('_').unwrap();
+                format!("{class}::S<{lambda}::$_0>::r()")
+            }
+            Some(b'C') => format!("{}::$_0::operator()() const", &name[3..]),
+            _ => (*name).to_owned(),
+        });
+        Ok(read.collect())
+    };
+    let source = program("legacy", "legacy", 7);
+    let said = |image: &str, map: &Moved| compare(&source, image, map, read).unwrap().verdict;
+    let (moved, stayed) = (map(&["legacy::S"], &[]), map(&[], &["legacy::S"]));
+    for lambda in ["legacy", "acme"] {
+        assert_eq!(said(&program("acme", lambda, 7), &moved), Verdict::Equal, "{lambda}");
+        assert_eq!(said(&program("legacy", lambda, 7), &stayed), Verdict::Equal, "{lambda}");
+        let wrong = [
+            (program("acme", lambda, 50), &moved),
+            (program("legacy", lambda, 7), &moved),
+            (program("acme", lambda, 7), &stayed),
+        ];
+        for (image, map) in wrong {
+            let found = said(&image, map);
+            assert!(matches!(found, Verdict::Differs { .. }), "{lambda}: {found:?}");
+        }
+    }
+}
+
 /// §4: two uses of one text share a constant, and two texts do not.
 #[test]
 fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
@@ -452,5 +496,27 @@ fn wp713_a_global_symbol_the_map_does_not_have_is_not_compared_by_contents() {
 fn wp713_the_length_of_a_text_counts_its_escapes_once() {
     for (text, n) in [("abc", 3), ("a\\nb", 3), ("\\0011", 2), ("\\\\\\\"", 2), ("\\x41", 1)] {
         assert_eq!(length(text), n, "{text}");
+    }
+}
+
+/// §2: a symbol that is not read, with a name behind a string of the library.
+/// What moved is followed. What stayed is not, so the function of the new name
+/// that the image calls there is another one.
+#[test]
+fn wp713_a_name_behind_a_string_in_an_unread_symbol_is_compared() {
+    let map = map(&["legacy::Moves"], &["legacy::Stays", "legacy::main()"]);
+    let calls = |name: &str| {
+        let callee = format!("_Z1gNSt7__cxx1112basic_stringIcEEN{name}E");
+        function("main", &[&format!("call\t{callee}"), "ret"])
+    };
+    let verdict = |a: &str, b: &str| compare(&calls(a), &calls(b), &map, demangle).unwrap().verdict;
+    assert_eq!(verdict("6legacy5Moves", "4acme5Moves"), Verdict::Equal);
+    assert_eq!(verdict("6legacy5Stays", "6legacy5Stays"), Verdict::Equal);
+    for (a, b) in [
+        ("6legacy5Stays", "4acme5Stays"),
+        ("6legacy5Moves", "6legacy5Moves"),
+        ("6legacy5Moves", "4acme5Stays"),
+    ] {
+        assert!(matches!(verdict(a, b), Verdict::Differs { .. }), "{a} {b}");
     }
 }

@@ -10,7 +10,7 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
 use super::build::{Builder, Compiler, find_program};
 use super::compare::{Comparison, Verdict, compare};
-use super::judge::{Answer, FILTER, Same, demangle, settle};
+use super::judge::{Answer, FILTER, Same, demangle, settle, tells_apart};
 use super::names::{Entity, Moved};
 use crate::case_scratch::Scratch;
 
@@ -100,6 +100,37 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
 pub(super) fn compared(before: &str, after: &str, map: &Moved) -> Comparison {
     let filter = filter();
     compare(before, after, map, |names| demangle(&filter, names)).unwrap()
+}
+
+/// §2: functions that only a constraint or the kind of a template parameter
+/// tells apart. `c++filt` leaves such a symbol unread, so nothing of it is
+/// lost, and a demangler that prints one name for both is refused.
+#[test]
+fn wp713_overloads_that_only_a_template_parameter_tells_apart_differ() {
+    let constraint = "template <class T> concept Any = true;
+template <class T> concept Some = Any<T> && ON;
+template <Any T> int f(T);
+template <Some T> int f(T);
+int main() { return f(1); }
+";
+    let kind = "template <KIND N> int p();\nint main() { return p<1>(); }\n";
+    let programs = [
+        constraint.replace("ON", "false"),
+        constraint.replace("ON", "true"),
+        kind.replace("KIND", "int"),
+        kind.replace("KIND", "auto"),
+    ];
+    let programs = programs.each_ref().map(String::as_str);
+    let texts = emitted("overloads", "clang++-19", &["-std=c++20"], &programs);
+    for pair in texts.chunks(2) {
+        let found = compared(&pair[0], &pair[1], &functions(&[], &[]));
+        assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+    }
+    tells_apart(&filter()).unwrap();
+    let dir = scratch("demangler");
+    let other = script(&dir, "c++filt", "exec sed \"$@\" 's/ITnDaLi/ILi/'");
+    let why = tells_apart(&other).unwrap_err();
+    assert!(why.contains("for both `_Z1pITnDaLi1EEiv` and `_Z1pILi1EEiv`"), "{why}");
 }
 
 /// A table of programs that differ in one thing: whatever a compiler writes
