@@ -464,3 +464,40 @@ class Text {{ friend int {name}<>(Arg); int s; public: Text() : s(7) {{}} }}; }}
         }
     }
 }
+
+/// Under a nested rule the names of the outer namespace are found from both sides
+/// of the move, so a class moves although its friend has such a name where no edit
+/// gives it a path: a macro of the dependency, an inline namespace that the text
+/// does not name, an operator (WP-718 section 2.1).
+#[test]
+fn a_name_of_a_namespace_around_both_sides_stays_as_written() {
+    let dep = "namespace a { typedef int Od; inline namespace i { typedef int Id; }
+struct G {}; inline char operator+(G, G) { return 0; }
+#define OD Od
+namespace legacy {
+template <class V> int m(OD, V *) { return V().s; }
+template <class V> int k(Id, V *) { return V().s; }
+template <class V> int o(decltype(G() + G()), V *) { return V().s; }
+}}";
+    let header = "#pragma once\n#include \"dep/dep.h\"\nnamespace a { namespace legacy {
+class One { friend int m<>(OD, One *); int s; public: One() : s(1) {} };
+class Two { friend int k<>(Id, Two *); int s; public: Two() : s(2) {} };
+class Sum { friend int o<>(decltype(G() + G()), Sum *); int s; public: Sum() : s(4) {} };
+}}\n";
+    let main = "#include \"op.h\"\nint main() {
+return a::legacy::m(1, (a::legacy::One *)0) + a::legacy::k(1, (a::legacy::Two *)0)
++ a::legacy::o('a', (a::legacy::Sum *)0); }\n";
+    // The friend of a class that stays has no edit.
+    let moved = [
+        "class One { friend int a::legacy::m<>(OD, One *); int s; public: One() : s(1) {} };",
+        "class Two { friend int a::legacy::k<>(Id, Two *); int s; public: Two() : s(2) {} };",
+        "class Sum { friend int a::legacy::o<>(decltype(G() + G()), Sum *); int s; public: Sum() : s(4) {} };",
+    ];
+    for standard in STANDARDS {
+        for mode in MODES {
+            let options = [&["--from", "a::legacy", "--to", "a::acme"], mode].concat();
+            let run = migrate(standard, "name-around", dep, main, &[("op.h", header)], &options);
+            assert_writes(&run, &format!("{standard} {mode:?}"), &moved);
+        }
+    }
+}
