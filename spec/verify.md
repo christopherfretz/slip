@@ -5567,6 +5567,22 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   unit it had before is `removed`.
   (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
 
+- **A defaulted comparison in a template instantiation** (WP-650). Known wrong
+  result. In an instantiation the front end finds the operators that an
+  explicitly defaulted comparison uses by argument-dependent lookup only, and
+  the unqualified lookup from its `= default` is missing. Where the compilers
+  find another operator by that lookup, as through a using-directive at file
+  scope, both images have the same wrong selection and no finding is on it. An
+  image in which the comparison of a class template
+  (`template<class T> struct W { E e; bool operator==(const W&) const = default; };`)
+  gives another value is `verified`, and `slip migrate run` publishes it in
+  every mode. The class need not be in a lambda or a function. In a class that
+  is no template the comparison is compared. Where argument-dependent lookup
+  finds no operator the front end reports an error and nothing is published.
+  (`known_wrong_a_defaulted_comparison_of_a_class_template_is_published`;
+  `known_wrong_publications` has it in a lambda in an alias template, where
+  verify accepts nothing for another reason and the ordinary mode publishes.)
+
 - **A block-scope declaration in a closure that no deciding unit holds**
   (WP-602). Known wrong results; the images were accepted, or published,
   before WP-602 too.

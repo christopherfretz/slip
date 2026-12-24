@@ -923,6 +923,19 @@ fn known_wrong_publications() {
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
 
+/// Known wrong in every mode (WP-650): verify accepts a wrong image where the
+/// defaulted comparison of a class template takes another operator, for the
+/// front end selects one function in both images. The engine runs these at
+/// their own standard too. A later front end finds the operator: with it the engine
+/// and the site ladders keep these programs, only the ordinary mode still
+/// publishes them, and the results in the fixture turn.
+#[test]
+fn known_wrong_a_defaulted_comparison_of_a_class_template_is_published() {
+    let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
+    let fixture = programs(text);
+    check_with("class-template", &fixture, &fixture, changed);
+}
+
 /// Argument-dependent lookup alone finds the other function, so that no row but
 /// the one of the operand unit rejects.
 #[test]
