@@ -7418,8 +7418,18 @@ union in a block is not read from its new place, so the digest misses it:
 int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int k; })))) d = {1}; return d.x; }
 ```
 
-`int k` changed to `unsigned k` was `changed` and is `verified` now, and so is
-the width of a bit-field there. WP-652 is to read the tag from its new place.
+Two answers are lost. `int k` changed to `unsigned k` was `changed` and is
+`verified` now, and so is the width of a bit-field there. An enumerator inside
+that structure made the function `indeterminate`, so every image was refused;
+where nothing uses the enumerator, the function is not indeterminate now:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
+```
+
+`K = 1` changed to `K = 2` is `verified` (the program returns 1 with both). With
+a use of `K` the function is indeterminate as before. WP-652 is to read the tag
+from its new place.
 
 No such change that alters a program's value was found. That is a search, not a
 proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
