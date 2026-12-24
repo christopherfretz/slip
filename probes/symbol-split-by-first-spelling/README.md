@@ -84,3 +84,12 @@ C++23): a function template with the name spelled `detail::` and with the full p
 It needs `clang++-19`, `clang++-22`, `g++-13`, `g++-14`, `nm` and `patch`, prints
 one line per program, standard and mode, and says whether the image is the one
 kept here.
+
+## Count candidates in a published run
+
+    python3 count.py <run dir> [<old>:<new>]
+
+It reads the text of the published overlay (`vfs.json` in the run dir), with the
+sources and blobs still in place; its first lines say what it counts. Control:
+`policy`, `read-only-macro` and `extern-template` give one candidate each,
+`nothing-stays` none (`python3 count.py policy legacy:acme`).
