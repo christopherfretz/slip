@@ -9408,4 +9408,17 @@ fn wp713_a_run_with_commands_not_compiled_is_recorded_as_such() {
     for path in [result_path(&fx.repo, "mini", "legacy", "acme"), history_path(&fx.repo, "mini")] {
         assert_eq!(read_json(&path).get("not_compiled"), Some(&lines));
     }
+    // Status 5 is the stronger one, and the result has both lists.
+    fs::write(fx.stage.join("migrate-exit"), "5").unwrap();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err());
+    args.extend(strs(&["--publish-unconfirmed", "/src/m.cpp"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "not named");
+    let named = Value::Array(vec![Value::Str("NOT CONFIRMED: 1 commands, /src/m.cpp".into())]);
+    let Value::Object(fields) = &mut summary else { unreachable!() };
+    fields.push(("not_confirmed".into(), named.clone()));
+    write_json(&path, &summary);
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+    let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    assert_eq!(result.get("not_compiled"), Some(&lines));
+    assert_eq!(result.get("not_confirmed"), Some(&named));
 }

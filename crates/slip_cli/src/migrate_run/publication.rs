@@ -272,7 +272,7 @@ impl Basis<'_> {
             None,
             err,
         )?;
-        let (_, mut verdict) = super::pending::judge(
+        let (checked, mut verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),
             &report,
@@ -290,7 +290,8 @@ impl Basis<'_> {
         driver.observe(&verdict);
         if let Some(evidence) = &evidence {
             let movers = self.fold.mover_units.iter().copied().collect();
-            driver.compare(self, (overlay_id, &image.1, &movers), evidence, round, &mut verdict)?;
+            let verdict = (&checked, &mut verdict);
+            driver.compare(self, (overlay_id, &image.1, &movers), evidence, round, verdict)?;
         }
         driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })

@@ -10,7 +10,7 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
 use super::build::{Builder, Compiler, find_program};
 use super::compare::{Comparison, Verdict, compare};
-use super::judge::{FILTER, demangle};
+use super::judge::{Answer, FILTER, Same, demangle, settle};
 use super::names::{Entity, Moved};
 use crate::case_scratch::Scratch;
 
@@ -186,6 +186,39 @@ fn wp713_a_hash_of_the_function_name_differs() {
             emitted("hash", compiler, &["-std=c++20", "-O2"], &[&text("legacy"), &text("acme")]);
         let found = compared(&texts[0], &texts[1], &map);
         assert!(matches!(found.verdict, Verdict::Differs { .. }), "{compiler}: {found:?}");
+    }
+}
+
+/// A macro whose body writes the name inside the argument of another macro,
+/// which makes a text of it: with a leading `::` the entity map does not
+/// explain the text, and as many changes as verify accepted pass (§4).
+#[test]
+fn wp713_a_text_made_inside_a_macro_body_is_counted() {
+    let text = |space: &str, name: &str| {
+        format!(
+            "#define SAY(e) say(#e, e)\n#define ALL(e) do {{ SAY({name}::f(e)); }} while (0)\n\
+             int say(const char *, int);\nnamespace {space} {{ int f(int); }}\n\
+             void run() {{ ALL(1); }}\n"
+        )
+    };
+    let map = functions(&["legacy::f(int)"], &[]);
+    let source = text("legacy", "legacy");
+    for compiler in COMPILERS {
+        for level in ["-O0", "-O2"] {
+            let texts = [&source, &text("acme", "acme"), &text("acme", "::acme")];
+            let texts = texts.map(String::as_str);
+            let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
+            let plain = compared(&texts[0], &texts[1], &map);
+            assert_eq!(plain.verdict, Verdict::Equal, "{compiler} {level}");
+            let rooted = compared(&texts[0], &texts[2], &map);
+            assert_eq!(rooted.verdict, Verdict::Strings, "{compiler} {level}");
+            let pair = ("legacy::f(1)".to_owned(), "::acme::f(1)".to_owned());
+            assert_eq!(rooted.unexplained.keys().collect::<Vec<_>>(), [&pair]);
+            let Answer::Same(same) = settle(rooted.clone(), 1, Same::default()) else { panic!() };
+            assert!(same.unpaired.contains_key(&pair), "{same:?}");
+            let none = settle(rooted, 0, Same::default());
+            assert!(matches!(none, Answer::Refused { .. }), "{none:?}");
+        }
     }
 }
 

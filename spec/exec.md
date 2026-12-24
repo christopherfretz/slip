@@ -1589,7 +1589,8 @@ output.
 | 1 | Completed with findings. For `parse`: at least one shard is not `ok`. For `plan`: at least one entry was excluded for a reason other than `not_a_compile`. For `parse --db`: either. For `verify`: the run is not verified. For `declare`: a line of the text is in error. |
 | 2 | Usage error (unknown command or option, missing or malformed argument, duplicate or missing configuration names). One line on standard error, then the usage text. |
 | 3 | Input error: a database, plan, store or container that cannot be read or is invalid, an image that is refused, or a busy store. One line on standard error: `slip: <what>: <why>`. |
-| 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). |
+| 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). For a migration: it is published, and commands of a compiler that `--allow-not-compiled` names were not compiled (`spec/landed/migrate/WP-713.md` §8). |
+| 5 | A migration is published with a reader that the comparison of the emitted code does not confirm, as `--publish-unconfirmed` allows for it (`spec/landed/migrate/WP-713.md` §8). It wins over 4. |
 | 70 | Internal error (a bug): a panic in the coordinator. One line on standard error, `slip: internal error: <message> (<file>:<line>)`, after every live child has been killed and every pool token returned. |
 | killed by signal | Interrupted (§7). |
 
@@ -1673,7 +1674,7 @@ The commands of M1 add (§8.7 to §8.9):
 ```rust
 // lib.rs
 pub mod declare; pub mod image; pub mod locate; pub mod units; pub mod verify_cmd; pub mod verify_job;
-pub mod status { pub const INCOMPLETE: u8 = 4; }
+pub mod status { pub const INCOMPLETE: u8 = 4; pub const UNCONFIRMED: u8 = 5; }
 
 // args.rs
 pub const DEFAULT_FINDINGS: u64 /* 64 */; pub const DEFAULT_LOCATE: u64 /* 16 */;

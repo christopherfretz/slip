@@ -45,6 +45,24 @@ fn wp713_a_name_follows_its_entity_wherever_it_stands() {
     }
 }
 
+/// §10: the units that stay for a difference are those of its names that
+/// move, by either name.
+#[test]
+fn wp713_a_name_gives_the_units_it_is_written_with() {
+    let map = map();
+    for (text, want) in [
+        ("old::lib::Moves::run()", &["old::lib::Moves"][..]),
+        ("std::vector<new_::lib::Moves*>::size()", &["old::lib::Moves"]),
+        ("new_::lib::f(new_::lib::Moves const&)", &["old::lib::Moves", "old::lib::f"]),
+        ("old::lib::Stays::run()", &[]),
+        ("x::old::lib::Moves::run()", &[]),
+        ("main", &[]),
+    ] {
+        let want = want.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(map.named(text), want, "{text}");
+    }
+}
+
 #[test]
 fn wp713_a_name_the_map_does_not_settle_is_named() {
     let map = map();

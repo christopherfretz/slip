@@ -3,6 +3,8 @@
 //! image selects anything else: verify accepts it, and the ordinary mode,
 //! which has no comparison, publishes it.
 
+use std::collections::BTreeSet;
+
 use super::built::{gcc, with_linker};
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
@@ -11,6 +13,7 @@ use super::*;
 
 const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+const BY_OUTCOME: &str = "verified_by_outcome";
 const SAID: &str = "the compiler emits something else";
 /// No program of this name exists.
 const ABSENT: &str = "/nowhere/bin/clang++-19";
@@ -93,19 +96,30 @@ impl Ran {
         }
     }
 
-    /// Nothing is published, and the comparison is named as the reason.
-    fn refused(&self, mode: &str) {
-        let stop = if mode == "--judged-control" { "rejected" } else { "reader_not_accepted" };
+    /// Nothing is published: verify accepts the reader, as `level` says, and
+    /// the comparison refuses it. The order at start-up names no unit, so
+    /// the judged control keeps all that the reader reads.
+    fn refused(&self, mode: &str, level: &str) {
+        let judged = mode == "--judged-control";
+        let stop = if judged { "base_verified" } else { "reader_not_accepted" };
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{}", self.at);
         assert_eq!(self.patch, "", "{}", self.at);
-        assert!(self.said.contains(SAID), "{}: {}", self.at, self.said);
+        let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
+        let now = if judged { "unchanged" } else { "refused" };
+        for (key, value) in [("verify", level), ("now", now)] {
+            assert_eq!(get_str(reader, key), Some(value), "{}: {reader:?}", self.at);
+        }
+        assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", self.at);
+        let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
+        assert_eq!(held, [Some(0), Some(u64::from(judged))], "{}: {reader:?}", self.at);
     }
 }
 
 /// §1: a wrong image that every record of names and types calls equal. The
 /// class moves, and an overload beside it in its new namespace makes the
 /// compiler instantiate one of two templates earlier: their variables are
-/// initialised in the other order. Both compilers build the wrong value.
+/// initialised in the other order. Both compilers build the wrong value. The
+/// second program is one that verify accepts strictly.
 #[test]
 fn wp713_an_image_that_changes_the_start_up_order_is_refused() {
     let common = "
@@ -163,7 +177,8 @@ template <class T> concept C = !requires (T t) { M(t); };
                 let ran = program.run(compiler, standard, "");
                 ran.published(compiler, standard, [7, 50]);
                 for mode in LADDERS {
-                    program.run(compiler, standard, mode).refused(mode);
+                    let level = if tag == "plain-call" { "verified" } else { BY_OUTCOME };
+                    program.run(compiler, standard, mode).refused(mode, level);
                 }
             }
         }
@@ -197,7 +212,7 @@ int main() { return n; }
     for standard in STANDARDS {
         for gcc in &gccs {
             for mode in LADDERS {
-                program.run(gcc, standard, mode).refused(mode);
+                program.run(gcc, standard, mode).refused(mode, BY_OUTCOME);
             }
             // KNOWN WRONG: a run without ladders has no comparison.
             program.run(gcc, standard, "").published(gcc, standard, [7, 50]);
@@ -288,8 +303,8 @@ int main() { return legacy::call(legacy::E{0}); }
     assert_eq!((left.code, left.patch.as_str()), (0, ""), "{}", left.said);
 }
 
-/// §1 and §4: a compiler that fails is no `equal`. Nothing is published, not
-/// even without a round of ladders, and the reason names the compiler.
+/// §1 and §4: a compiler that fails is no `equal`. Nothing is published, also
+/// when no round is left to try, and the reason is what the compiler said.
 #[test]
 fn wp713_a_compiler_that_fails_accepts_nothing() {
     use std::os::unix::fs::PermissionsExt;
@@ -303,7 +318,7 @@ fn wp713_a_compiler_that_fails_accepts_nothing() {
     fs::write(&program, text).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let named = format!("{ABSENT}={}", program.display());
-    for (tag, limit) in [("rounds", "5"), ("no-rounds", "0")] {
+    for (tag, limit) in [("rounds", "5"), ("last-round", "1")] {
         let left = absent(tag, limit, RIGHT, "", &["--compiler", &named]);
         assert_eq!(left.patch, "", "{tag}: {}", left.said);
         let summary = format!("{:?}", left.summary());
@@ -348,4 +363,174 @@ int main() { return legacy::b(); }
             assert!(moved.contains(&Some(0)) && moved.len() == 2, "{readers:?}");
         }
     }
+}
+
+/// Its value at `-O2` is computed from the text of its own name. `Free` has
+/// nothing to do with it.
+const SPELLED: &str = "namespace legacy {
+struct Free { int v; };
+__attribute__((noinline)) int spelled() {
+  int n = 0;
+  for (const char *p = __PRETTY_FUNCTION__; *p; ++p) n += *p == 'l';
+  return n;
+}
+}
+";
+const SUM: &str = "int main() { return legacy::spelled() + legacy::Free{4}.v; }\n";
+
+/// A judged run at `-O2`. `options` get the root; `configure` the database.
+fn judged(
+    root: &Path,
+    main: &str,
+    standard: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    configure: impl FnOnce(&str) -> String,
+) -> Left {
+    let options = [&["--judged-control"], options].concat();
+    let (code, said) = run_text(root, "20", main, "", additional, (&options, standard), |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let raw = raw.replace("\"-c\"", "\"-O2\", \"-c\"");
+        fs::write(db, configure(&raw)).unwrap();
+    });
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let summary = fs::read(root.join("summary.json")).ok();
+    Left { code, said, patch, summary: summary.map(|s| json::parse(&s).unwrap()) }
+}
+
+/// The value of the source and that of the published image, at `-O2`.
+fn values(root: &Path, standard: &str) -> [Option<i32>; 2] {
+    [root.join("src/m.cpp"), published(root)].map(|file| {
+        let mut clang = oracle::oracle().link();
+        clang.arg("-O2");
+        code_at(standard, root, clang, &file)
+    })
+}
+
+/// The one reader that is not confirmed: what the comparison said first, how
+/// many movers stay because it names them, how many more, and what it says
+/// in the end.
+fn price(left: &Left) -> (String, u64, u64, &str) {
+    let [reader] = rows(left.summary(), "unconfirmed") else { panic!("{}", left.said) };
+    let count = |key| get_u64(reader, key).unwrap();
+    let text = |key| get_str(reader, key).unwrap();
+    assert!(left.said.contains(&format!("not confirmed {}: ", text("main"))), "{}", left.said);
+    if count("held_movers") > 0 {
+        let price = count("named_movers") + count("held_movers");
+        let line = format!("its price: {price} mover(s) held back, {} releases", text("release"));
+        assert!(left.said.contains(&line), "{}", left.said);
+    }
+    (text("reason").to_owned(), count("named_movers"), count("held_movers"), text("now"))
+}
+
+/// §1 and §10: verify accepts this reader strictly, and it is compared all the
+/// same and refused. The mover that the difference names stays, and the reader
+/// is compared again. What the difference does not name still moves.
+#[test]
+fn wp713_what_a_difference_names_stays_and_the_rest_moves() {
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp713-named-{standard}"));
+        let left = judged(&root, &format!("{SPELLED}{SUM}"), standard, &[], &[], str::to_owned);
+        let (reason, named, held, now) = price(&left);
+        assert!(reason.contains("the operand 3 became 2"), "{reason}");
+        let [reader] = rows(left.summary(), "unconfirmed") else { unreachable!() };
+        assert_eq!(get_str(reader, "verify"), Some("verified"), "{reader:?}");
+        assert_eq!((named, held, now, left.code), (1, 0, "equal", 0), "{}", left.said);
+        assert!(left.patch.contains("+int main() { return legacy::spelled() + acme::Free{4}.v; }"));
+        assert_eq!(values(&root, standard), [Some(7); 2], "{}", left.patch);
+    }
+}
+
+/// §10: a reader that is refused again after that keeps all that it reads
+/// back, and so does one whose reason names nothing. Both have their price.
+#[test]
+fn wp713_a_reader_that_stays_unconfirmed_has_its_price() {
+    use std::os::unix::fs::PermissionsExt;
+    // The order at start-up changes too, and names no unit.
+    let order = "
+inline int n = 7;
+template <class T> struct S { static int v; };
+template <class T> int S<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T, class U> struct second { using type = U; };
+template <class T> struct K { char c[&S<typename second<T, long>::type>::v ? 1 : 2]; };
+int hit(...);
+namespace acme { int hit(const K<int> &); }
+";
+    let uses = "
+int q = sizeof(hit(legacy::Free{}));
+int *a = &S<int>::v;
+int *b = &S<long>::v;
+int z = sizeof(K<int>);
+int main() { return n + legacy::spelled(); }
+";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp713-again-{standard}"));
+        let main = format!("#include \"dep/dep.h\"\n{SPELLED}{uses}");
+        let left = judged(&root, &main, standard, &[("dep/dep.h", order)], &[], str::to_owned);
+        let (reason, named, held, now) = price(&left);
+        assert!(reason.contains("the initialisers run in another order"), "{reason}");
+        assert_eq!((named, held, now, left.code), (1, 1, "unchanged", 0), "{}", left.said);
+        assert_eq!(left.patch, "");
+    }
+    let root = test_root("wp713-no-answer");
+    let program = root.join("c++");
+    let clang = oracle::oracle().as_command_word().display().to_string();
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in *' -S '*) echo 'error: out of luck' >&2; exit 1;; esac\n\
+         exec {clang} \"$@\"\n"
+    );
+    fs::write(&program, text).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let named = format!("{clang}={}", program.display());
+    let main = format!("{SPELLED}{SUM}");
+    let left = judged(&root, &main, "c++20", &[], &["--compiler", &named], str::to_owned);
+    let (reason, named, held, now) = price(&left);
+    assert!(reason.contains("out of luck"), "{reason}");
+    assert_eq!((named, held, now, left.code), (0, 2, "unchanged", 0), "{}", left.said);
+}
+
+/// §8: the option publishes one reader that is not confirmed, and the output,
+/// the summary and the patch say so. KNOWN WRONG by that option: 7 -> 6. The
+/// exit status is its own, also if commands were not compiled.
+#[test]
+fn wp713_one_reader_is_published_unconfirmed_by_its_name() {
+    let main = format!("{SPELLED}{SUM}");
+    let clang = oracle::oracle().as_command_word().display().to_string();
+    let other = [("other.cpp", "namespace legacy { int other() { return 0; } }\n")];
+    let absent = |raw: &str| {
+        let at = raw.find("other.cpp").map_or(0, |at| raw[at..].find(&clang).unwrap() + at);
+        format!("{}{ABSENT}{}", &raw[..at], &raw[at + clang.len()..])
+    };
+    let allowed = format!("--allow-not-compiled={ABSENT}");
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp713-released-{standard}"));
+        let file = root.join("src/m.cpp").display().to_string();
+        let release = format!("--publish-unconfirmed={file}");
+        let left = judged(&root, &main, standard, &other, &[&release, &allowed], absent);
+        let line = format!("NOT CONFIRMED: 1 commands, {file}");
+        let lines = format!("{line}\nNOT COMPILED: 1 commands, {ABSENT}\n");
+        assert_eq!(left.code, 5, "{}", left.said);
+        assert!(left.patch.starts_with(&lines) && left.said.contains(&lines), "{}", left.said);
+        let summary = left.summary();
+        assert_eq!(rows(summary, "not_confirmed"), [Value::Str(line)], "{summary:?}");
+        let results: BTreeSet<_> =
+            rows(summary, "emitted").iter().filter_map(|r| get_str(r, "result")).collect();
+        assert_eq!(results, BTreeSet::from(["not compiled", "not confirmed"]), "{summary:?}");
+    }
+    // It is one reader and no pattern.
+    let twice = |raw: &str| {
+        let one = raw.trim().trim_start_matches('[').trim_end_matches(']').trim();
+        format!("[{one},\n{}]\n", one.replace("\"-c\"", "\"-DNDEBUG\", \"-c\""))
+    };
+    let run = |tag: &str, reader: &dyn Fn(&Path) -> String| {
+        let root = test_root(&format!("wp713-released-{tag}"));
+        let release = format!("--publish-unconfirmed={}", reader(&root));
+        let left = judged(&root, &main, "c++20", &[], &[&release], twice);
+        assert_eq!((left.code, left.patch.as_str()), (3, ""), "{}", left.said);
+        left.said
+    };
+    let said = run("none", &|_| "m.cpp".into());
+    assert!(said.contains("no command of this run compiles `m.cpp`"), "{said}");
+    let said = run("two", &|root| root.join("src/m.cpp").display().to_string());
+    assert!(said.contains("2 commands compile `") && said.contains("name one of "), "{said}");
 }

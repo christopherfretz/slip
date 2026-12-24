@@ -71,7 +71,7 @@ pub(crate) struct Same {
 
 /// The answer that `found` is, for a reader of which verify accepted
 /// `stringized` changes of a stringised argument. `same` names the compiler.
-fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
+pub(super) fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
     let refused = |why, first, movers| Answer::Refused { why, first, movers };
     match found.verdict {
         Verdict::Strings if (found.unexplained.len() as u64) > stringized => {

@@ -93,7 +93,7 @@ impl Driver {
         image: (Digest, &Overlay, &BTreeSet<Digest>),
         evidence: &Evidence,
         round: u64,
-        verdict: &mut publication::Verdict,
+        verdict: (&MigrationReport, &mut publication::Verdict),
     ) -> Result<()> {
         let Some(second) = &self.second else { return Ok(()) };
         let none = BTreeMap::new();
@@ -679,7 +679,8 @@ impl Basis<'_> {
         )?;
         driver.observe(&verdict);
         if let Some(evidence) = evidence {
-            driver.compare(self, (overlay_id, overlay, movers), evidence, round, &mut verdict)?;
+            let verdict = (&checked, &mut verdict);
+            driver.compare(self, (overlay_id, overlay, movers), evidence, round, verdict)?;
         }
         Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }

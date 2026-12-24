@@ -52,6 +52,7 @@ pub mod status {
     pub const USAGE: u8 = 2;
     pub const INPUT: u8 = 3;
     pub const INCOMPLETE: u8 = 4;
+    pub const UNCONFIRMED: u8 = 5;
     pub const INTERNAL: u8 = 70;
 }
 
