@@ -189,6 +189,14 @@ fn wp622_homes_that_change_places() {
     cases(include_str!("wp622_cases/places.txt"));
 }
 
+/// spec/verify.md §4.6: rules for single entities, none for a namespace. The
+/// one namespace that declares a C-linkage entity may be another one after;
+/// where two declare it, or the entity has a line, nothing has changed.
+#[test]
+fn wp622_homes_under_rules_for_entities_only() {
+    cases(include_str!("wp622_cases/entity_lines.txt"));
+}
+
 /// spec/verify.md §8: KNOWN WRONG, owned by Kiln WP-5811. `two::v[]` behind
 /// `one::v[3]` becomes `two::v[3]`, and `s<decltype(two::v)>` changes from 2
 /// to 1 with g++ and clang++. Kiln gives the second declaration the bound of

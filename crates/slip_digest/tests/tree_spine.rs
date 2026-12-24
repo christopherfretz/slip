@@ -5292,7 +5292,7 @@ fn fr4_n_d4_spine_of_another_version_refused_by_name() {
         assert_eq!(bytes[0], SPINE_WIRE_VERSION);
         assert_eq!(Spine::decode(&bytes).unwrap(), sp);
         // N-F3 (fix round 6): every earlier version, 2 and 3 included.
-        for v in [0u8, 1, 2, 3, SPINE_WIRE_VERSION + 1, 0xFF] {
+        for v in [0u8, 1, 2, 3, 4, SPINE_WIRE_VERSION + 1, 0xFF] {
             bytes[0] = v;
             let e = Spine::decode(&bytes).unwrap_err();
             assert_eq!(e, TreeError::Version(v));

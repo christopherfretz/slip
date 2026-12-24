@@ -35,7 +35,7 @@ use slip_kiln::kiln::ast::expr::{ExprKind, NonOdrUse};
 use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{ArgView, TypeView};
-use slip_kiln::kiln::ast::{DeclId, ExprId, LambdaId, QualType, StmtId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, LambdaId, QualType, StmtId};
 use slip_model::Digest;
 use slip_model::keys::Parent;
 
@@ -1079,20 +1079,19 @@ pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     crate::nominee::note(w, d);
     s.tag(crate::tables::decl_kind::row(&kind));
     match kind {
-        DeclKind::Using => using_targets(w, s, d),
-        DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
-            match ast.using_qualifier(d) {
-                Some(qualifier) => {
-                    // What its spelling holds beyond is `using_qualifier`'s.
-                    w.spelling_off += 1;
-                    w.write_canonical_nns(s, qualifier);
-                    w.spelling_off -= 1;
-                }
-                None => {
-                    s.indeterminate(Cause::Unaccounted("DeclNode/using-qualifier"));
-                }
+        DeclKind::Using => {
+            let targets = using_targets(w.ast, d);
+            if let &[target] = targets.as_slice() {
+                // The same bytes; written straight, a finding can name the
+                // target.
+                s.count(1);
+                w.write_ref(s, target);
+            } else {
+                w.write_refs_sorted(s, &targets);
             }
-            w.write_name(s, d);
+        }
+        DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
+            dependent_nominee(w, s, d);
         }
         _ => w.write_data_target(s, d, kind),
     }
@@ -1100,22 +1099,30 @@ pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 
 /// The entities using-declaration `d` brings in (§2.4): in a block it has no
 /// shadow units, so the unit it stands in compares them. A set, whose order
-/// and repetitions mean nothing.
-fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    let ast = w.ast;
-    let targets: Vec<DeclId> = ast
-        .using_shadows(d)
+/// and repetitions mean nothing. The tree writes the same.
+pub(crate) fn using_targets(ast: &Ast, d: DeclId) -> Vec<DeclId> {
+    ast.using_shadows(d)
         .map(|x| ast.strip_shadow(x))
         // `using_if_exists` that found nothing names nothing.
         .filter(|&t| ast.decls.get(t).kind() != DeclKind::UnresolvedUsingIfExists)
-        .collect();
-    if let &[target] = targets.as_slice() {
-        // The same bytes; written straight, a finding can name the target.
-        s.count(1);
-        w.write_ref(s, target);
-    } else {
-        w.write_refs_sorted(s, &targets);
+        .collect()
+}
+
+/// What using-declaration `d` with a dependent qualifier names: the
+/// qualifier and the name. The tree writes the same.
+pub(crate) fn dependent_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    match w.ast.using_qualifier(d) {
+        Some(qualifier) => {
+            // What its spelling holds beyond is `using_qualifier`'s.
+            w.spelling_off += 1;
+            w.write_canonical_nns(s, qualifier);
+            w.spelling_off -= 1;
+        }
+        None => {
+            s.indeterminate(Cause::Unaccounted("DeclNode/using-qualifier"));
+        }
     }
+    w.write_name(s, d);
 }
 
 /// `decl`: a declaration met inside a unit, walked in place (§2.4).

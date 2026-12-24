@@ -4446,13 +4446,16 @@ nothing is computed for an entity nobody asks about (`TreeContext`).
 
 ### 15.1 Tree digest `t(n)`
 
-Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v4", stream(n))`
+Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v5", stream(n))`
 (the domain names the tree encoding's version, `SPINE_WIRE_VERSION`, §15.6:
 2 from WP-185 fix round 4, after FR3 moved the own-spelling facts into the
 declarations' nodes and fix round 4 added `PARTIAL`; 3 from fix round 5,
 which folds a declarator group's shared specifiers into its `DeclStmt`,
 below; 4 from fix round 6, which marks scanned extents (§15.3), ends
 statements without their `;` and binds the tree's identity into `a_root`;
+5 from WP-622: a using-declaration in a block holds what it names, as its
+unit does since WP-602 (the set of its targets, or the qualifier and the
+name where the qualifier is dependent; `digest-kinds.md` §2.4);
 a spine of another version is refused by name)
 carrying only the semantic properties attributed to `n` (never source
 locations, §1 rule 2), and an ordered list of child nodes `c_0, ..., c_{k-1}`
@@ -4501,7 +4504,7 @@ test and corpus fixture, and is not kept: the tree reads Kiln's record and
 does not re-derive it. Where no row of the group
 records `specs_end`, or its ends are in another file, every declarator is
 folded (fail-closed):
-`s(DeclStmt) = H("slip.tree.shallow.v3", uv(12) · s_own · s(first))`,
+`s(DeclStmt) = H("slip.tree.shallow.v5", uv(12) · s_own · s(first))`,
 where `s_own` is the statement's own shallow digest. That declarator's
 stream holds every specifier the group shares: the written type and its
 resolution, the storage class, `constexpr`, `inline`, `thread_local` and
@@ -5016,7 +5019,7 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
   for a list run), `extent`, and `expr_info`.
 
-**Canonical binary wire format (`SPINE_WIRE_VERSION = 4`):**
+**Canonical binary wire format (`SPINE_WIRE_VERSION = 5`):**
 
 The version is the tree encoding's: the wire format and the shallow
 streams (§15.1). `Spine::decode` refuses another version with
@@ -5026,10 +5029,11 @@ predates FR3's own-spelling move and fix round 4's `PARTIAL` (bit 7 unused);
 version 2 predates fix round 5's declarator-group fold (§15.1), so a
 version-2 spine's `DeclStmt` shallow digests are not this build's;
 version 3 predates fix round 6's identity, scanned extents and statements
-without `;`.
+without `;`; in version 4 a block's using-declaration held only the spelling
+of its qualifier (§15.1).
 
 ```text
-Spine       := version: u8 (= 4)
+Spine       := version: u8 (= 5)
                owner:   opt<digest>                       // the tree's entity key
                tree:    u8                                // 0 = entity, 1 = definition
                places:  list<(offset: uv, len: uv)>       // strictly ascending

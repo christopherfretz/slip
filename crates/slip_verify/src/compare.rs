@@ -183,14 +183,24 @@ fn group_id(g: &Group) -> (GroupClass, &[u8]) {
 /// namespaces declare than in the pre-image (§4.6, WP-622). `pre` is the map
 /// shard's section, `post` what the verify walk found, each ascending by key.
 /// An entity `pre` does not have is declared in the global namespace alone,
-/// or not at all: [`homes_changed`] tells the two apart.
+/// or not at all: [`homes_changed`] tells the two apart. One that the
+/// declaration says nothing of (`told`) may have moved, if one namespace
+/// declares it before and one after.
 pub fn homes_differ<'t>(pre: &[CEntity], post: &'t [PlacedEntity]) -> Vec<&'t PlacedEntity> {
     let agrees = |entity: &&PlacedEntity| {
         let after = &entity.homes;
+        let moved = |known: bool| {
+            !entity.told && known && matches!(&after[..], [h] if !h.stands_for.is_empty())
+        };
         let Ok(i) = pre.binary_search_by_key(&entity.key, |e| e.key) else {
-            return after.iter().all(|h| h.stands_for.contains(&None));
+            return moved(true) || after.iter().all(|h| h.stands_for.contains(&None));
         };
         let before = &pre[i].homes;
+        if let [b] = before[..]
+            && moved(b.namespace != Some(Digest([0; 32])))
+        {
+            return b.defines == after[0].defines;
+        }
         before.len() == after.len()
             && before
                 .iter()
