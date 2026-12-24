@@ -190,6 +190,8 @@ and **derived** otherwise. Derived units are:
 - an implicitly declared special member function, an implicitly declared
   comparison operator or an implicitly generated deduction guide, **if it is
   referenced or defined** in the translation unit;
+- a member of a local class defaulted on its first declaration, whether it
+  is used or not (§4.3), except in a pattern;
 - an implicit instantiation: a class, function or variable template
   specialisation whose kind is `ImplicitInstantiation`, a member of one
   (a member's kind is its effective kind, `digest-kinds.md` §11.10: the
@@ -320,6 +322,159 @@ candidates the canonical candidate of a friend is chosen from (§2.2
 above). The counter reads what Kiln instantiated, so it cannot see a
 definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
+
+**Every body is in at least one unit** (WP-611). Every body the front end holds
+belongs to at least one compared unit. The exceptions are named below: one
+class is counted apart, and the others count as in no unit. A *body* is what it holds for a declaration
+beside the declaration itself: a function's body, a constructor's
+initialisers, a parameter's default argument, a default member initialiser, a
+variable's initialiser, an enumerator's value, a lambda's capture
+initialiser; written, defaulted, implicit or instantiated, used or not. "The
+front end holds" and not "the program has": a defaulted or implicit body exists
+only when something uses it, so an unused one is in no arena and in no unit. Each is written by a kept unit's own stream:
+
+- the unit of its entity, or that unit's `definition` or `default_argument`,
+  where the entity has one (this section);
+- the unit of the local type around it, where only an operand declares the
+  type (a lambda in a written type or a template argument, §4.3 "A local
+  type in an operand");
+- else the nearest unit around it: a member of a local type is written in
+  place in the unit that holds the type (§4.3).
+
+A member of a local class that is defaulted on its first declaration is of
+the definition class: Kiln makes its body on use, so the stream that holds
+the class cannot write that body without depending on the use (§1 rule 5).
+It is therefore a derived unit of its own, keyed under the class, as an
+implicit member is, and its `definition` holds the body with the functions
+the body selects. Before WP-611 it was no unit and the body was in no
+stream.
+
+An operand unit (`<operands>`) is no holder. It says what a lookup found. The
+gate that publishes a change rejects a row of it as any other (`migrate.md`
+§8), but it holds no body that nobody wrote where it stands: a member that the
+front end supplies in a lambda, whose selection no text names, is in no operand
+unit. A body that only such a unit wrote counts as unheld.
+
+A body that one image alone has gives no row of its own unless its unit is
+marked. The wrong image is refused by the row of what uses the body. The
+reason is an argument, not a proof: the front end makes such a body because
+something names it, so if one image alone has it, a user names it in that
+image alone; that user changed, is itself marked, or is indeterminate, and
+then the gate decides. Tests hold it in both directions, through a standard
+library template, a virtual call, an implicit conversion in a caller whose
+text does not change and a constant expression.
+
+The rule is checked from the front end's side. `digest.bodies.unheld` (§12)
+goes over every declaration of Kiln's arena, not over the units or over
+what the walk visited, and counts each body that no kept stream wrote
+("Wrote is exact" above). The fixtures where it is not 0 are named with their numbers
+(§13), and each is a shape this section or §10 names. Where it is not 0,
+`<order>` is indeterminate for `digest/body-unheld`, so `slip verify` does not
+call such a reader verified. The cause alone does not stop `migrate run`: like
+any other `indeterminate` finding whose recorded part is the same in both
+images, it is published and named as not verified (`migrate.md` §8). In the
+programs we have, other rows stop each such image, with one exception: where two
+namespaces declare a function with C linkage with different default arguments, a move
+that changes the value of the second one has no row but `<order>`, and the ordinary
+mode of `migrate run` publishes it. With site ladders and with the judged engine
+nothing is published. The exception is pinned (`derived_rows/c_linkage_defaults.txt`),
+and that other rows stop the rest is no proof for other programs. A rule of the
+gate for `unaccounted` causes is a later unit. A count of 0 says
+that every body is compared, not that the front end selected in it what the
+compilers select: a selection that is wrong in both images is no difference.
+
+At least one, and not exactly one: "exactly one" does not hold for four shapes,
+whose bodies are written more than once.
+
+- Everything with a body in an expansion statement (`template for`) of a function
+  template, or of a member or a generic lambda, that is instantiated: the
+  statement's own variable, the variables, lambdas and members of local
+  classes in it, as the template's pattern has them. In no template, an expansion
+  statement inside another one: the inner statement's own variable.
+- A lambda in a constraint of a class template's member function (before its declarator
+  or after it), or of a hidden friend's template head, when the class is instantiated.
+- A lambda in a default member initialiser or a default argument of a local class: its
+  body, its captures and what is declared in it.
+- The variables of a structured binding of a tuple-like object at namespace scope, one
+  for each name.
+
+Such a body is compared at every place that writes it, so a difference in it is unequal
+at least once and none is hidden. A limit: `slip migrate run` charges a difference to the
+edit at its place, else to its unit if that unit moves, so it can hold a unit more when the
+second copy is in another moving unit and nothing is edited at the difference; no program
+with that was found. `digest.bodies.twice` counts the bodies written more often than there are
+declarations that hold them (Kiln gives an instantiation its pattern's
+expression where nothing in it depends on the arguments, so one expression
+can be the body of several declarations). It is no cause of anything: it is
+pinned for every fixture and for programs of each shape, so a new one shows as a number
+that moves (§13).
+
+In no unit, and counted in `unheld`:
+
+- A lambda or a local type in a signature whose substitution failed. The front end
+  keeps what it built for the attempt, and the attempt is no entity. The body never
+  runs, but the type it returns can decide that the attempt fails, and with it which
+  candidate is called. A change of that kind is a row on the candidate, on its operand
+  unit or on the satisfaction of its constraint, whose recorded part differs, and
+  often on the caller.
+- What stands past the walk's depth limit (§12.1). The unit around it is
+  indeterminate too, for `walk/depth`.
+- Three variables of an expansion statement that no statement declares, a range that a
+  `std::meta` function iterates, and the default argument of a function with C linkage
+  that two namespaces declare with different ones.
+- What a statement expression declares in the operand of a `decltype` or `typeof`, or
+  in an array bound: an initialised variable, or a class with a body in it. A macro
+  such as `MAX` with `__typeof__(a) _a = (a);` puts one there when it is used in its own
+  argument, `MAX(MAX(a, b), c)`, and so do `decltype(MAX(a, b))` and
+  `static_cast<decltype(MAX(a, b))>(c)`. Such an initialiser is never evaluated, and only
+  the operand's type is used, but Kiln records that for a name's use
+  (`NonOdrUse::Unevaluated`) and not for a variable. Slip does not conclude it from the
+  shape of the tree, so the reader is not verified, right or wrong. With a record that
+  says it of the variable, its initialiser could be counted apart, as the bodies of
+  the next paragraph are.
+
+One class of bodies has no unit and is counted apart: what is inside a local type without a number
+(§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about
+it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
+
+- The closure of a lambda in a concept or a constraint, a template's signature
+  or default template argument, an alias or variable template, a type written in
+  a template, a base, an enumerator or an alignment. A unit that names such a
+  type is indeterminate, so every unit that uses it is unequal to everything.
+  This is a limit and not a rare shape: code in C++20 and later writes lambdas
+  in these places.
+- The closure of a lambda in a constant array bound
+  (`char a[([] { return 7; }())];`, of a variable, a member, an alias, a
+  parameter or a type in an expression) or in the argument of an attribute that
+  is a constant (`vector_size`, `assume_aligned`, the priority of `constructor`).
+  Kiln holds the body, but the array type and the attribute keep the value
+  alone, so no stream reaches the lambda. The value
+  is compared (§2.3 "an operand that only a type or a value holds"), and the
+  body runs during translation only, so a change in it that leaves the value
+  alone changes nothing the program does; what it instantiated has its own
+  units. The unit that has the array or the attribute is **not** indeterminate, and
+  an image is accepted without this body compared. A local class in the lambda with
+  an implicit or defaulted member is the exception: the member has a unit under the
+  closure, which has no number, so the reader is not verified.
+
+Three things the front end keeps where a body stands are not written:
+
+- An implicit deduction guide's default argument is a placeholder without a
+  source expression: overload resolution reads that it is there and never its
+  value, and a call evaluates the constructor's own default argument, which has
+  its own `default_argument` unit. It is no body and is not counted.
+- A defaulted comparison needed in an unevaluated operand only: Kiln builds its
+  body to read the exception specification from it and drops the body, and the
+  variables it declared stay in the arena. The specification has its own unit. A
+  defaulted function has no variable in source, so its variables count as a part
+  of its body and never alone.
+- The constructor call Kiln adds to an instantiated variable whose pattern has no
+  initialiser (`template<class T> A<T> v;`, a static data member of a class
+  template) is decided by the variable's type and the units of its class, and
+  `definition` does not write it (`digest-kinds.md` §11.9). That unit is its
+  holder all the same. A change of the constructor it selects is a row on the
+  class: on the deduction of the constructors, on a constructor's constraint, on
+  a default argument or on a default member initialiser.
 
 An implicit member that Kiln has declared but nothing references is not a
 unit: whether Kiln declared it depends on which lookups happened. What such
@@ -2084,9 +2239,29 @@ is the owner of what its own body or initialiser declares.
   (§5), in the order of those lists. A closure whose lambda-expression
   the walk meets again (Kiln copies a default argument it rewrites)
   writes its number alone.
+- **A local type in an operand** (WP-611): a type that only an operand of
+  its owner declares (a lambda in a written type, `decltype([] { … })`, or
+  in a template argument) is a derived unit, keyed `local(n)` under the
+  owner like any other. The owner's stream writes the type as a reference,
+  and the operand unit writes its number alone; the unit holds what the
+  type is, with its members in place. The operand unit alone would show a
+  changed selection only where the lambda's text names a function, and not
+  what a member defaulted in it selects. The numbering finds these
+  types when it walks the owner's operands; a local type that the stream of
+  such a unit declares is in that unit's place, as in a function's.
 - What would be a derived unit were the type not local is a derived
   unit all the same: a specialisation of a generic lambda's call
-  operator or conversion function, an implicit member defined on use.
+  operator or conversion function, an implicit member defined on use, a
+  member defaulted on its first declaration (WP-611). The last is a unit
+  used or not, so that a reference to one of its parameters is
+  `Ref::outer` whether or not anything uses the member; its body is in its
+  `definition`, present once Kiln made it. The class's own stream writes
+  its declaration in place, with no body, as before; that a use makes the
+  body does not change the class's stream, but where the front end leaves
+  the exception specification of a written `= default` to the use, the
+  stream is indeterminate (`local/deferred-exception-spec`) until one makes
+  it. The pattern's member in
+  a template has no body and is no unit; each instantiation's member is one.
   Such a unit is keyed under the local type and is no part of the
   stream that holds the type, so a use never changes a declared unit
   (§1 rule 5). A specialisation is one whatever made Kiln instantiate it
@@ -3392,7 +3567,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  6; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  8; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3893,6 +4068,18 @@ image for a marked definition that stands in one image only. A store recorded
 under scheme 5 has the mark on fewer of them and does not say so, so a reader
 refuses the older number and the image is digested again.
 
+WP-611 moves `scheme` to **8** (7 is taken by a change made beside it, so that
+no two share a number). A body in no unit makes `<order>`
+indeterminate (§2.2), the operand units that hold a lambda have its body, and
+`definition` writes the initialiser of a variable that is written in source and
+has no pattern (`spec/digest-kinds.md` §11.9). The number changes although no
+baseline is recorded, because a store of an older scheme does not say that a
+body of its image is in no unit. Where that body is in the image before only,
+the digests of such a store are those of the image after under this scheme, and
+verify accepted a changed value over them. It parses the image before again
+only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
+see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -4119,6 +4306,9 @@ comparison of unit sets (`verify.md`).
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
 | `digest.emitted.unplaced` | local functions that have a definition and `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
+| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in at least one unit", WP-611), but for the next row's; always present, pinned for every fixture (`tests/common`, `BODIES`) |
+| `digest.bodies.unnumbered` | those inside a local type that has no number (§2.2, §4.3); always present |
+| `digest.bodies.twice` | bodies written more often than declarations hold them (§2.2 names the shapes); always present, pinned for every fixture (`tests/common`, `BODIES`) |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
 | `digest.indeterminate` | indeterminate units |
@@ -4320,6 +4510,13 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
+   **Every body is in at least one unit** (WP-611): `digest.bodies.unheld` and
+   `digest.bodies.twice` (§2.2, §12) are 0 for both sides of the same
+   fixtures. The unit tests of `bodies.rs` hold two programs
+   (`crates/slip_digest/tests/bodies/`) that have a body in each kind of
+   place, and show that the count starts from the front end: with no unit
+   written it counts every body. They pin `digest.bodies.twice` for each shape
+   that §2.2 names, at C++17, C++20, C++23 and C++26, and 0 for its nearest neighbours.
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a
