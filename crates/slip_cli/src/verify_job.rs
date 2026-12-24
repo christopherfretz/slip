@@ -971,8 +971,11 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    let relax =
-                        tables.map(|t| Relax::production(t).with_main(unit.private_main_file()));
+                    let relax = tables.map(|t| {
+                        Relax::production(t)
+                            .with_main(unit.private_main_file())
+                            .with_assumed_templates(unit.assumes_template_names())
+                    });
                     let output = digest_post(input, &options, kept, relax, unit.pp_record());
                     walk.judge(unit, input, output, None)
                 })?
@@ -1154,6 +1157,7 @@ fn overlay_walk(
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
                             .with_main(unit.private_main_file())
+                            .with_assumed_templates(unit.assumes_template_names())
                     });
                     let output = match placement.as_deref_mut() {
                         Some(rows) => slip_digest::records::digest_with_creations(
@@ -1579,7 +1583,9 @@ fn pre_image(
                                 input,
                                 &pre_opts,
                                 &[],
-                                Relax::for_pre(t, scope, edits).with_main(unit.private_main_file()),
+                                Relax::for_pre(t, scope, edits)
+                                    .with_main(unit.private_main_file())
+                                    .with_assumed_templates(unit.assumes_template_names()),
                             )
                         }
                         (Some(t), None) => digest_relaxed(
@@ -1587,7 +1593,8 @@ fn pre_image(
                             &options,
                             &[],
                             Relax::for_strings(t, RelaxSide::Pre, edits)
-                                .with_main(unit.private_main_file()),
+                                .with_main(unit.private_main_file())
+                                .with_assumed_templates(unit.assumes_template_names()),
                         ),
                         (None, _) => digest(input, &options),
                     };

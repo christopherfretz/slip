@@ -110,7 +110,13 @@ pub(crate) enum SetJoin {
     /// `DEPENDENT` entries with `FOUND_ADL` whose found set matches the walk's,
     /// each paired with its `PatternNode` slot (`0` for `Expr` or `Oper(_, 0)`,
     /// `1` for `Oper(_, 1)`).
-    Pattern { entries: Vec<(u8, WrittenRefId)>, site_name: Option<DeclName> },
+    Pattern {
+        entries: Vec<(u8, WrittenRefId)>,
+        site_name: Option<DeclName>,
+        /// The name has template arguments and the set has no template: it is
+        /// a template name by [temp.names]/2 of C++20 alone.
+        assumed_template: bool,
+    },
 }
 
 impl SetJoin {
@@ -133,6 +139,7 @@ pub(crate) fn join_set_entries(
 ) -> SetJoin {
     let n = ast.exprs.get(expr);
     let wr = &ast.written_refs;
+    let mut assumed_template = false;
     let (entries, site_name) = match kind {
         CandidateKind::UnresolvedLookup | CandidateKind::FactFound => {
             if n.kind() != ExprKind::UnresolvedLookupExpr {
@@ -150,6 +157,11 @@ pub(crate) fn join_set_entries(
             let Some(id) = wr.pattern_entry(PatternNode::Expr(expr)) else {
                 return SetJoin::NotAdmitted;
             };
+            let template = |&d: &DeclId| {
+                ast.decls.get(ast.strip_shadow(d)).kind() == DeclKind::FunctionTemplate
+            };
+            assumed_template =
+                ast.templates.expr_targs.contains(expr) && !walk_decls.iter().any(template);
             (vec![(0u8, id)], DeclName::from_raw(n.a()))
         }
         CandidateKind::OperLookup | CandidateKind::FactOper => {
@@ -200,7 +212,7 @@ pub(crate) fn join_set_entries(
             return SetJoin::NotAdmitted;
         }
     }
-    SetJoin::Pattern { entries, site_name }
+    SetJoin::Pattern { entries, site_name, assumed_template }
 }
 
 /// The operator's own [`DeclName`] for an `oper_lookups` expression (singular:
@@ -558,10 +570,11 @@ impl RuleScope {
     /// - [`SCOPED_EXISTING`] (`5`, passes when gained; FR4): in the post-image,
     ///   at a moved context, any other destination member (an existing one,
     ///   WA2: the §8 limit);
-    /// - [`SCOPED_STAYER`] (`4`, never passes): as `2` or `5`, but the site's context
+    /// - [`SCOPED_STAYER`] (`4`, passes, lost or gained, only by the
+    ///   closed-world premise): as `2` or `5`, but the site's context
     ///   did not move (WA-S: a stayer that loses or gains a rule-namespace
     ///   member; ADL is no argument, an `int` converted to a moved class finds
-    ///   nothing by ADL).
+    ///   nothing by ADL). It does not tell a mover from an existing member.
     /// - [`SCOPED_NON_MOVING`] (`3`, passes only when lost at a main-file site,
     ///   `spec/verify.md` §4 step 2r): a member of a source namespace that does
     ///   not move (read-only, or owned but pinned/unmoved in post; MF1 / WA1 /

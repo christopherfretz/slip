@@ -372,6 +372,9 @@ pub struct Relax<'a> {
     /// (not in a re-inclusion of it) carries `RelaxedSite::main`. `None`
     /// marks no site.
     main_file: Option<FileId>,
+    /// `name<args>` is a call although lookup finds no template
+    /// ([temp.names]/2, C++20): see [`Relax::with_assumed_templates`].
+    assumed_templates: bool,
     /// The longest redeclaration chain of a C-linkage entity that G-pat's
     /// split rule reads; a longer one is split (fail closed). `REDECL_LIMIT`
     /// in production; lowered only by tests
@@ -388,6 +391,7 @@ impl std::fmt::Debug for Relax<'_> {
             .field("predicate", &self.predicate.is_some())
             .field("scope", &self.scope.is_some())
             .field("main_file", &self.main_file)
+            .field("assumed_templates", &self.assumed_templates)
             .field("c_linkage_redecl_limit", &self.c_linkage_redecl_limit)
             .finish()
     }
@@ -427,6 +431,7 @@ impl<'a> Relax<'a> {
             predicate: None,
             scope: None,
             main_file: None,
+            assumed_templates: false,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
@@ -447,6 +452,7 @@ impl<'a> Relax<'a> {
             predicate: None,
             scope: None,
             main_file: None,
+            assumed_templates: false,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
@@ -466,6 +472,7 @@ impl<'a> Relax<'a> {
             predicate: None,
             scope: Some(scope),
             main_file: None,
+            assumed_templates: false,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
@@ -485,6 +492,7 @@ impl<'a> Relax<'a> {
             predicate: Some(predicate),
             scope: None,
             main_file: None,
+            assumed_templates: false,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
@@ -498,6 +506,17 @@ impl Relax<'_> {
     #[must_use]
     pub const fn with_main(mut self, main: Option<FileId>) -> Self {
         self.main_file = main;
+        self
+    }
+
+    /// The same configuration for a unit whose standard reads `f<5>(t)` as a
+    /// call where lookup finds no template `f` (C++20). Before it, and by
+    /// default, a set site with template arguments that lost its last template
+    /// is no call any more: it carries `RelaxedSite::keep` and no difference
+    /// of it passes (`spec/digest.md` §8.1, WP-730).
+    #[must_use]
+    pub const fn with_assumed_templates(mut self, on: bool) -> Self {
+        self.assumed_templates = on;
         self
     }
 
@@ -1596,7 +1615,7 @@ fn finalize_set_site(
     rule_scope: &RuleScope,
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
 ) -> Option<(RelaxedSite, Vec<Vec<u8>>)> {
-    let SetJoin::Pattern { entries, site_name } = join else { return None };
+    let SetJoin::Pattern { entries, site_name, assumed_template } = join else { return None };
     // The site's context (WP-189 FR2 MF2): a rule-namespace member passes only
     // where the site itself moved.
     let entry = entries.first().map(|&(_, id)| w.ast.written_refs.get(id));
@@ -1609,7 +1628,9 @@ fn finalize_set_site(
         return None;
     }
     let sel = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
-    set_site(w, elems, *site_name, place, sel, rule_scope)
+    let (mut site, sel) = set_site(w, elems, *site_name, place, sel, rule_scope)?;
+    site.keep = *assumed_template && !w.relax.as_ref().is_some_and(|r| r.config.assumed_templates);
+    Some((site, sel))
 }
 
 /// The operators that a range-for looks up at its definition, each with the

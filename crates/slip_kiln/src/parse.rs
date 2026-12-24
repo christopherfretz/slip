@@ -671,6 +671,13 @@ impl<'r> Unit<'r> {
         if self.main_exposure.is_none() { self.main_file } else { None }
     }
 
+    /// Whether `f<5>(t)` is a call although lookup finds no template `f`
+    /// ([temp.names]/2 since C++20). What G-pat's
+    /// `Relax::with_assumed_templates` takes.
+    pub fn assumes_template_names(&self) -> bool {
+        self.lex.c.is_none() && self.lex.std >= kiln_lex::Std::Cxx20
+    }
+
     /// Why another translation unit may include or import the main file
     /// (the job compiles it as a header or a module file, its module
     /// declaration, its extension); `None` when none can.

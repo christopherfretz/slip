@@ -1,4 +1,4 @@
-//! WP-730. A template whose own lookup loses an operator, in the closed world
+//! WP-730. A template whose own lookup changes, in the closed world
 //! (`spec/verify.md` §4 step 2r, §7.4): the definition is accepted by its
 //! instantiations, once every command of the database has been compared.
 //! Until then its reader is provisional, and an image with such a reader is
@@ -10,6 +10,10 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
 
+#[path = "template_lookups/gains.rs"]
+mod gains;
+#[path = "template_lookups/images.rs"]
+mod images;
 #[path = "template_lookups/pins.rs"]
 mod pins;
 #[path = "template_lookups/programs.rs"]
@@ -89,8 +93,15 @@ struct Ran {
 
 /// The exit code of the program in `tree` by each compiler.
 pub(super) fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
+    values_by(root, tree, units, standard, true)
+}
+
+/// [`values`], by clang alone unless `also_gcc`.
+fn values_by(root: &Path, tree: &Path, units: &[&str], standard: &str, also_gcc: bool) -> Vec<i32> {
     let mut compilers = vec![oracle::oracle().link()];
-    compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
+    if also_gcc {
+        compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
+    }
     let value = |mut compiler: std::process::Command| {
         let program = root.join("program");
         compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(tree);
@@ -132,6 +143,14 @@ impl Ran {
         assert!(self.before.iter().all(|v| *v == value), "{:?}", self.before);
         assert_eq!(self.after.as_ref(), Some(&self.before), "{}", self.patch);
         assert!(!self.stdout.contains("provisional"), "{}", self.stdout);
+    }
+
+    /// Every compiler gives `value` before, and after if there is a patch.
+    fn never_changes(&self, value: i32) {
+        assert!(self.before.iter().all(|v| *v == value), "{:?}", self.before);
+        if let Some(after) = &self.after {
+            assert_eq!(after, &self.before, "{}", self.patch);
+        }
     }
 
     /// Nothing is published, and the run ends with `stop`.
@@ -280,6 +299,11 @@ int h() { return legacy::title(); }
                 let [reader] = rows(provisional, "readers") else { panic!("{provisional:?}") };
                 assert_eq!(file(reader), "m.cpp");
                 assert_eq!(get_u64(provisional, "count"), Some(1));
+                // It is neither accepted nor one of the unverified.
+                let gate = round.get("publication").unwrap();
+                assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
+                let row = rows(ran.control(), "unverified").iter().find(|r| file(r) == "m.cpp");
+                assert_eq!(row.unwrap().get("accepted"), Some(&Value::Bool(false)));
                 let count = broken.len();
                 assert_eq!(get_u64(provisional, "tier_not_accepted"), Some(count as u64));
                 let others = rows(provisional, "not_compared");

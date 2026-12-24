@@ -190,6 +190,25 @@ mod tests {
         }
     }
 
+    /// Two readers see another line of one lookup. The row is that of the
+    /// first reader in plan order, whichever is folded first.
+    #[test]
+    fn wp730_the_row_is_the_first_readers() {
+        let mut last = accepted(1, "one", &[(0, 0)]);
+        last.uninstantiated[0].line = 90;
+        let mut readers = [(4, accepted(1, "one", &[(0, 0)])), (7, last)];
+        for _ in 0..2 {
+            let mut fold = Fold::default();
+            for (at, a) in &readers {
+                fold.add(*at, a);
+            }
+            let mut out = String::new();
+            fold.text(&World::default(), &mut out);
+            assert!(out.contains("  /t.h:10: one;") && !out.contains(":90:"), "{out}");
+            readers.reverse();
+        }
+    }
+
     #[test]
     fn the_console_has_the_first_lines_and_a_string_is_no_lookup() {
         let mut fold = Fold::default();

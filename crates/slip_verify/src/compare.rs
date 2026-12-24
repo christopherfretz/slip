@@ -1012,8 +1012,10 @@ fn find_relaxed(
 /// path, such as a using in the global namespace; so the hider alone made the
 /// difference, and the hider's own declarations differ and are judged by
 /// their own class); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
-/// hider. Under the closed-world premise (`closed`) the same
-/// differences pass at any site, as does a lost `SCOPED_STAYER` element.
+/// hider. Under the closed-world premise (`closed`) all three classes of a
+/// rule's namespaces (`SCOPED_RULE`, `SCOPED_NON_MOVING`, `SCOPED_STAYER`)
+/// pass at any site, lost or gained: whichever candidate came or went, the
+/// selection of every instantiation is compared (WP-730).
 /// `SCOPED_UNRELATED` never passes. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
@@ -1050,8 +1052,7 @@ fn differing_elems_pass(
                 by_main = true;
                 true
             }
-            SCOPED_RULE if closed => true,
-            SCOPED_NON_MOVING | SCOPED_STAYER if closed && lost => true,
+            SCOPED_RULE | SCOPED_STAYER | SCOPED_NON_MOVING if closed => true,
             SCOPED_ENCLOSING => hider_alone,
             _ => false,
         };

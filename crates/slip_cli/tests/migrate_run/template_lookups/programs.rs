@@ -14,16 +14,18 @@ type Text = Vec<(&'static str, String)>;
 pub(super) struct Program {
     files: Text,
     /// Units that are linked and that the database does not have.
-    absent: &'static [&'static str],
+    pub(super) absent: &'static [&'static str],
     options: Vec<&'static str>,
+    /// g++ rejects the program before the change too.
+    pub(super) clang_only: bool,
 }
 
 pub(super) fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
-    Program { files: files.into(), absent: &[], options: Vec::new() }
+    Program { files: files.into(), absent: &[], options: Vec::new(), clang_only: false }
 }
 
 impl Program {
-    fn with(mut self, file: &'static str, text: String) -> Self {
+    pub(super) fn with(mut self, file: &'static str, text: String) -> Self {
         self.files.retain(|(f, _)| *f != file);
         self.files.push((file, text));
         self
@@ -64,15 +66,30 @@ impl Program {
         values(&root, &tree, &self.units(), standard)
     }
 
-    /// The run of the engine: its exit code, what it says on the standard
-    /// error, and what [`migrate`] gives where there is a summary.
+    /// [`Self::run_in`] with the engine.
     pub(super) fn run(
         &self,
         name: &str,
         standard: &str,
         options: &[&str],
     ) -> (i32, String, Option<Ran>) {
+        self.run_in(name, standard, &[ENGINE, options].concat())
+    }
+
+    /// The run: its exit code, what it says on the standard error, and what
+    /// [`migrate`] gives where there is a summary. `options` name the mode.
+    fn run_in(&self, name: &str, standard: &str, options: &[&str]) -> (i32, String, Option<Ran>) {
         let root = test_root(&format!("template-lookups-{name}-{standard}{}", options.concat()));
+        self.run_at(&root, standard, options)
+    }
+
+    /// The same in `root`, with the store that an earlier run left there.
+    pub(super) fn run_at(
+        &self,
+        root: &Path,
+        standard: &str,
+        options: &[&str],
+    ) -> (i32, String, Option<Ran>) {
         let src = root.join("src");
         fs::create_dir_all(src.join("dep")).unwrap();
         self.write(&src, false);
@@ -81,7 +98,7 @@ impl Program {
         let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &listed, standard);
         fs::write(root.join("policy"), "").unwrap();
         let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
-        args.extend(os(&["--judged-control", "--judge-rounds", "40"]));
+        args.extend(os(&["--judge-rounds", "40"]));
         args.extend(os(options));
         for option in &self.options {
             args.push(option.replace("$SRC", src.to_str().unwrap()).into());
@@ -101,27 +118,35 @@ impl Program {
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         let summary = fs::read(root.join("summary.json")).ok();
         let ran = summary.map(|summary| {
-            let before = if code == 0 { values(&root, &src, &units, standard) } else { vec![] };
+            let before = if code == 0 {
+                values_by(root, &src, &units, standard, !self.clang_only)
+            } else {
+                vec![]
+            };
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             let after = (!patch.is_empty()).then(|| {
                 let image = root.join("image");
                 image_tree(&src, &root.join("vfs.json"), &image);
-                values(&root, &image, &units, standard)
+                values_by(root, &image, &units, standard, !self.clang_only)
             });
             Ran { summary: json::parse(&summary).unwrap(), stdout, patch, before, after }
         });
         (code, stderr, ran)
     }
 
-    fn ran(&self, name: &str, standard: &str, options: &[&str]) -> Ran {
-        let (code, stderr, ran) = self.run(name, standard, options);
+    pub(super) fn ran(&self, name: &str, standard: &str, options: &[&str]) -> Ran {
+        self.ran_in(name, standard, &[ENGINE, options].concat())
+    }
+
+    pub(super) fn ran_in(&self, name: &str, standard: &str, options: &[&str]) -> Ran {
+        let (code, stderr, ran) = self.run_in(name, standard, options);
         assert_eq!(code, 0, "{name} {standard}: {stderr}");
         ran.unwrap()
     }
 }
 
 /// `m.cpp`, whose program returns what `body` returns.
-fn main(body: &str) -> (&'static str, String) {
+pub(super) fn main(body: &str) -> (&'static str, String) {
     let text = format!(
         "#include \"own.h\"\nnamespace $NS {{ int run() {{ {body} }} }}\n\
          int main() {{ return $NS::run(); }}\n"
@@ -129,27 +154,27 @@ fn main(body: &str) -> (&'static str, String) {
     ("m.cpp", text)
 }
 
-const HEAD: &str = "#pragma once\n";
+pub(super) const HEAD: &str = "#pragma once\n";
 const OSTREAM: &str = "struct os { int n = 0; };
 inline os &operator<<(os &o, int v) { o.n += v; return o; }
 ";
 
 /// `lost` leaves the lookup of `template`; `other` stays with the argument.
-struct Form<'a> {
-    other: &'a str,
-    lost: &'a str,
-    template: &'a str,
+pub(super) struct Form<'a> {
+    pub(super) other: &'a str,
+    pub(super) lost: &'a str,
+    pub(super) template: &'a str,
     /// The call, with `$DEP` before the names of the template.
-    call: &'a str,
+    pub(super) call: &'a str,
 }
 
 impl Form<'_> {
-    fn other(&self) -> String {
+    pub(super) fn other(&self) -> String {
         format!("{HEAD}namespace other {{ struct W {{ int w = 1; }}; {} }}\n", self.other)
     }
 
     /// The template is owned and moves; the operator is the dependency's.
-    fn owned(&self) -> Program {
+    pub(super) fn owned(&self) -> Program {
         let Self { lost, template, call, .. } = self;
         program([
             main(&format!("return {};", call.replace("$DEP", ""))),
@@ -159,7 +184,7 @@ impl Form<'_> {
     }
 
     /// The template is the dependency's; the operator is owned and moves.
-    fn read_only(&self) -> Program {
+    pub(super) fn read_only(&self) -> Program {
         let Self { lost, template, call, .. } = self;
         let own = format!(
             "{HEAD}#include \"dep/other.h\"\nnamespace $NS {{ {lost} }}\n#include \"dep/t.h\"\n"
@@ -173,11 +198,11 @@ impl Form<'_> {
     }
 }
 
-const ELEVEN: &str = "inline int operator%(other::W, int) { return 11; }";
-const FIVE: &str = "template <class T> int operator%(W, T) { return 5; }";
+pub(super) const ELEVEN: &str = "inline int operator%(other::W, int) { return 11; }";
+pub(super) const FIVE: &str = "template <class T> int operator%(W, T) { return 5; }";
 const NARROW: &str = "template <class T> char operator%(W, T) noexcept { return 5; }";
 /// Calls the operator.
-const CALLS: Form<'_> = Form {
+pub(super) const CALLS: Form<'_> = Form {
     other: FIVE,
     lost: ELEVEN,
     template: "template <class T> int pick(T t) { return t % 1; }\n",
@@ -185,7 +210,7 @@ const CALLS: Form<'_> = Form {
 };
 /// Forms in which no call of the operator is left in the instantiation: it
 /// decides something else. Each with its first standard.
-const DECIDES: [(&str, &str, Form<'_>); 6] = [
+pub(super) const DECIDES: [(&str, &str, Form<'_>); 6] = [
     (
         "overload",
         "c++17",
@@ -287,7 +312,7 @@ namespace legacy { template <class T> os &show(os &o, const T &t) { return o << 
 ";
 const SHOWN: &str = "$DEPos o; $DEPshow(o, other::W()); return o.n;";
 /// Nothing of the header is instantiated.
-const THREE: &str = "struct K { int k = 3; }; return K().k;";
+pub(super) const THREE: &str = "struct K { int k = 3; }; return K().k;";
 
 /// A read-only template writes the text of an owned macro, which names what
 /// moves, into a string and passes it on.
@@ -449,7 +474,43 @@ namespace legacy {{ struct Z {{}}; inline bool operator!=(Z, Z) {{ return false;
             ),
         ),
     ]);
+    // The loop finds the operators of the global namespace, and after the move
+    // those of `acme`, which hide them. It uses the range's own.
+    let hides = program([
+        main("return pick(other::R());"),
+        own(
+            "template <class T> int pick(const T &r) { int s = 0; for (int v : r) s += v; return s; }\n",
+        ),
+        (
+            "dep/op.h",
+            format!(
+                "{HEAD}namespace other {{
+struct It {{
+  const int *p;
+  bool operator!=(It b) const {{ return p != b.p; }}
+  It &operator++() {{ ++p; return *this; }}
+  int operator*() const {{ return *p; }}
+}};
+struct R {{
+  int a[3] = {{1, 2, 4}};
+  It begin() const {{ return {{a}}; }}
+  It end() const {{ return {{a + 3}}; }}
+}};
+struct W {{}};
+}}
+inline bool operator!=(other::W, other::W) {{ return false; }}
+inline other::W &operator++(other::W &w) {{ return w; }}
+inline int operator*(other::W) {{ return 0; }}
+namespace acme {{
+inline bool operator!=(other::R, other::R) {{ return false; }}
+inline other::R &operator++(other::R &r) {{ return r; }}
+inline int operator*(other::R) {{ return 0; }}
+}}\n"
+            ),
+        ),
+    ]);
     vec![
+        ("range-for-hides-the-operators-around-it", 7, hides),
         ("range-for-class", 7, loops[0].owned()),
         ("range-for-class-read-only", 7, loops[0].read_only()),
         ("range-for-lambda-in-class", 7, loops[1].owned()),
@@ -773,4 +834,33 @@ fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
         }
         assert_eq!(said, want, "{name}");
     }
+}
+
+/// A lookup that is spelled in a file that the template's own includes has no
+/// line: one of `own.h` would be another text. C++23.
+#[test]
+fn wp730_a_lookup_in_an_included_body_is_listed_without_a_line() {
+    let program = program([
+        main(THREE),
+        (
+            "own.h",
+            format!(
+                "{HEAD}#include \"dep/op.h\"\nnamespace $NS {{
+template <class T> int put($DEPos &o) {{
+#include \"body.inc\"
+}}
+}}\n"
+            ),
+        ),
+        ("body.inc", "\n\n\no << T::name(); return o.n;\n".to_owned()),
+        ("dep/op.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n")),
+    ]);
+    let ran = program.ran("included-body", "c++23", &[]);
+    ran.publishes(3);
+    let listed = ran.summary.get("template_lookups").unwrap();
+    let [row] = rows(listed, "declared_only") else { panic!("{listed:?}") };
+    assert!(get_str(row, "file").unwrap().ends_with("/own.h"), "{row:?}");
+    assert_eq!(get_u64(row, "line"), Some(0));
+    let line = ran.stdout.lines().find(|l| l.contains("no longer finds")).unwrap();
+    assert!(line.contains("/own.h: template <class> int legacy::put("), "{line}");
 }

@@ -319,7 +319,10 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
-            strict_patterns: !driver.whole_pre_image,
+            // The ordinary mode publishes beside readers that verify cannot
+            // decide. A template that rests on its instantiations needs each
+            // of them decided, so nothing rests on them here.
+            strict_patterns: true,
             harness_selection: None,
             run: self.args.run.clone(),
         };

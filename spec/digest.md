@@ -2570,6 +2570,14 @@ no `RelaxedUnit` is emitted.
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
   `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
   Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
+- **A template name before C++20 (WP-730).** `f<5>(t)` is a call when lookup
+  finds a template `f`, and since C++20 also when it finds no `f` or
+  functions alone (`[temp.names]/2`). A set site with template arguments
+  whose set has no function template has `keep` true unless the unit's
+  standard is C++20 or later (`Relax::with_assumed_templates`; off when
+  nobody says). Then no difference of its set passes
+  (`spec/verify.md` §4 step 2r): the front end accepts the older image as an
+  extension and selects the same function, and another compiler rejects it.
 - **No set where no operator can be selected (Kiln pin `fba458ceb`).** Kiln
   records no `oper_lookups` entry for an operator expression none of whose
   operands can select a user-defined operator (`[over.match.oper]/1`: every
@@ -2703,7 +2711,8 @@ no `RelaxedUnit` is emitted.
       image, `clear` in the image that has it (WP-189 FR5), and none of the
       lacking image's `hider_refs` in the set of the image that has it
       (WP-189 FR6); `3` only when lost, under the main-file exemption; never `0` or
-      `4`.
+      `4`. The closed-world premise adds `2`, `3` and `4`, lost or gained
+      (WP-730).
   - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
     invalid, and the buffer is the parse's main file), so not in an inclusion

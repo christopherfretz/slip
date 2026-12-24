@@ -77,7 +77,13 @@ The premise extends step 2r to selected changes of found sets, of an owned
 template and of one in a read-only file (WP-730): who may change the text says
 nothing about who instantiates it. The operators of a range-for are such a set
 too (`digest.md` §8.1). Every instantiated selection still compares in both
-images. When the full run records no instantiation at an eligible site, the
+images. Equal selections say what the lookup chose, not what else it
+instantiated: a candidate that arrives and is not selected can, while it is
+considered, define a friend that a later lookup finds. The finding
+`side_effect_unplaced` refuses that (§4 step 1b), not the comparison of
+selections
+(`wp730_a_gained_operator_that_defines_a_friend_without_being_selected_is_refused`).
+When the full run records no instantiation at an eligible site, the
 outcome tier can accept the site while listing the difference (§9.3).
 `--strict-patterns` requests the open-world comparison and outcome rules
 for this run. The report still states the stored declaration and reports
@@ -85,7 +91,9 @@ the premise as ineffective.
 
 The judges of `migrate run` use the same premise and the same rules
 (`migrate.md` §1.1), and compare as in the open world when a reader has no
-pre-image. A repeated comparison of one reader has the premise of its run,
+pre-image. The gate of its ordinary mode always compares so: it publishes
+beside a reader that verify could not decide, and the premise needs each
+instantiation decided. A repeated comparison of one reader has the premise of its run,
 although it selects one observer: it does not decide what is published.
 
 **What the premise is for, and what happens without it.** If a unit
@@ -2595,12 +2603,16 @@ imported and keeps it); and not when its path as the command names it, or
 its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
 as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
 extensions and an extensionless file are refused, even with `-x c++`).
-The closed-world premise also admits the same lost and gained
-`scoped == 2` and lost `scoped == 3` elements for every template, wherever
-its text is, and a lost `scoped == 4` (a mover at a site whose context
-stayed).
-A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
-pass. The `scoped == 1` hider conditions apply unchanged. These rules
+The closed-world premise also admits a lost or a gained element of `scoped`
+2, 3 and 4 for every template, wherever its text is (WP-730). Each is a
+member of a rule's namespaces that the edit put into the lookup or took out
+of it: a mover, a member that was there and that the owned text no longer
+hides (3) or now shows (4). Which of them it is does not matter, since the
+selection of every instantiation is compared.
+`scoped == 0` never passes. The `scoped == 1` hider conditions apply
+unchanged. A site with `keep` true never passes: beside a G-dep node, a name
+with template arguments whose set has no template before C++20
+(`digest.md` §8.1). These rules
 still require equality of the relaxed digest, including the selection
 rows in both images); or it is a string site with equal non-empty `marks` and
 every claim holding in both parses of this observer, with or without a
@@ -5659,8 +5671,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   type, from reaching the lost member outside the run; WP-189 FR2 MF1, WA-H).
   Nor is a template whose own context does not move (a *stayer*: a read-only
   or pinned template of the source namespace) inside it: a mover its set held
-  in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
-  (`changed`), since an instantiation outside the run with an argument that
+  in the pre-image is `scoped = 4` (`digest.md` §8.1), and without the
+  closed-world premise (§1.1) the pair is refused (`changed`), since an instantiation outside the run with an argument that
   converts to the mover's parameter type gets no ADL into the destination and
   loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
   **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3, FR4) accepts a

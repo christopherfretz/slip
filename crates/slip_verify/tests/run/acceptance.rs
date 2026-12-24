@@ -345,7 +345,9 @@ fn wp730_an_observer_on_an_incomplete_premise_is_provisional() {
     for (first, accepted) in
         [(rule_shard(1, &declared), Tier::Strict), (rule_tier_shard(1, &declared), Tier::ByOutcome)]
     {
-        let lost = premise_run(false, first.clone(), rests, broken()).acceptance();
+        let lost = premise_run(false, first.clone(), rests, broken());
+        assert_eq!(lost.verified_by_outcome(), [d(2)], "the provisional one is not counted");
+        let lost = lost.acceptance();
         assert_eq!(tiers(&lost), [Tier::Provisional, Tier::ByOutcome, Tier::NotAccepted]);
         assert_eq!(lost.observers[0].reasons, std::slice::from_ref(&cause));
         assert_eq!((lost.run, lost.counts()), (Tier::NotAccepted, [0, 1, 1, 1]));

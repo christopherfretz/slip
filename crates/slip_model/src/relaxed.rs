@@ -69,15 +69,18 @@ pub const SCOPED_ENCLOSING: u64 = 1;
 /// source-namespace member that moved; post-image: a destination member whose
 /// key is a moved key). The edit made the difference (it moved the mover, or
 /// reordered or added its declaration), so a differing element, lost (WP-189
-/// FR3) or gained (FR4), passes only at a site in the observer's main file.
+/// FR3) or gained (FR4), passes only at a site in the observer's main file or
+/// under the closed-world premise (`spec/verify.md` §1.1, WP-730).
 pub const SCOPED_RULE: u64 = 2;
 /// `scoped` 3: a member of a used rule's namespace that does not move (a
 /// read-only or pinned source-namespace member; in the pre-image, an existing
 /// destination member). A differing element passes only when the pre-image
-/// has it at a site in the observer's main file (WP-189 FR2 MF1, MF3).
+/// has it at a site in the observer's main file (WP-189 FR2 MF1, MF3), or,
+/// lost or gained, under the closed-world premise (WP-730).
 pub const SCOPED_NON_MOVING: u64 = 3;
 /// `scoped` 4: a mover or destination member at a site whose context did not
-/// move (WP-189 FR2 MF2). A differing element never passes.
+/// move (WP-189 FR2 MF2). A differing element, lost or gained, passes only
+/// under the closed-world premise (WP-730).
 pub const SCOPED_STAYER: u64 = 4;
 /// `scoped` 5: in the post-image, at a site whose context moved, a member of a
 /// destination namespace that is not a mover (an existing destination member:
@@ -95,8 +98,9 @@ pub struct RelaxedSite {
     pub kind: SiteKind,
     /// `H("slip.relaxed.payload.v1", strict_payload_bytes)`.
     pub payload: Digest,
-    /// Kind 1 (set): `true` for a G-dep admitted node (§2.2); never accepted with
-    /// differing payloads.
+    /// Kind 1 (set): `true` for a G-dep admitted node (§2.2), and for a name
+    /// with template arguments whose set has no template before C++20
+    /// (WP-730): never accepted with differing payloads.
     pub keep: bool,
     /// Kind 1 (set): count of selection rows of kind 1 or 2 (§3.2).
     pub rows: u64,

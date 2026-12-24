@@ -931,9 +931,10 @@ fn step_2r_mover_passes_only_in_the_main_file() {
     }
 }
 
-/// Closed-world pairs preserve the exact direction guards, in files of any
-/// owner (WP-730). The open world refuses each of them. So does the closed
-/// one where an instantiation selects something else.
+/// In the closed world a member of a rule's namespaces passes, lost or
+/// gained, in files of any owner (WP-730), and no other element does. The
+/// open world refuses each of them. So does the closed one where an
+/// instantiation selects something else.
 #[test]
 fn wp420_closed_world_scoped_elements() {
     let pre = group(GroupClass::Declared, b"/owned/in.h", vec![u(1, 0x10)]);
@@ -943,9 +944,9 @@ fn wp420_closed_world_scoped_elements() {
         (SCOPED_RULE, true, true),
         (SCOPED_RULE, false, true),
         (SCOPED_NON_MOVING, true, true),
-        (SCOPED_NON_MOVING, false, false),
+        (SCOPED_NON_MOVING, false, true),
         (SCOPED_STAYER, true, true),
-        (SCOPED_STAYER, false, false),
+        (SCOPED_STAYER, false, true),
         (SCOPED_UNRELATED, true, false),
         (SCOPED_UNRELATED, false, false),
         (SCOPED_ENCLOSING, true, false),
