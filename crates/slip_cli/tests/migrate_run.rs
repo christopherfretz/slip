@@ -3413,6 +3413,12 @@ mod wp622_c_linkage;
 mod wp622_defaults;
 #[path = "migrate_run/wp622_programs.rs"]
 mod wp622_programs;
+#[path = "migrate_run/wp738_declared_names.rs"]
+mod wp738_declared_names;
+#[path = "migrate_run/wp738_two_namespaces.rs"]
+mod wp738_two_namespaces;
+#[path = "migrate_run/wp738_wrong_images.rs"]
+mod wp738_wrong_images;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;

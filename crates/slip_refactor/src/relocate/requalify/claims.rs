@@ -3699,11 +3699,12 @@ fn note_cause(
 
 /// The keep of a site whose landings keep. A certified retained spelling
 /// (`KeepSpelling`) is Kiln's certificate that an unqualified C-linkage
-/// redeclarator keeps its spelling (WP-329, Kiln WP-4731). Kiln gives none at a
-/// declarator whose bytes are also read as macro argument text: the tier-0
-/// reading is refused `declarator_placement_unknown`
-/// (`rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified`), and a
-/// declarator read at tier 1 is refused `crossing` (`rq_t1_claim_raised_keep_declarative`).
+/// redeclarator keeps its spelling (WP-329, Kiln WP-4731). Kiln is not asked for
+/// one outside the namespace P0 would spell toward: P0 keeps that name itself,
+/// a plain keep, also where its bytes are macro argument text too
+/// (`rq_t1_claim_c_linkage_declarator_also_argument_text_is_kept`, WP-738). In
+/// that namespace Kiln gives none at such bytes, and a declarator read at tier 1
+/// is refused `crossing` (`rq_t1_claim_raised_keep_declarative`).
 /// So no landing of a site carries one: one here is a defect, never written as a
 /// plain keep (which drops its spelling obligation) nor as one reading's key, and
 /// the map fails closed, as [`merge`]'s "two names write different text" (WP-375

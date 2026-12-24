@@ -1,0 +1,84 @@
+=== macro-bare
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+#define DECL(n) extern "C" int n(int);
+#include "names.def"
+#undef DECL
+#define DECL(n) int use() { return n(7); }
+#include "names.def"
+#undef DECL
+int main() { return use(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- names.def
+DECL(cf)
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== macro-qualified
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+#define DECL(n) extern "C" int n(int);
+#include "names.def"
+#undef DECL
+#define DECL(n) int use() { return legacy::n(7); }
+#include "names.def"
+#undef DECL
+int main() { return use(); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- names.def
+DECL(cf)
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== macro-two-readers
+refusal_free 7
++namespace acme { int cf(long) { return 3; } }
++using namespace acme;
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+#define DECL(n) extern "C" int n(int);
+#include "names.def"
+#undef DECL
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- names.def
+DECL(cf)
+--- n.cpp
+namespace legacy { int cf(long) { return 3; } }
+using namespace legacy;
+#define DECL(n) int use() { return n(7L); }
+#include "names.def"
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== text-two-readers
+refusal_free 7
++namespace acme {
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" {
+#include "l.inc"
+}
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- l.inc
+int cf(int);
+--- n.cpp
+namespace legacy {
+#include "l.inc"
+int cf(int) { return 3; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }

@@ -7203,6 +7203,36 @@ const C_LINKAGE_LOOKUP: &str = "#pragma once\nnamespace legacy {\nint outside() 
 /// C-linkage `legacy::sys::c_fn` at file scope.
 const C_LINKAGE_T0: &str = "typedef int DECL;\nextern \"C++\" { extern \"C\"\n#include \"names.def\"\n(int x) { return x; } }\n";
 
+/// §11.3 (WP-738): an unqualified declarator-id, a friend's too, is the name of
+/// a declaration in its own namespace, not a reference to one in `legacy`: P0
+/// keeps it, also where the unit renames nothing. The same name written with a
+/// qualifier, and every other name of the declaration, is read as before.
+#[test]
+fn rq_declared_name_of_another_namespace_is_kept() {
+    let dep = "#pragma once\nnamespace legacy {\nextern \"C\" int cf(int);\nextern \"C\" int v;\nint g(int);\n}\n";
+    let main = "#include \"dep/d.h\"\n\
+                extern \"C\" int cf(int);\n\
+                extern \"C\" { int v = legacy::g(1); }\n\
+                extern \"C\" { struct K { friend int cf(int); }; }\n\
+                namespace app { extern \"C\" int cf(int); }\n\
+                int legacy::g(int x) { return x; }\n";
+    let s = one("rq-declared-name", &[("dep/d.h", dep), ("main.cpp", main)], Some("dep"), "");
+    for (line, name) in [(2, "cf"), (3, "v"), (4, "cf"), (5, "cf")] {
+        assert_eq!(s.row(line, name).proposal, Proposal::Keep, "{line}: {:?}", s.row(line, name));
+    }
+}
+
+/// §11.3 (WP-738): a declaration in the namespace its entity stays in, whose
+/// text moves: the bare name would declare another entity, so P0 spells it as
+/// a reference.
+#[test]
+fn rq_declared_name_of_its_own_namespace_is_spelled() {
+    let main = "namespace legacy {\nint g(int);\n}\n\
+                namespace legacy {\nint m() { return 0; }\nint g(int x) { return x; }\n}\n";
+    let s = one_whole("rq-declared-name-own", &[("main.cpp", main)], None, "stay legacy::g\n");
+    assert_eq!(s.row(6, "g").proposal_text, "spell_s legacy", "{:?}", s.row(6, "g"));
+}
+
 /// `main.cpp` of a C-linkage case: `body`, then a `main` that calls `extra`.
 fn c_linkage_main(body: &str, extra: &str) -> String {
     format!(
@@ -7210,17 +7240,17 @@ fn c_linkage_main(body: &str, extra: &str) -> String {
     )
 }
 
-/// WP-375 review F2 (`kept`): a certified retained spelling (WP-329, Kiln
-/// WP-4731) never reaches a site whose bytes are also macro argument text.
-/// `names.def`'s `DECL(c_fn)` read once as code, where it is an unqualified
-/// C-linkage redeclarator, keeps (Kiln certifies its spelling); read also at
-/// tier 1 (`DECL` a macro whose body calls its argument), Kiln answers the same
-/// query with no evidence and the site refuses `declarator_placement_unknown` at
-/// tiers 0 and 1, never a keep. So `kept` sees no `KeepSpelling`, and one there
-/// fails the map as a defect. Should Kiln certify this declarator, this test fails
-/// first: `kept` must then keep the key (one entity) and is tested here.
+/// WP-375 review F2, turned by WP-738: a declared name whose bytes are also
+/// macro argument text. `names.def`'s `DECL(c_fn)` read once as code is an
+/// unqualified redeclarator at file scope, outside the namespace of its found
+/// declaration, so P0 keeps it; read also at tier 1 (`DECL` a macro whose body
+/// calls its argument), it is a call of the same entity, which stays, so that
+/// reading keeps too. The site has one claim, a plain keep at tiers 0 and 1: P0
+/// answers before Kiln is asked for a certificate, so no reading carries a
+/// `KeepSpelling` and `kept` sees none. Before, the second case was refused
+/// `declarator_placement_unknown`.
 #[test]
-fn rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified() {
+fn rq_t1_claim_c_linkage_declarator_also_argument_text_is_kept() {
     let t1 =
         "#define DECL(n) inline int use() { return n(0); }\n#include \"names.def\"\n#undef DECL\n";
     let cases = [
@@ -7235,8 +7265,8 @@ fn rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified() {
         (
             "rq-t1-c-linkage-t0-t1",
             c_linkage_main(&format!("{C_LINKAGE_T0}{t1}"), " + use()"),
-            Stance::Refuse,
-            Reason::DeclaratorPlacementUnknown,
+            Stance::Keep,
+            Reason::None,
             tiers::T0 | tiers::T1,
             2,
         ),

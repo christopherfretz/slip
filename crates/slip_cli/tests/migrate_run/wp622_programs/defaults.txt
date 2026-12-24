@@ -1,7 +1,6 @@
 === def-two
 value 54
-publishes
-never judged ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -20,8 +19,7 @@ extern "C" int cf(int a, int b) { return a + b; }
 namespace legacy { int o() { return cf(1); } }
 === def-two-body
 value 54
-publishes ladders
-never judged ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -74,8 +72,7 @@ int main() { return legacy::o() + 10 * acme::cf(1); }
 namespace legacy { extern "C" int cf(int a, int b) { return a + b; } int o() { return cf(1); } }
 === df-in-both
 value 57
-publishes
-never judged ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -169,8 +166,7 @@ namespace legacy::b { extern "C" constexpr int c(int); }
 namespace legacy { template <int N> int t() { return N; } int o() { return t<a::c()>() * 10 + b::c(); } }
 === df-stay-owned
 value 57
-publishes ladders
-never judged ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -188,8 +184,7 @@ namespace legacy { extern "C" int c(int a) { return a; } }
 namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
 === df-stay-owned-defo
 value 57
-publishes judged ladders
-never ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -374,8 +369,7 @@ namespace legacy { extern "C" int c(int a) { return a; } }
 namespace legacy { int o() { return legacy::c() * 10 + r::c(); } }
 === df-closures
 value 57
-publishes ladders
-never judged ordinary
+publishes judged ladders ordinary
 --- m.cpp
 namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
 namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }

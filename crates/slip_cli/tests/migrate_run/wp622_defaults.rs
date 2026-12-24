@@ -5,7 +5,7 @@
 //! with equal defaults nothing is held back.
 use super::wp463_ladders::rows;
 use super::wp571_split::migrate_flags;
-use super::wp622_c_linkage::{MODES, STANDARDS, gcc};
+use super::wp622_c_linkage::{MODES, STANDARDS, gcc, gccs};
 use super::*;
 
 /// Migrates each of `programs` (its name, `dep/d.h`, `m.cpp`, and whether
@@ -127,8 +127,9 @@ fn wp622_a_block_scope_default_argument() {
 
 /// digest §4.3, "Numbering an owner": two namespaces, each with a closure as
 /// its default argument. The call that takes the second has the number of
-/// its closure, so its reader is decided. The other two modes find no place
-/// for a declarator with a closure in it, and publish nothing.
+/// its closure, so its reader is decided. The judged control and ordinary mode
+/// found no place for a declarator with a closure in it before its name was
+/// kept as written (WP-738).
 #[test]
 fn wp622_closures_as_default_arguments_of_two_namespaces() {
     let main = "namespace legacy { extern \"C\" int hv(int a = [] { return 5; }());\n\
@@ -142,17 +143,15 @@ fn wp622_closures_as_default_arguments_of_two_namespaces() {
             let tag = format!("wp622-default-closures-{}-{mode}", &standard[5..]);
             let run = migrate_flags(&[standard], &tag, main, &[], "", options);
             assert_eq!(run.code, 57, "{tag}: {:?}", run.summary);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
             if mode == "ladders" {
-                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-                assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
                 let last = rows(&run.summary, "rounds").last().unwrap();
                 let gate = get_field(last, "publication").unwrap();
                 assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");
-            } else {
-                assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             }
-            if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                assert_eq!(codes, [57; 2], "{tag}: {}", run.patch);
+            for codes in gccs(&run, &tag, standard, &["m.cpp"], 2) {
+                assert_eq!(codes, [Some(57); 2], "{tag}: {}", run.patch);
             }
         }
     }

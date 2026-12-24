@@ -1,0 +1,318 @@
+=== moved
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== its default is the other one
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 7); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== the other default is its own
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 5); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== the defaults change places
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 7); }
+namespace other { extern "C" int c(int = 5); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== its call takes the other default
+want changed legacy::o()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return other::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== the other call takes its default
+want changed legacy::o()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c() * 10 + acme::c(); } }
+int main() { return acme::o(); }
+=== the calls change places
+want changed legacy::o()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return other::c() * 10 + acme::c(); } }
+int main() { return acme::o(); }
+=== its default is dropped and the call takes the other one
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { using other::c; return c() * 10 + c(); } }
+int main() { return acme::o(); }
+=== its default is written at the call
+want changed legacy::o()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c(5) * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== the other default is written at its call
+want changed legacy::o()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return acme::c(7) * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== its declaration stays behind
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return acme::o(); }
+=== a directive finds the other one
+want changed legacy::c(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+int main() { return legacy::o(); }
+--- post
+namespace acme { extern "C" int c(int); }
+namespace other { extern "C" int c(int = 7); }
+namespace acme { extern "C" int c(int a) { return a; } }
+namespace acme { int o() { int r; { using other::c; r = c() * 10; } return r + other::c(); } }
+int main() { return acme::o(); }
+=== closures: moved
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: its default is the other one
+want changed legacy::hv(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 7; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: the other default is its own
+want changed legacy::hv(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 5; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: the defaults change places
+want changed legacy::hv(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 7; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 5; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: its call takes the other default
+want changed legacy::g()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return other::hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: the other call takes its default
+want changed other::h()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return acme::hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: the calls change places
+want changed legacy::g()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); } namespace acme { int g() { return other::hv(); } } namespace other { int h() { return acme::hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: its default is written at the call
+want changed legacy::g()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(7); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return acme::g()*10+other::h(); }
+=== closures: the main program calls the other one
+want changed main()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }
+--- post
+namespace acme { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace acme { extern "C" int hv(int a) { return a; } }
+int main() { return other::h()*10+other::h(); }

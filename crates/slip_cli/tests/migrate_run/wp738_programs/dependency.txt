@@ -1,0 +1,123 @@
+=== dep-redeclared
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-bare-call
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+int main() { return cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-block
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" { int cf(int); }
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-defined
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int x) { return x; }
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-variable
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int v;
+int main() { return legacy::v; }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int v; }
+--- v.cpp
+extern "C" { int v = 7; }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-friend
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" { struct K { friend int cf(int); int k; }; }
+int main() { K k = {7}; return legacy::cf(k.k); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-reopened-and-again
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" int cf(int x) { return x; } }
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-in-the-destination-too
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+extern "C" int cf(int);
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int cf(int x) { return x; } }
+namespace acme { extern "C" int cf(int); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== dep-owned-header
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- m.cpp
+#include "dep/d.h"
+#include "h.h"
+int main() { return legacy::cf(7); }
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" int cf(int); }
+--- c.cpp
+extern "C" int cf(int x) { return x; }
+--- h.h
+#pragma once
+#include "dep/d.h"
+extern "C" int cf(int);
+--- n.cpp
+#include "h.h"
+int n() { return cf(0); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }

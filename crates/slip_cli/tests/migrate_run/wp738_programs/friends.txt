@@ -1,0 +1,86 @@
+=== friend-function
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- dep/d.h
+#pragma once
+namespace legacy { int g(int);  }
+namespace legacy { template<class T> int look(const T &t) { return g(t); } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { friend int g(int); int k = 7; }; }
+int legacy::g(int x) { return x; }
+int main() { return legacy::g(legacy::K().k); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-reads-private
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- dep/d.h
+#pragma once
+namespace legacy { struct B; int g(const B *); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { K() {} private: friend int g(const B *); static constexpr int k = 7; }; }
+int legacy::g(const B *) { return K::k; }
+int main() { return legacy::g(nullptr); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-inline
+fold_error 7
+--- dep/d.h
+#pragma once
+namespace legacy { inline int g(int x) { return x; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { friend int g(int); int k = 7; }; }
+int main() { return legacy::g(legacy::K().k); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-class
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- dep/d.h
+#pragma once
+namespace legacy { struct B { template<class T> static int get(const T &t) { return t.k; } }; }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { friend struct B; private: int k = 7; }; }
+int main() { return legacy::B::get(legacy::K()); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-c-function
+fold_error 7
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int g(int x) { return x; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" { struct K { friend int g(int); int k; }; } }
+int main() { legacy::K k = {7}; return legacy::g(k.k); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-defined-inside
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- dep/d.h
+#pragma once
+namespace legacy { int g(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { friend int g(int); int k = 7; }; int g(int x) { return x; } }
+int main() { return legacy::g(legacy::K().k); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
+=== friend-private-member
+refusal_free 7
++namespace acme { int o() { return 1; } }
+--- dep/d.h
+#pragma once
+namespace legacy { int g(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { struct K { friend int g(int); private: int k = 7; }; }
+int legacy::g(int x) { return x; }
+int main() { return legacy::g(7); }
+--- o.cpp
+namespace legacy { int o() { return 1; } }
