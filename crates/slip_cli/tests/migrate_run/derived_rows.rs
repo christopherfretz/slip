@@ -294,6 +294,34 @@ impl Run {
         if all.is_empty() { "(no reader)".to_owned() } else { all.join(" + ") }
     }
 
+    /// What `slip verify` says of the image about changed strings: of each the
+    /// file, the function or the variable that holds it, and how many it has.
+    fn changed_strings(&self, p: &Program<'_>) -> Vec<String> {
+        let (src, store) = (self.root.join("src"), self.root.join("verify-store"));
+        let mut args = os(&["parse", "-j", "4", "--db"]);
+        args.push(self.root.join("compile_commands.json").into());
+        args.extend(["--owned".into(), src.clone().into(), "--store".into(), store.clone().into()]);
+        for (file, _) in p.files.iter().filter(|(file, _)| file.starts_with("../")) {
+            args.extend(["--readonly".into(), src.join(file).into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, None);
+        assert_eq!(code, 0, "{}: {out}\n{err}", self.root.display());
+        let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+        let overlay = get_str(&self.summary, "overlay").unwrap();
+        let id = Digest::from_hex(overlay).unwrap();
+        wp343_publish_overlay(&self.root.join("store"), &store, &id);
+        let mut args = os(&["verify", "--round", "1", "-j", "4", "--plan", plan]);
+        args.extend(os(&["--overlay", overlay, "--declared"]));
+        args.extend([self.root.join("declared").into(), "--store".into(), store.into()]);
+        let (code, out, err) = run_slip_env(&args, None);
+        assert!(matches!(code, 0 | 1), "{}: {out}\n{err}", self.root.display());
+        let src = format!("{}/", src.display());
+        out.lines()
+            .filter_map(|l| l.strip_prefix("note: stringised argument changed "))
+            .map(|l| l.replacen(&src, "", 1))
+            .collect()
+    }
+
     /// The readers because of which the run publishes nothing. A long list is
     /// cut.
     fn unaccepted(&self) -> Option<&[Value]> {
@@ -661,16 +689,78 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
-/// Images that no row stops, in any of the three modes: 16 programs, each at
-/// its own standard with the engine too. WP-611 is to stop the bodies of local
-/// classes; the strings are a stated limit of verify.
+/// Each of `programs` with an opening of a namespace of the destination in
+/// every owned file, in which there is nothing.
+fn beside_an_empty_opening<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
+    let mut programs = programs.to_vec();
+    for p in &mut programs {
+        for (_, text) in p.files.iter_mut().filter(|(file, _)| !file.starts_with("../")) {
+            writeln!(
+                text,
+                "namespace llvm::msys {{ namespace {} {{ namespace only_opened {{ }} }} }}",
+                p.name
+            )
+            .unwrap();
+        }
+    }
+    programs
+}
+
+/// Images that no row stops, in any of the three modes, each at its own
+/// standard with the engine too, with an empty opening of the destination
+/// beside them and without. WP-611 is to stop the bodies of local classes.
 #[test]
 fn known_wrong_publications() {
     let local = programs(include_str!("derived_rows/wrong_local_bodies.txt"));
-    let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!((local.len(), strings.len()), (6, 10));
+    assert_eq!(local.len(), 6);
     check_with("wrong-wp611", &local, &local, changed);
-    check_with("documented", &strings, &strings, changed);
+    let beside = beside_an_empty_opening(&local);
+    check_with("wrong-wp611-beside-empty", &beside, &beside, changed);
+}
+
+/// Not a defect: the documented limit of acceptance by outcome
+/// (`spec/verify.md` §7.4). Verify accepts the changed string and names it, and
+/// a program that reads its characters gives another value. An empty opening of
+/// the destination changes nothing about that.
+#[test]
+fn a_program_that_reads_a_string_that_verify_names_is_published() {
+    let strings = programs(include_str!("derived_rows/documented_strings.txt"));
+    assert_eq!(strings.len(), 10);
+    let mut beside = beside_an_empty_opening(&strings);
+    for p in beside.iter_mut().filter(|p| !p.name.contains("pointer")) {
+        // The ordinary plan has no spelling for the macro's argument there.
+        (p.after[0], p.why[0]) = (After::Kept, "(no reader)");
+    }
+    let reads = |p: &Program<'_>| p.after[1..].iter().all(|&after| !harmless(p, after));
+    for (tag, programs) in [("documented", &strings), ("documented-beside-empty", &beside)] {
+        check_with(tag, programs, programs, reads);
+        let root = test_root(&format!("wp609-{tag}-named"));
+        // One run each: verify names a function once, and every `main` is one.
+        for p in programs {
+            let flags = ["--site-ladders", "--judge-rounds", "20"];
+            let run = Run::new(root.join(p.name), &[p], &flags);
+            let (file, _) = p.files.last().unwrap();
+            let holder = if p.name.contains("pointer") { "label" } else { "main()" };
+            assert_eq!(run.changed_strings(p), [format!("{file} {holder} (1)")], "{tag}");
+            let (old, new) = if p.name.contains("pointer") {
+                let text = |to| format!("\"llvm::{to}::{}::g(1)\"", p.name);
+                (text("sys"), text("msys"))
+            } else {
+                let detail = format!("::llvm::msys::{}::detail", p.name);
+                ("\"detail::f(S{})\"".to_owned(), format!("\"{detail}::f({detail}::S{{}})\""))
+            };
+            for (image, literal, other) in [(None, &old, &new), (Some("vfs.json"), &new, &old)] {
+                let mut clang = oracle::oracle().link();
+                clang.arg(format!("-std={}", p.standard)).arg("-E");
+                if let Some(vfs) = image {
+                    clang.arg("-ivfsoverlay").arg(run.root.join(vfs));
+                }
+                let out = clang.arg(run.root.join("src").join(file)).output().unwrap();
+                let text = String::from_utf8(out.stdout).unwrap();
+                assert!(text.contains(literal) && !text.contains(other), "{tag}: {text}");
+            }
+        }
+    }
 }
 
 /// Argument-dependent lookup alone finds the other function, so that no row but

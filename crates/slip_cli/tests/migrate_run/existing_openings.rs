@@ -131,8 +131,14 @@ fn migrate(standard: &str, tag: &str, programs: &[Program<'_>]) {
 
     // The maps that the openings come from are others with several passes: once, at C++20.
     let ladders = ["--site-ladders", "--judge-rounds", "20", "--passes", "2"];
-    let modes = [("ordinary", &[][..]), ("ladders", &ladders[..3]), ("passes", &ladders[..])];
-    for (mode, options) in modes.into_iter().take(if standard == "c++20" { 3 } else { 2 }) {
+    let engine = ["--judged-control", "--judge-rounds", "40", "--closed-world"];
+    let modes = [
+        ("ordinary", &[][..]),
+        ("ladders", &ladders[..3]),
+        ("engine", &engine[..]),
+        ("passes", &ladders[..]),
+    ];
+    for (mode, options) in modes.into_iter().take(if standard == "c++20" { 4 } else { 3 }) {
         let at = |name: &str| root.join(format!("{mode}-{name}"));
         let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "4"]);
         args.extend(os(options));

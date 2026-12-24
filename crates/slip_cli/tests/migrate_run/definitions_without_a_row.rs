@@ -124,6 +124,22 @@ fn friends(goes: bool, two: bool) -> Vec<Program> {
         .collect()
 }
 
+/// Each program as it is and with an empty opening of the destination before
+/// it. The opening means nothing, so it must not change the verdict. Before
+/// WP-660 a run published nothing of such a program: verify missed the empty
+/// namespace, which has nothing to do with what is wrong here.
+fn with_and_without_an_empty_opening(programs: Vec<Program>) -> impl Iterator<Item = Program> {
+    programs.into_iter().flat_map(|p| {
+        let beside = Program {
+            tag: format!("{}-beside-empty", p.tag),
+            dep: p.dep.clone(),
+            main: format!("namespace acme {{ }}\n{}", p.main),
+            ..p
+        };
+        [p, beside]
+    })
+}
+
 /// `auto` as a parameter's type is C++20.
 fn standards(p: &Program) -> &'static [&'static str] {
     if p.tag.starts_with("auto-parameter") { &STANDARDS[1..] } else { &STANDARDS }
@@ -139,7 +155,7 @@ fn known_wrong_a_friend_that_a_templated_body_names_is_published_in_every_mode()
 /// Only the image before the move has the friend.
 #[test]
 fn known_wrong_a_friend_that_goes_and_a_templated_body_names_is_published_in_every_mode() {
-    for p in friends(true, false) {
+    for p in with_and_without_an_empty_opening(friends(true, false)) {
         is_published(&p, &ALL_MODES, standards(&p));
     }
 }
@@ -155,7 +171,7 @@ fn known_wrong_a_friend_beside_a_definition_in_another_file_is_published_in_ever
 
 #[test]
 fn known_wrong_a_friend_that_goes_beside_a_definition_in_another_file_is_published_in_every_mode() {
-    for p in friends(true, true) {
+    for p in with_and_without_an_empty_opening(friends(true, true)) {
         is_published(&p, &ALL_MODES, standards(&p));
     }
 }
