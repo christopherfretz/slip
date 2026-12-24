@@ -56,9 +56,9 @@ const ROUND: u64 = 1;
 /// (WP-114: also in a run with a tree image and no rule).
 const BINDING: Binding = Binding { overlay: None, declared: Digest([0x02; 32]), pre: 0 };
 
-/// The eight counters of §7.2 by kind (WP-155 added `derived_only_pre`
-/// and `derived_only_post`, last), and `verify.findings`, sorted.
-fn counters_all(by_kind: [u64; 8]) -> Vec<Counter> {
+/// The nine counters of §7.2 by kind, in the order of the kinds'
+/// numbers, and `verify.findings`, sorted.
+fn counters_all(by_kind: [u64; FindingKind::COUNT]) -> Vec<Counter> {
     let names = [
         "verify.findings.changed",
         "verify.findings.removed",
@@ -68,6 +68,7 @@ fn counters_all(by_kind: [u64; 8]) -> Vec<Counter> {
         "verify.findings.derived_indeterminate",
         "verify.findings.derived_only_pre",
         "verify.findings.derived_only_post",
+        "verify.findings.side_effect_unplaced",
     ];
     let mut v: Vec<Counter> = names
         .iter()
@@ -92,18 +93,17 @@ fn empty_digests() -> Digests {
 /// the counters its findings' kinds give when `by_kind` is `None`.
 fn ok_shard(obs: u8, verdict: Verdict, by_kind: Option<[u64; 6]>) -> Shard {
     let by_kind = by_kind.map(|six| {
-        let mut all = [0; 8];
+        let mut all = [0; FindingKind::COUNT];
         all[..6].copy_from_slice(&six);
         all
     });
     ok_shard_all(obs, verdict, by_kind)
 }
 
-/// [`ok_shard`] with the eight counters by kind (WP-155 added
-/// `derived_only_pre` and `derived_only_post`, last).
-fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
+/// [`ok_shard`] with all counters by kind.
+fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; FindingKind::COUNT]>) -> Shard {
     let by_kind = by_kind.unwrap_or_else(|| {
-        let mut c = [0u64; 8];
+        let mut c = [0u64; FindingKind::COUNT];
         for f in &verdict.findings {
             c[f.kind as usize] += 1;
         }
@@ -415,7 +415,7 @@ fn s7_state_of_a_shard_that_cannot_be_believed_is_failed() {
 }
 
 // §7.1 `says`, §7.2 (WP-155, fix round): a shard with derived-only
-// findings is read through its eight counters by kind (`counts_by_kind`):
+// findings is read through its nine counters by kind (`counts_by_kind`):
 // counted as listed, it is a mismatch; its counters swapped, or the
 // findings counted under no kind, it is failed. The text pins each kind's
 // sentence (swapping them fails).
@@ -436,16 +436,16 @@ fn s7_1_derived_only_findings() {
     };
     // Three findings, two listed: one more `derived_only_pre` counted.
     let v = mismatch_verdict(3, vec![pre.clone(), post.clone()], &[]);
-    let counted = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 2, 1]));
+    let counted = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 2, 1, 0]));
     assert_eq!(ok(&counted), State::Mismatch);
     // Counted under the wrong one of the two kinds (the sum still holds):
     // a kind lists more findings than its counter counts.
-    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 3, 0]));
+    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 3, 0, 0]));
     assert_eq!(ok(&swapped), State::Failed);
-    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 0, 3]));
+    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 0, 3, 0]));
     assert_eq!(ok(&swapped), State::Failed);
     // Counted as `derived_changed` instead.
-    let elsewhere = ok_shard_all(1, v, Some([0, 0, 0, 0, 3, 0, 0, 0]));
+    let elsewhere = ok_shard_all(1, v, Some([0, 0, 0, 0, 3, 0, 0, 0, 0]));
     assert_eq!(ok(&elsewhere), State::Failed);
     let mut r = Report::new(header(vec![], 1), &Declared::none());
     r.add(&d(1), b"/src/a.cpp", Some(&counted), MAP_OK);

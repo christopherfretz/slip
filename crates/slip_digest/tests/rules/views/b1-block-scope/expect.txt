@@ -1,3 +1,11 @@
 # B1 (O1): a using-directive and an alias at block scope, redirected.
-# Pinned as it is before WP-141's build.
+# The image is right and `u()` is `changed` all the same: a lost move, not a
+# wrong result (WP-602; `spec/verify.md` §8 "A block-scope directive into a
+# namespace that a dependency also opens"). `new_dep.h` is read-only and opens
+# `acme`, so the image has two keys for `acme`: the rule's, which is
+# `legacy`'s, for the part that moved, and `acme`'s own for the dependency's
+# part. A block-scope declaration writes one reference, the own key. The
+# original wrote `legacy`'s. Until WP-602 it wrote nothing, and this case was
+# equal. With `acme` owned as well (`expect-owned.txt`) there is one key.
+changed u()
 use 1 via 1 direct 0

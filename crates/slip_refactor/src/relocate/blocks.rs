@@ -46,7 +46,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
 use super::chains::{self, Chain, Link, Outcome, Step};
-use super::requalify::{JudgeSite, Side as WorldSide};
+use super::requalify::{JudgeSite, NextRung, Side as WorldSide};
 use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
@@ -136,6 +136,7 @@ pub struct MigratePlan {
     pub counters: Vec<Counter>,
     /// D-1 candidate offers collected by the harness on request.
     pub judge_sites: Vec<JudgeSite>,
+    pub next_rungs: Vec<NextRung>,
     /// Old-root qualified references at exact claim sites, for ladder repair.
     pub old_names: BTreeSet<OldName>,
 }
@@ -194,6 +195,9 @@ pub struct MigrateClaimBuilder {
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
     pub(super) site_ladders: bool,
+    /// The plan is for the judged search, which judges every written image.
+    pub(super) judged: bool,
+    pub(super) next_rungs: Vec<NextRung>,
     pub(super) old_names: BTreeSet<OldName>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
@@ -224,6 +228,8 @@ impl MigrateClaimBuilder {
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
             site_ladders: false,
+            judged: false,
+            next_rungs: Vec::new(),
             old_names: BTreeSet::new(),
             judge_sites: None,
             unpaired: HashSet::new(),
@@ -1666,9 +1672,10 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
 ) -> MigratePlan {
     let judge_sites = builder.take_judge_sites();
     let old_names = std::mem::take(&mut builder.old_names);
+    let next_rungs = std::mem::take(&mut builder.next_rungs);
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    MigratePlan { edits, pins, consulted, counters, judge_sites, old_names }
+    MigratePlan { edits, pins, consulted, counters, judge_sites, next_rungs, old_names }
 }
 
 // ---------------------------------------------------------------------------

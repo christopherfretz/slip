@@ -2,6 +2,8 @@
 use super::*;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Insertion;
+use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
 pub(super) fn site_id(ladders: &Ladders, at: &Site, rung: &Rung) -> Digest {
@@ -16,6 +18,19 @@ pub(super) fn step(ladders: &Ladders, at: &Site, rung: &Rung) -> Delta {
 
 /// One step, and where it leads.
 pub(super) type Step = (Delta, Site, Rung);
+
+/// Whether `at` is the target of a written using-directive, or the slot
+/// after its semicolon where a pair writes the companion directive. A wrap
+/// can open at the same offset, in a slot of its own.
+pub(super) fn directive(table: &Physical, at: &Site) -> bool {
+    let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
+    table.directives.get(path).is_some_and(|rows| match at {
+        Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
+        Site::Insert(i) => {
+            (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
+        }
+    })
+}
 
 impl Engine<'_, '_> {
     /// Set the projection to the control and replay each step on it. A step
@@ -53,13 +68,17 @@ impl Engine<'_, '_> {
             }
             // The original spelling is no answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
+            // A directive names a scope, not the entity. Its original text
+            // is right where part of the namespace stays behind, and it needs
+            // no companion where the other part is not in this image.
+            let original = !moves || directive(self.context.table, at);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
                 .map(|(_, rung)| rung)
                 .skip_while(|rung| *rung != l.chosen())
                 .skip(1)
-                .filter(|rung| !moves || **rung != Rung::Base)
+                .filter(|rung| original || **rung != Rung::Base)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
                 .collect();

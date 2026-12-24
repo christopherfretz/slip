@@ -944,3 +944,24 @@ fn s6_1_place_of_a_lambdas_call_operator() {
         a.names.values().collect::<Vec<_>>()
     );
 }
+
+// A nominee unit (digest-kinds §11.12): at its declaration, the
+// using-directive on line 4, and not at its function on line 2, which has
+// its own place there.
+#[test]
+fn s6_1_place_of_a_nominee_unit() {
+    let src = |n: &str| {
+        lines(&[
+            &format!("namespace sys {{ inline int f() {{ return {n}; }} }}"),
+            "void g(int n) {",
+            "  int a[n];",
+            "  using namespace sys;",
+            "}",
+        ])
+    };
+    assert_places(
+        &src("1"),
+        &src("2"),
+        &[("g(int)", 2, 2, "function"), ("g(int)::<using_directive 0>", 4, 4, "nominee")],
+    );
+}

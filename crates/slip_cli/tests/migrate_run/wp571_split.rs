@@ -4,7 +4,7 @@
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const OPEN: &str = "#define OPEN namespace legacy\n";
 pub(super) const USER: &str = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
@@ -37,7 +37,9 @@ pub(super) fn migrate(
     migrate_at("c++20", tag, main, extra, policy, options, define)
 }
 
-/// [`migrate_flags`] with `define` as `-D` for every unit.
+/// Migrate `main` and `extra` (`define` is `-D` for every unit), then
+/// build a program from the sources and one from the published image. Both
+/// must return the same value.
 pub(super) fn migrate_at(
     standard: &str,
     tag: &str,
@@ -47,13 +49,28 @@ pub(super) fn migrate_at(
     options: &[&str],
     define: Option<&str>,
 ) -> Run {
-    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
-    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
-    migrate_flags(&flags, tag, main, extra, policy, options)
+    let (run, [before, after]) =
+        migrate_values(standard, tag, main, extra, policy, options, define);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
 }
 
-/// Migrate `main` and `extra` (`flags` are those of every unit), then
-/// build a program from the sources and one from the published image.
+/// As [`migrate_at`], returning what each program returned and wrote.
+pub(super) fn migrate_values(
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> (Run, [(i32, String); 2]) {
+    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
+    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
+    values_with(&flags, tag, main, extra, policy, options)
+}
+
+/// As [`migrate_at`], with `flags` as those of every unit.
 pub(super) fn migrate_flags(
     flags: &[&str],
     tag: &str,
@@ -62,6 +79,19 @@ pub(super) fn migrate_flags(
     policy: &str,
     options: &[&str],
 ) -> Run {
+    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, options);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
+}
+
+fn values_with(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> (Run, [(i32, String); 2]) {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
@@ -86,15 +116,44 @@ pub(super) fn migrate_flags(
     // Not written when nothing is published.
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
-    let codes = [("sources", None), ("image", published)].map(|(image, vfs)| {
+    let values = [("sources", None), ("image", published)].map(|(image, vfs)| {
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+        let out = proc::program(root.join("prog")).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
     });
-    assert_eq!(codes[0], codes[1], "{tag}: {patch}");
+    steps_change_files(tag, &root, &summary);
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, code: codes[0], declared }
+    (Run { root, summary, patch, code: values[0].0, declared }, values)
+}
+
+/// How many steps the judged control judged (WP-610). The search tells whether
+/// a reader's input changed by the files alone, but an image has obligations
+/// and a declaration too. So every step has to change the text of a file.
+pub(super) fn steps_change_files(tag: &str, root: &Path, summary: &Value) -> usize {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let files = |image: &Value| -> BTreeMap<_, _> {
+        let id = Digest::from_hex(get_str(image, "overlay").unwrap()).unwrap();
+        let raw = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+        let files = Overlay::from_bytes(&raw).unwrap().files;
+        files.into_iter().filter(|f| f.pre != f.post).map(|f| (f.path, f.post)).collect()
+    };
+    let mut steps = 0;
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).into_iter().flatten();
+    let controls = rounds.filter_map(|r| r.get("site_ladders")?.get("judged_control"));
+    for trial in controls
+        .filter_map(|c| c.get("generations")?.as_array())
+        .flatten()
+        .filter_map(|g| g.get("trials")?.as_array())
+        .flatten()
+        .filter(|t| matches!(t.get("declined"), None | Some(Value::Null)))
+    {
+        let [before, after] = ["control", "image"].map(|side| get_field(trial, side).unwrap());
+        assert_ne!(files(before), files(after), "{tag}: {trial:?}");
+        steps += 1;
+    }
+    steps
 }
 
 impl Run {
