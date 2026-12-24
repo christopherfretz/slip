@@ -1544,9 +1544,10 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
     }
 }
 
-/// `slip` stage by stage on the program of [`NAMES_OWNED`], in one store. The
-/// rename does not converge, so nothing is published.
+/// `slip` stage by stage on one program at C++20, in one store.
 struct Staged {
+    /// Holds the program and the store; removed with it.
+    _root: case_scratch::Scratch,
     store: String,
     plan: String,
 }
@@ -1558,11 +1559,16 @@ impl Staged {
 
     /// `slip check` of round 1 of `legacy::size` to `length`. With `lacks`,
     /// the database has an entry for that file, which is not there.
-    fn check(name: &str, lacks: Option<&str>, options: &[&str]) -> (Staged, String) {
+    fn check(
+        name: &str,
+        program: &Program<'_>,
+        lacks: Option<&str>,
+        options: &[&str],
+    ) -> (Staged, String) {
         let root = test_root(name);
         let src = root.join("src");
         let own = [("code/own/own.h", OWN_H.to_owned()), ("code/own/own.cpp", OWN_CPP.to_owned())];
-        for (file, text) in own.iter().chain(&library(NAMES_OWNED).files) {
+        for (file, text) in own.iter().chain(&program.files) {
             fs::create_dir_all(src.join(file).parent().unwrap()).unwrap();
             fs::write(src.join(file), text).unwrap();
         }
@@ -1582,7 +1588,7 @@ impl Staged {
         let db = root.join("compile_commands.json");
         fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
         let store = root.join("store").to_str().unwrap().to_owned();
-        let mut run = Staged { store, plan: String::new() };
+        let mut run = Staged { _root: root, store, plan: String::new() };
         let plan = ["plan", "--db", db.to_str().unwrap()];
         run.plan = word(&run.slip(&[&plan, options].concat()), "plan");
         let (code, dep) = (format!("{at}/code"), format!("{at}/dep"));
@@ -1624,33 +1630,44 @@ fn word(said: &(i32, String, String), key: &str) -> String {
 fn check_names_the_compile_that_keeps_a_closed_world_from_holding() {
     let ask = "declare the closed world";
     let lacks = Some("code/none.cpp");
-    let (_, said) = Staged::check("check-left-out", lacks, &["--closed-world"]);
+    let program = library(NAMES_OWNED);
+    let (_, said) = Staged::check("check-left-out", &program, lacks, &["--closed-world"]);
     assert!(said.contains("skipped include \"own/own.h\" at "), "{said}");
     let why = "does not hold: the run leaves out the compile of ";
     let line = said.lines().find(|l| l.contains(why)).unwrap_or_else(|| panic!("{said}"));
     assert!(line.contains("/code/none.cpp ("), "{line}");
     assert!(!said.contains(ask), "{said}");
     // Without the declaration it is asked for.
-    let (_, said) = Staged::check("check-open", lacks, &[]);
+    let (_, said) = Staged::check("check-open", &program, lacks, &[]);
     assert!(said.contains(ask) && !said.contains(why), "{said}");
 }
 
 // The replay of a reader's walk has the skipped includes that the stored walk
-// had, refused or under a declared closed world: else its digest differs and the
-// command fails.
+// had: refused, under a declared closed world, and none for a name that the
+// library's own file answers though an owned one has it too. Else its digest
+// differs and the command fails.
 #[test]
 fn units_diff_replays_a_reader_that_a_skipped_include_refuses() {
-    for (options, answer) in
-        [(&[][..], ": refused"), (&["--closed-world"], ": closed world declared")]
-    {
-        let (run, said) = Staged::check("units-diff", None, options);
-        let row = said.lines().find(|l| l.contains("skipped include \"own/own.h\" at "));
-        assert!(row.is_some_and(|l| l.ends_with(answer)), "{said}");
+    let owned = || library(NAMES_OWNED);
+    let answered = library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
+        .with("dep/more.h", "")
+        .with("code/own/more.h", "");
+    for (program, options, answer) in [
+        (owned(), &[][..], Some(": refused")),
+        (owned(), &["--closed-world"], Some(": closed world declared")),
+        (answered, &[], None),
+    ] {
+        let (run, said) = Staged::check("units-diff", &program, None, options);
+        let row = said.lines().find(|l| l.contains("skipped include \"") && l.contains(" at "));
+        assert_eq!(row.is_some(), answer.is_some(), "{said}");
+        assert!(row.zip(answer).is_none_or(|(row, answer)| row.ends_with(answer)), "{said}");
         let units = ["units", "--plan", &run.plan, "--only", "m.cpp", "--fields"];
         let listed = run.slip(&units).1;
         let order = listed.lines().find(|l| l.contains("\torder\t")).unwrap();
         let key = order.split('\t').nth(1).unwrap();
         let diff = run.slip(&[&units[..], &["--diff", key, "--round", "1"]].concat());
-        assert_eq!(diff.0, 0, "{answer}: {diff:?}");
+        assert_eq!(diff.0, 0, "{answer:?}: {diff:?}");
+        // The walk's rows stand beside the unit, not in it.
+        assert!(diff.1.lines().any(|l| l == "equal"), "{answer:?}: {}", diff.1);
     }
 }
