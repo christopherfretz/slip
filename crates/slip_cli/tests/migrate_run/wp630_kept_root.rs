@@ -2,7 +2,7 @@
 //! `legacy`, each with its end at this pin. Kiln `93c1f65b6` ends the same way. The
 //! values are those of GCC 13, GCC 14 and Clang. The two programs of this kind that end
 //! wrong are in `wp630_flipped_value.rs`
-//! (`wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`).
+//! (`wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused`).
 use super::built::with_linker;
 use super::wp463_ladders;
 use super::wp584_compilers::code_at;
