@@ -18,7 +18,7 @@ pub(super) const ASSUME: &str = "--placement-assumptions";
 
 /// Read-only. It declares `Fn` and the primary `Info`, so a definition of `Fn`
 /// and a specialization of `Info` stay. `tell` is defined for what moves too, and
-/// `put` has other overloads in the sources.
+/// `put` has other overloads in the sources. `MADE` names `Fn` without a scope.
 const DEP: &str = "#pragma once
 namespace legacy {
 class Fn;
@@ -27,6 +27,7 @@ template <class T> int tell(const T &t) { return t.bits; }
 inline int put(long) { return 2; }
 }
 #define WRAP(ty, ref) inline ty *unwrap(ref p) { return reinterpret_cast<ty *>(p); }
+#define MADE() Fn{}
 typedef struct Opaque *Ref;
 ";
 pub(super) const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";
@@ -116,7 +117,7 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 
 pub(super) struct Ran {
     root: case_scratch::Scratch,
-    summary: Value,
+    pub(super) summary: Value,
     pub(super) out: String,
 }
 
@@ -134,12 +135,12 @@ impl Ran {
         (text != fs::read(path).unwrap()).then(|| String::from_utf8(text).unwrap())
     }
 
-    fn stop(&self) -> &str {
+    pub(super) fn stop(&self) -> &str {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
     /// The files that the published image changes.
-    fn published(&self, files: &Files) -> Vec<&'static str> {
+    pub(super) fn published(&self, files: &Files) -> Vec<&'static str> {
         let Some(overlay) = get_str(&self.summary, "overlay") else { return Vec::new() };
         let mut names: Vec<_> =
             files.iter().map(|f| f.0).filter(|name| self.text(overlay, name).is_some()).collect();

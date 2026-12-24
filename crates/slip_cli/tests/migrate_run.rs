@@ -3243,6 +3243,8 @@ mod block_scope_names;
 
 #[path = "migrate_run/refused_openings.rs"]
 mod refused_openings;
+#[path = "migrate_run/refused_openings_reach.rs"]
+mod refused_openings_reach;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
 
