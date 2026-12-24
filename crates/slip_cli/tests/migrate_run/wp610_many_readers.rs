@@ -4,7 +4,7 @@
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, steps_change_files};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -478,22 +478,25 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
         let extra =
             [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
         for standard in STANDARDS {
-            for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
-            {
+            for mode in ["--judged-control", "--site-ladders"] {
                 let tag = format!("wp610-{name}-{standard}{mode}");
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
                 if name == "own-both" {
                     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
                     assert_eq!(macros(&run), ["EXPECT_TAKE"], "{tag}: {}", run.patch);
+                    same_value(standard, &run.root, &run.summary, 34);
                     continue;
                 }
-                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
-                    let stays =
-                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
-                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
+                    // The plan for the first stay does not write the refused edit again.
+                    let stays = [
+                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)",
+                        "diagnostic: use of undeclared identifier 'legacy': \
+                         all that m.cpp reads: legacy::detail::Take(int)",
+                    ];
+                    answered(&run.root, &run.summary, CHANGED, "base_verified", &stays);
                     let control = report(&run.summary).get("judged_control").unwrap();
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
                     let [issue] = rows(first, "issues") else {
