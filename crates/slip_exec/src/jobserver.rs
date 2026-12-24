@@ -1,4 +1,4 @@
-//! GNU make jobserver client, fifo style (`spec/exec.md` §3).
+//! GNU make jobserver client (`spec/exec.md` §3).
 //!
 //! Ported from Kiln's `xtask/src/jobs.rs` (`kiln/spec/harness.md`
 //! "Jobserver"); both projects are MIT OR Apache-2.0 with the same owner.
@@ -13,19 +13,28 @@
 //! jobserver` command line (Slip's is a later work package) and the signal
 //! thread, which is [`crate::signals`].
 //!
-//! A [`Pool`] is a connection to the fifo named by `MAKEFLAGS`, or the "no
+//! A [`Pool`] is a connection to the jobserver `MAKEFLAGS` announces (a fifo,
+//! or a pseudo-terminal whose other side the server holds), or the "no
 //! jobserver" stand-in, in which every acquisition is free and `-j` alone
 //! bounds the parallelism. Like make, the process owns one *implicit* token
-//! that is not in the pool: one job may run without reading the fifo; every
-//! further concurrent job holds one byte read from the fifo, which its
-//! [`Token`] writes back when dropped.
+//! that is not in the pool: one job may run without reading a byte; every
+//! further concurrent job holds one byte read from the pool, which its
+//! [`Token`] writes back when dropped. An announced jobserver that cannot be
+//! used, or that fails later, leaves the implicit token alone: acquisition
+//! never becomes free because something went wrong.
 
-use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
+mod announced;
+mod transport;
+
+pub use announced::{STRICT_VAR, Unusable, announced, strict_from};
+use transport::Transport;
+
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 /// The fifo `cargo xtask jobserver` and [`default_fifo`] fall back to.
@@ -34,25 +43,73 @@ pub const DEFAULT_FIFO: &str = "/run/slip/jobserver.fifo";
 /// The pool size of `scripts/jobserver.sh` when `SLIP_JOBS` is unset.
 pub const DEFAULT_POOL_SIZE: usize = 8;
 
-/// How long [`Pool::release_all`] waits for a helper `read` in flight to put
-/// back the byte it may have taken.
-const HELPER_SETTLE: Duration = Duration::from_millis(200);
+/// How long the end of a pool waits for its helper: reached only if the
+/// machine does not run the thread for that long, or a delivery blocks,
+/// which it must not. (Shorter for the test of that.)
+const SETTLE_BOUND: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
-/// How often an idle helper checks whether its pool is still in use.
-const HELPER_IDLE_CHECK: Duration = Duration::from_secs(1);
-
-/// The fifo of the last `--jobserver-auth=` word of `MAKEFLAGS` when it is
-/// the `fifo:<path>` form (make passes the last one as authoritative). The
-/// descriptor forms (`--jobserver-auth=R,W`, `--jobserver-fds=R,W`) need
-/// inherited descriptors and give `None`.
+/// The path of the jobserver `MAKEFLAGS` announces in the `fifo:<path>` form
+/// ([`announced`] tells every other form from no jobserver).
 pub fn fifo_from_makeflags(flags: &str) -> Option<PathBuf> {
-    flags
-        .split_ascii_whitespace()
-        .filter_map(|w| w.strip_prefix("--jobserver-auth="))
-        .next_back()?
-        .strip_prefix("fifo:")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
+    announced(flags).ok().flatten()
+}
+
+/// `MAKEFLAGS` of this process. One that is not UTF-8 is read with
+/// replacement characters, so that a jobserver it announces is refused with a
+/// warning rather than overlooked.
+fn makeflags_env() -> String {
+    std::env::var_os("MAKEFLAGS").map_or_else(String::new, |v| v.to_string_lossy().into_owned())
+}
+
+/// Opens the jobserver `flags` announces, if they announce one.
+fn open_announced(flags: &str) -> Result<Option<(String, Transport)>, Unusable> {
+    let Some(path) = announced(flags)? else { return Ok(None) };
+    let label = label(&path);
+    match Transport::open(&path) {
+        Ok(transport) => Ok(Some((label, transport))),
+        Err(e) => {
+            Err(Unusable { word: format!("--jobserver-auth={label}"), reason: e.to_string() })
+        }
+    }
+}
+
+/// How messages name the jobserver at `path`.
+fn label(path: &Path) -> String {
+    format!("fifo:{}", path.display())
+}
+
+/// Whether [`STRICT_VAR`] is set for this process.
+pub fn strict_env() -> bool {
+    strict_from(std::env::var_os(STRICT_VAR).as_deref())
+}
+
+/// §3 "Strict": in strict mode, an error if `MAKEFLAGS` announces a jobserver
+/// that cannot be used, tried by opening it. A program calls this before it
+/// does anything. Without strict mode it looks at nothing.
+pub fn check_strict() -> Result<(), String> {
+    if !strict_env() {
+        return Ok(());
+    }
+    match open_announced(&makeflags_env()) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(format!("{e} ({STRICT_VAR} is set)")),
+    }
+}
+
+/// `slip: warning: <text>`, once per process for one jobserver (`about`, the
+/// value of its word): a program connects more than once in a run.
+fn warn_once(about: &str, text: &str) {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if WARNED.lock().unwrap_or_else(PoisonError::into_inner).insert(about.to_owned()) {
+        say(format_args!("slip: warning: {text}"));
+    }
+}
+
+/// [`Pool::from_makeflags`]'s warning for an announced jobserver that cannot
+/// be used, for a caller that only passes the jobserver on.
+pub fn warn_unusable(e: &Unusable) {
+    let about = e.word.split_once('=').map_or(e.word.as_str(), |(_, v)| v);
+    warn_once(about, &format!("{e}; running one job at a time"));
 }
 
 /// The fifo an inspection command addresses: `MAKEFLAGS`' `fifo:` path,
@@ -99,30 +156,52 @@ pub(crate) fn say(args: std::fmt::Arguments<'_>) {
 }
 
 /// A jobserver connection (or the "no jobserver" stand-in) and the `-j`
-/// bound. Cloning shares the connection.
+/// bound. Cloning shares the connection. When the last clone and the last
+/// [`Request`] are gone, no byte is left in this process but those of live
+/// tokens (§3 "Exit").
 #[derive(Debug, Clone)]
 pub struct Pool {
-    shared: Option<Arc<Shared>>,
+    shared: Option<Arc<Owner>>,
     jobs: usize,
 }
 
+/// Those who can ask for tokens; dropped with the last of them.
+#[derive(Debug)]
+struct Owner(Arc<Shared>);
+
+impl std::ops::Deref for Owner {
+    type Target = Arc<Shared>;
+
+    fn deref(&self) -> &Arc<Shared> {
+        &self.0
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 struct Shared {
-    path: PathBuf,
-    /// Opened read+write, so neither end ever sees EOF or EPIPE.
-    fifo: File,
-    /// A second descriptor with `O_NONBLOCK`, for [`Pool::try_acquire`]
-    /// (absent where the flag's value is not known).
-    nonblocking: Option<File>,
+    /// How messages name it.
+    label: String,
+    /// Absent for an announced jobserver that cannot be used.
+    transport: Option<Transport>,
     state: Mutex<State>,
     /// The helper waiting for a request.
     helper: Condvar,
-    /// `reading` changed ([`Pool::release_all`] waits on it).
+    /// `reading` or `delivering` was cleared ([`Shared::settle`] waits on it).
     settled: Condvar,
+    /// Test only, in milliseconds: how long the helper keeps a byte before it
+    /// looks who wants it, and again before it delivers it.
+    #[cfg(test)]
+    slow_reader: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shared").field("path", &self.path).finish_non_exhaustive()
+        f.debug_struct("Shared").field("label", &self.label).finish_non_exhaustive()
     }
 }
 
@@ -136,19 +215,30 @@ struct State {
     pending: VecDeque<(u64, Deliver)>,
     next_id: u64,
     helper_started: bool,
-    /// The fifo failed: acquisition is free from now on.
+    /// The connection failed, or there never was one: nothing is read any
+    /// more, and the implicit token alone serves requests.
     broken: bool,
-    /// The fallback warning was printed.
-    warned: bool,
+    /// It failed because the server ended: nobody is left to give a byte
+    /// back to.
+    ended: bool,
+    /// Bytes that could not be given back although the server is there.
+    lost: usize,
     /// Pool bytes held by live tokens, including tokens delivered but not
     /// yet received (returned by [`Pool::release_all`]).
     held: Vec<u8>,
-    /// [`Pool::release_all`] ran: tokens dropped later return nothing and
-    /// new ones are free (the process is exiting).
+    /// [`Pool::release_all`] ran: tokens dropped later return nothing, and
+    /// nothing is read any more (the process is exiting).
     released: bool,
+    /// Nobody can ask any more ([`Owner`] was dropped).
+    closing: bool,
     /// The helper is in (or just back from) a `read`, so it may hold a byte
     /// nobody has accounted for yet.
     reading: bool,
+    /// The helper hands a token over: if nobody takes it, the helper drops
+    /// it, which gives the byte back.
+    delivering: bool,
+    /// The helper, while it runs.
+    helper_thread: Option<ThreadId>,
 }
 
 /// A held parallelism slot; dropping it releases it, on every path.
@@ -161,12 +251,11 @@ pub struct Token {
 /// What a [`Token`] stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// No jobserver, a broken one, or one already released: nothing to give
-    /// back.
+    /// No jobserver: nothing to give back.
     Free,
     /// The process's own token, not in the pool.
     Implicit,
-    /// One byte read from the fifo, written back on release.
+    /// One byte read from the pool; the same byte is written back on release.
     Pool(u8),
 }
 
@@ -179,10 +268,10 @@ impl Token {
 
 /// An outstanding [`Pool::request`]. Dropping it abandons the request: if
 /// its token has not been delivered yet, it never will be, and a byte the
-/// helper reads for it afterwards goes straight back to the fifo.
+/// helper reads for it afterwards goes straight back.
 #[derive(Debug)]
 pub struct Request {
-    shared: Option<Arc<Shared>>,
+    shared: Option<Arc<Owner>>,
     id: u64,
 }
 
@@ -215,57 +304,62 @@ impl Pool {
         Self { shared: None, jobs: available_cores() }
     }
 
-    /// The jobserver this process inherited through `MAKEFLAGS`, with the
-    /// fallback of §3: without a usable `fifo:` word (none, the descriptor
-    /// forms, a path that is not a fifo or cannot be opened) it warns once
-    /// when a path was named and returns [`Pool::none`].
+    /// The jobserver this process inherited through `MAKEFLAGS` (§3). One
+    /// that is announced and cannot be used (another form than
+    /// `fifo:<path>`, a path that is neither a fifo nor a character device or
+    /// cannot be opened) gives one warning and a pool with the implicit token
+    /// alone; without one it is [`Pool::none`].
     pub fn from_env() -> Self {
-        Self::from_makeflags(&std::env::var("MAKEFLAGS").unwrap_or_default())
+        Self::from_makeflags(&makeflags_env())
     }
 
     /// [`Pool::from_env`] for an explicit `MAKEFLAGS` value.
     pub fn from_makeflags(flags: &str) -> Self {
-        let Some(path) = fifo_from_makeflags(flags) else { return Self::none() };
-        Self::from_fifo(&path).unwrap_or_else(|e| {
-            say(format_args!(
-                "slip: warning: cannot use jobserver fifo {} ({e}); falling back to -j",
-                path.display()
-            ));
-            Self::none()
-        })
+        match open_announced(flags) {
+            Ok(None) => Self::none(),
+            Ok(Some((label, transport))) => Self::over(label, Some(transport)),
+            Err(e) => {
+                warn_unusable(&e);
+                Self::over("unusable, one job at a time".to_owned(), None)
+            }
+        }
     }
 
-    /// Connects to the fifo at `path`, opened read+write. An error if it is
-    /// not a fifo or cannot be opened.
+    /// Connects to the fifo or character device at `path`, opened
+    /// read+write. An error if it is neither or cannot be opened.
     pub fn from_fifo(path: &Path) -> io::Result<Self> {
-        if !is_fifo(path)? {
-            return Err(io::Error::other("not a fifo"));
-        }
-        let fifo = OpenOptions::new().read(true).write(true).open(path)?;
-        let nonblocking = open_nonblocking(path).ok();
+        Ok(Self::over(label(path), Some(Transport::open(path)?)))
+    }
+
+    fn over(label: String, transport: Option<Transport>) -> Self {
         let shared = Arc::new(Shared {
-            path: path.to_owned(),
-            fifo,
-            nonblocking,
+            label,
             state: Mutex::new(State {
                 implicit_free: true,
                 pending: VecDeque::new(),
                 next_id: 0,
                 helper_started: false,
-                broken: false,
-                warned: false,
+                broken: transport.is_none(),
+                ended: false,
+                lost: 0,
                 held: Vec::new(),
                 released: false,
+                closing: false,
                 reading: false,
+                delivering: false,
+                helper_thread: None,
             }),
+            transport,
             helper: Condvar::new(),
             settled: Condvar::new(),
+            #[cfg(test)]
+            slow_reader: std::sync::atomic::AtomicU64::new(0),
         });
         let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
         pools.retain(|w| w.strong_count() > 0);
         pools.push(Arc::downgrade(&shared));
         drop(pools);
-        Ok(Self { shared: Some(shared), jobs: available_cores() })
+        Self { shared: Some(Arc::new(Owner(shared))), jobs: available_cores() }
     }
 
     /// The same pool with `-j` set to `jobs` (at least 1).
@@ -281,22 +375,19 @@ impl Pool {
         self.jobs
     }
 
-    /// `fifo:<path>`, or `None` without a jobserver.
+    /// `fifo:<path>`, or that the announced jobserver is unusable; `None`
+    /// without a jobserver.
     pub fn describe(&self) -> Option<String> {
-        self.shared.as_ref().map(|s| format!("fifo:{}", s.path.display()))
+        self.shared.as_ref().map(|s| s.label.clone())
     }
 
-    /// Whether acquisition is free: no jobserver, a fifo that failed, or a
-    /// pool already released by [`Pool::release_all`].
+    /// Whether acquisition is free: no jobserver was announced.
     pub fn is_free(&self) -> bool {
-        self.shared.as_ref().is_none_or(|s| {
-            let st = s.lock();
-            st.broken || st.released
-        })
+        self.shared.is_none()
     }
 
     /// Whether the helper thread is currently inside (or just returning from)
-    /// its blocking FIFO `read` (test synchronisation only, WP-235).
+    /// its blocking `read` (test synchronisation only, WP-235).
     #[doc(hidden)]
     pub fn helper_is_reading(&self) -> bool {
         self.shared.as_ref().is_some_and(|sh| sh.lock().reading)
@@ -329,38 +420,28 @@ impl Pool {
     }
 
     /// A slot if one is available now, without blocking: the implicit token,
-    /// a free token when acquisition is free, or a byte the fifo holds at
-    /// this moment (read without blocking). `None` otherwise.
+    /// a free token without a jobserver, or a byte that is there at this
+    /// moment (read without blocking). `None` otherwise.
     pub fn try_acquire(&self) -> Option<Token> {
         if let Some(t) = self.fast_path() {
             return Some(t);
         }
         let sh = self.shared.as_ref()?;
-        let nb = sh.nonblocking.as_ref()?;
         // Under the lock, so `release_all` cannot run between the read and
         // the byte being accounted for in `held`.
         let mut st = sh.lock();
         if st.broken || st.released {
-            return Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) });
+            return None;
         }
-        let mut byte = [0u8; 1];
-        loop {
-            return match (&*nb).read(&mut byte) {
-                Ok(1) => {
-                    st.held.push(byte[0]);
-                    Some(Token { kind: Kind::Pool(byte[0]), shared: Some(Arc::clone(sh)) })
-                }
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                // Opened read+write, so 0 is not EOF: nothing there.
-                Ok(_) => None,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => None,
-                Err(e) => {
-                    let pending = sh.fail(&mut st, &e);
-                    drop(st);
-                    deliver_free(sh, pending);
-                    Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) })
-                }
-            };
+        match sh.transport.as_ref()?.take_now() {
+            Ok(slot) => slot.map(|b| {
+                st.held.push(b);
+                Token { kind: Kind::Pool(b), shared: Some(Arc::clone(sh)) }
+            }),
+            Err(e) => {
+                sh.fail(&mut st, &e, "cannot take a slot");
+                None
+            }
         }
     }
 
@@ -377,57 +458,52 @@ impl Pool {
             return Request { shared: None, id: 0 };
         };
         let mut st = sh.lock();
-        if st.implicit_free || st.broken || st.released {
-            let kind = if st.implicit_free {
-                st.implicit_free = false;
-                Kind::Implicit
-            } else {
-                Kind::Free
-            };
+        if st.implicit_free {
+            st.implicit_free = false;
             drop(st);
-            deliver(Token { kind, shared: Some(Arc::clone(sh)) });
+            deliver(Token { kind: Kind::Implicit, shared: Some(Arc::clone(sh)) });
             return Request { shared: None, id: 0 };
         }
         let id = st.next_id;
         st.next_id += 1;
         st.pending.push_back((id, Box::new(deliver)));
-        if !st.helper_started {
-            st.helper_started = true;
-            let weak = Arc::downgrade(sh);
-            let spawned =
-                std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&weak));
-            if let Err(e) = spawned {
-                let pending = sh.fail(&mut st, &e);
-                drop(st);
-                deliver_free(sh, pending);
-                return Request { shared: Some(Arc::clone(sh)), id };
+        // With nothing left to read from, the implicit token serves it.
+        if !(st.broken || st.released) {
+            if st.helper_started {
+                sh.helper.notify_one();
+            } else {
+                st.helper_started = true;
+                // Not an `Owner`: the helper does not keep the pool alive.
+                let shared: Arc<Shared> = Arc::clone(sh);
+                let spawned = std::thread::Builder::new()
+                    .name("jobserver".into())
+                    .spawn(move || shared.help());
+                if let Err(e) = spawned {
+                    sh.fail(&mut st, &e, "cannot start the thread that waits for a slot");
+                }
             }
         }
-        sh.helper.notify_one();
+        drop(st);
         Request { shared: Some(Arc::clone(sh)), id }
     }
 
     /// Writes every pool byte this process holds (by live tokens, delivered
-    /// or not) back to the fifo and returns how many. Afterwards dropping a
-    /// token returns nothing and acquiring is free (pending requests get a
-    /// free token): it is the last act of an interrupted process (§7).
+    /// or not) back and returns how many. Afterwards dropping a token
+    /// returns nothing, and only the implicit token can be had: it is the
+    /// last act of an interrupted process (§7).
     /// Idempotent, so each byte goes back exactly once.
     pub fn release_all(&self) -> usize {
-        self.shared.as_ref().map_or(0, Shared::release_all)
+        self.shared.as_ref().map_or(0, |sh| sh.release_all())
     }
 
     fn fast_path(&self) -> Option<Token> {
         let Some(sh) = &self.shared else { return Some(Token { kind: Kind::Free, shared: None }) };
         let mut st = sh.lock();
-        let kind = if st.implicit_free {
-            st.implicit_free = false;
-            Kind::Implicit
-        } else if st.broken || st.released {
-            Kind::Free
-        } else {
+        if !st.implicit_free {
             return None;
-        };
-        Some(Token { kind, shared: Some(Arc::clone(sh)) })
+        }
+        st.implicit_free = false;
+        Some(Token { kind: Kind::Implicit, shared: Some(Arc::clone(sh)) })
     }
 }
 
@@ -440,7 +516,7 @@ pub fn release_all() -> usize {
         .iter()
         .filter_map(Weak::upgrade)
         .collect();
-    pools.iter().map(Shared::release_all).sum()
+    pools.iter().map(|sh| sh.release_all()).sum()
 }
 
 impl Shared {
@@ -450,131 +526,150 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns `byte` to the fifo.
-    fn give_back(&self, byte: u8) {
-        if let Err(e) = (&self.fifo).write_all(&[byte]) {
-            say(format_args!(
-                "slip: warning: lost a jobserver token: write to {} failed: {e}",
-                self.path.display()
-            ));
+    /// Gives `byte` back, unless the server has ended.
+    fn give_back(&self, st: &mut State, byte: u8) {
+        let Some(transport) = &self.transport else { return };
+        if st.ended {
+            return;
+        }
+        if let Err(e) = transport.give(byte) {
+            if !transport::is_end(&e) {
+                st.lost += 1;
+            }
+            self.fail(st, &e, "cannot give a slot back");
         }
     }
 
-    /// The fifo failed: acquisition becomes free (warned once). Returns the
-    /// pending requests, to be served free tokens outside the lock.
-    fn fail(&self, st: &mut State, e: &io::Error) -> Vec<Deliver> {
+    /// The connection failed (warned once): nothing is read any more, jobs
+    /// that run finish, and the requests wait for the implicit token.
+    fn fail(&self, st: &mut State, e: &io::Error, what: &str) {
+        if st.broken {
+            return;
+        }
         st.broken = true;
-        if !st.warned {
-            st.warned = true;
-            say(format_args!(
-                "slip: warning: jobserver fifo {} failed ({e}); falling back to -j",
-                self.path.display()
-            ));
-        }
-        st.pending.drain(..).map(|(_, d)| d).collect()
+        st.ended = transport::is_end(e);
+        let cause = if st.ended { "the server has ended".to_owned() } else { what.to_owned() };
+        warn_once(
+            &self.label,
+            &format!("jobserver {}: {cause} ({e}); running one job at a time", self.label),
+        );
     }
 
-    fn release_all(self: &Arc<Self>) -> usize {
-        let (bytes, pending) = {
+    fn release_all(&self) -> usize {
+        let returned = {
             let mut st = self.lock();
             st.released = true;
             let bytes = std::mem::take(&mut st.held);
-            let pending: Vec<Deliver> = st.pending.drain(..).map(|(_, d)| d).collect();
-            (bytes, pending)
+            for &b in &bytes {
+                self.give_back(&mut st, b);
+            }
+            bytes.len()
         };
-        self.helper.notify_all();
-        for &b in &bytes {
-            self.give_back(b);
+        self.settle();
+        returned
+    }
+
+    /// Nobody can ask for a token any more.
+    fn close(&self) {
+        self.lock().closing = true;
+        self.settle();
+        let st = self.lock();
+        if st.lost > 0 {
+            say(format_args!(
+                "slip: warning: jobserver {}: {} slot(s) not given back",
+                self.label, st.lost
+            ));
         }
-        // The helper may be blocked in `read`, and the bytes just written
-        // back wake it: the one it takes goes straight back too, but only if
-        // the process lives that long. Wait (briefly: with an empty pool it
-        // stays blocked) until it has.
-        let deadline = Instant::now() + HELPER_SETTLE;
+    }
+
+    /// Ends the helper, which nobody needs any more, and waits until it holds
+    /// no byte. It may be waiting for a slot for a request that was served
+    /// otherwise, or handing one to a receiver that is gone; if the process
+    /// ended now, that byte would never be given back.
+    fn settle(&self) {
         let mut st = self.lock();
-        while st.reading {
+        self.helper.notify_all();
+        if let Some(transport) = &self.transport {
+            transport.stop();
+        }
+        // A delivery that drops the last user of the pool comes here on the
+        // helper itself, which must not wait for its own end.
+        if st.helper_thread == Some(std::thread::current().id()) {
+            return;
+        }
+        let deadline = Instant::now() + SETTLE_BOUND;
+        while st.reading || st.delivering {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                break;
+                drop(st);
+                say(format_args!(
+                    "slip: warning: jobserver {}: the thread that waits for a slot did not end \
+                     within {} s; a slot it holds is lost",
+                    self.label,
+                    SETTLE_BOUND.as_secs()
+                ));
+                return;
             }
             st = self.settled.wait_timeout(st, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        drop(st);
-        deliver_free(self, pending);
-        bytes.len()
     }
-}
 
-fn deliver_free(sh: &Arc<Shared>, pending: Vec<Deliver>) {
-    for d in pending {
-        d(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) });
+    #[cfg(test)]
+    fn wait_slowly(&self) {
+        let ms = self.slow_reader.load(std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(ms));
     }
-}
 
-/// Reads one byte per pending request and delivers it to the oldest; a byte
-/// nobody waits for any more goes straight back. Ends when the pool is no
-/// longer in use, after [`Pool::release_all`], or on a read error.
-fn helper(weak: &Weak<Shared>) {
-    loop {
-        let Some(sh) = weak.upgrade() else { return };
-        {
-            let mut st = sh.lock();
-            loop {
-                if st.released || st.broken {
-                    return;
-                }
-                if !st.pending.is_empty() {
-                    break;
-                }
-                // Only this thread's own (temporary) reference left.
-                if Arc::strong_count(&sh) == 1 {
-                    return;
-                }
-                st = sh
-                    .helper
-                    .wait_timeout(st, HELPER_IDLE_CHECK)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
+    /// The helper thread: reads one byte per pending request and delivers it
+    /// to the oldest; a byte nobody waits for any more goes straight back.
+    /// Ends when nobody can ask any more, after [`Pool::release_all`], or when
+    /// the connection fails.
+    fn help(self: &Arc<Self>) {
+        let Some(transport) = &self.transport else { return };
+        let mut st = self.lock();
+        st.helper_thread = Some(std::thread::current().id());
+        loop {
+            while !(st.released || st.broken || st.closing) && st.pending.is_empty() {
+                st = self.helper.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
-            st.reading = true;
-        }
-        let mut byte = [0u8; 1];
-        let r = loop {
-            match (&sh.fifo).read(&mut byte) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Ok(0) => break Err(io::Error::new(ErrorKind::UnexpectedEof, "end of fifo")),
-                Ok(_) => break Ok(byte[0]),
-                Err(e) => break Err(e),
-            }
-        };
-        let mut st = sh.lock();
-        let served = match r {
-            Ok(b) => {
-                let next = if st.released { None } else { st.pending.pop_front() };
-                if let Some((_, deliver)) = next {
-                    st.held.push(b);
-                    Some((deliver, b))
-                } else {
-                    // Under the lock, so `release_all` sees `reading` clear
-                    // only once the byte is back.
-                    sh.give_back(b);
-                    None
-                }
-            }
-            Err(e) => {
-                st.reading = false;
-                sh.settled.notify_all();
-                let pending = sh.fail(&mut st, &e);
-                drop(st);
-                deliver_free(&sh, pending);
+            if st.released || st.broken || st.closing {
                 return;
             }
-        };
-        st.reading = false;
-        sh.settled.notify_all();
-        drop(st);
-        if let Some((deliver, b)) = served {
-            deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(&sh)) });
+            st.reading = true;
+            drop(st);
+            let taken = transport.take();
+            #[cfg(test)]
+            self.wait_slowly();
+            st = self.lock();
+            let mut served = None;
+            match taken {
+                Ok(Some(b)) => {
+                    let next = if st.released { None } else { st.pending.pop_front() };
+                    if let Some((_, deliver)) = next {
+                        st.held.push(b);
+                        served = Some((deliver, b));
+                    } else {
+                        self.give_back(&mut st, b);
+                    }
+                }
+                // Stopped: nobody asks any more.
+                Ok(None) => {}
+                Err(e) => self.fail(&mut st, &e, "cannot take a slot"),
+            }
+            // Only now, under the same lock: whoever sees `reading` clear
+            // knows that the byte is back or accounted for in `held`.
+            st.reading = false;
+            st.delivering = served.is_some();
+            self.settled.notify_all();
+            if let Some((deliver, b)) = served {
+                drop(st);
+                #[cfg(test)]
+                self.wait_slowly();
+                deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(self)) });
+                st = self.lock();
+                st.delivering = false;
+                self.settled.notify_all();
+            }
         }
     }
 }
@@ -600,7 +695,10 @@ impl Drop for Token {
                     // `release_all` already wrote this byte back.
                     return;
                 }
-                if let Some((_, deliver)) = st.pending.pop_front() {
+                // After a failure a slot that ends is not handed on: jobs
+                // that ran keep theirs, new ones get the implicit token.
+                let next = if st.broken { None } else { st.pending.pop_front() };
+                if let Some((_, deliver)) = next {
                     // Still held, now by the waiter.
                     drop(st);
                     deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(sh)) });
@@ -608,8 +706,7 @@ impl Drop for Token {
                     if let Some(i) = st.held.iter().position(|&h| h == b) {
                         st.held.swap_remove(i);
                     }
-                    drop(st);
-                    sh.give_back(b);
+                    sh.give_back(&mut st, b);
                 }
             }
         }
@@ -628,7 +725,8 @@ pub struct RefillReport {
 }
 
 /// Counts the idle tokens of the fifo without blocking: reads until the fifo
-/// would block and writes the same bytes back.
+/// would block and writes the same bytes back. An error for a character
+/// device: its server counts the slots.
 pub fn status(fifo: &Path) -> io::Result<usize> {
     drain_and_refill(fifo, None).map(|r| r.idle)
 }
@@ -641,10 +739,7 @@ pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport> {
 }
 
 fn drain_and_refill(path: &Path, target: Option<usize>) -> io::Result<RefillReport> {
-    if !is_fifo(path)? {
-        return Err(io::Error::other("not a fifo"));
-    }
-    let mut f = open_nonblocking(path)?;
+    let mut f = transport::open_to_inspect(path)?;
     let mut got = Vec::new();
     let mut buf = [0u8; 64];
     loop {
@@ -669,71 +764,5 @@ fn drain_and_refill(path: &Path, target: Option<usize>) -> io::Result<RefillRepo
     Ok(RefillReport { idle, added })
 }
 
-#[cfg(unix)]
-fn is_fifo(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::FileTypeExt as _;
-    Ok(std::fs::metadata(path)?.file_type().is_fifo())
-}
-
-#[cfg(not(unix))]
-fn is_fifo(_: &Path) -> io::Result<bool> {
-    Ok(false)
-}
-
-/// `O_NONBLOCK` for `OpenOptionsExt::custom_flags` (a plain constant; no
-/// `libc` dependency for one number).
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    not(any(
-        target_arch = "mips",
-        target_arch = "mips64",
-        target_arch = "sparc",
-        target_arch = "sparc64",
-        target_arch = "powerpc",
-        target_arch = "powerpc64"
-    ))
-))]
-const O_NONBLOCK: Option<i32> = Some(0o4000);
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-))]
-const O_NONBLOCK: Option<i32> = Some(0x0004);
-#[cfg(not(any(
-    all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64",
-            target_arch = "powerpc",
-            target_arch = "powerpc64"
-        ))
-    ),
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-)))]
-const O_NONBLOCK: Option<i32> = None;
-
-/// Opens the fifo read+write with `O_NONBLOCK`.
-fn open_nonblocking(path: &Path) -> io::Result<File> {
-    let Some(flag) = O_NONBLOCK else {
-        return Err(io::Error::other("non-blocking open is not supported on this platform"));
-    };
-    let mut opts = OpenOptions::new();
-    opts.read(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, flag);
-    #[cfg(not(unix))]
-    let _ = flag;
-    opts.open(path)
-}
+#[cfg(test)]
+mod tests;

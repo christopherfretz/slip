@@ -1,8 +1,10 @@
 //! WP-636. What a rejected reader costs when no unit of its own can cure it,
 //! and what the run costs when a reader has many errors.
-use super::wp463_ladders::rows;
+use super::built::{gcc, with_linker};
+use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
-use super::wp636_stays::{causes, control, same_value, stays};
+use super::wp584_operators::write_image;
+use super::wp636_stays::{answered, causes, control, rejection, same_value, stays};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -65,6 +67,78 @@ int main() { return CALL() + n(); }\n";
             assert_eq!(causes(&run.root, &run.summary).iter().collect::<Vec<_>>(), then, "{name}");
             assert_eq!(run.side("movers").len(), 2, "{name}");
             assert_eq!(passes(&run), then.len() + 1, "{name}");
+        }
+    }
+}
+
+/// Two rules in one run. Nothing can verify `a.cpp`, so what it reads stays: the
+/// function that both files declare. No edit reaches `a.cpp` then, and its rows
+/// say nothing of the move (WP-623). That does not excuse `m.cpp`. There the
+/// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
+/// and the image that has them apart is refused too. In the twin nothing is
+/// apart. An `asm` in `a.cpp` can say what no digest has, so that file is judged
+/// although no edit reaches it, and the run ends there.
+#[test]
+fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
+    let undecided = "static_assert([] { return 4; }() == 4);\n";
+    let a = |first: &str| {
+        format!(
+            "{first}{undecided}namespace legacy {{ int h(int); }}
+int other() {{ return legacy::h(0) - 7; }}\n"
+        )
+    };
+    let m = |others: &str, call: &str| {
+        format!(
+            "namespace legacy {{
+struct A {{ int x; operator int() const {{ return x; }} }};
+{others}int h(int) {{ return 7; }}
+}}
+template <class T> int c(T a) {{ return {call}(a); }}
+int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
+        )
+    };
+    let apart = m("int h(...) { return 50; }\n", "h");
+    let twin = m("", "legacy::h");
+    let first = ["a.cpp: unverified: Indeterminate"];
+    let kept = "unsupported local/closure-owner: all that a.cpp reads: legacy::h(int)";
+    let rest = "finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h(...)";
+    let gcc = gcc("the image that has the overloads apart");
+    for standard in ["c++20", "c++23"] {
+        for (name, main, a, stop, stays) in [
+            ("apart", &apart, a(""), "base_verified", &[kept, rest][..]),
+            ("twin", &twin, a(""), "refusal_free", &[kept]),
+            ("asm", &twin, a("asm(\".globl unused_label\");\n"), "rejected", &[kept]),
+        ] {
+            let run = run(&format!("unchanged-{name}"), standard, main, &[("a.cpp", &a)], 7);
+            let control = control(&run.summary);
+            let overruled: Vec<_> =
+                rows(control, "overruled").iter().map(|r| get_str(r, "main").unwrap()).collect();
+            if name == "asm" {
+                assert_eq!(run.stop(), stop, "{:?}", run.summary);
+                assert_eq!(causes(&run.root, &run.summary), stays);
+                assert_eq!(rejection(control.get("unpublished").unwrap()), first);
+                assert!(overruled.is_empty(), "{overruled:?}");
+                continue;
+            }
+            answered(&run.root, &run.summary, &first, stop, stays);
+            assert!(matches!(overruled[..], [main] if main.ends_with("/a.cpp")), "{overruled:?}");
+            if name == "twin" {
+                assert_eq!(run.side("movers").len(), 1);
+                continue;
+            }
+            // The image that the second refusal is for.
+            let image = &rows(report(&run.summary), "blame")[1];
+            let image = write_image(&run.root, get_str(image, "overlay").unwrap());
+            let mut compilers = vec![oracle::oracle().link()];
+            compilers.extend(gcc.iter().map(with_linker));
+            for compiler in &mut compilers {
+                let program = run.root.join("wrong");
+                let units = [image.join("m.cpp"), run.root.join("src/a.cpp")];
+                compiler.arg(format!("-std={standard}")).arg("-w").args(units);
+                let out = compiler.arg("-o").arg(&program).output().unwrap();
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                assert_eq!(proc::program(&program).status().unwrap().code(), Some(50));
+            }
         }
     }
 }

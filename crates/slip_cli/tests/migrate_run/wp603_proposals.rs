@@ -445,7 +445,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "read-only-competitor",
@@ -911,7 +911,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "better-overload-uninstantiated",
@@ -953,7 +953,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "using-declaration",
@@ -975,7 +975,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "variable",
@@ -1021,7 +1021,7 @@ int g() { llvm::V<long> v; v.verify(1); return v.n; }
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["k.cpp: finding: Changed"]),
+        end: Rejected(&["k.cpp: finding: Changed", "k.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only",
@@ -1036,7 +1036,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only-uninstantiated",
@@ -1066,7 +1066,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "macro-named-like-the-new-root-uninstantiated",
@@ -1245,6 +1245,9 @@ int main() { return one(1) + two(2); }
         judged: 2,
         end: Published(&["template <class T> int one(T x) { CHECK(::mason::pick(x)); return 5; }", "template <class T> int two(T x) { return ID(mason::pick(x)); }"]),
     },
+    // The call in `use` is right with either name. It is stepped too, because
+    // the type of its argument was another one in the rejected image, and that
+    // is a changed row at this call (WP-609).
     Case {
         name: "one-of-two-arguments",
         main: "namespace llvm { template <class T> T pick(T x) { return x; } }
@@ -1257,7 +1260,7 @@ int main() { return use(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Published(&["namespace w { namespace mason = other; template <class T> auto src(T x) { return ID(::mason::pick(x)); } }", "template <class T> int use(T x) { return sizeof(ID(mason::pick(w::src(x)))); }"]),
+        end: Published(&["namespace w { namespace mason = other; template <class T> auto src(T x) { return ID(::mason::pick(x)); } }", "template <class T> int use(T x) { return sizeof(ID(::mason::pick(w::src(x)))); }"]),
     },
     Case {
         name: "through-a-header",
@@ -1365,7 +1368,7 @@ int main() { return w::call(1) + more(); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "nested-macros",
@@ -1381,7 +1384,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "pasted-token",
@@ -1396,7 +1399,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-token",
@@ -1412,7 +1415,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "used-twice",
@@ -1426,7 +1429,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
 ];
 
@@ -1806,7 +1809,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x2"]),
     },
     Case {
         name: "row-in-a-trailing-return-type",
@@ -1834,7 +1837,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "literal-as-an-array",
@@ -1958,7 +1961,7 @@ int other() { return llvm::free_one(2); }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-argument",
@@ -2714,7 +2717,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: unverified: DerivedChanged"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "builtin-as-the-default-argument-of-another-call",
@@ -2728,7 +2731,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: unverified: DerivedChanged"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "location",
@@ -2744,7 +2747,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: unverified: DerivedChanged"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
 ];
 
@@ -2792,7 +2795,8 @@ template <class T> int h(T x) { return TWICE(llvm::each(x)); }
 /// Kiln cannot tell who owns a dependent call in a macro argument, so only the
 /// judge stands between these spellings and a wrong image. It rejects each
 /// call by a row at the call itself that says the found set changed. That row
-/// is of the template, so no instantiation is needed for it.
+/// is of the template, so no instantiation is needed for it. The rows of the
+/// instantiations, which call another function, stand beside it (WP-609).
 #[test]
 fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
     let used = "int main() { return f(1) + g(1) + g(1L) + h(1) + h(1L); }\n";
@@ -2805,16 +2809,21 @@ fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
             assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let control = report(&run.summary).get("judged_control").unwrap();
-            let changed: BTreeSet<_> = rows(control.get("unpublished").unwrap(), "readers")
-                .iter()
-                .flat_map(|reader| rows(reader, "rows"))
-                .map(|row| {
-                    let evidence = row.get("evidence").unwrap();
-                    assert_eq!(get_str(evidence, "kind"), Some("Changed"), "{tag}: {row:?}");
+            let mut kinds = BTreeSet::new();
+            let mut changed = BTreeSet::new();
+            let readers = rows(control.get("unpublished").unwrap(), "readers");
+            for row in readers.iter().flat_map(|reader| rows(reader, "rows")) {
+                let evidence = row.get("evidence").unwrap();
+                let kind = get_str(evidence, "kind").unwrap();
+                kinds.insert(kind);
+                if kind == "Changed" {
                     let post = evidence.get("post").unwrap();
-                    (get_u64(post, "line").unwrap(), get_str(post, "node").unwrap())
-                })
-                .collect();
+                    let line = get_u64(post, "line").unwrap();
+                    changed.insert((line, get_str(post, "node").unwrap()));
+                }
+            }
+            let instantiated = (use_ == "used").then_some("DerivedChanged");
+            assert_eq!(kinds, instantiated.into_iter().chain(["Changed"]).collect(), "{tag}");
             for call in ["CHECK(llvm::all(x))", "CHECK(llvm::one(x))", "TWICE(llvm::each(x))"] {
                 let line = main.lines().position(|line| line.contains(call)).unwrap() + 1;
                 let row = (line as u64, "UnresolvedLookupExpr");

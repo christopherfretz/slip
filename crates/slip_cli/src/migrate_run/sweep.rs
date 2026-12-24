@@ -41,6 +41,7 @@ use super::repairs::{Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
 };
+use crate::args::RunArgs;
 use crate::commands::{Failure, Result};
 use crate::image::Image;
 use crate::transform::reduce::{JudgeClaims, Reduced, reduce_round_with_claims};
@@ -292,25 +293,25 @@ pub(super) fn project(
     round: u64,
     selection: &[usize],
     request: (Digest, &Transform),
-    threads: usize,
+    run: &RunArgs,
     ladders: &Ladders,
 ) -> Result<Reduced> {
-    reduce_round_with_claims(
-        store,
-        plan_id,
-        plan,
-        round,
-        selection,
-        request,
-        threads,
-        None,
-        Some(&JudgeClaims {
-            alternatives: &BTreeMap::new(),
-            preview: false,
-            ladders: Some(ladders),
-        }),
-        None,
-    )
+    let claims =
+        JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
+    commands::with_reduce_threads(run, |threads| {
+        reduce_round_with_claims(
+            store,
+            plan_id,
+            plan,
+            round,
+            selection,
+            request,
+            threads,
+            None,
+            Some(&claims),
+            None,
+        )
+    })
     .map_err(crate::transform::failure)
 }
 

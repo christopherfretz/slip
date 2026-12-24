@@ -13,6 +13,8 @@
 //! structs, namespaces, calls, overloads, enums), except where a test is
 //! about an indeterminate unit.
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
@@ -80,6 +82,12 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+#[path = "verify/wp611_older_store.rs"]
+mod wp611_older_store;
+#[path = "verify/wp623_image.rs"]
+mod wp623_image;
+#[path = "verify/wp630_failed_attempts.rs"]
+mod wp630_failed_attempts;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -3016,10 +3024,12 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
         cmd.extend(args);
         let out = f.slip(&cmd);
-        // Limit (iii) is indeterminate since WP-216 (D2): not verified.
+        // A skipped include of an owned file is indeterminate: not verified.
         assert_eq!(out.code(), Some(1), "jobs={jobs}: {out:?}");
         assert!(
-            out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+            out.stdout.contains(
+                "ownership pending unsupported ownership/skipped-include-of-owned-file at "
+            ),
             "jobs={jobs}: {out:?}"
         );
         let mut rep = json::parse(&std::fs::read(f.path(rep_name)).unwrap()).unwrap();

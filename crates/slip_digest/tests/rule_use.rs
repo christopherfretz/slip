@@ -576,6 +576,12 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
 /// Kiln is asked which names a dependent object's class may hold. Without the
 /// preprocessing record it cannot be, and only names that are no such qualifier
 /// are evidence.
+///
+/// `Name` in `t.legacy::Name::m()` is a limit (`spec/verify.md` §9.2). It is a use
+/// of the import, unless the class of `t` has a member `legacy` of its own: that
+/// is searched first, at instantiation. Kiln records no route for it since
+/// WP-5523, and WP-5661 is to give the rows at instantiation. The `false` changes
+/// with the pin that has them.
 #[test]
 fn wp557_first_name_of_a_dependent_member_access_is_no_evidence() {
     let source = |body: &str| {
@@ -590,7 +596,7 @@ fn wp557_first_name_of_a_dependent_member_access_is_no_evidence() {
         ("template <class T> struct D : T { int g() { return this->Name::m(); } };", false, false),
         ("template <class T> int g(T *p) { return p->Name::m(); }", false, false),
         ("template <class T> void g(T &x) { x.Name::~Name(); }", false, false),
-        ("template <class T> int g(T t) { return t.legacy::Name::m(); }", true, true),
+        ("template <class T> int g(T t) { return t.legacy::Name::m(); }", false, false),
         ("int g() { return legacy::Name::v; }", true, true),
     ] {
         check_import_with(&source(body), true, with_record);

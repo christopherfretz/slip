@@ -6,10 +6,10 @@
 //! KNOWN LOSS, WP-702: if the file declares both, more is published with one of
 //! them kept. The first test has that policy line.
 //!
-//! The programs are COPIES of `hash_template`, `eq_base`, `lt_conv`, `std_swap`
-//! and `class_moves` in `derived_rows/standard_library.txt`, and of
-//! `w_independent` in `derived_rows/lookup_records.txt` (WP-609). A tree that
-//! has those files does not need this one.
+//! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
+//! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
+//! `derived_rows/lookup_records.txt` (WP-609), which says what each mode
+//! publishes. Here is what stays, and what a policy publishes.
 use super::wp438_judge::run_with_standard;
 use super::wp636_stays::{answered, causes, same_value};
 use super::*;
@@ -135,7 +135,7 @@ fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
             let (root, summary) = run(name, standard, policy, main, &[]);
             assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{name}");
             let [all] = &causes(&root, &summary)[..] else { panic!("{name}: {summary:?}") };
-            let names = all.strip_prefix("unverified: DerivedChanged: all of m.cpp: ").unwrap();
+            let names = all.strip_prefix("finding: DerivedChanged: all of m.cpp: ").unwrap();
             assert_eq!(names.split("; ").count() as u64, held, "{name}: {all}");
             same_value(standard, &root, &summary, 7);
 
@@ -156,8 +156,8 @@ fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
     let files = [("a.h", W_HEADER), ("a.cpp", W_OTHER)];
     for standard in ["c++20", "c++23"] {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);
-        let first = ["m.cpp: unverified: DerivedChanged"];
-        let stays = "unverified: DerivedChanged: all that m.cpp reads: \
+        let first = ["m.cpp: finding: DerivedChanged"];
+        let stays = "finding: DerivedChanged: all that m.cpp reads: \
                      llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
         answered(&root, &summary, &first, "refusal_free", &[stays]);
         assert_eq!(movers(&summary), Some(1));
