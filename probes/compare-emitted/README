@@ -70,8 +70,10 @@ Measured with THIS version, g++-13 with libstdc++ 13 unless said otherwise:
   A unit whose code stands under #ifndef NDEBUG reads `undecided` if the summary was made with -DNDEBUG: use one set of flags for both.
 - Assembly of three of those units changed in ONE place by a script (g++-13): 235 calls, numbers and labels, all `differs`. A line of data or
   a directive removed, 120: `equal` only for what the list above names as not compared (padding inside code, the alignment of a string constant); clang++-19: 215
-  calls, numbers and labels, all `differs`, and of 120 removed lines 15 `equal`, by the same list.
+  calls, numbers and labels, all `differs`, and of 120 removed lines 14 `equal`, by the same list.
 - 1,694 attack programs at C++20, -O0 and -O2. g++-13: 852 images that change the value, all `differs`; clang++-19: 854, all `differs`.
   Of the images that keep the value g++-13 reads 794 as `differs`, because start-up really runs in another order, and 48 as `equal`.
   The same programs moved to an empty root: all 1,694 `equal` with both compilers at -O0 and -O2.
 - AArch64, g++ 14 and clang 19, at C++23: the small programs of programs.py, 21 wrong ones `differs`, 19 right ones `equal`.
+- 163 programs with reflection (g++ 16, C++26), -O0 and -O2: none that changes the value reads `equal`. A symbol that c++filt does not read (a
+  reflection argument, some constraints) can make a right image `undecided` or `differs`.
