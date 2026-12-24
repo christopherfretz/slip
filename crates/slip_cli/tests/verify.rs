@@ -18,6 +18,10 @@ mod built;
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
+#[path = "verify/failed_lookup.rs"]
+mod failed_lookup;
+#[path = "common/failed_lookup.rs"]
+mod failed_lookup_programs;
 #[path = "verify/injected_friend.rs"]
 mod injected_friend;
 #[path = "../../../tests/common/oracle.rs"]
