@@ -412,16 +412,18 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
 
-/// Why an undecided reader is rejected. The directive's new spelling finds
-/// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
+/// The directive's new spelling finds `w::msys`, so the operator is lost: 7
+/// before the move and 50 after it. Verify cannot decide `g`, but what the
+/// directive names has a finding of its own (WP-602).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
     let run = bound(5, "wrong", "namespace msys { }", JUDGED[0]);
-    undecided(&run, "wrong", ["nothing_to_propose", "rejected"]);
+    assert_eq!(unpublished(&run.summary, &run.patch, "/m.cpp"), [("finding", false)]);
 }
 
-/// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
-/// Without `w::msys` the image is right, and the reader is undecided too.
+/// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
+/// but verify cannot decide `g`, and a wrong image can look the same
+/// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair. No
 /// edit is the cause, so all that the reader reads stays, and it is rejected
 /// without an edit as well (WP-623).
@@ -660,14 +662,11 @@ namespace depns { void consume(int); }
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
 
-/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
-/// changes its spelling with the move. If the call that takes it depends on
-/// a template parameter, its conversion is only decided at instantiation, and
-/// verify does not accept the change. The ladder loop publishes with the old
-/// spelling and an alias for it. The twin's call does not depend on the
-/// parameter, and its string may change.
+/// The string of a macro argument changes its spelling with the move. That
+/// is accepted, also where the call that takes it depends on a template
+/// parameter and its conversion is only decided at instantiation (WP-526).
 #[test]
-fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+fn wp584_a_string_in_a_dependent_call_changes_with_its_argument() {
     let main = |callee: &str| {
         format!(
             "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
@@ -679,32 +678,20 @@ int main() {{ return P<int>().run(); }}
 "
         )
     };
-    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
-    let dependent = |rounds, mark: &str| {
-        let tag = format!("wp584-string-dependent-{mark}");
-        migrate_within(rounds, &tag, &main("hw<T>"), &[], "", JUDGED, None)
-    };
-    let dependent = first_answer(
-        "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: legacy::S"],
-            value: 49,
-        },
-        parts,
-        dependent,
-    );
-    let left = first_rows(&dependent);
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
-    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
-    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
-    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
-    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
-
-    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
-    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
-    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
+    for (callee, name) in [("hw<T>", "dependent"), ("hw<int>", "twin")] {
+        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            let tag = format!("wp584-string-{name}-{mode}");
+            let run = migrate(&tag, &main(callee), &[], "", options, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(run.code, i32::from(b'1'), "{tag}");
+            if mode == "engine" {
+                assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+            }
+            let call = format!("{callee}(acme::S(\"123\"))");
+            assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
+        }
+    }
 }
 
 /// STATED LIMITS. The macro body opens `legacy` for a helper, and its

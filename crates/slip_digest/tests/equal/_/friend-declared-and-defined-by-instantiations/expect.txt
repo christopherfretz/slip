@@ -1,0 +1,3 @@
+# `C<int>` defines a friend that is declared elsewhere too,
+# so that friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate j(long)::<injected_friend>

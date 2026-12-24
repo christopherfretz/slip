@@ -315,6 +315,8 @@ pub fn encode_sel(per_site_rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
 /// trusting each predicate to frame its own bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringSiteData {
+    /// The proof for this string site. Only in memory, never a stream tag.
+    pub kind: SiteKind,
     /// String literal kind tag (`tag StringKind`).
     pub kind_tag: u64,
     /// Element type digest (no array bound).
@@ -532,6 +534,7 @@ fn written_in_main(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> bool {
 /// Per-walk relaxed state stored on [`Walk`].
 pub(crate) struct RelaxState<'a> {
     pub config: Relax<'a>,
+    holders: crate::relax_str::Holders<'a>,
     pub sites_sets: u64,
     pub sites_strings: u64,
     pub sites_not_admitted: u64,
@@ -553,6 +556,7 @@ impl<'a> RelaxState<'a> {
         }
         RelaxState {
             config,
+            holders: crate::relax_str::Holders::default(),
             sites_sets: 0,
             sites_strings: 0,
             sites_not_admitted: 0,
@@ -956,13 +960,22 @@ impl Walk<'_> {
                 return SiteDecision::NotSite;
             };
             let elem_ty = self.string_elem_type_digest(expr);
+            let Some(state) = &mut self.relax else { return SiteDecision::NotSite };
             crate::relax_str::eval_string_site(
                 self.ast,
                 self.sm,
                 pp,
                 self.subject_path,
                 expr,
-                decayed,
+                || {
+                    if decayed {
+                        Some(SiteKind::String)
+                    } else if self.by_value == 0 {
+                        state.holders.deferred(self.ast, self.sm, pp, expr)
+                    } else {
+                        None
+                    }
+                },
                 elem_ty,
                 side,
                 edits,
@@ -985,7 +998,7 @@ impl Walk<'_> {
                 state.sites_sets += 1;
                 SiteDecision::Set(data)
             }
-            SiteDecision::String(data) if kind.is_string() => {
+            SiteDecision::String(data) if kind.is_string() && data.kind != SiteKind::Set => {
                 state.sites_strings += 1;
                 SiteDecision::String(data)
             }
@@ -1121,7 +1134,7 @@ impl Walk<'_> {
                         elem_type_digest: data.elem_type_digest,
                         parts: data.parts,
                         site: RelaxedSite {
-                            kind: SiteKind::String,
+                            kind: data.kind,
                             payload: payload_digest(strict_payload),
                             keep: false,
                             rows: 0,
@@ -1155,7 +1168,7 @@ impl Walk<'_> {
                     },
                 });
                 ur.sites.push(RelaxedSite {
-                    kind: SiteKind::String,
+                    kind: data.kind,
                     payload,
                     keep: false,
                     rows: 0,
