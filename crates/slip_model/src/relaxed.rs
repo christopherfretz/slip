@@ -132,6 +132,17 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 1 (set): where a report finds the site and its elements in the
+    /// parse. No comparison reads it, and it is part of no shard section.
+    pub source: SiteSource,
+}
+
+/// The place of a set site and the declaration of each of its `elems`, as
+/// the raw numbers of the parse that made them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiteSource {
+    pub loc: u32,
+    pub decls: Vec<u32>,
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run
@@ -250,6 +261,45 @@ pub struct Accepted {
     pub file: Vec<u8>,
     /// Display name of the unit, at most 4096 bytes (`spec/verify.md` §6.1).
     pub name: String,
+    /// What the changed set sites with `rows == 0` found, for the report
+    /// (WP-730), strictly ascending by `index`.
+    pub uninstantiated: Vec<Uninstantiated>,
+}
+
+/// A changed set site that no instantiation of this command uses: nothing
+/// compared what it selects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uninstantiated {
+    /// `ChangedSite::index` of the site.
+    pub index: u64,
+    /// Its line in the pre-image; 0 when it has none in [`Accepted::file`].
+    pub line: u64,
+    /// The declarations that only the pre-image's lookup finds.
+    pub lost: Declarations,
+    /// Those that only the post-image's finds.
+    pub gained: Declarations,
+}
+
+/// The first [`DECLARATIONS`] of some declarations by name, and how many more
+/// there are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declarations {
+    /// Display names, ascending, each 1 to 4096 bytes.
+    pub names: Vec<String>,
+    /// 0 unless `names` is full.
+    pub more: u64,
+}
+
+/// The most names in one [`Declarations`].
+pub const DECLARATIONS: usize = 4;
+
+impl Declarations {
+    pub fn new(mut names: Vec<String>) -> Declarations {
+        names.sort_unstable();
+        let more = names.len().saturating_sub(DECLARATIONS) as u64;
+        names.truncate(DECLARATIONS);
+        Declarations { names, more }
+    }
 }
 
 /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`

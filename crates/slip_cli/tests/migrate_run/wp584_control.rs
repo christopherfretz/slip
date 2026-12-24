@@ -479,6 +479,12 @@ fn wp730_a_kept_call_is_judged_by_its_instantiations_in_the_closed_world() {
     assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
     assert!(run.patch.contains("+int main() { return legacy::call(acme::A{}); }"), "{}", run.patch);
     assert_eq!(run.code, 9);
+    let (src, image) = (run.root.join("src"), run.root.join("image"));
+    skipped_includes::image_tree(&src, &run.root.join("vfs.json"), &image);
+    for tree in [src, image] {
+        let values = template_lookups::values(&run.root, &tree, &["m.cpp"], "c++23");
+        assert!(values.iter().all(|v| *v == 9), "{values:?}");
+    }
 
     let open = [JUDGED, &["--open-world"]].concat();
     let run = migrate(

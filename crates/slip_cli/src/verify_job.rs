@@ -17,6 +17,7 @@
 //! post-image does not parse), or the job's `Err`.
 
 mod expansions;
+mod pattern_lookups;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -107,11 +108,13 @@ struct Pre {
 }
 
 /// Step 4 gives its comparison and the images only after its guards.
-type PreParse = (PreImage, Result<Comparison, CompareError>, Option<locate::Side>);
+type PreParse =
+    (PreImage, Result<Comparison, CompareError>, Option<locate::Side>, pattern_lookups::Gained);
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
-/// side of step 6.
-type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
+/// side of step 6, and what the accepted templates' lookups gained.
+type Compared =
+    (Result<Comparison, CompareError>, Option<locate::Side>, PreImage, pattern_lookups::Gained);
 
 /// What step 5's tier (`spec/verify.md` §4 step 5, WP-342) reads of step
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
@@ -448,7 +451,7 @@ fn compare_live(
         walk.ladders,
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, mut pre_image) = match parsed {
+    let (comparison, pre_side, mut pre_image, gained) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, &reason),
     };
@@ -473,6 +476,7 @@ fn compare_live(
     }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
+    pattern_lookups::of_post_image(&mut post.relaxed, input, &gained);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
@@ -1636,8 +1640,20 @@ fn pre_image(
                         pre_attempts: &out.attempts,
                         post_attempts,
                     };
-                    let comparison =
+                    let mut comparison =
                         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    let gained = comparison.as_mut().map_or_else(
+                        |_| Vec::new(),
+                        |c| {
+                            let accepted = &mut c.accepted;
+                            pattern_lookups::of_pre_image(
+                                accepted,
+                                input,
+                                &out.relaxed,
+                                post_relaxed,
+                            )
+                        },
+                    );
                     let side = match &comparison {
                         Ok(c) if locate_n > 0 => {
                             let mut keys = locate::traced(&c.findings, limit, locate_n);
@@ -1690,12 +1706,12 @@ fn pre_image(
                         sites,
                         directives: out.directives,
                     };
-                    (image, comparison, side)
+                    (image, comparison, side, gained)
                 })
             })
         },
     )?;
-    let (pre_parsed, comparison, pre_side) = match parsed {
+    let (pre_parsed, comparison, pre_side, gained) = match parsed {
         Ok(value) => value,
         Err(reason) => return Ok(Err(reason)),
     };
@@ -1704,7 +1720,7 @@ fn pre_image(
     if stored.as_ref() != Some(&without_units(&pre_parsed.digests)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((comparison, pre_side, pre_parsed)))
+    Ok(Ok((comparison, pre_side, pre_parsed, gained)))
 }
 
 /// What the post shard is made of, gathered along the steps.

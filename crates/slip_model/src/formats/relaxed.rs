@@ -8,6 +8,7 @@
 use crate::json::Value;
 use crate::relaxed::{
     Accepted, CHANGED_EXPOSED, CHANGED_FLAGS, CHANGED_MAIN_FILE, CHANGED_PREMISE, ChangedSite,
+    DECLARATIONS, Declarations, Uninstantiated,
 };
 use crate::verdict::VerdictKind;
 use crate::wire::{Decoder, Encoder};
@@ -15,7 +16,8 @@ use crate::{Phase, Status};
 
 use super::common::{
     JResult, Result, dec_enum, dec_list, enc_enum, json_bytes, json_digest, json_enum, json_uv,
-    object, read_bytes, read_digest, read_enum, read_list, read_record, read_str, read_uv,
+    malformed, object, read_bytes, read_digest, read_enum, read_list, read_record, read_str,
+    read_uv,
 };
 use super::{At, MESSAGE_MAX};
 
@@ -29,6 +31,7 @@ pub(super) enum Loc {
     Entry(usize),
     Changed(usize, usize),
     Name(usize),
+    Uninstantiated(usize, usize),
 }
 
 impl Loc {
@@ -39,6 +42,7 @@ impl Loc {
             Loc::Entry(i) => format!("{S}[{i}]"),
             Loc::Changed(i, j) => format!("{S}[{i}].changed[{j}]"),
             Loc::Name(i) => format!("{S}[{i}].name"),
+            Loc::Uninstantiated(i, j) => format!("{S}[{i}].uninstantiated[{j}]"),
         }
     }
 }
@@ -60,7 +64,9 @@ pub(super) struct Context {
 /// - each changed site's `flags` has no bit outside [`CHANGED_FLAGS`], and a
 ///   string site none of a set site's three;
 /// - an entry has no more string sites than `strings`;
-/// - each entry's `name` is at most [`MESSAGE_MAX`] bytes.
+/// - each entry's `name` is at most [`MESSAGE_MAX`] bytes;
+/// - `uninstantiated` is strictly ascending by `index`, each a set site of
+///   `changed` with no row, with names as [`Declarations`] says.
 pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'static str)> {
     if cx.phase != Phase::Verify {
         return Some((Loc::Section, "a relaxed section in a shard whose phase is not verify"));
@@ -111,8 +117,27 @@ pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'sta
         if e.name.len() > MESSAGE_MAX {
             return Some((Loc::Name(i), "relaxed entry name is longer than 4096 bytes"));
         }
+        for (j, u) in e.uninstantiated.iter().enumerate() {
+            let at = Loc::Uninstantiated(i, j);
+            if j > 0 && e.uninstantiated[j - 1].index >= u.index {
+                return Some((at, "uninstantiated sites are not strictly ascending by index"));
+            }
+            if !e.changed.iter().any(|c| c.index == u.index && c.rows == 0 && !c.is_string()) {
+                return Some((at, "an uninstantiated site is no changed set site without a row"));
+            }
+            if ![&u.lost, &u.gained].into_iter().all(well_formed) {
+                return Some((at, "the declarations of an uninstantiated site are malformed"));
+            }
+        }
     }
     None
+}
+
+fn well_formed(d: &Declarations) -> bool {
+    d.names.len() <= DECLARATIONS
+        && (d.more == 0 || d.names.len() == DECLARATIONS)
+        && d.names.is_sorted()
+        && d.names.iter().all(|n| (1..=MESSAGE_MAX).contains(&n.len()))
 }
 
 pub(super) fn encode(e: &mut Encoder, entries: &[Accepted]) {
@@ -126,6 +151,24 @@ pub(super) fn encode(e: &mut Encoder, entries: &[Accepted]) {
         }
         e.uv(a.strings).bytes(&a.file).str(&a.name);
     }
+    // An optional last list: a section without one is as it was before WP-730.
+    let rows = entries.iter().map(|a| a.uninstantiated.len()).sum();
+    if rows == 0 {
+        return;
+    }
+    e.count(rows);
+    for (i, a) in entries.iter().enumerate() {
+        for u in &a.uninstantiated {
+            e.count(i).uv(u.index).uv(u.line);
+            for d in [&u.lost, &u.gained] {
+                e.count(d.names.len());
+                for name in &d.names {
+                    e.str(name);
+                }
+                e.uv(d.more);
+            }
+        }
+    }
 }
 
 /// File offsets of one decoded entry.
@@ -134,6 +177,7 @@ struct EntryOffsets {
     entry: usize,
     changed: Vec<usize>,
     name: usize,
+    uninstantiated: Vec<usize>,
 }
 
 /// File offsets of what a section 45 invariant can name.
@@ -150,6 +194,7 @@ impl Offsets {
             Loc::Entry(i) => self.entries[i].entry,
             Loc::Changed(i, j) => self.entries[i].changed[j],
             Loc::Name(i) => self.entries[i].name,
+            Loc::Uninstantiated(i, j) => self.entries[i].uninstantiated[j],
         }
     }
 }
@@ -157,7 +202,7 @@ impl Offsets {
 pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
     let section = d.offset();
     let mut entry_offsets = Vec::new();
-    let entries = dec_list(d, None, |d| {
+    let mut entries = dec_list(d, None, |d| {
         let entry = d.offset();
         let class = dec_enum(d)?;
         let key = d.digest()?;
@@ -171,9 +216,40 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
         let file = d.bytes()?.to_vec();
         let name_at = d.offset();
         let name = d.str()?.to_owned();
-        entry_offsets.push(EntryOffsets { entry, changed: changed_offsets, name: name_at });
-        Ok(Accepted { class, key, relaxed, pattern, changed, strings, file, name })
+        entry_offsets.push(EntryOffsets {
+            entry,
+            changed: changed_offsets,
+            name: name_at,
+            uninstantiated: Vec::new(),
+        });
+        let uninstantiated = Vec::new();
+        Ok(Accepted { class, key, relaxed, pattern, changed, strings, file, name, uninstantiated })
     })?;
+    if d.remaining() != 0 {
+        let list = d.offset();
+        let mut last = 0;
+        let rows = dec_list(d, None, |d| {
+            let at = d.offset();
+            let i = d.count()?;
+            if i < last || i >= entries.len() {
+                return Err(malformed(at, "an uninstantiated site names no entry, or is late"));
+            }
+            last = i;
+            let index = d.uv()?;
+            let line = d.uv()?;
+            let mut declarations = || {
+                let names = dec_list(d, None, |d| Ok(d.str()?.to_owned()))?;
+                Ok(Declarations { names, more: d.uv()? })
+            };
+            let (lost, gained) = (declarations()?, declarations()?);
+            entries[i].uninstantiated.push(Uninstantiated { index, line, lost, gained });
+            entry_offsets[i].uninstantiated.push(at);
+            Ok(())
+        })?;
+        if rows.is_empty() {
+            return Err(malformed(list, "empty list of uninstantiated sites"));
+        }
+    }
     Ok((entries, Offsets { section, entries: entry_offsets }))
 }
 
@@ -192,7 +268,7 @@ pub(super) fn render(entries: &[Accepted]) -> Value {
                     ])
                 })
                 .collect();
-            object(vec![
+            let mut members = vec![
                 ("class", json_enum(a.class)),
                 ("key", json_digest(&a.key)),
                 ("relaxed", json_digest(&a.relaxed)),
@@ -201,19 +277,65 @@ pub(super) fn render(entries: &[Accepted]) -> Value {
                 ("strings", json_uv(a.strings)),
                 ("file", json_bytes(&a.file)),
                 ("name", Value::Str(a.name.clone())),
-            ])
+            ];
+            if !a.uninstantiated.is_empty() {
+                let rows = a.uninstantiated.iter().map(render_uninstantiated).collect();
+                members.push((UNINSTANTIATED, Value::Array(rows)));
+            }
+            object(members)
         })
         .collect();
     Value::Array(items)
 }
 
+const UNINSTANTIATED: &str = "uninstantiated";
+
+fn render_uninstantiated(u: &Uninstantiated) -> Value {
+    let declarations = |d: &Declarations| {
+        let names = d.names.iter().map(|n| Value::Str(n.clone())).collect();
+        object(vec![("names", Value::Array(names)), ("more", json_uv(d.more))])
+    };
+    object(vec![
+        ("index", json_uv(u.index)),
+        ("line", json_uv(u.line)),
+        ("lost", declarations(&u.lost)),
+        ("gained", declarations(&u.gained)),
+    ])
+}
+
+fn read_uninstantiated(v: &Value, at: &At<'_>) -> JResult<Vec<Uninstantiated>> {
+    let rows = read_list(v, at, |v, at| {
+        let [index, line, lost, gained] = read_record(v, at, ["index", "line", "lost", "gained"])?;
+        let declarations = |v, at: &At<'_>| {
+            let [names, more] = read_record(v, at, ["names", "more"])?;
+            let names =
+                read_list(names, &at.key("names"), |v, at| Ok(read_str(v, at)?.to_owned()))?;
+            Ok(Declarations { names, more: read_uv(more, &at.key("more"))? })
+        };
+        Ok(Uninstantiated {
+            index: read_uv(index, &at.key("index"))?,
+            line: read_uv(line, &at.key("line"))?,
+            lost: declarations(lost, &at.key("lost"))?,
+            gained: declarations(gained, &at.key("gained"))?,
+        })
+    })?;
+    if rows.is_empty() { Err(at.error("empty list of uninstantiated sites")) } else { Ok(rows) }
+}
+
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
     read_list(v, at, |v, at| {
-        let [class, key, relaxed, pattern, changed, strings, file, name] = read_record(
-            v,
-            at,
-            ["class", "key", "relaxed", "pattern", "changed", "strings", "file", "name"],
-        )?;
+        const FIELDS: [&str; 8] =
+            ["class", "key", "relaxed", "pattern", "changed", "strings", "file", "name"];
+        let ([class, key, relaxed, pattern, changed, strings, file, name], uninstantiated) =
+            if v.get(UNINSTANTIATED).is_some() {
+                let [a, b, c, d, e, f, g, h] = FIELDS;
+                let [a, b, c, d, e, f, g, h, rows] =
+                    read_record(v, at, [a, b, c, d, e, f, g, h, UNINSTANTIATED])?;
+                let rows = read_uninstantiated(rows, &at.key(UNINSTANTIATED))?;
+                ([a, b, c, d, e, f, g, h], rows)
+            } else {
+                (read_record(v, at, FIELDS)?, Vec::new())
+            };
         let changed = read_list(changed, &at.key("changed"), |v, at| {
             let [index, rows, flags] = read_record(v, at, ["index", "rows", "flags"])?;
             Ok(ChangedSite {
@@ -231,6 +353,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
             strings: read_uv(strings, &at.key("strings"))?,
             file: read_bytes(file, &at.key("file"))?,
             name: read_str(name, &at.key("name"))?.to_owned(),
+            uninstantiated,
         })
     })
 }

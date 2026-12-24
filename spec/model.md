@@ -1639,6 +1639,8 @@ pair. Absent otherwise.
 
 ```
 relaxed     := list<Accepted>       non-empty; strictly ascending by (class, key)
+               [list<Uninstantiated>]  the payload ends before it when it is empty (WP-730);
+                                    strictly ascending by (entry, index)
 Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                key:     KeyId       digest
                relaxed: digest      equal relaxed(U) of both sides
@@ -1663,7 +1665,18 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     bit 3 string (a string site, never with bit 0, 1 or 4),
                                     bit 4 premise (a set site that passes only under the closed-world
                                     premise, verify.md §7.4); no other bit
+Uninstantiated := entry: uv         the position of its Accepted
+               index:   uv          of a set site in changed with rows == 0: no instantiation in this
+                                    command uses it, so nothing compared what it selects
+               line:    uv          its line in the pre-image; 0 when it is not in file
+               lost:    Declarations   those that only the pre-image's lookup finds
+               gained:  Declarations   those that only the post-image's lookup finds
+Declarations := names: list<str>    at most 4 names, ascending, each 1 to 4096 bytes: the entity and
+                                    where it is declared
+               more:    uv          how many more there are; 0 unless names is full
 ```
+
+The second list is for the report (`verify.md` §9.3); no verdict reads it.
 
 Invariants checked after section 37 (`watched_rows`), in order:
 
@@ -1680,10 +1693,13 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | a string site in `changed` has none of the bits 0, 1 and 4 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | `changed` has at most `strings` string sites | first byte of entry `i` | `sections.relaxed[i]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
+| the entry's rows in the second list strictly ascending by `index`, each a set site of its `changed` with `rows == 0`, with `Declarations` as above | first byte of the row | `sections.relaxed[i].uninstantiated[j]` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,
 `"key"`, `"relaxed"`, `"pattern"`, `"changed"` (array of `{"index", "rows", "flags"}`),
-`"strings"`, `"file"`, `"name"`, in that order.
+`"strings"`, `"file"`, `"name"`, in that order; then, when the second list has
+rows of the entry, `"uninstantiated"` (array of `{"index", "line", "lost",
+"gained"}`, the last two `{"names", "more"}`).
 
 ### 8.12 The `owned_lists` section and `OwnedList` blobs
 

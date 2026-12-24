@@ -54,6 +54,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         main: false,
         marks: Vec::new(),
+        source: slip_model::relaxed::SiteSource::default(),
     }
 }
 
@@ -69,6 +70,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         main: false,
         marks,
+        source: slip_model::relaxed::SiteSource::default(),
     }
 }
 
@@ -1184,6 +1186,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         main: false,
         marks: Vec::new(),
+        source: slip_model::relaxed::SiteSource::default(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
@@ -1673,6 +1676,7 @@ fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
         strings,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
+        uninstantiated: Vec::new(),
     }
 }
 
@@ -1822,6 +1826,7 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
         name: "acme::pat".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x21),
         pattern: pat_digest,
         changed: vec![
@@ -1916,6 +1921,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         key: d(0x42),
         file: b"/src/pat.h".to_vec(),
         name: "acme::three_sites".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x98),
         pattern: d(0x99),
         changed: vec![
@@ -2054,6 +2060,7 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
         name: "acme::pat".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x76),
         pattern: d(0x77),
         changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
@@ -2111,6 +2118,7 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
             key: Digest(key_bytes),
             file: format!("/src/hdr_{i:03}.h").into_bytes(),
             name: format!("acme::pat_{i:03}"),
+            uninstantiated: Vec::new(),
             relaxed: Digest(pat_bytes),
             pattern: Digest(pat_bytes),
             changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
@@ -2170,6 +2178,7 @@ fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
             key: Digest(key_bytes),
             file: b"/src/hdr.h".to_vec(),
             name: name.to_owned(),
+            uninstantiated: Vec::new(),
             relaxed: Digest(pat_bytes),
             pattern: Digest(pat_bytes),
             changed: vec![

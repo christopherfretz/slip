@@ -16,14 +16,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, RawId};
 use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
+    SiteSource, frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
 };
 use slip_model::wire::Encoder;
 
@@ -1084,6 +1084,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    source: SiteSource::default(),
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1144,6 +1145,7 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             main: false,
                             marks: data.marks,
+                            source: SiteSource::default(),
                         },
                     });
                 }
@@ -1178,6 +1180,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     main: false,
                     marks: data.marks,
+                    source: SiteSource::default(),
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1219,6 +1222,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    source: SiteSource::default(),
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1542,7 +1546,7 @@ fn finalize_set_site(
     };
     let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
     let main = site_loc.is_some_and(|l| written_in_main(w.sm, main_file, l));
-    let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
+    let mut elems: Vec<(SetElem, u32)> = Vec::with_capacity(decls.len());
     for &d in decls {
         let mut one = Stream::new();
         let before_locals = w.unit.local_uses;
@@ -1553,19 +1557,19 @@ fn finalize_set_site(
         let ref_bytes = one.as_bytes().to_vec();
         let key = extract_unit_key(&ref_bytes);
         let scoped = rule_scope.scoped_of_entity(w, d, key, ctx_moved);
-        elems.push(SetElem { ref_bytes, key, scoped });
+        elems.push((SetElem { ref_bytes, key, scoped }, d.raw()));
     }
-    elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));
+    elems.sort_by(|(a, _), (b, _)| a.ref_bytes.cmp(&b.ref_bytes));
     // Fail closed if two distinct declarations produced identical ref_bytes
     // with conflicting `(key, scoped)`.
     for pair in elems.windows(2) {
-        if pair[0].ref_bytes == pair[1].ref_bytes
-            && (pair[0].key != pair[1].key || pair[0].scoped != pair[1].scoped)
-        {
+        if pair[0].0.ref_bytes == pair[1].0.ref_bytes && pair[0].0 != pair[1].0 {
             return None;
         }
     }
-    elems.dedup_by(|a, b| a.ref_bytes == b.ref_bytes);
+    elems.dedup_by(|(a, _), (b, _)| a.ref_bytes == b.ref_bytes);
+    let (elems, decls): (Vec<_>, _) = elems.into_iter().unzip();
+    let source = SiteSource { loc: site_loc.map_or(0, Loc::to_raw), decls };
     if set_payload_digest_checked(&elems) != Some(payload) {
         return None;
     }
@@ -1576,6 +1580,8 @@ fn finalize_set_site(
             let chain = entries.first().map_or(crate::gpat::Chain::Closed, |&(_, id)| {
                 rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
+            // Only a site that no instantiation uses is reported.
+            let source = if rows == 0 { source } else { SiteSource::default() };
             let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
             Some((
                 RelaxedSite {
@@ -1589,6 +1595,7 @@ fn finalize_set_site(
                     elems,
                     main,
                     marks: Vec::new(),
+                    source,
                 },
                 sel_rows,
             ))
@@ -1642,6 +1649,7 @@ mod tests {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            source: SiteSource::default(),
         }
     }
 

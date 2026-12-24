@@ -133,6 +133,24 @@ not parse and compares again.
 provisional: <n> reader(s), the first <main file>, accepted only once every command is compared; <n> not compared, the first <main file> (<state>)
 ```
 
+**What rests on the premise** (WP-730). The run says how many definitions of
+accepted templates changed what an unqualified name or an operator finds and
+are covered by the comparison of their instantiations, and how many have such
+a lookup that no instantiation of the run uses. It names each of the last
+(the first 16; the report has all):
+
+```
+template lookups: <n> accepted by compared instantiations, <m> with no instantiation in this run (they rest on the closed world)
+  <file>:<line>: <template>; no longer finds <declaration> at <file>:<line>, … and <k> more; now finds …
+  <n> more (see the report)
+```
+
+The summary's `template_lookups` is of the last round. It has `compared` and
+`declared_only`: `entity`, `file`, `line` (0 when the lookup is spelled in
+another file), and `lost` and `gained`, each with at most 4 `names` and the
+number of `more`. No verdict reads any of it. A build outside the run that
+instantiates such a template can select another declaration in the image.
+
 An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.

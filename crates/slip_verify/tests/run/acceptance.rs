@@ -71,6 +71,7 @@ fn with_pattern(mut s: Shard, rows: u64, flags: u64) -> Shard {
         strings: 0,
         file: b"/s/shared.h".to_vec(),
         name: "pattern".into(),
+        uninstantiated: Vec::new(),
     }]);
     s
 }

@@ -847,6 +847,7 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
         strings: 0,
         file: FILE.to_vec(),
         name: "pattern".into(),
+        uninstantiated: Vec::new(),
     }]);
     add_parse(&mut report, 0, first);
     add_parse(&mut report, 1, rule_shard(2, &declared));

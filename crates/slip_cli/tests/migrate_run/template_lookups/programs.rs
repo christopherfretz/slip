@@ -574,3 +574,58 @@ extern int disabled;
         read_only.ran("config-read-only", standard, &[]).publishes(2);
     }
 }
+
+/// What the run says of the templates whose lookups changed: how many the
+/// comparison covers, and each lookup that no instantiation of the run uses,
+/// with what it lost and gained.
+#[test]
+fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
+    const LOST: &str = "legacy::operator<<(legacy::os &, const other::W &) at $SRC/own.h:5";
+    const OWNED: &str = "legacy::operator%(other::W, int) at $SRC/dep/op.h:3";
+    const GAINED: &str = "acme::operator%(other::W, int) at $SRC/dep/op.h:3";
+    const SHOW: &str = "template <class> legacy::os & legacy::show(legacy::os &, \
+                        const type-parameter-0-0 &)";
+    const PICK: &str = "template <class> int legacy::pick(type-parameter-0-0)";
+    for (name, _, program) in right() {
+        let open = match name {
+            "read-only-not-instantiated" => Some(("dep/show.h", 3, SHOW, &[LOST][..], &[][..])),
+            "owned-not-instantiated" => Some(("own.h", 4, PICK, &[OWNED][..], &[][..])),
+            "owned-gains-not-instantiated" => Some(("own.h", 4, PICK, &[][..], &[GAINED][..])),
+            _ => None,
+        };
+        let tag = format!("said-{name}");
+        let ran = program.ran(&tag, "c++23", &[]);
+        let said: Vec<_> = (ran.stdout.lines())
+            .skip_while(|l| !l.starts_with("template lookups"))
+            .take_while(|l| !l.starts_with("judged control"))
+            .collect();
+        let listed = ran.summary.get("template_lookups").unwrap();
+        let rows = rows(listed, "declared_only");
+        assert_eq!(get_u64(listed, "compared"), Some(u64::from(open.is_none())), "{name}");
+        assert_eq!(rows.len(), usize::from(open.is_some()), "{name}: {rows:?}");
+        let Some((file, line, entity, lost, gained)) = open else {
+            assert_eq!(said, ["template lookups: 1 accepted by compared instantiations"]);
+            continue;
+        };
+        let at = get_str(&rows[0], "file").unwrap();
+        let src = at.strip_suffix(file).unwrap().trim_end_matches('/');
+        assert_eq!(get_u64(&rows[0], "line"), Some(line));
+        assert_eq!(get_str(&rows[0], "entity"), Some(entity));
+        let mut want = format!("  {at}:{line}: {entity}");
+        for (member, words, names) in
+            [("lost", "no longer finds", lost), ("gained", "now finds", gained)]
+        {
+            let names: Vec<_> = names.iter().map(|n| n.replace("$SRC", src)).collect();
+            let found = rows[0].get(member).unwrap();
+            assert_eq!(get_u64(found, "more"), Some(0));
+            let found = found.get("names").unwrap().as_array().unwrap().iter();
+            assert_eq!(found.map(|n| n.as_str().unwrap()).collect::<Vec<_>>(), names);
+            if !names.is_empty() {
+                want += &format!("; {words} {}", names.join(", "));
+            }
+        }
+        let head = "template lookups: 0 accepted by compared instantiations, 1 with no \
+                    instantiation in this run (they rest on the closed world)";
+        assert_eq!(said, [head, want.as_str()], "{name}");
+    }
+}

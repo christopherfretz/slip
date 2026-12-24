@@ -27,6 +27,7 @@ use slip_verify::run::Report;
 use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
 use slip_verify::run::skipped_includes::Fold;
+use slip_verify::run::template_lookups;
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
@@ -104,6 +105,8 @@ pub(super) struct Verdict {
     /// What the verify walks said of the skipped `#include`s of read-only
     /// files (WP-242).
     pub skipped_includes: Fold,
+    /// The accepted templates whose unqualified lookups changed (WP-730).
+    pub template_lookups: template_lookups::Fold,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
@@ -406,6 +409,7 @@ pub(super) fn verdict_of(
         carried: Vec::new(),
         issues,
         skipped_includes: report.skipped_includes().clone(),
+        template_lookups: report.template_lookups().clone(),
         verify_round: round,
         no_pre_image,
         rejected,

@@ -1260,6 +1260,7 @@ fn try_step_2r(
         strings,
         file,
         name,
+        uninstantiated: Vec::new(),
     }))
 }
 

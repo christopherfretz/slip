@@ -50,6 +50,7 @@ pub mod acceptance;
 mod created;
 pub mod migration;
 pub mod skipped_includes;
+pub mod template_lookups;
 pub mod world;
 
 /// The report's format name (§7.1).
@@ -1509,6 +1510,7 @@ pub struct Report {
     /// The skipped includes of read-only files, folded across accepted `ok`
     /// shards (WP-242).
     skipped_includes: Box<skipped_includes::Fold>,
+    template_lookups: template_lookups::Fold,
     /// Which builds this run's answers are for.
     world: Box<world::World>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
@@ -1637,6 +1639,7 @@ impl Report {
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
             skipped_includes: Box::default(),
+            template_lookups: template_lookups::Fold::default(),
             world: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
@@ -2119,6 +2122,11 @@ impl Report {
     /// WP-242), over the accepted `ok` observers of this run.
     pub fn skipped_includes(&self) -> &skipped_includes::Fold {
         &self.skipped_includes
+    }
+
+    /// The accepted templates whose unqualified lookups changed (WP-730).
+    pub fn template_lookups(&self) -> &template_lookups::Fold {
+        &self.template_lookups
     }
 
     /// Which builds this run's answers are for (`spec/migrate.md` §1.1).
@@ -3281,6 +3289,7 @@ impl Report {
                 continue;
             }
             observer_had_patterns = true;
+            self.template_lookups.add(index, a);
             let site_count = a.changed.len() as u64;
             let exposed = a.changed.iter().any(|c| c.flags & CHANGED_EXPOSED != 0);
             let first_in_observer = seen_keys.insert(a.key);
