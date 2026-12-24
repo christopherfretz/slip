@@ -11,6 +11,7 @@
 //! source, and its exit code is taken before and after the published change,
 //! with clang and, where one is installed, g++.
 use super::*;
+use slip_model::Shard;
 
 #[path = "skipped_includes/groups.rs"]
 mod groups;
@@ -1890,6 +1891,15 @@ impl Staged {
         run_slip_env(&os(&[args, &["--store", &self.store]].concat()), None)
     }
 
+    /// `slip units --diff` of round 1 on the `<order>` of `code/m.cpp`.
+    fn diff_order(&self) -> (i32, String, String) {
+        let units = ["units", "--plan", &self.plan, "--only", "m.cpp", "--fields"];
+        let listed = self.slip(&units).1;
+        let order = listed.lines().find(|l| l.contains("\torder\t")).unwrap();
+        let key = order.split('\t').nth(1).unwrap();
+        self.slip(&[&units[..], &["--diff", key, "--round", "1"]].concat())
+    }
+
     /// `slip check` of round 1 of `legacy::size` to `length`. With `lacks`,
     /// the database has an entry for that file, which is not there. The
     /// options are those of `slip plan`, and of both `slip map` and `slip check`.
@@ -1951,6 +1961,42 @@ impl Staged {
     }
 }
 
+// A stored walk that neither world repeats is an error that names both
+// replays, and nothing is printed.
+#[test]
+fn units_diff_refuses_a_walk_that_neither_world_repeats() {
+    let (run, _) = Staged::check("units-diff-neither", &library(NAMES_OWNED), None, [&[], &[]]);
+    let store = Store::open(Path::new(&run.store), Access::Shared).unwrap();
+    let plan = Digest::from_hex(&run.plan).unwrap();
+    let last = store.latest_run_of_round(&plan, Phase::Verify, 1).unwrap().unwrap();
+    let mut record = RunRecord::from_bytes(&last).unwrap();
+    // The shard of `code/m.cpp` gets the digests of `code/own/own.cpp`.
+    let read = |observer: &Digest| {
+        let bytes = store.read_shard(&plan, Phase::Verify, 1, observer).unwrap().unwrap();
+        Shard::from_bytes(&bytes).unwrap()
+    };
+    let main =
+        |s: &Shard| s.inputs.as_ref().unwrap().iter().any(|f| f.path.ends_with(b"/code/m.cpp"));
+    let shards = record.jobs.iter().map(|j| read(&j.observer));
+    let (mut post, own): (Vec<_>, Vec<_>) = shards.partition(main);
+    post[0].digests.clone_from(&own[0].digests);
+    let stored = post[0].digests.as_ref().unwrap().tu;
+    let (reader, bytes) = (post[0].observer, post[0].to_bytes());
+    let id = store.publish_shard(&plan, Phase::Verify, 1, &reader, &bytes).unwrap();
+    record.jobs.iter_mut().find(|j| j.observer == reader).unwrap().shard = Some(id);
+    let started = record.run.started_unix_ns;
+    store.publish_run(&plan, Phase::Verify, 1, started, &record.to_bytes()).unwrap();
+    drop(store);
+
+    let (code, out, err) = run.diff_order();
+    assert_eq!((code, &*out), (3, ""), "{err}");
+    let differs = format!("post-image TU digest differs: stored {stored}, replay ");
+    let replays: Vec<_> = err.split(&differs).skip(1).map(|r| r.split_at(64)).collect();
+    let [(closed, a), (open, b)] = replays[..] else { panic!("{err}") };
+    assert_ne!(closed, open, "{err}");
+    assert!(a.starts_with(" (closed world); ") && b.starts_with(" (open world)"), "{err}");
+}
+
 /// The word after `key` on the line that starts with it.
 fn word(said: &(i32, String, String), key: &str) -> String {
     let line =
@@ -1991,11 +2037,7 @@ fn units_diff_replays(program: &Program<'_>, options: [&[&str]; 2], answer: Opti
     let row = said.lines().find(|l| l.contains("skipped include \"") && l.contains(" at "));
     assert_eq!(row.is_some(), answer.is_some(), "{said}");
     assert!(row.zip(answer).is_none_or(|(row, answer)| row.ends_with(answer)), "{said}");
-    let units = ["units", "--plan", &run.plan, "--only", "m.cpp", "--fields"];
-    let listed = run.slip(&units).1;
-    let order = listed.lines().find(|l| l.contains("\torder\t")).unwrap();
-    let key = order.split('\t').nth(1).unwrap();
-    let diff = run.slip(&[&units[..], &["--diff", key, "--round", "1"]].concat());
+    let diff = run.diff_order();
     assert_eq!(diff.0, 0, "{answer:?}: {diff:?}");
     // The walk's rows stand beside the unit, not in it.
     assert!(diff.1.lines().any(|l| l == "equal"), "{answer:?}: {}", diff.1);

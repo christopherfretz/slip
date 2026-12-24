@@ -138,18 +138,32 @@ fn replay(
         })
         .map_err(input)?;
     let left = checked("pre", &pre, &before, fields)?;
-    let mut right = post_fields(store, &params, observer, &post, &openings, key);
-    // The store does not say whether the run selected every command, so
-    // whether its closed world held. The TU digest tells.
-    if may_hold && right.is_err() {
-        params.skipped_includes = SkippedIncludes::new(false);
-        right = post_fields(store, &params, observer, &post, &openings, key).or(right);
-    }
-    let right = right?;
+    let right = match post_fields(store, &params, observer, &post, &openings, key) {
+        // The store does not say whether the run selected every command, so
+        // whether its closed world held. The stored TU digest tells: a walk
+        // that does not have it is never printed.
+        Err(closed) if may_hold => {
+            params.skipped_includes = SkippedIncludes::new(false);
+            post_fields(store, &params, observer, &post, &openings, key)
+                .map_err(|open| neither_world(closed, open))?
+        }
+        right => right?,
+    };
     if left.units.is_empty() && right.units.is_empty() {
         return Err(input(format!("no unit with KeyId {key} on either side")));
     }
     Ok((overlay, left, right))
+}
+
+/// The replays in the closed and in the open world have both failed.
+fn neither_world(closed: Failure, open: Failure) -> Failure {
+    match (closed, open) {
+        (Failure::Input(closed), Failure::Input(open)) => {
+            let open = open.strip_prefix("units: ").unwrap_or(&open);
+            Failure::Input(format!("{closed} (closed world); {open} (open world)"))
+        }
+        (_, open) => open,
+    }
 }
 
 fn post_fields(
