@@ -5,12 +5,14 @@ pub(super) mod driver;
 pub(super) use creations::Creations;
 use slip_model::declared::Declared;
 use slip_model::editset::ProvenanceSite;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
 
 use slip_apply::Files;
 use slip_model::Overlay;
+use slip_model::edits::Piece;
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -72,9 +74,61 @@ pub(super) struct Bank {
     pub judged: Digest,
     declared: Declared,
     lines: slip_apply::LineCounts,
+    keys: FirstKeys,
+}
+
+/// The key in T(0) of an entity, by its key in the banked image, where the
+/// two differ. A pass writes the keys of its own input, and the final gate
+/// reads those of T(0).
+#[derive(Clone, Default)]
+struct FirstKeys(BTreeMap<Digest, Digest>);
+
+impl FirstKeys {
+    /// After a pass over `base` whose judgment read `renamed`, pairs of a
+    /// key in its image and the same entity's key in its input. Entities that
+    /// stay at a key where another one can arrive are in it too. A key that
+    /// two entities claim gets one that no entity has, so the final gate
+    /// refuses it.
+    fn after(base: Option<&Self>, renamed: &BTreeSet<(Digest, Digest)>) -> Self {
+        let mut keys = BTreeMap::new();
+        for &(key, before) in renamed {
+            let first = base.map_or(before, |b| b.of(before));
+            let claimed = keys.entry(key).or_insert(first);
+            if *claimed != first {
+                *claimed = slip_model::hash::tagged_digest("slip.first_key.none", &key.0);
+            }
+        }
+        // This pass left the other keys of an earlier one alone.
+        for (&key, &first) in base.iter().flat_map(|b| &b.0) {
+            keys.entry(key).or_insert(first);
+        }
+        keys.retain(|key, first| key != first);
+        Self(keys)
+    }
+
+    fn of(&self, key: Digest) -> Digest {
+        self.0.get(&key).copied().unwrap_or(key)
+    }
+
+    fn rewrite(&self, set: &mut EditSet) {
+        let edits = set.edits.iter_mut().flat_map(|e| &mut e.pieces);
+        for piece in edits.chain(set.insertions.edits.iter_mut().flat_map(|e| &mut e.pieces)) {
+            match piece {
+                Piece::Spelled { key, .. } | Piece::Identifier { key: Some(key), .. } => {
+                    *key = self.of(*key);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl Bank {
+    /// The key in T(0) of the entity with `key` in this image.
+    pub fn first_key(&self, key: Digest) -> Digest {
+        self.keys.of(key)
+    }
+
     pub fn entries(&self) -> Vec<(&[u8], Arc<[u8]>)> {
         self.bytes.iter().map(|(p, b)| (p.as_slice(), Arc::clone(b))).collect()
     }
@@ -152,6 +206,11 @@ pub(super) fn compose(
         .collect();
     let empty = EditSet::original_image(next.plan, next.transform);
     let prior = base.map_or(&empty, |b| &b.flat);
+    let mut next = Cow::Borrowed(next);
+    if let Some(base) = base {
+        base.keys.rewrite(next.to_mut());
+    }
+    let next = &*next;
     let flat =
         slip_apply::flatten::flatten_with_rungs(prior, next, pass, &edits, &inserts, &DiskFiles)
             .map_err(|e| Failure::Input(format!("pass {pass} flatten: {e:?}")))?;
@@ -174,6 +233,7 @@ impl Bank {
         survey: u64,
         judged: Digest,
         lines: slip_apply::LineCounts,
+        renamed: &BTreeSet<(Digest, Digest)>,
     ) -> Result<Self> {
         let problem = |e| commands::store_failure(store.root(), &e);
         let flat_id = store.publish_object(Object::EditSet, &flat.to_bytes()).map_err(problem)?;
@@ -204,7 +264,9 @@ impl Bank {
                 .ok_or_else(|| Failure::Input("missing bank blob".into()))?;
             bytes.insert(file.path.clone(), Arc::from(blob));
         }
-        Ok(Self { id, flat, overlay, bytes, survey, judged, declared: declared.clone(), lines })
+        let keys = FirstKeys::after(base.map(|b| &b.keys), renamed);
+        let declared = declared.clone();
+        Ok(Self { id, flat, overlay, bytes, survey, judged, declared, lines, keys })
     }
 }
 
@@ -414,6 +476,8 @@ fn carry_obligations(
                 let Some((lo, hi)) = file.kept_post_range(s.lo, s.hi) else { continue };
                 s.lo = lo;
                 s.hi = hi;
+            } else {
+                s.key = bank.first_key(s.key);
             }
             s.file = overlay.find(path)? as u64;
             let mut ordinary = true;
@@ -459,6 +523,10 @@ fn carry_obligations(
                     continue;
                 };
                 h.hi = hi;
+            } else {
+                for member in &mut h.members {
+                    member.key = bank.first_key(member.key);
+                }
             }
             h.file = overlay.find(path)? as u64;
             overlay.heads.push(h);
@@ -560,11 +628,41 @@ pub(super) struct Frame {
     pub stayed: BTreeSet<Digest>,
 }
 
-/// The movers of the earlier passes moved too.
-pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
+/// The movers of the earlier passes moved too. `prior` has the keys of
+/// T(0), and `reported` those of the input of its pass, `last`. A forwarder
+/// that the run declared is in that input and no unit of T(0). A stayer of
+/// T(0) keeps its key, also if a declaration of the run got the same one.
+pub(super) fn include_movers(
+    reported: &mut FoldOutput,
+    prior: &FoldOutput,
+    last: &Frame,
+    pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+) {
+    let stayed = |key: &Digest| prior.stayer_units.binary_search(key).is_ok();
+    let made = last.creations.units();
+    let first = |key: Digest| if stayed(&key) { key } else { last.first(key) };
+    let made = |key: &Digest| made.contains(key) && !stayed(key);
+    for side in [&mut reported.mover_units, &mut reported.stayer_units] {
+        side.retain(|key| !made(key));
+        for key in side.iter_mut() {
+            let first = first(*key);
+            if first != *key
+                && let Some(classes) = pinned_by.get(key).cloned()
+            {
+                pinned_by.entry(first).or_default().extend(classes);
+            }
+            *key = first;
+        }
+        side.sort_unstable();
+    }
+    reported.stay_why.retain(|w| !made(&w.key));
+    reported.stay_why.iter_mut().for_each(|w| w.key = first(w.key));
+    reported.stay_why.sort_unstable_by_key(|w| w.key);
     reported.mover_units.extend(&prior.mover_units);
     reported.mover_units.sort_unstable();
     reported.mover_units.dedup();
+    let local = std::mem::take(&mut reported.local_movers);
+    reported.local_movers = local.into_iter().map(|(k, file)| (last.first(k), file)).collect();
     reported.local_movers.extend(prior.local_movers.iter().cloned());
 }
 
@@ -572,7 +670,8 @@ pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
 /// are the reported side, without the entities whose declarations the
 /// ladder census holds, and the image can still move those.
 pub(super) fn image_movers(reported: &FoldOutput, passes: &[Frame]) -> FoldOutput {
-    let movers: BTreeSet<_> = passes.iter().flat_map(|f| &f.movers).copied().collect();
+    let movers: BTreeSet<_> =
+        passes.iter().flat_map(|f| f.movers.iter().map(|&k| f.first(k))).collect();
     FoldOutput { mover_units: movers.into_iter().collect(), ..reported.clone() }
 }
 
@@ -592,7 +691,12 @@ fn physical(flat: &EditSet, origin: ProvenanceSite) -> Site {
     }
 }
 
-fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<ProvenanceSite> {
+fn origins(
+    set: &EditSet,
+    overlay: &Overlay,
+    checked: &Gate,
+    frames: &[Frame],
+) -> BTreeSet<ProvenanceSite> {
     let Some(flat) = &set.flat else { return BTreeSet::new() };
     let mut ranges = BTreeSet::new();
     for &(index, offset, post) in &checked.points {
@@ -611,11 +715,13 @@ fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<Provena
         if ranges.contains(&(set.files[e.file as usize].path.as_slice(), e.lo, e.hi)) {
             hits.extend(p.origins.iter().copied());
         }
-        let named = |k: &Digest| {
-            checked.verdict.rejected.values().any(|r| r.units.contains(k))
-                || checked.verdict.issues.iter().any(|i| i.entity == Some(*k))
+        let named = |k: Digest| {
+            checked.verdict.rejected.values().any(|r| r.units.contains(&k))
+                || checked.verdict.issues.iter().any(|i| i.entity == Some(k))
         };
-        if p.subjects.iter().any(named) {
+        // The gate names units of T(0).
+        let first = |pass, k| frames.get(pass as usize - 1).map_or(k, |f| f.first(k));
+        if p.origins.iter().any(|o| p.subjects.iter().any(|&k| named(first(o.pass, k)))) {
             units.extend(p.origins.iter().copied());
         }
     }
@@ -722,6 +828,11 @@ fn respond(
 }
 
 impl Frame {
+    /// The key in T(0) of an entity in the input of this pass.
+    pub fn first(&self, key: Digest) -> Digest {
+        self.base.as_ref().map_or(key, |b| b.first_key(key))
+    }
+
     fn previous(&self) -> Option<Repair> {
         self.base.as_ref().map(|base| Repair {
             set: base.flat.clone(),
@@ -752,7 +863,7 @@ impl Frame {
     ) -> Result<Declared> {
         let creations = self.creations.units();
         let original = self.stayed.union(unmoved).filter(|k| !creations.contains(k));
-        let original = original.copied().collect();
+        let original = original.map(|&k| self.first(k)).collect();
         let kept =
             crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
         let d = &self.declared;
@@ -866,7 +977,11 @@ impl Frame {
         let Some(declared) = reconcile(pass, attempt, reason)? else {
             return Ok(self.previous());
         };
-        let movers = self.movers.difference(&unmoved).copied().collect();
+        // Keys of T(0), as the summary has them. These sides hold only until
+        // the replay ends: it returns this image only from a clean gate, and
+        // `census::recount` then takes both sides from the placement that
+        // the gate observed. Without placement every unit is a stayer.
+        let movers = self.movers.difference(&unmoved).map(|&k| self.first(k)).collect();
         Ok(Some(Repair { set: flat, image, lines, declared, movers }))
     }
 }
@@ -895,8 +1010,10 @@ pub(super) fn replay(
     let bound = log.sweep_budget(basis.args.passes, basis.args.judge_rounds);
     let mut last = BTreeSet::<Origin>::new();
     while log.sweeps < bound {
-        let mut hits: BTreeSet<_> =
-            origins(&set, &image, checked).into_iter().map(|o| Origin::from_set(&set, o)).collect();
+        let mut hits: BTreeSet<_> = origins(&set, &image, checked, frames)
+            .into_iter()
+            .map(|o| Origin::from_set(&set, o))
+            .collect();
         if hits.is_empty() {
             // A site stepped back to base has no flat edit left. Preserve
             // its physical identity even when another file disappeared.
@@ -931,7 +1048,10 @@ pub(super) fn replay(
             event.push(("abandoned".into(), Value::Str(reason)));
         }
         let Some(mut candidate) = rebuilt else { break };
-        candidate.movers.extend(frames.iter().take(pass as usize - 1).flat_map(|f| &f.movers));
+        // As in `rebuild`, a recount after the clean gate replaces these.
+        for f in frames.iter().take(pass as usize - 1) {
+            candidate.movers.extend(f.movers.iter().map(|&k| f.first(k)));
+        }
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
         log.sweeps += 1;
         if checked.clean {
@@ -962,6 +1082,7 @@ mod tests {
 
     const F: Digest = Digest([1; 32]);
     const G: Digest = Digest([2; 32]);
+    const NEW: Digest = Digest([3; 32]);
 
     fn at(lo: u64) -> Site {
         Site::Range(Range { path: b"/source.h".to_vec(), lo, hi: lo + 1 })
@@ -1020,9 +1141,83 @@ mod tests {
         let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
         let placement = crate::verify_diagnostics::Evidence::default();
         let mut gate = Gate { id: F, clean: false, verdict, points: vec![], placement };
-        assert_eq!(origins(&set, &overlay, &gate), expected);
+        assert_eq!(origins(&set, &overlay, &gate, &[]), expected);
         gate.verdict.issues.clear();
-        assert!(origins(&set, &overlay, &gate).is_empty());
+        assert!(origins(&set, &overlay, &gate, &[]).is_empty());
+    }
+
+    /// A frame whose input has F under the key NEW.
+    fn renamed() -> Frame {
+        use super::super::publication::tests::{golden_set, image};
+        let flat = golden_set();
+        let base = Bank {
+            id: F,
+            overlay: Arc::new(image(&flat)),
+            flat,
+            bytes: BTreeMap::new(),
+            survey: 1,
+            judged: F,
+            declared: Declared::none(),
+            lines: slip_apply::LineCounts::default(),
+            keys: FirstKeys(BTreeMap::from([(NEW, F)])),
+        };
+        Frame { base: Some(base), movers: BTreeSet::from([NEW]), ..frame() }
+    }
+
+    /// The gate names F, and the writes on it are the second pass's, under
+    /// its new key.
+    #[test]
+    fn wp610_the_last_gate_finds_the_writes_and_the_movers_of_a_later_pass() {
+        use super::super::issues::{Issue, SPLIT, Source, tests::fold_with_movers};
+        use super::super::publication::{
+            Verdict,
+            tests::{golden_set, image},
+        };
+        use slip_model::editset::{EditProvenance, FlatSet};
+        let mut set = golden_set();
+        let provenance: Vec<_> = set
+            .edits
+            .iter()
+            .enumerate()
+            .map(|(i, edit)| {
+                let mut row = EditProvenance::from_edit(if i == 0 { 2 } else { 1 }, 0, edit);
+                row.subjects = vec![NEW];
+                row
+            })
+            .collect();
+        let expected: BTreeSet<_> = provenance[0].origins.iter().copied().collect();
+        set.flat = Some(FlatSet { provenance, cancelled: vec![] });
+        let mut split = Issue::new(SPLIT, Source::Unit(F), vec![]);
+        split.entity = Some(F);
+        let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
+        let placement = crate::verify_diagnostics::Evidence::default();
+        let gate = Gate { id: F, clean: false, verdict, points: vec![], placement };
+        let frames = [frame(), renamed()];
+        assert_eq!(origins(&set, &image(&set), &gate, &frames), expected);
+
+        let mut reported = fold_with_movers(&[NEW]);
+        assert_eq!(image_movers(&reported, &frames).mover_units, [F, G]);
+        let file = b"/m.cpp".to_vec();
+        reported.local_movers.insert((NEW, file.clone()));
+        let prior = fold_with_movers(&[]);
+        include_movers(&mut reported, &prior, &frames[1], &mut BTreeMap::new());
+        assert_eq!(reported.local_movers, BTreeSet::from([(F, file)]));
+
+        let mut prior = fold_with_movers(&[]);
+        for (stayed, key) in [(vec![], F), (vec![NEW], NEW)] {
+            prior.stayer_units = stayed;
+            let mut reported = fold_with_movers(&[]);
+            reported.stayer_units = vec![NEW];
+            let mut pins = BTreeMap::from([(NEW, BTreeSet::from(["judge".to_owned()]))]);
+            include_movers(&mut reported, &prior, &frames[1], &mut pins);
+            assert_eq!(reported.stayer_units, [key]);
+            assert!(pins.contains_key(&key));
+        }
+        // Each pass moved a declaration of F. It is one mover.
+        let prior = fold_with_movers(&[F]);
+        let mut reported = fold_with_movers(&[NEW]);
+        include_movers(&mut reported, &prior, &frames[1], &mut BTreeMap::new());
+        assert_eq!(reported.mover_units, [F]);
     }
 
     #[test]
@@ -1035,7 +1230,7 @@ mod tests {
         let mut prior = super::super::issues::tests::fold_with_movers(&[F]);
         prior.local_movers.insert((F, b"/m.cpp".to_vec()));
         let mut reported = reported;
-        include_movers(&mut reported, &prior);
+        include_movers(&mut reported, &prior, &frame(), &mut BTreeMap::new());
         assert_eq!(reported.mover_units, [F, G]);
         assert_eq!(image_movers(&reported, &[]).local_movers, prior.local_movers);
     }
@@ -1056,6 +1251,32 @@ mod tests {
                 assert!(f.stayed.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn wp610_a_key_goes_back_to_the_original_image_over_every_pass() {
+        let k = |n: u8| Digest([n; 32]);
+        let pass = |base: Option<&FirstKeys>, pairs: &[(u8, u8)]| {
+            FirstKeys::after(base, &pairs.iter().map(|&(a, b)| (k(a), k(b))).collect())
+        };
+        // 1 becomes 2, then 3. 5 becomes 6 in the first pass alone, and 7
+        // becomes 8 in the second.
+        let first = pass(None, &[(2, 1), (6, 5)]);
+        let second = pass(Some(&first), &[(3, 2), (8, 7)]);
+        assert_eq!([2, 6, 9].map(|n| first.of(k(n))), [1, 5, 9].map(k));
+        assert_eq!([3, 6, 8, 9].map(|n| second.of(k(n))), [1, 5, 7, 9].map(k));
+        // Two entities end at one key, the second time with one that was there
+        // before. Neither is it, now or after another pass.
+        for pairs in [[(6, 5), (6, 7)], [(9, 7), (9, 9)]] {
+            let shared = pass(None, &pairs);
+            let none = shared.of(k(pairs[0].0));
+            assert!((0..=u8::MAX).all(|n| none != k(n)));
+            assert_eq!(pass(Some(&shared), &[(4, pairs[0].0)]).of(k(4)), none);
+        }
+        // The one that was there before left in the same pass.
+        assert_eq!(pass(None, &[(9, 7), (8, 9)]).of(k(9)), k(7));
+        // Two readers which give one entity two names for its key agree.
+        assert_eq!(pass(Some(&first), &[(3, 1), (3, 2)]).of(k(3)), k(1));
     }
 
     #[test]

@@ -926,8 +926,8 @@ fn inclusion_rows(
         .collect()
 }
 
-/// One row per inclusion directive in a skipped group that could name a
-/// file, with the end of its line in `directive_ends`.
+/// One row per inclusion directive in a skipped group whose operand is not
+/// malformed in Kiln's record, with the end of its line in `directive_ends`.
 fn skipped_incs(
     record: &MeteredRecord<'_>,
     sm: &SourceManager,

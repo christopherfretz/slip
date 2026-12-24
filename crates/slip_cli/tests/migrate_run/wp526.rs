@@ -558,3 +558,73 @@ fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
     assert_eq!(get_str(&closed, "verdict"), Some("not_verified"));
     assert_eq!(get_str(&closed, "outcome_verdict"), Some("verified_by_outcome"));
 }
+
+/// `spec/verify.md` §1.1, last sentences: an owned unit that no command reads
+/// stops the run, unless it has no command in the compilation database and
+/// `--unobserved` names it. Named, it changes in the same way (KNOWN LIMIT:
+/// accepted although the unobserved unit's value changes), and in this
+/// witnessed form nothing is listed.
+#[test]
+fn unobserved_owned_unit_can_change_when_named() {
+    let outside = r#"#include "../t.h"
+extern "C" int printf(const char *, ...);
+namespace q {
+struct Q { int n; Q(int k) : n(k) {} };
+template <unsigned long N> int rep(const char (&)[N], Q) { return int(N); }
+}
+int main() { printf("%d\n", P<q::Q>().run()); }
+"#;
+    let header = header_with("");
+    let a = "#include \"t.h\"\nint a() { return P<int>().run(); }\n";
+    let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a), ("sub/e.cpp", outside)];
+    for closed in [false, true] {
+        let tag = &format!("stringized-unobserved-{closed}");
+        let root = test_root(tag);
+        let sub = root.join("src/sub");
+        fs::create_dir_all(&sub).unwrap();
+        let mut options = vec!["--unobserved", sub.to_str().unwrap()];
+        options.extend(if closed {
+            &["--closed-world", "--placement-assumptions"][..]
+        } else {
+            &["--open-world"]
+        });
+        let (patch, report, summary) = wp343_run_in(
+            &root,
+            tag,
+            &files,
+            &["a.cpp"],
+            false,
+            None,
+            &options,
+            "c++20",
+            &|_, _| (),
+        );
+        assert_eq!(get_u64(&summary, "unobserved_count"), Some(1), "{summary:?}");
+        let tus = ["sub/e.cpp"];
+        assert_eq!(output(&root, &tus, "c++20", None), "24\n");
+        assert_eq!(output(&root, &tus, "c++20", Some(&root.join("vfs.json"))), "22\n", "{patch}");
+        assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+        assert!(unwitnessed_names(&report).is_empty(), "{report:?}");
+    }
+    // Not named: the run stops.
+    let root = test_root("stringized-unobserved-none");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["a.cpp"], "c++20");
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--store", root.join("store")),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.extend([flag.into(), path.into_os_string()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 2, "{out}\n{err}");
+    assert!(err.contains("closure_gap:") && err.contains("e.cpp"), "{err}");
+    assert!(!root.join("final.patch").exists());
+}

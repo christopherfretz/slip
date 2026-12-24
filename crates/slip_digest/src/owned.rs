@@ -1855,9 +1855,10 @@ impl Walk<'_> {
     /// library's own build too, and with the library's flags.
     ///
     /// A macro operand names no file in Kiln's record, so it is a row
-    /// wherever it is written, with a cause of its own. A malformed operand
-    /// names no file in any build: the record says which of the two it is,
-    /// and it has no entry here.
+    /// wherever it is written, with a cause of its own. An operand the record
+    /// calls malformed has no entry here. Most name no file in any build; one
+    /// does, `<GT` where the macro `GT` closes the header name, and it is
+    /// missed (`spec/landed/verify/WP-242.md` §6).
     fn check_skipped_includes(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
