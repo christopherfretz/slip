@@ -2482,7 +2482,7 @@ namespace use_site { ENABLE() }
                 assert_eq!(full(ask, keys, view), b"outer::acme::S", "{source}");
                 // With site ladders a refused head is offered the full form, once.
                 let why = Reason::DeclaratorPlacementUnknown.into();
-                let offer = refused_spellings(ask, keys, Some((Side::M, view)), why).unwrap();
+                let why = PostReason::LookupRefused(Reason::DeclaratorPlacementUnknown.into());
                 let texts = offer.candidates.iter().map(|c| match &c.action {
                     JudgeAction::Replace(text) => String::from_utf8(text.clone()).unwrap(),
                     JudgeAction::Keep => panic!("{source}"),
