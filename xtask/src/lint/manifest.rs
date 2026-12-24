@@ -136,6 +136,16 @@ pub fn inline_string(value: &str, key: &str) -> Option<String> {
     None
 }
 
+/// The keys and values of an inline table value (`{ a = "x" }`), in order;
+/// `None` for another value or a part without `=`.
+pub fn inline_table(value: &str) -> Option<Vec<(String, &str)>> {
+    let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+    comma_parts(inner)
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| split_key(part).map(|(k, v)| (unquote(k.trim()), v.trim())))
+        .collect()
+}
+
 /// The items of an array value, separated outside nested values and strings.
 pub fn array_items(value: &str) -> impl Iterator<Item = &str> {
     let inner = value.trim().strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or("");

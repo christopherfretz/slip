@@ -428,3 +428,120 @@ fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
     assert!(choose(ClaimVal { tiers: tiers::T2, ..claim.clone() }).is_err());
     assert!(choose(ClaimVal { notes: vec![], ..claim }).is_err());
 }
+
+/// A write proposed before may be taken again at a site of its own. A member
+/// of an atomic group and a dropped site stay where they are.
+#[test]
+fn wp584_retry_moves_no_member_of_a_group_and_no_dropped_site() {
+    let mut p = Proposals::default();
+    let mut grouped = offer(&site(1, 4), 2, b"a", 1);
+    grouped.unit.push(site(9, 12));
+    p.add(grouped);
+    for (lo, hi, rank) in [(9, 12, 2), (10, 14, 1), (20, 21, 1)] {
+        p.add(offer(&site(lo, hi), rank, b"y", 1));
+    }
+    p.add(offer(&site(20, 21), 2, b"z", 1));
+    p.tie([&site(10, 14), &site(30, 31)]);
+    p.add(offer(&site(30, 31), 1, b"y", 1));
+    for (lo, hi, rank) in [(40, 44, 1), (42, 46, 3)] {
+        p.add(offer(&site(lo, hi), rank, b"y", 1));
+        p.add(offer(&site(lo, hi), rank + 1, b"z", 1));
+    }
+    let mut ls = p.reduce(terminal);
+    // The first is a member of a group, the second stands alone.
+    let dropped = [site(9, 12), site(42, 46)];
+    assert!(dropped.iter().all(|at| ls.dropped.contains_key(at)), "{:?}", ls.dropped);
+    assert_eq!(dropped.each_ref().map(|at| ls.sites[at].unit.is_some()), [true, false]);
+
+    let alone = site(20, 21);
+    assert!(ls.retry(&alone, &write(b"z")));
+    assert_eq!(*ls.sites[&alone].chosen(), write(b"z"));
+    assert!(ls.retry(&alone, &write(b"y")));
+    assert_eq!(*ls.sites[&alone].chosen(), write(b"y"));
+    assert!(!ls.retry(&alone, &write(b"not offered")));
+
+    for at in [site(10, 14)].into_iter().chain(dropped) {
+        let chosen = ls.sites[&at].chosen().clone();
+        let other = ls.sites[&at].rungs().iter().map(|(_, r)| r).find(|r| **r != chosen);
+        let other = other.expect("a second spelling").clone();
+        assert!(ls.retry(&at, &chosen));
+        assert!(!ls.retry(&at, &other));
+        assert_eq!(*ls.sites[&at].chosen(), chosen);
+    }
+}
+
+// The judged search steps an argument from its claim's spelling to a later
+// one. The map wrote a record for the first alone, and that record names the
+// invocation and tier of the one written range.
+#[test]
+fn wp603_a_second_spelling_of_an_argument_inherits_the_record_of_the_first() {
+    use crate::outcome::{Outcome, chosen_range};
+    use crate::records::{ClaimVal, Sample};
+    use slip_model::edits::MacroSite;
+
+    let at = site(10, 19);
+    let mut proposals = Proposals::default();
+    proposals.add(offer(&at, 1, b"acme::pick", 1));
+    proposals.add(offer(&at, 3, b"::acme::pick", 1));
+    let mut ladders = proposals.reduce(terminal);
+    let invocation = MacroSite { name_start: 0, name: b"CHECK".to_vec() };
+    let row = |tiers| ClaimVal {
+        subjects: vec![key(1)],
+        tiers,
+        macro_site: Some(invocation.clone()),
+        reason: Reason::None,
+        notes: vec![],
+        votes: 1,
+        sample: Sample::one(0),
+        single: Sample::one(0),
+        pins: None,
+        vocab: true,
+    };
+    let choose = |ladders: &Ladders, stance, tiers| {
+        let written = vec![Piece::Literal(b"acme::pick".to_vec())];
+        chosen_range(ladders.sites.get(&at), vec![(stance, written, row(tiers))])
+    };
+    for (number, spelling) in [(1, &b"acme::pick"[..]), (2, b"::acme::pick")] {
+        while ladders.sites[&at].number() < number {
+            assert!(ladders.advance(&at));
+        }
+        for seen in [tiers::T1, tiers::T0 | tiers::T1] {
+            let out = choose(&ladders, Stance::Replace, seen).unwrap();
+            let Outcome::Live { pieces, val } = out.outcome else { panic!() };
+            assert_eq!(pieces, [Piece::Literal(spelling.to_vec())]);
+            assert_eq!((val.tiers, val.macro_site), (seen, Some(invocation.clone())));
+        }
+    }
+    // No other record vouches for a spelling the map did not write.
+    assert_eq!(ladders.sites[&at].number(), 2);
+    assert!(choose(&ladders, Stance::Replace, tiers::T2).is_err());
+    assert!(choose(&ladders, Stance::Refuse, tiers::T1).is_err());
+    assert!(choose(&ladders, Stance::Keep, tiers::T1).is_err());
+}
+
+#[test]
+fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
+    let at = site(10, 19);
+    let count = |a: Rung, b: Rung| {
+        let mut proposals = Proposals::default();
+        for (rank, rung) in [(1, a), (2, b)] {
+            let mut p = offer(&at, rank, b"", 1);
+            p.rungs = vec![(rank, rung)];
+            proposals.add(p);
+        }
+        proposals.reduce(terminal).sites[&at].rungs.len()
+    };
+    let spelled = |id| Rung::replace(vec![Piece::Spelled { key: key(id), text: b"a::f".to_vec() }]);
+    // The count has the original spelling too.
+    assert_eq!(count(spelled(1), spelled(2)), 2);
+    let insert = |lo| {
+        let token = Some(TokenRange { lo, hi: lo + 1 });
+        let Rung::Write { pieces, .. } = write(b"a::") else { panic!() };
+        Rung::Write { token, pieces }
+    };
+    assert_eq!(count(insert(12), insert(12)), 2);
+    assert_eq!(count(insert(12), insert(13)), 3);
+    let copy =
+        |lo| Rung::replace(vec![Piece::Copy(Range { path: b"/t.h".to_vec(), lo, hi: lo + 1 })]);
+    assert_eq!(count(copy(11), copy(12)), 3);
+}

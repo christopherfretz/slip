@@ -1,24 +1,34 @@
-# Expected CPU-equivalent seconds per test binary on the CI runner, for
+# Expected CPU seconds per test binary on the CI runner, for
 # `cargo xtask ci --shard K/N` (spec/harness.md §2.1, xtask/src/ci_shard.rs).
 # Only the balance of the slices depends on it: every binary is in exactly
 # one slice whatever the numbers, and a binary not named here weighs `default`.
-# Measured: GitHub run 50820106423 (ubuntu-24.04-arm, 4 vCPUs, 2026-12-21;
-# regenerated with `python3 -I .github/scripts/rebalance-shards.py <dir>`).
+#
+# The runner label `ubuntu-24.04-arm` gives one of two CPUs, named in each
+# gate record as `host.cpu_part`: 0xd49 takes about 1.6 times the CPU seconds
+# of 0xd84. The parts of one run can be on both, so their times do not compare
+# as they are, and `.github/scripts/rebalance-shards.py` does not correct that.
+# The weights of the kiln step are therefore CPU seconds of 0xd49, from
+# 2026-12-23: every binary, and every test of a split binary, ran in a process
+# of its own with one test thread, all on one host, and one factor (0.84)
+# scales that to the `cpu_seconds` of the 16 kiln
+# parts of runs 51327644036, 51326516275, 51323337177 and 51322465127, which it
+# meets within 9 %. The binaries of the `test` step, which has no slices,
+# keep their weights from run 50820106423.
 default = 30.0
-# Mean slice load divided by 3.5 effective vCPUs exceeds the heaviest
-# single item, so slices are load-bound rather than tail-bound; concurrency = 1
-# balances total CPU-equivalent load and spreads heavy split tests evenly.
+# A slice keeps about 3.6 of the runner's 4 vCPUs busy, and no single test
+# is longer than its slice, so concurrency = 1 balances the CPU load.
 concurrency = 1
 
 # A step's work outside its test binaries that slice 1 alone runs: the
-# kiln step's clippy (95 s wall on the runner, scaled by 3.5 effective
-# vCPUs to match the CPU-equivalent binary weights). Doc tests run in every
-# slice's `cargo test`, so no step has them here.
+# kiln step's clippy. The same fit gives it 185 s; 110 s more stand for the
+# vCPUs that idle meanwhile (that part takes about 30 s longer per CPU second
+# than the others). Doc tests run in every slice's `cargo test`, so no step
+# has them here.
 [fixed]
-kiln = 332.5
+kiln = 295.0
 
 # Binaries whose tests are spread over the slices one by one (each part
-# runs with --exact and its names): calibrated weight >= 200 s.
+# runs with --exact and its names).
 [split]
 "slip_cli::test::migrate_run" = true
 "slip_cli::test::migrate_survey" = true
@@ -26,41 +36,67 @@ kiln = 332.5
 "slip_digest::lib::slip_digest" = true
 "slip_kiln::test::ranges" = true
 
-# Tests of split binaries heavy enough to place by name (libtest's "has been
-# running for over 60 seconds" in that run); the others share what is left
-# of their binary's seconds.
+# Tests of split binaries heavy enough to place by name (at least 10 s of
+# CPU); the others share what is left of their binary's seconds.
 [tests]
-"slip_cli::test::migrate_run::closure_gap::closure_unobserved_excluded_database_entry_does_not_escape_closure_check" = 205.8
-"slip_cli::test::migrate_run::migrate_run_records_movers_and_enforces_max_pins" = 415.8
-"slip_cli::test::migrate_run::requal_chains::requal_chain_blocked_by_names_the_refused_step" = 276.8
-"slip_cli::test::migrate_run::wp217_placement::placement_a5_requires_neutrality_in_every_command" = 205.8
-"slip_cli::test::migrate_run::wp329_refused_opening_does_not_pin_other_paired_movers" = 276.8
-"slip_cli::test::migrate_run::wp463_ladders::wp463_former_refusals_are_sites" = 336.0
-"slip_cli::test::migrate_survey::survey_store_ignores_meta_file" = 60.0
-"slip_cli::test::migrate_survey::wp482_different_worker_binary_and_stale_store_are_refused" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_fr11_class_template_friend_functions" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_fr11_keyless_users_tied" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_mfg1_variants" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_mfh1_variants" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_mfi1_variants" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_mfi2_variants" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_nl3_owner_variants" = 60.0
-"slip_cli::test::relocate_render_verify::cases::render_nl3_requires_expression_lambda" = 60.0
-"slip_cli::test::relocate_render_verify::cases::wp319_definition_time_using_shadow_stays_even_when_not_selected" = 60.0
-"slip_digest::lib::slip_digest::expr_profile::tests::the_bytes_are_a_function_of_kilns_profile" = 60.0
-"slip_digest::lib::slip_digest::local::tests::the_walk_declares_what_the_numbering_found" = 82.5
-"slip_digest::lib::slip_digest::own_spelling::tests::a_list_changes_only_the_units_that_write_one" = 122.7
-"slip_digest::lib::slip_digest::tree::tests::sf_a_no_decodable_spine_is_a_named_error" = 60.0
-"slip_digest::lib::slip_digest::tree::tests::sf_a_pruned_past_its_depth_falls_back_to_the_full_tree" = 60.0
-"slip_digest::lib::slip_digest::wp208_tests::every_memo_at_every_depth_rules_existing" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_00" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_01" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_02" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_03" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_04" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_05" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_06" = 60.0
-"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_07" = 60.0
+"slip_cli::test::migrate_run::lost_calls::known_wrong_a_staying_call_that_finds_another_function_is_published" = 29.2
+"slip_cli::test::migrate_run::using_enum::a_using_enum_through_a_moved_alias_stays_with_it" = 11.9
+"slip_cli::test::migrate_run::wp218_split_lookup::wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read" = 11.6
+"slip_cli::test::migrate_run::wp218_split_lookup::wp585_positions_the_front_end_does_not_prove_keep_the_argument" = 26.0
+"slip_cli::test::migrate_run::wp218_split_lookup::wp585_stringized_argument_in_a_control_statement_is_respelled" = 17.5
+"slip_cli::test::migrate_run::wp549::wp549_a_separate_verify_reads_the_macro_bodies_of_the_original" = 15.6
+"slip_cli::test::migrate_run::wp567_member_qualifier::wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held" = 10.3
+"slip_cli::test::migrate_run::wp571_judge::wp571_a_libcxx_header_holds_back_the_image_at_cxx17" = 82.7
+"slip_cli::test::migrate_run::wp571_judge::wp571_a_standard_header_holds_back_the_image" = 56.8
+"slip_cli::test::migrate_run::wp571_judge::wp571_an_overload_that_stays_must_not_change_a_call" = 13.1
+"slip_cli::test::migrate_run::wp580_using_enum::wp580_a_using_enum_does_not_stop_the_run" = 10.2
+"slip_cli::test::migrate_run::wp580_using_enum::wp580_limit_a_kept_name_does_not_make_its_user_stay" = 11.7
+"slip_cli::test::migrate_run::wp584_comparisons::wp584_known_wrong_a_defaulted_comparison_takes_another_operator" = 10.2
+"slip_cli::test::migrate_run::wp584_operators::wp584_a_class_split_from_its_functions_is_refused" = 973.4
+"slip_cli::test::migrate_run::wp584_operators::wp584_a_class_that_moves_with_its_functions_is_published" = 58.9
+"slip_cli::test::migrate_run::wp584_operators::wp584_limit_a_substitution_in_the_standard_library_is_undecided" = 65.4
+"slip_cli::test::migrate_run::wp584_programs::wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader" = 18.4
+"slip_cli::test::migrate_run::wp584_programs::wp584_a_lookup_that_changes_with_the_move_is_not_published" = 13.0
+"slip_cli::test::migrate_run::wp610_equal_texts::wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled" = 33.2
+"slip_cli::test::migrate_run::wp610_equal_texts::wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay" = 31.5
+"slip_cli::test::migrate_run::wp610_equal_texts::wp610_readers_that_select_different_overloads_agree_on_one_text" = 21.2
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_a_dependent_call_with_a_better_match" = 16.2
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_a_reader_with_an_explicit_specialization" = 13.5
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_an_expansion_through_another_macro" = 11.5
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_limit_an_expansion_in_a_stringised_argument_stays" = 26.8
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_limit_each_reader_declares_its_own_overload" = 13.1
+"slip_cli::test::migrate_run::wp610_many_readers::wp610_two_names_in_one_text" = 14.5
+"slip_cli::test::relocate_render_verify::cases::render_fr11_class_template_friend_functions" = 34.7
+"slip_cli::test::relocate_render_verify::cases::render_fr11_keyless_friend_users" = 11.9
+"slip_cli::test::relocate_render_verify::cases::render_fr11_keyless_specialisations" = 30.1
+"slip_cli::test::relocate_render_verify::cases::render_fr11_keyless_users_in_text" = 10.3
+"slip_cli::test::relocate_render_verify::cases::render_fr11_keyless_users_tied" = 18.3
+"slip_cli::test::relocate_render_verify::cases::render_fr12_keyless_alias_qualifier" = 18.3
+"slip_cli::test::relocate_render_verify::cases::render_fr12_keyless_holder_rows" = 17.7
+"slip_cli::test::relocate_render_verify::cases::render_mfg1_variants" = 25.0
+"slip_cli::test::relocate_render_verify::cases::render_mfh1_variants" = 57.5
+"slip_cli::test::relocate_render_verify::cases::render_mfh1_writers" = 14.0
+"slip_cli::test::relocate_render_verify::cases::render_mfi1_variants" = 31.4
+"slip_cli::test::relocate_render_verify::cases::render_mfi2_variants" = 55.0
+"slip_cli::test::relocate_render_verify::cases::render_nl3_owner_variants" = 56.5
+"slip_cli::test::relocate_render_verify::cases::render_nl3_requires_expression_lambda" = 36.4
+"slip_cli::test::relocate_render_verify::cases::render_sfh1_anonymous_union_members" = 13.5
+"slip_cli::test::relocate_render_verify::cases::render_sfl1_closure_owner_chains" = 10.1
+"slip_cli::test::relocate_render_verify::cases::render_wp221_variants" = 16.1
+"slip_cli::test::relocate_render_verify::cases::wp319_definition_time_using_shadow_stays_even_when_not_selected" = 26.5
+"slip_digest::lib::slip_digest::expr_profile::tests::the_bytes_are_a_function_of_kilns_profile" = 23.1
+"slip_digest::lib::slip_digest::local::tests::the_walk_declares_what_the_numbering_found" = 36.4
+"slip_digest::lib::slip_digest::own_spelling::tests::a_list_changes_only_the_units_that_write_one" = 47.3
+"slip_digest::lib::slip_digest::own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry" = 19.1
+"slip_digest::lib::slip_digest::wp208_tests::every_memo_at_every_depth_rules_existing" = 20.2
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_00" = 38.7
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_01" = 37.6
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_02" = 37.4
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_03" = 38.5
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_04" = 38.1
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_05" = 38.1
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_06" = 39.3
+"slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_large_07" = 39.7
 
 [binaries]
 "slip_apply::lib::slip_apply" = 1.3
@@ -80,93 +116,97 @@ kiln = 332.5
 "slip_cdb::test::plan" = 0.1
 "slip_cdb::test::split" = 0.1
 "slip_cli::bin::slip" = 0.1
-"slip_cli::lib::slip_cli" = 29.9
+"slip_cli::lib::slip_cli" = 3.7
 "slip_cli::test::args" = 0.1
-"slip_cli::test::cli" = 0.4
-"slip_cli::test::declare" = 0.5
-"slip_cli::test::enumerate" = 5.6
-"slip_cli::test::g1" = 2.6
-"slip_cli::test::gstr" = 12.0
-"slip_cli::test::identifier_obligation" = 1.7
+"slip_cli::test::cli" = 0.8
+"slip_cli::test::declare" = 0.7
+"slip_cli::test::enumerate" = 14.0
+"slip_cli::test::g1" = 1.7
+"slip_cli::test::gstr" = 9.8
+"slip_cli::test::identifier_obligation" = 1.4
 "slip_cli::test::image" = 0.1
-"slip_cli::test::insertions" = 0.3
+"slip_cli::test::insertions" = 0.1
 "slip_cli::test::locate" = 0.2
-"slip_cli::test::migrate_run" = 3149.4
-"slip_cli::test::migrate_survey" = 494.2
+"slip_cli::test::m4_multipass" = 0.1
+"slip_cli::test::migrate_run" = 2850.4
+"slip_cli::test::migrate_survey" = 48.0
 "slip_cli::test::names_relocation" = 0.1
 "slip_cli::test::negatives_cost" = 0.1
-"slip_cli::test::owned_lists" = 0.5
-"slip_cli::test::ownership_fold" = 0.8
-"slip_cli::test::ownership_observers" = 4.9
-"slip_cli::test::pitfalls" = 44.8
-"slip_cli::test::rebuilt" = 8.1
-"slip_cli::test::relocate_render_verify" = 749.8
+"slip_cli::test::owned_lists" = 0.4
+"slip_cli::test::ownership_fold" = 0.6
+"slip_cli::test::ownership_observers" = 5.1
+"slip_cli::test::pitfalls" = 64.8
+"slip_cli::test::rebuilt" = 2.6
+"slip_cli::test::relocate_render_verify" = 1134.8
 "slip_cli::test::relocate_wraps_cost" = 0.1
-"slip_cli::test::relocate_wraps_disk" = 15.1
-"slip_cli::test::relocate_wraps_plain" = 47.7
-"slip_cli::test::relocate_wraps_raw" = 20.3
-"slip_cli::test::relocate_wraps_w1" = 5.1
-"slip_cli::test::rename" = 8.2
-"slip_cli::test::stages" = 4.2
+"slip_cli::test::relocate_wraps_disk" = 7.1
+"slip_cli::test::relocate_wraps_plain" = 65.4
+"slip_cli::test::relocate_wraps_raw" = 36.0
+"slip_cli::test::relocate_wraps_w1" = 6.0
+"slip_cli::test::rename" = 12.7
+"slip_cli::test::stages" = 1.8
 "slip_cli::test::tasks" = 1.0
-"slip_cli::test::transform_map" = 47.2
-"slip_cli::test::verify" = 83.4
-"slip_cli::test::verify_job" = 6.2
-"slip_cli::test::verify_overlay" = 0.6
-"slip_cli::test::verify_wrong_images" = 107.2
-"slip_cli::test::wp283_rule_u" = 8.7
-"slip_cli::test::wp463_retirement" = 108.1
-"slip_cli::test::wp477_worker_loss" = 105.0
-"slip_digest::lib::slip_digest" = 505.2
-"slip_digest::test::api_keys" = 52.3
+"slip_cli::test::transform_map" = 150.9
+"slip_cli::test::verify" = 295.4
+"slip_cli::test::verify_job" = 13.0
+"slip_cli::test::verify_overlay" = 0.7
+"slip_cli::test::verify_sites" = 0.9
+"slip_cli::test::verify_wrong_images" = 74.4
+"slip_cli::test::wp283_rule_u" = 3.2
+"slip_cli::test::wp463_retirement" = 8.1
+"slip_cli::test::wp477_worker_loss" = 6.4
+"slip_cli::test::wp495_status" = 0.5
+"slip_cli::test::wp530_driver" = 11.6
+"slip_digest::lib::slip_digest" = 185.5
+"slip_digest::test::api_keys" = 54.8
 "slip_digest::test::block_specialisation" = 0.1
-"slip_digest::test::demand" = 1.1
+"slip_digest::test::demand" = 1.5
 "slip_digest::test::dependent_libraries" = 0.1
-"slip_digest::test::depth_dag" = 23.9
+"slip_digest::test::depth_dag" = 18.3
 "slip_digest::test::designator" = 0.1
-"slip_digest::test::determinism" = 43.6
-"slip_digest::test::differ" = 19.3
+"slip_digest::test::determinism" = 142.1
+"slip_digest::test::differ" = 28.8
 "slip_digest::test::dynamic_exception_cxx14" = 0.1
 "slip_digest::test::emitted" = 0.3
-"slip_digest::test::equal" = 4.6
-"slip_digest::test::expr_chains" = 18.8
-"slip_digest::test::gpat" = 76.3
-"slip_digest::test::head_coverage" = 24.9
-"slip_digest::test::indeterminate" = 4.5
-"slip_digest::test::inert" = 123.4
-"slip_digest::test::k6_tu" = 92.8
-"slip_digest::test::k7_partial_clang" = 9.9
+"slip_digest::test::equal" = 5.3
+"slip_digest::test::expr_chains" = 6.5
+"slip_digest::test::gpat" = 28.0
+"slip_digest::test::head_coverage" = 26.3
+"slip_digest::test::indeterminate" = 2.3
+"slip_digest::test::inert" = 136.5
+"slip_digest::test::k6_tu" = 33.7
+"slip_digest::test::k7_partial_clang" = 7.5
 "slip_digest::test::ledger_facts" = 0.1
-"slip_digest::test::local_chains" = 39.9
-"slip_digest::test::map" = 92.3
+"slip_digest::test::local_chains" = 10.3
+"slip_digest::test::map" = 41.0
 "slip_digest::test::names" = 0.1
 "slip_digest::test::ns_found" = 0.1
-"slip_digest::test::ns_holds_order" = 0.7
+"slip_digest::test::ns_holds_order" = 0.3
 "slip_digest::test::ns_views_order" = 0.1
 "slip_digest::test::one_spelling" = 0.1
-"slip_digest::test::operands" = 0.1
-"slip_digest::test::owned_lists" = 2.5
-"slip_digest::test::reach" = 64.5
-"slip_digest::test::records" = 135.6
+"slip_digest::test::operands" = 0.2
+"slip_digest::test::owned_lists" = 1.1
+"slip_digest::test::reach" = 95.9
+"slip_digest::test::records" = 52.6
 "slip_digest::test::relaxed" = 0.1
-"slip_digest::test::resolved" = 0.4
+"slip_digest::test::resolved" = 0.6
 "slip_digest::test::rule_table_invariance" = 0.2
-"slip_digest::test::rule_use" = 57.8
-"slip_digest::test::rules" = 75.5
-"slip_digest::test::runner" = 0.5
-"slip_digest::test::spelling" = 4.2
-"slip_digest::test::stmt_chains" = 20.5
-"slip_digest::test::subst_additional_kinds" = 0.5
-"slip_digest::test::subst_partial_match" = 5.1
-"slip_digest::test::tables" = 0.2
-"slip_digest::test::template_head_spec_rows" = 0.8
-"slip_digest::test::trace" = 58.5
-"slip_digest::test::tree_spine" = 117.4
-"slip_digest::test::tree_spine_corpus" = 87.0
+"slip_digest::test::rule_use" = 65.9
+"slip_digest::test::rules" = 64.6
+"slip_digest::test::runner" = 0.4
+"slip_digest::test::spelling" = 2.8
+"slip_digest::test::stmt_chains" = 3.8
+"slip_digest::test::subst_additional_kinds" = 0.9
+"slip_digest::test::subst_partial_match" = 6.9
+"slip_digest::test::tables" = 0.1
+"slip_digest::test::template_head_spec_rows" = 0.7
+"slip_digest::test::trace" = 81.6
+"slip_digest::test::tree_spine" = 34.8
+"slip_digest::test::tree_spine_corpus" = 82.7
 "slip_digest::test::wp369_body_ties" = 0.1
 "slip_digest::test::wp369_r2_directive_ties" = 0.1
 "slip_digest::test::wp385_head_obligations" = 0.2
-"slip_digest::test::written_on_off" = 23.5
+"slip_digest::test::written_on_off" = 9.4
 "slip_exec::lib::slip_exec" = 0.3
 "slip_exec::test::admission" = 0.1
 "slip_exec::test::jobserver" = 0.1
@@ -176,24 +216,24 @@ kiln = 332.5
 "slip_exec::test::signals" = 1.1
 "slip_exec::test::store" = 0.5
 "slip_exec::test::worker" = 0.3
-"slip_kiln::lib::slip_kiln" = 11.9
+"slip_kiln::lib::slip_kiln" = 3.8
 "slip_kiln::test::check" = 0.3
 "slip_kiln::test::decl_order" = 0.1
-"slip_kiln::test::lookups" = 0.7
-"slip_kiln::test::nope_twins" = 0.7
+"slip_kiln::test::lookups" = 0.5
+"slip_kiln::test::nope_twins" = 0.9
 "slip_kiln::test::observed_arms" = 0.1
 "slip_kiln::test::one_spelling" = 0.1
 "slip_kiln::test::openings" = 0.2
 "slip_kiln::test::overlay" = 0.1
-"slip_kiln::test::parse" = 2.3
-"slip_kiln::test::ranges" = 492.9
+"slip_kiln::test::parse" = 1.6
+"slip_kiln::test::ranges" = 377.4
 "slip_kiln::test::scan" = 0.1
 "slip_kiln::test::session" = 1.5
-"slip_kiln::test::sites" = 0.2
-"slip_kiln::test::snippet" = 3.0
-"slip_kiln::test::subst_keys" = 0.3
-"slip_kiln::test::written" = 26.6
-"slip_kiln::test::written_operators" = 0.3
+"slip_kiln::test::sites" = 0.3
+"slip_kiln::test::snippet" = 3.5
+"slip_kiln::test::subst_keys" = 0.2
+"slip_kiln::test::written" = 45.2
+"slip_kiln::test::written_operators" = 0.7
 "slip_model::lib::slip_model" = 0.1
 "slip_model::test::blake3" = 0.1
 "slip_model::test::blame" = 0.1
@@ -242,34 +282,34 @@ kiln = 332.5
 "slip_reduce::test::reduce" = 0.1
 "slip_reduce::test::survey" = 0.1
 "slip_reduce::test::window" = 0.9
-"slip_refactor::lib::slip_refactor" = 0.5
-"slip_refactor::test::relocate_blocks" = 10.5
-"slip_refactor::test::relocate_fold" = 46.6
-"slip_refactor::test::relocate_refusals" = 55.6
-"slip_refactor::test::relocate_requalify" = 5.3
-"slip_refactor::test::relocate_survey" = 2.7
-"slip_refactor::test::rename" = 11.2
-"slip_refactor::test::wp222_hidden_friend_templates" = 3.1
-"slip_refactor::test::wp222_ownership_oracle" = 2.3
-"slip_script::lib::slip_script" = 1.3
-"slip_script::test::api" = 121.0
-"slip_script::test::budgets" = 16.3
-"slip_script::test::contexts" = 46.5
-"slip_script::test::demo" = 2.0
+"slip_refactor::lib::slip_refactor" = 0.8
+"slip_refactor::test::relocate_blocks" = 8.3
+"slip_refactor::test::relocate_fold" = 49.9
+"slip_refactor::test::relocate_refusals" = 78.6
+"slip_refactor::test::relocate_requalify" = 6.2
+"slip_refactor::test::relocate_survey" = 4.6
+"slip_refactor::test::rename" = 14.1
+"slip_refactor::test::wp222_hidden_friend_templates" = 2.9
+"slip_refactor::test::wp222_ownership_oracle" = 2.1
+"slip_script::lib::slip_script" = 1.4
+"slip_script::test::api" = 112.2
+"slip_script::test::budgets" = 11.2
+"slip_script::test::contexts" = 39.3
+"slip_script::test::demo" = 0.9
 "slip_script::test::effects" = 0.1
-"slip_script::test::entry" = 11.4
-"slip_script::test::examples" = 43.0
-"slip_script::test::header" = 5.2
-"slip_script::test::identity" = 6.8
-"slip_script::test::isolation" = 114.5
-"slip_script::test::script_runner" = 4.1
+"slip_script::test::entry" = 14.3
+"slip_script::test::examples" = 21.3
+"slip_script::test::header" = 2.0
+"slip_script::test::identity" = 5.5
+"slip_script::test::isolation" = 102.8
+"slip_script::test::script_runner" = 8.2
 "slip_script::test::shard" = 0.1
-"slip_script::test::stack" = 44.2
-"slip_script::test::subject_calls" = 92.8
+"slip_script::test::stack" = 19.7
+"slip_script::test::subject_calls" = 316.3
 "slip_script::test::subject_entities" = 0.2
-"slip_script::test::subject_keys" = 0.3
-"slip_script::test::subject_references" = 55.9
-"slip_script::test::wire" = 0.7
+"slip_script::test::subject_keys" = 0.4
+"slip_script::test::subject_references" = 75.7
+"slip_script::test::wire" = 0.3
 "slip_spelling::lib::slip_spelling" = 0.1
 "slip_spelling::test::disk" = 0.1
 "slip_spelling::test::walk" = 0.1

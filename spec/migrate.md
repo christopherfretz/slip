@@ -2704,6 +2704,10 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
   targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
   binary and JSON decoders).
+  A pass after the first (`--passes`) looks the key up in its own input. If an
+  earlier pass changed the key, the target names nothing there and the pass is
+  abandoned (`policy_names_nothing`): the policy holds, and what that pass and
+  the later ones would have moved stays. `stay <name>` is not affected.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, the kinds in
@@ -2963,9 +2967,16 @@ in an unvouched file when all of its readers still fail to map.
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier. Derived and
+`removed`, `added` or `side_effect_unplaced` finding (its *direct* findings)
+outside the outcome tier. The last kind is never in that tier and never
+cleared: Kiln's tables do not order the effect against what reads it
+(`verify.md` §4 step 1b, WP-631), so no mode publishes it. In the
+first pass a reader that reads no edited file does not have it (`verify.md`
+§5.5). In a later pass of `--passes` it keeps it, because the image before is
+itself an edited one, and that pass is not published. Derived and
 indeterminate findings and residue remain report evidence. The gate also
-repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
+repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
+and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
 tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
@@ -2979,8 +2990,8 @@ directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
 Outside the outcome tier a reader whose only direct findings are cleared
-nominations is unverified. Outside the strict rollback above, it may
-be published and is counted as
+nominations is unverified. Outside the strict rollback above, and without
+[site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
@@ -3034,7 +3045,9 @@ holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` and
 `no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
-`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
+`frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
+`side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
+file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
@@ -3148,7 +3161,8 @@ lookup into shard section 41 (`consulted`):
   is recorded too, so `stay legacy::L` names the alias `L`. Only owned units
   are recorded (a read-only one would add an S1 stay). A using-directive, a
   `static_assert`, an access specifier and an empty declaration are not
-  units, and `using enum` has no unit key: none is ever pinned.
+  units, and `using enum` has no unit key: none is ever pinned, nor is a
+  shadow a `using enum` introduces (WP-580).
 - **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
   CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
   whole (the rename half of M3), which moved a closure holder WP-175 ties to a
@@ -3801,9 +3815,10 @@ Normative rules of this section:
   An edit counts because it keeps the declarator's entity and leaves the
   shadow's place and π as they were; it assumes the edit is written
   (A-applied: K2 refuses the names through a shadow whose declarator's claim
-  it declines). A `using enum` declaration's shadows have no such name and are
-  not carried. Block-scope and class-scope shadows are class L and are not
-  asked.
+  it declines). A `using enum` declaration introduces its enumerators'
+  shadows and holds one such name, the enumeration's, so they are carried by
+  the same rule (WP-580, `spec/landed/migrate/WP-580.md`). Block-scope and
+  class-scope shadows are class L and are not asked.
 - **Leader.** The first component of a written name: the row reached from a
   row by following `qualifier` entry links; a `::` link (global) or a
   decltype/specifier link ends the walk.
@@ -4480,7 +4495,9 @@ applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason
 With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
 also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
-unchanged.
+unchanged. With `--judged-control`,
+[WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
+spelling, and a directive its original text.
 
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice
@@ -4515,9 +4532,11 @@ site, including the name's role where Kiln distinguishes it. The exact edit
 correspondence identifies the obligation's range in the resulting overlay.
 The joined site has one spelling. Start with the highest rung required by
 any reader and choose one candidate at that rung that meets the independent
-checks for every reader. If several distinct candidates remain, order their
-exact byte strings lexicographically. Try the first. Any retry advances to a
-later rung. When no common candidate is available, advance past that rung.
+checks for every reader. Candidates with the same bytes, and for an
+insertion the same bound token, are one candidate, also when two readers
+expect different entities of it. If several distinct candidates remain, order
+their exact byte strings lexicographically. Try the first. Any retry advances
+to a later rung. When no common candidate is available, advance past that rung.
 Order and identity are independent of worker completion. Existing overlap,
 group and claim-joining checks still apply to conflicts outside this choice.
 The full-path rungs use the path of the recorded view without a reader's

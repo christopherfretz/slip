@@ -89,7 +89,7 @@ impl Ledger {
         }
     }
 
-    pub(super) fn decline(&mut self, units: &[Unit], reason: &'static str) {
+    pub(in super::super) fn decline(&mut self, units: &[Unit], reason: &'static str) {
         for unit in units {
             self.declined.extend(unit.deltas.iter().cloned());
         }

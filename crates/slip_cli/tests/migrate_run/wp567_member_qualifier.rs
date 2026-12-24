@@ -4,6 +4,7 @@
 //! rooted at the namespace the definition finds can change the program or make
 //! it ill-formed, and Kiln refuses it. Slip asks before it writes any
 //! replacement.
+use super::wp571_split::{LADDERS, migrate_at};
 use super::*;
 
 const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -343,7 +344,7 @@ const OTHER: &str = "namespace other { inline int h(double) { return 2; } }";
 /// either (`QualifierUnstable`, asserted for these rows in `spell.rs`), and the
 /// whole set moves with `legacy`: it is respelled. These four images are right.
 /// The answer does not promise that: see
-/// [`wp567_known_limit_c_linkage_redeclared_in_the_target_is_published`] and
+/// [`wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode`] and
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 #[test]
 fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
@@ -480,17 +481,51 @@ fn wp567_refusal_holds_no_neighbour() {
 /// A destructor name on a dependent object under the site ladders. Their offers
 /// for a refused spelling pass the same check: without it the read-only `B` is
 /// written `p->legacy::B::~B()`, which Clang rejects.
+///
+/// The qualified name is a KNOWN LIMIT: a right move, lost with ladders. Verify
+/// has no verdict on a qualified pseudo-destructor, edited or not, and with
+/// ladders a run publishes only what verify accepts of every reader (WP-571).
+/// Ordinary mode publishes the image, and it is right. WP-616 is to give verify
+/// the verdict. Then the finding goes and ladders publish again: `f` held in an
+/// opening of its own (WP-471), the name as written, `unrelated` moved.
 #[test]
 fn wp567_member_destructor_name_is_no_ladder_candidate() {
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
-    for (name, expr) in [("plain", "(p->~B(), 7)"), ("qualified", "(p->B::~B(), 7)")] {
-        let tag = format!("ladders-destructor-{name}");
-        let (lines, _, _) = judged(&tag, &template(expr, "legacy::B"), 7, &ladders);
-        // Held in its own opening (WP-471), with the name as written.
-        let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
-             { return (p->B::~B(), 7); } } namespace acme {  }";
-        let expected: &[&str] = if name == "qualified" { &[wrapped] } else { &[] };
-        assert_eq!(lines, expected, "{tag}");
+    let tag = "ladders-destructor-plain";
+    let (lines, _, _) = judged(tag, &template("(p->~B(), 7)", "legacy::B"), 7, &ladders);
+    assert_eq!(lines, [] as [&str; 0], "{tag}");
+
+    let body = template("(p->B::~B(), 7)", "legacy::B");
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = |mode: &str, options: &[&str]| {
+            let tag = format!("wp567-destructor-{standard}-{mode}");
+            migrate_at(standard, &tag, &source, &[("dep/dep.h", DEP)], "", options, None)
+        };
+        let held = run("ladders", LADDERS);
+        assert_eq!(held.stop(), "reader_not_accepted", "{standard}: {:?}", held.summary);
+        assert!(held.patch.is_empty() && held.declared.is_none(), "{standard}: {}", held.patch);
+
+        // `migrate_at` compares what the sources and the image return.
+        let run = run("ordinary", &[]);
+        assert_eq!((run.stop(), run.code), ("refusal_free", 7), "{standard}: {:?}", run.summary);
+        let written: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
+        assert_eq!(written, [format!("+{MOVED}")], "{standard}");
+        // Nothing but the missing verdict speaks against the image.
+        let report = verify_whole_image(&run.root, "store");
+        assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{standard}");
+        let groups = array(get_field(&report, "findings").unwrap(), "groups");
+        let found: Vec<_> = groups
+            .iter()
+            .map(|g| {
+                assert!(get_str(g, "pre").is_some(), "{standard}: {g:?}");
+                assert_eq!(get_str(g, "pre"), get_str(g, "post"), "{standard}: {g:?}");
+                (get_str(g, "kind").unwrap(), get_str(g, "cause").unwrap())
+            })
+            .collect();
+        let cause = "unaccounted spelling/pseudo-destructor-qualifier";
+        let expected = [("indeterminate", cause), ("derived_indeterminate", cause)];
+        assert_eq!(found, expected, "{standard}: {report:?}");
     }
 }
 
@@ -531,12 +566,12 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 }
 
 /// `slip verify` of the image the run in `root` wrote, over every unit, edited or
-/// not, with the declared set of the run. It reads the run's own store, which has
-/// the blob of an image equal to the text as written too.
-fn verify_whole_image(root: &Path) -> Value {
+/// not, with the declared set of the run. It reads `store`, the run's own, which
+/// has the blob of an image equal to the text as written too.
+fn verify_whole_image(root: &Path, store: &str) -> Value {
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let Some(overlay) = get_str(&summary, "overlay") else { return Value::Null };
-    let (src, store) = (root.join("src"), root.join("migrate-store"));
+    let (src, store) = (root.join("src"), root.join(store));
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
         ("--db", src.join("compile_commands.json")),
@@ -578,7 +613,7 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
-            report.replace(verify_whole_image(src.parent().unwrap()));
+            report.replace(verify_whole_image(src.parent().unwrap(), "migrate-store"));
             results.set((
                 clang_runs_fixture(&main, &program, None),
                 clang_runs_fixture(&main, &program, Some(vfs)),
@@ -597,11 +632,13 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
 /// C-linkage function, which the read-only `acme` redeclares with a default
 /// argument. All that `legacy::cf` finds moves, Kiln answers `QualifierUnstable`
 /// and the name is written `acme::cf`; `acme::cf(t)` is valid where
-/// `legacy::cf(t)` was not, so the program returns 3 for 4. Both modes publish
-/// the image and count it as unverified. Only a separate `slip verify` rejects
-/// it. When Slip or Kiln learns to refuse this name, this expectation changes.
+/// `legacy::cf(t)` was not, so the program returns 3 for 4. Ordinary mode
+/// publishes the image and counts it as unverified, and only a separate
+/// `slip verify` rejects it. When Slip or Kiln learns to refuse this name, this
+/// expectation changes. With ladders WP-571 holds the image back: verify does
+/// not accept its reader.
 #[test]
-fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
+fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let source = format!(
         "#include \"dep/dep.h\"\n\
@@ -612,6 +649,16 @@ fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
     );
     for (mode, options) in MODES {
         let end = end_state(&format!("limit-c-linkage-{mode}"), dep, &source, options);
+        let publication = end.publication();
+        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
+        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
+        let stop = get_str(&end.summary, "stop_reason");
+        if mode == "ladders" {
+            assert_eq!(stop, Some("reader_not_accepted"), "{mode}: {:?}", end.summary);
+            assert_eq!(end.lines, [] as [&str; 0], "{mode}");
+            assert_eq!(end.report, Value::Null, "{mode}: an image was written");
+            continue;
+        }
         assert_eq!(end.results, (4, 3), "{mode}: before and after");
         assert_eq!(
             end.lines,
@@ -623,11 +670,7 @@ fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
             ],
             "{mode}"
         );
-        assert_eq!(get_str(&end.summary, "stop_reason"), Some("refusal_free"), "{mode}");
-        let publication = end.publication();
-        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
-        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
-
+        assert_eq!(stop, Some("refusal_free"), "{mode}");
         assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
         let classes: Vec<_> =
             array(&end.report, "classes").iter().map(|c| get_str(c, "class").unwrap()).collect();

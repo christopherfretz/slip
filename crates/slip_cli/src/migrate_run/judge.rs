@@ -26,6 +26,7 @@ use slip_verify::run::migration::{
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
+use super::unaccepted::Unaccepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -46,6 +47,13 @@ pub(super) struct Driver {
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
     pending_pairs: judge_pairs::Pairs,
+    /// Whether the run publishes only an image of which verify accepts every
+    /// reader: with ladders always, else once some image split a mover.
+    every_reader: bool,
+    /// The images that a comparison found fit for `every_reader`.
+    accepted: BTreeSet<Digest>,
+    /// The readers verify does not accept of the other images, for the report.
+    unaccepted: BTreeMap<Digest, Unaccepted>,
 }
 
 impl Default for Driver {
@@ -55,11 +63,52 @@ impl Default for Driver {
             gate_rounds: 0,
             pre_unpublished: None,
             pending_pairs: BTreeMap::new(),
+            every_reader: false,
+            accepted: BTreeSet::new(),
+            unaccepted: BTreeMap::new(),
         }
     }
 }
 
 impl Driver {
+    pub fn new(site_ladders: bool) -> Self {
+        Self { every_reader: site_ladders, ..Self::default() }
+    }
+
+    /// From an image that split a mover on, the run needs every reader.
+    pub(super) fn observe(&mut self, verdict: &publication::Verdict) {
+        self.every_reader |= verdict.issues.iter().any(|i| i.class() == super::issues::SPLIT);
+    }
+
+    /// Whether the image may be published where every reader counts. With
+    /// ladders that is the answer of `gate::Judged::publishes`. Any other
+    /// comparison has its own gate and gives `Verdict::unaccepted` alone.
+    /// `readers` are those verify does not accept, for the report.
+    pub(super) fn record(&mut self, image: Digest, accepted: bool, readers: &Unaccepted) {
+        if accepted {
+            self.accepted.insert(image);
+        } else {
+            self.unaccepted.insert(image, readers.clone());
+        }
+    }
+
+    /// The readers that hold `image` back, if verify compared it.
+    pub fn holding(&self, image: Option<Digest>) -> Option<Unaccepted> {
+        self.unaccepted.get(&image?).cloned()
+    }
+
+    /// The judge and the gates let an image through with readers verify
+    /// does not accept. Such a reader may call another overload where a
+    /// declaration stays and what found it moves. Site ladders write
+    /// openings the plan refused, and a pin which repairs a split changes
+    /// the plan too, so those runs publish only an image of which verify
+    /// accepts every reader. A set refused in `state` keeps its own stop.
+    pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
+        state == SetState::Accepted
+            && self.every_reader
+            && !image.is_some_and(|id| self.accepted.contains(&id))
+    }
+
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
         self.pending_pairs.keys()
     }
@@ -243,6 +292,8 @@ pub(super) struct Basis<'a> {
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
     pub tracks: &'a [UnitTrack],
+    /// The fold whose movers `ordinary` moves.
+    pub fold: &'a super::FoldOutput,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
 }
@@ -314,6 +365,12 @@ impl Basis<'_> {
             if set.state != SetState::Accepted {
                 break;
             }
+            #[cfg(test)]
+            let (set_id, set) = {
+                let (mut id, mut set) = (set_id, set);
+                super::passes::driver::lose_from(&mut id, &mut set);
+                (id, set)
+            };
             let kept = kept_spellings(&set, self.retained.clone())?;
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
@@ -353,13 +410,14 @@ impl Basis<'_> {
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
             let round = driver.take_judge_round(self.store)?;
             let (report, checked, verdict, verify_cpu_ns) = self.compare(
-                round,
+                (&mut *driver, round),
                 (overlay_id, &image),
                 (declared, *declared_id),
                 (&sites, super::pending::survey(self.tracks)),
                 None,
                 err,
             )?;
+            driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns,
@@ -508,7 +566,7 @@ impl Basis<'_> {
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
-        round: u64,
+        (driver, round): (&mut Driver, u64),
         image: (Digest, &Image),
         declaration: (&Declared, Digest),
         readers: (&[CandidateSite], impl Fn(Digest) -> Option<super::pending::Survey>),
@@ -563,7 +621,9 @@ impl Basis<'_> {
                 sites,
             },
             BTreeSet::new(),
+            (self.fold, self.tracks),
         )?;
+        driver.observe(&verdict);
         Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
 
@@ -803,7 +863,7 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -820,6 +880,32 @@ mod tests {
         assert!(store.verify_pre().is_some());
         driver.take_gate_round().unwrap();
         assert!(store.verify_pre().is_some());
+    }
+
+    #[test]
+    fn wp571_only_an_image_with_every_reader_accepted_publishes() {
+        use super::super::issues::{Issue, SPLIT, Source};
+        let [refused, accepted] = [1, 2].map(|n| Digest([n; 32]));
+        let mut driver = Driver::default();
+        let mut verdict = publication::Verdict::default();
+        driver.observe(&verdict);
+        driver.record(refused, false, &verdict.held_back_by);
+        let withholds = |driver: &Driver, id| driver.withholds(SetState::Accepted, id);
+        assert!(!withholds(&driver, Some(refused)) && !withholds(&driver, None));
+        verdict.issues.push(Issue::new(SPLIT, Source::Missing, vec![]));
+        driver.observe(&verdict);
+        driver.record(accepted, true, &verdict.held_back_by);
+        assert!(!withholds(&driver, Some(accepted)));
+        assert!(withholds(&driver, Some(refused)) && withholds(&driver, None));
+        // A refused set publishes nothing already, for a reason of its own.
+        assert!(!driver.withholds(SetState::Refused, None));
+        // With ladders no split is needed.
+        let mut ladders = Driver::new(true);
+        assert!(withholds(&ladders, None));
+        ladders.record(refused, false, &verdict.held_back_by);
+        ladders.record(accepted, true, &verdict.held_back_by);
+        assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
+        assert!(!withholds(&Driver::new(false), None));
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
@@ -1034,8 +1120,8 @@ mod tests {
         assert!(!rechecked);
     }
 
-    #[test]
-    fn wp438_pending_pair_checks_the_ordinary_image_without_spelling_offers() {
+    /// A basis without readers, over the golden plan. No command can run.
+    pub(in super::super) fn with_basis<R>(tag: &str, test: impl FnOnce(&Basis<'_>) -> R) -> R {
         use crate::args::{Invocation, parse};
         use slip_exec::store::Access;
         use slip_model::json;
@@ -1071,10 +1157,9 @@ mod tests {
         let Invocation::MigrateRun(args) = parse(&command_line).unwrap() else {
             panic!("migrate run")
         };
-        let scratch =
-            crate::case_scratch::Scratch::in_test_root_or_temp("wp438-no-offers").unwrap();
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp(tag).unwrap();
         let store = Store::open(scratch.as_ref(), Access::Exclusive).unwrap();
-        let basis = Basis {
+        test(&Basis {
             pass: None,
             store: &store,
             plan: &plan,
@@ -1089,28 +1174,36 @@ mod tests {
             ordinary: &ordinary,
             directive_fallback: &BTreeSet::new(),
             tracks: &[],
+            fold: &super::super::issues::tests::fold_with_movers(&[]),
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
-        };
-        let path = b"/s/a.cc".to_vec();
-        let mut driver = Driver::default();
-        let run = |driver: &mut Driver| {
-            let (winner, counts) = basis
-                .run(
-                    &Offers::default(),
-                    &BTreeSet::new(),
-                    &BTreeSet::from([(path.clone(), 10, 12)]),
-                    || panic!("preflight must stop before building the declared image"),
-                    driver,
-                    &mut Vec::new(),
-                )
-                .unwrap();
-            assert!(winner.is_none());
-            counts.pre_pin
-        };
-        assert!(run(&mut driver).is_empty());
-        driver.pending_pairs.insert((path.clone(), 5), BTreeSet::from([ordinary.basis]));
-        assert_eq!(run(&mut driver).get("rq_unemitted"), Some(&1));
+        })
+    }
+
+    #[test]
+    fn wp438_pending_pair_checks_the_ordinary_image_without_spelling_offers() {
+        with_basis("wp438-no-offers", |basis| {
+            let path = b"/s/a.cc".to_vec();
+            let mut driver = Driver::default();
+            let run = |driver: &mut Driver| {
+                let (winner, counts) = basis
+                    .run(
+                        &Offers::default(),
+                        &BTreeSet::new(),
+                        &BTreeSet::from([(path.clone(), 10, 12)]),
+                        || panic!("preflight must stop before building the declared image"),
+                        driver,
+                        &mut Vec::new(),
+                    )
+                    .unwrap();
+                assert!(winner.is_none());
+                counts.pre_pin
+            };
+            assert!(run(&mut driver).is_empty());
+            let subject = BTreeSet::from([basis.ordinary.basis]);
+            driver.pending_pairs.insert((path.clone(), 5), subject);
+            assert_eq!(run(&mut driver).get("rq_unemitted"), Some(&1));
+        });
     }
 
     #[test]

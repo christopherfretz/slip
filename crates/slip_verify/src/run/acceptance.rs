@@ -132,7 +132,7 @@ impl Reason {
         }
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let mut m = vec![("reason", Value::Str(self.name().to_owned()))];
         match self {
             Reason::Finding { kind, n } => {
@@ -380,9 +380,10 @@ impl Report {
     ///   `by_outcome` when no observer is `not_accepted` and no run-wide
     ///   reason applies (`no_observer` says no observer is accepted);
     ///   else `not_accepted`.
-    /// - The closed world is needed only beside a changed set site with
-    ///   `CHANGED_OWNED`, or when the comparison requested it
-    ///   (`pattern_premise_incomplete`, §1.1); a transform does not.
+    /// - The closed world is needed only beside a changed site with
+    ///   `CHANGED_OWNED`, a set site or a deferred string site, or when
+    ///   the comparison requested it (`pattern_premise_incomplete`, §1.1);
+    ///   a transform does not.
     /// - An unwitnessed pattern site is never strict (C1): per observer
     ///   when the comparison requested the closed world (it attributes
     ///   them), else run-wide (`pattern_residue`).

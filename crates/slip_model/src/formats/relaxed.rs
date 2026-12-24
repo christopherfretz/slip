@@ -6,7 +6,7 @@
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
 
 use crate::json::Value;
-use crate::relaxed::{Accepted, CHANGED_FLAGS, ChangedSite};
+use crate::relaxed::{Accepted, CHANGED_EXPOSED, CHANGED_FLAGS, CHANGED_MAIN_FILE, ChangedSite};
 use crate::verdict::VerdictKind;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -55,7 +55,9 @@ pub(super) struct Context {
 /// - strictly ascending by `(class, key)`;
 /// - each entry has `!changed.is_empty() || strings > 0`;
 /// - each entry's `changed` is strictly ascending by `index`;
-/// - each changed site's `flags` has no bit outside [`CHANGED_FLAGS`];
+/// - each changed site's `flags` has no bit outside [`CHANGED_FLAGS`], and a
+///   string site none of a set site's two;
+/// - an entry has no more string sites than `strings`;
 /// - each entry's `name` is at most [`MESSAGE_MAX`] bytes.
 pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'static str)> {
     if cx.phase != Phase::Verify {
@@ -96,6 +98,13 @@ pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'sta
         }
         if let Some(j) = e.changed.iter().position(|c| c.flags & !CHANGED_FLAGS != 0) {
             return Some((Loc::Changed(i, j), "a changed set site has an unknown flag"));
+        }
+        let of_sets = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+        if let Some(j) = e.changed.iter().position(|c| c.is_string() && c.flags & of_sets != 0) {
+            return Some((Loc::Changed(i, j), "a changed string site has a flag of a set site"));
+        }
+        if e.changed.iter().filter(|c| c.is_string()).count() as u64 > e.strings {
+            return Some((Loc::Entry(i), "a relaxed entry has more string sites than strings"));
         }
         if e.name.len() > MESSAGE_MAX {
             return Some((Loc::Name(i), "relaxed entry name is longer than 4096 bytes"));

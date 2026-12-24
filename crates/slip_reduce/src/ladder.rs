@@ -41,13 +41,23 @@ impl Rung {
     /// Content only. The constant empty slot deliberately contributes
     /// no map-local allocation rank or physical place to the digest.
     pub fn content_id(&self) -> Digest {
-        let (stance, token, pieces) = match self {
-            Self::Base => (InsertStance::Keep, None, &[][..]),
-            Self::Write { pieces, token } => (InsertStance::Insert, *token, pieces.as_slice()),
+        let (stance, token) = match self {
+            Self::Base => (InsertStance::Keep, None),
+            Self::Write { token, .. } => (InsertStance::Insert, *token),
         };
+        // A claimed entity is no byte of the image. Two writes of one text
+        // are one step, whatever the readers expect it to denote.
+        let mut pieces: Vec<Piece> = Vec::new();
+        for atom in self.spelling() {
+            match (atom, pieces.last_mut()) {
+                (Atom::Byte(b), Some(Piece::Literal(text))) => text.push(b),
+                (Atom::Byte(b), _) => pieces.push(Piece::Literal(vec![b])),
+                (Atom::Copy(range), _) => pieces.push(Piece::Copy(range.clone())),
+            }
+        }
         let slot =
             Insertion { path: Vec::new(), at: 0, side: slip_model::edits::Side::After, rank: 0 };
-        insert_variant(&slot, stance, token, pieces)
+        insert_variant(&slot, stance, token, &pieces)
     }
 
     pub fn replace(pieces: Vec<Piece>) -> Self {
@@ -300,6 +310,23 @@ impl Proposals {
             rungs.sort_unstable_by(|(pa, a), (pb, b)| {
                 pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
             });
+            // Of equal texts keep the first. Every reader is judged on what
+            // it selected itself, so the lost key decides nothing.
+            let first: Vec<bool> = {
+                let mut seen = BTreeSet::new();
+                rungs
+                    .iter()
+                    .map(|(_, rung)| {
+                        let token = match rung {
+                            Rung::Base => None,
+                            Rung::Write { token, .. } => Some(*token),
+                        };
+                        seen.insert((token, rung.spelling()))
+                    })
+                    .collect()
+            };
+            let mut first = first.into_iter();
+            rungs.retain(|_| first.next() == Some(true));
             let unit = self.ties.find(&site.id());
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
@@ -445,6 +472,18 @@ impl Ladders {
             return false;
         }
         ladder.current += 1;
+        true
+    }
+
+    /// Give a previously proposed write another comparison. An atomic
+    /// group can be retried in place but cannot change one member alone.
+    pub fn retry(&mut self, site: &Site, rung: &Rung) -> bool {
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() {
+            return ladder.chosen() == rung;
+        }
+        let Some(index) = ladder.rungs.iter().position(|(_, r)| r == rung) else { return false };
+        ladder.current = index;
         true
     }
 

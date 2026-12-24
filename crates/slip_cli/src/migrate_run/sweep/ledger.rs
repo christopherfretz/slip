@@ -48,7 +48,7 @@ impl SiteId {
         }
     }
 
-    fn encode(&self, e: &mut Encoder) {
+    pub(super) fn encode(&self, e: &mut Encoder) {
         match self {
             Self::Range(r) => {
                 e.u8(0).bytes(&r.path).uv(r.lo).uv(r.hi);
@@ -204,6 +204,7 @@ pub(crate) struct Baseline {
     pub pins: BTreeSet<Digest>,
     pub chosen: BTreeMap<SiteId, WriteId>,
     pub rejected: BTreeSet<Digest>,
+    /// The readers the comparison did not reject, not those verify accepts.
     pub accepted: BTreeSet<Digest>,
     pub base_readers: BTreeSet<Digest>,
     pub refuted: BTreeSet<SiteId>,

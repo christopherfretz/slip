@@ -1,0 +1,418 @@
+//! Compare one prepared image, and answer for each reader by itself. A
+//! comparison never moves a rung: proposals read its evidence later.
+use super::*;
+use crate::migrate_run::{UnitTrack, issues};
+use crate::verify_diagnostics::Evidence;
+use slip_model::Phase;
+use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
+
+pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
+/// Readers that only verify's own acceptance rejected, with its reasons and
+/// rows.
+pub(super) type Stopped = BTreeMap<Digest, (String, Vec<Value>)>;
+pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
+
+pub(super) struct Measured {
+    pub frame: Frame,
+    pub failures: BTreeSet<Site>,
+    /// The rows of each rejected reader that name a site.
+    pub requests: Requests,
+    pub rows: Rows,
+    pub verdict: publication::Verdict,
+    pub refutations: Vec<issues::Issue>,
+    pub evidence: Evidence,
+    pub publishes: bool,
+    /// The readers of tier `unverified`, with their reasons, and whether
+    /// verify accepts them all the same.
+    pub unverified: Vec<(Digest, String, bool)>,
+}
+
+fn reasons(o: &MigrationVerdict) -> String {
+    o.reasons.iter().map(|r| r.name()).collect::<Vec<_>>().join(" ")
+}
+
+/// The rejection rows, by reader and row identity.
+#[derive(Default)]
+pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
+
+#[cfg(test)]
+impl Rows {
+    /// Each row's identity and reason, for the only reader.
+    pub fn reasons(self) -> Vec<(protocol::Digest, &'static str)> {
+        self.0.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
+    }
+}
+
+pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
+    let track = tracks.iter().find(|t| t.observer == id);
+    track.map_or(Value::Null, |t| Value::Str(String::from_utf8_lossy(&t.main_path).into_owned()))
+}
+
+impl Basis<'_> {
+    /// All findings of a reader in one round, as the judge wrote them. The
+    /// report names a reader only with those that reject it by themselves.
+    fn findings(&self, round: u64, id: Digest) -> Result<Vec<slip_model::verdict::Finding>> {
+        let bytes = self
+            .store
+            .read_shard(&self.plan_id, Phase::Verify, round, &id)
+            .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+        let shard = bytes.map(|b| Shard::from_bytes(&b)).transpose();
+        let shard = shard.map_err(|e| Failure::Input(format!("judged control rows: {e}")))?;
+        Ok(shard.and_then(|s| s.verdict).map(|v| v.findings).unwrap_or_default())
+    }
+}
+
+impl Measured {
+    /// One step for the readers that asked for another spelling of its site.
+    pub(super) fn unit(&self, delta: Delta, at: &Site) -> Unit {
+        let mut unit = Unit::one(delta);
+        unit.requesters = self.requests.get(at).cloned().unwrap_or_default();
+        unit
+    }
+
+    /// What verify's own acceptance decided. `unverified` has every reader
+    /// that it left so, accepted all the same or not: none is only counted.
+    pub(super) fn acceptance(
+        &self,
+        stopped: Stopped,
+        rejected: &BTreeSet<protocol::Digest>,
+        tracks: &[UnitTrack],
+    ) -> [(String, Value); 2] {
+        let stopped = stopped.into_iter().map(|(id, (reasons, rows))| {
+            json_obj(vec![
+                ("observer", Value::Str(id.to_string())),
+                ("main", main_of(tracks, id)),
+                ("final", Value::Bool(rejected.contains(&id.0))),
+                ("reasons", Value::Str(reasons)),
+                ("rows", Value::Array(rows)),
+            ])
+        });
+        let stopped = Value::Array(stopped.collect());
+        let rows = self.unverified.iter().map(|(id, reasons, accepted)| {
+            json_obj(vec![
+                ("observer", Value::Str(id.to_string())),
+                ("main", main_of(tracks, *id)),
+                ("reasons", Value::Str(reasons.clone())),
+                ("accepted", Value::Bool(*accepted)),
+            ])
+        });
+        let unverified = Value::Array(rows.collect());
+        [("unverified".into(), unverified), ("stopped_by_verify_alone".into(), stopped)]
+    }
+
+    /// Everything that kept this image back.
+    pub(super) fn unpublished(
+        &self,
+        rejected: &protocol::Readers,
+        tracks: &[UnitTrack],
+        p: &Projection,
+    ) -> Value {
+        let mut sites = BTreeMap::<_, Vec<Value>>::new();
+        for (at, readers) in &self.requests {
+            for (&reader, rows) in readers {
+                for &row in rows {
+                    sites.entry((reader, row)).or_default().push(blame::location(at));
+                }
+            }
+        }
+        let mut listed = BTreeMap::<_, Vec<Value>>::new();
+        for (key, (reason, detail)) in &self.rows.0 {
+            listed.entry(key.0).or_default().push(json_obj(vec![
+                ("row", Value::Str(Digest(key.1).to_string())),
+                ("reason", Value::Str((*reason).into())),
+                ("evidence", detail.clone()),
+                ("sites", Value::Array(sites.remove(key).unwrap_or_default())),
+            ]));
+        }
+        let readers = rejected.iter().map(|id| {
+            json_obj(vec![
+                ("observer", Value::Str(Digest(*id).to_string())),
+                ("main", main_of(tracks, Digest(*id))),
+                ("rows", Value::Array(listed.remove(id).unwrap_or_default())),
+            ])
+        });
+        let round = self.verdict.verify_round;
+        let slots = p.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+        json_obj(vec![
+            ("readers", Value::Array(readers.collect())),
+            ("publishable", Value::Bool(self.publishes)),
+            // These hold back the image, whatever each reader says.
+            (
+                "issues",
+                Value::Array(self.verdict.issues.iter().map(|i| i.json(round, false)).collect()),
+            ),
+            ("slots", Value::Array(slots.map(|(at, _)| blame::location(at)).collect())),
+        ])
+    }
+}
+
+impl Engine<'_, '_> {
+    /// Judge the image with every reader, or with the one that is retried.
+    pub(super) fn evaluate(
+        &mut self,
+        image: &Prepared,
+        only: Option<Digest>,
+    ) -> Result<protocol::Judgment<Measured>> {
+        image.frame.restore(self.p);
+        let selected = match only {
+            None => self.basis.selected,
+            Some(id) => {
+                let i = self.basis.selected.iter().position(|o| o.id == id);
+                let i = i.ok_or_else(|| Failure::Input("retry reader was not selected".into()))?;
+                &self.basis.selected[i..=i]
+            }
+        };
+        let basis = Basis { selected, ..*self.basis };
+        let round = if only.is_some() {
+            self.driver.take_gate_round()?
+        } else {
+            self.driver.take_ladder_round(basis.store)?
+        };
+        let overlay_id = Digest(image.id.overlay);
+        let mut evidence = Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() };
+        // The search counts its retries by itself.
+        self.judges += u64::from(only.is_none());
+        let (report, checked, verdict, cpu) = basis.compare(
+            (&mut *self.driver, round),
+            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
+            (&image.declared, Digest(image.id.declared)),
+            (&image.sites, |id| self.p.survey.pending(id)),
+            Some(&mut evidence),
+            self.err,
+        )?;
+        let slots: Vec<_> = image.choices.iter().map(judge_sites::Site::physical).collect();
+        let compared = gate::Compared {
+            round,
+            overlay: &image.overlay,
+            report: &report,
+            checked: &checked,
+            evidence: &evidence,
+            slots: &slots,
+            sites: &image.sites,
+        };
+        let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
+        let (mut requests, mut rows) = (Requests::new(), Rows::default());
+        let held_back_by = &judged.verdict.held_back_by;
+        self.driver.record(overlay_id, judged.publishes(), held_back_by);
+        let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        #[cfg(test)]
+        self.fault(only.is_some(), &mut readers);
+        // The search drops a reader that it did not ask for. The gate folds
+        // every reader and holds back the image; say which one it was.
+        let asked = |id: &Digest| selected.iter().any(|o| o.id == *id);
+        let outside = readers.iter().filter(|(id, r)| !r.accepted && !asked(&Digest(**id)));
+        self.outside.extend(outside.map(|(id, _)| Digest(*id)));
+        for o in selected {
+            // A reader without an answer may read anything.
+            let id = o.id;
+            readers.entry(id.0).or_insert_with(|| protocol::Reader {
+                inputs: self.reads(id, None),
+                ..Default::default()
+            });
+        }
+        if only.is_none() {
+            record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
+            self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
+            self.p.flush(self.basis, round, &self.counts, None)?;
+        }
+        let publishes = only.is_none() && judged.publishes();
+        let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
+        let unaccepted = &judged.verdict.unaccepted;
+        let unverified = unverified
+            .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
+            .collect();
+        let evidence = Measured {
+            frame: Frame::capture(self.p),
+            failures: judged.blame.failures.into_keys().collect(),
+            requests,
+            rows,
+            refutations: judged.blame.refutations,
+            verdict: judged.verdict,
+            // The diagnostics are rows by now.
+            evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
+            publishes,
+            unverified,
+        };
+        Ok(protocol::Judgment { evidence, readers })
+    }
+
+    /// The files the reader opened. When that is not known, every file it
+    /// read before and every file that an image has changed.
+    pub(super) fn reads(
+        &mut self,
+        id: Digest,
+        opened: Option<&BTreeSet<Vec<u8>>>,
+    ) -> Rc<BTreeSet<Vec<u8>>> {
+        let Some(opened) = opened else {
+            let before = self.basis.tracks.iter().find(|t| t.observer == id);
+            let before = before.into_iter().flat_map(|t| &t.inputs);
+            return Rc::new(before.chain(&self.written).cloned().collect());
+        };
+        let last = self.inputs.entry(id).or_default();
+        if **last != *opened {
+            *last = Rc::new(opened.clone());
+        }
+        Rc::clone(last)
+    }
+
+    // A site's answer and the ownership fold stand for all readers of a
+    // file. They hold back the image, but reject no reader. What a reader
+    // itself found at a slot, or left split, does.
+    pub(super) fn answers(
+        &mut self,
+        image: &gate::Compared<'_>,
+        judged: &gate::Judged,
+        requests: &mut Requests,
+        rows: &mut Rows,
+    ) -> Answers {
+        let &gate::Compared { overlay, report, checked, evidence, slots, sites, .. } = image;
+        let gate::Judged { verdict, blame, bindings, .. } = judged;
+        let mut refused = BTreeMap::<Digest, BTreeSet<&Site>>::new();
+        for (at, readers) in bindings {
+            for &id in readers {
+                refused.entry(id).or_default().insert(at);
+            }
+        }
+        for (at, candidate) in slots.iter().zip(sites) {
+            for (&id, reading) in candidate.readers.iter().flatten() {
+                if *reading == CandidateReading::Answer(SiteAnswer::Refuted) {
+                    refused.entry(id).or_default().insert(at);
+                }
+            }
+        }
+        let splits = issues::split_movers(report, self.basis.fold, self.basis.tracks);
+        let parts = self.split_sites(&splits.values().flatten().copied().collect());
+        let mut answers = Answers::new();
+        for o in &checked.observers {
+            let id = o.observer;
+            let opened = evidence.inputs.as_ref().and_then(|read| read.get(&id));
+            // A reader without a plan has no edits and offers no step. The
+            // other readers go on, but no image can satisfy this one.
+            let track = self.basis.tracks.iter().find(|t| t.observer == id);
+            let unplanned = track.and_then(UnitTrack::final_map_failure);
+            // Three conditions are a second line: `missing`, `no_verdict` and
+            // the parse of a changed reader. The gate asks each of them, and
+            // verify accepts no such reader, which `reject_unaccepted` says.
+            let mut reader = protocol::Reader {
+                accepted: opened.is_some()
+                    && unplanned.is_none()
+                    && !verdict.rejected.contains_key(&id)
+                    && !verdict.missing.contains(&id)
+                    && !verdict.no_pre_image.contains(&id)
+                    && !blame.no_verdict.contains(&id)
+                    && !refused.contains_key(&id)
+                    && !splits.contains_key(&id)
+                    && (o.tier == MigrationTier::Unchanged || checked.parsed_readers.contains(&id)),
+                inputs: self.reads(id, opened),
+                ..Default::default()
+            };
+            let mut add = |row: Digest, reason, detail, at: &mut dyn Iterator<Item = &Site>| {
+                let mut key = row;
+                let mut n = 0;
+                while !reader.rows.insert(key.0) {
+                    n += 1;
+                    key = rows::repeat(row, n);
+                }
+                let mut targeted = false;
+                for at in at {
+                    targeted = true;
+                    let asked = requests.entry(at.clone()).or_default();
+                    asked.entry(id.0).or_default().insert(key.0);
+                }
+                if !targeted {
+                    reader.untargeted.insert(key.0);
+                }
+                rows.0.insert((id.0, key.0), (reason, detail));
+            };
+            if verdict.rejected.contains_key(&id) {
+                let unit = evidence.diagnosed.get(&id);
+                for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
+                    let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
+                    let detail = blame::diagnostic_detail(d);
+                    add(rows::diagnostic(d, overlay), "diagnostic", detail, &mut { at });
+                }
+                for (i, f) in report.ladder_findings(&id).iter().enumerate() {
+                    let at = blame.finding_sites.get(&(id, i)).into_iter();
+                    add(rows::finding(f, overlay), "finding", blame::finding_detail(f), &mut {
+                        at
+                    });
+                }
+            }
+            for &at in refused.get(&id).into_iter().flatten() {
+                let ladders = &self.p.ladders;
+                let slot = proposals::site_id(ladders, at, ladders.sites[at].chosen());
+                add(rows::named("binding", slot), "binding", Value::Null, &mut [at].into_iter());
+            }
+            for unit in splits.get(&id).into_iter().flatten() {
+                let detail = Value::Str(unit.to_string());
+                let mut at = parts.get(unit).into_iter().flatten();
+                add(rows::named(issues::SPLIT, *unit), issues::SPLIT, detail, &mut at);
+            }
+            if let Some(why) = unplanned {
+                let row = rows::named("map_failed", Digest([0; 32]));
+                add(row, "map_failed", Value::Str(why.into()), &mut std::iter::empty());
+            }
+            if !reader.accepted && reader.rows.is_empty() {
+                let why = reasons(o);
+                let row = rows::named(&why, Digest([0; 32]));
+                rows.0.insert((id.0, row.0), ("no_verdict", Value::Str(why)));
+                reader.rows.insert(row.0);
+                reader.untargeted.insert(row.0);
+            }
+            answers.insert(id.0, reader);
+        }
+        answers
+    }
+
+    /// Reject the readers that every rule above lets pass and verify does
+    /// not accept: `Judged::publishes` says no because of them. The ordinary
+    /// gate counts them as `unverified`. No row of theirs has a site.
+    fn reject_unaccepted(
+        &mut self,
+        image: &gate::Compared<'_>,
+        verdict: &publication::Verdict,
+        answers: &mut Answers,
+        rows: &mut Rows,
+    ) -> Result<()> {
+        let unaccepted = &verdict.unaccepted;
+        for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
+            let id = o.observer;
+            let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
+            reader.accepted = false;
+            let why = reasons(o);
+            let found = self.basis.findings(image.round, id)?;
+            let mut listed: Vec<_> = found
+                .iter()
+                .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
+                .collect();
+            if listed.is_empty() {
+                listed.push((rows::named(&why, Digest([0; 32])), Value::Str(why.clone())));
+            }
+            for (n, (row, detail)) in listed.iter().enumerate() {
+                let earlier = listed[..n].iter().filter(|(other, _)| other == row).count();
+                let key = if earlier == 0 { *row } else { rows::repeat(*row, earlier) };
+                reader.rows.insert(key.0);
+                reader.untargeted.insert(key.0);
+                rows.0.insert((id.0, key.0), ("unverified", detail.clone()));
+            }
+            let listed = listed.into_iter().map(|(_, detail)| detail).collect();
+            self.stopped.insert(id, (why, listed));
+        }
+        Ok(())
+    }
+
+    /// The sites that still have a choice to offer a split entity.
+    fn split_sites(&self, units: &BTreeSet<Digest>) -> BTreeMap<Digest, Vec<Site>> {
+        let mut out = BTreeMap::<_, Vec<_>>::new();
+        if units.is_empty() {
+            return out;
+        }
+        for (at, l) in self.p.ladders.sites.iter().filter(|(_, l)| l.rungs().len() > 1) {
+            for &unit in l.subjects.intersection(units) {
+                out.entry(unit).or_default().push(at.clone());
+            }
+        }
+        out
+    }
+}

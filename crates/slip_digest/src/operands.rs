@@ -946,8 +946,10 @@ fn signature(w: &mut Walk<'_>, d: DeclId, params: bool, out: &mut Vec<Op>) {
                 scan_nns(w, q, out, 0);
             }
         }
-        // `using enum Q<sizeof(make(x))>::E;`: Kiln keeps the enumeration
-        // only; the qualifier's names are the ledger's (L3, L4).
+        // `using enum Q<sizeof(make(x))>::E;`: the qualifier
+        // (`Ast::decl_qualifier`) is read into the own-spelling list
+        // (`own_spelling::using_enum`), not here; its names are the
+        // ledger's (L3, L4).
         DeclKind::UsingEnum => {}
         // A template's head and pattern are read below; a parameter's by
         // its template's head ([`head`]).
@@ -1590,6 +1592,27 @@ fn target<'w>(w: &'w mut Walk<'_>) -> &'w mut Vec<Op> {
 pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
     if collecting(w) && w.ast.written_refs.is_on() {
         target(w).push(Op::Unkept(crate::own_spelling::DESTRUCTOR_NAME));
+    }
+}
+
+/// Refuse a `using enum` without a name's row, a splice, in the operand
+/// unit, as [`unkept_destructor_type`] does. An instantiation's copy has no
+/// row of its own: it stands at the name of the one it was made from, so
+/// the rows are asked by that place.
+pub(crate) fn unnamed_using_enum(w: &mut Walk<'_>, d: DeclId) {
+    let ast = w.ast;
+    if !collecting(w) || !ast.written_refs.is_on() {
+        return;
+    }
+    let named = w.local.named_using_enums.get_or_insert_with(|| {
+        ast.written_refs
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::UsingDecl)
+            .filter_map(|(_, r)| Some(ast.decls.get(r.enclosing?).loc()))
+            .collect()
+    });
+    if !named.contains(&ast.decls.get(d).loc()) {
+        target(w).push(Op::Unkept(crate::own_spelling::USING_ENUM));
     }
 }
 
@@ -3258,6 +3281,7 @@ fn unit_of(
             resolved: parent.resolved(),
             default_argument: parent.default_argument(),
             substitution: None,
+            nominee: None,
         })),
         cold: Written::make_cold(causes, None),
     }
@@ -3348,6 +3372,7 @@ mod tests {
                     resolved: None,
                     default_argument: None,
                     substitution: None,
+                    nominee: None,
                 })
             }),
             cold: Written::make_cold(cause.map(Causes::of).unwrap_or_default(), None),
