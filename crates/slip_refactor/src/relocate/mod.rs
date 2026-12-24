@@ -1226,10 +1226,10 @@ fn qualifiable_friend(
     if elsewhere {
         return false;
     }
-    let named = ast.decls.get(entity);
-    let in_inline = std::iter::successors(named.ctx(), |&c| ast.decls.get(c).ctx())
+    let node = ast.decls.get(entity);
+    let in_inline = std::iter::successors(node.ctx(), |&c| ast.decls.get(c).ctx())
         .any(|c| ast.decls.namespace(c).is_some_and(NamespaceData::is_inline));
-    named.name().as_ident().is_some() && name.is_file() && !in_inline
+    node.name().as_ident().is_some() && name.is_file() && !in_inline
 }
 
 /// A friend written at the class's member span, plus its definition location
