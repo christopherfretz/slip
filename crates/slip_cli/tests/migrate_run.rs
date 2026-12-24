@@ -3440,6 +3440,8 @@ mod lost_calls;
 mod argument_texts;
 #[path = "migrate_run/default_lambdas.rs"]
 mod default_lambdas;
+#[path = "migrate_run/failed_lookups.rs"]
+mod failed_lookups;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
