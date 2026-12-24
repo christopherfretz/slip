@@ -3446,6 +3446,9 @@ mod lost_calls;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
+#[path = "migrate_run/zz_shared_macro_friend.rs"]
+mod zz_shared_macro_friend;
+
 #[path = "migrate_run/dependency_friends.rs"]
 mod dependency_friends;
 
