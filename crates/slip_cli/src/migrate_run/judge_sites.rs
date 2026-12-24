@@ -792,6 +792,18 @@ impl Offers {
         Ok(None)
     }
 
+    /// What a site named before the edits, by the readers that are asked for.
+    pub(super) fn named<'a>(
+        &'a self,
+        at: &slip_reduce::ladder::Site,
+        readers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let offers = self.by_site.iter().find(|(site, _)| site.physical() == *at);
+        let offers = offers.into_iter().flat_map(|(_, offers)| offers);
+        let offers = offers.filter(|(reader, _)| readers.contains(reader));
+        offers.filter_map(|(_, offer)| Some(offer.candidates.first()?.expected.key))
+    }
+
     /// A retirement consumes a candidate-only slot. Such a slot requires
     /// an offer from that observer at the site. Rechecking definitions
     /// changes expected keys, never the set of offers.

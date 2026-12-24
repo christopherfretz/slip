@@ -440,6 +440,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        before: BTreeMap::new(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
