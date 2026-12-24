@@ -27,3 +27,12 @@
 - **`stay-explain.2` (2 lines, all `S6`, 0 `S7`, 0 `adl_reach_lost`):**
   - `clang::TargetOptions` (`493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c`)
   - `clang::isASCII(char)` (`56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6`)
+
+### jr=3 (`mr=2`, `vr=9223372036854775810`)
+- **Readers:** `27/104` accepted, `77/104` refused (`74/104` not parsed, ONLY `3` parsed readers refused: `LiteralSupport.cpp`, `PPDirectives.cpp`, `Diagnostic.cpp`).
+- **Refutations:** `total=531`; by blame/reason: `unedited/diagnostic=507`, `unattributed/finding=6`, `unedited/binding=5`, `edited/spelling=5`, `edited/finding=4`, `unit/finding=3`, `edited/diagnostic=1`.
+- **Findings:** `Changed=7`, `Removed=3`, `Added=3` (0 `BitmaskEnum`, 0 `PointerIntPair` static_assert, 0 `found_set_grew_only`, 0 `found_set_lost_candidate`).
+  - All 7 `Changed` rows (`7` unique keys) are the `ImplicitCastExpr:type` silent-capture rows for `clang::isDigit`/`clang::isHexDigit` (matched by the 5 `unedited/binding` + 5 `edited/spelling` refutations).
+  - All 3 `Removed`/`Added` pairs are `using_directive` (`10eb60728849` / `c869ae37aaa8`) ONLY in the same 3 readers (`LiteralSupport.cpp:38`, `PPDirectives.cpp:58`, `Diagnostic.cpp:42`) that are already refused by `isDigit`/`isHexDigit`.
+- **First diagnostic per non-parsing reader (74):** `expected namespace name` (72, directive repair after re-plan), `use of undeclared identifier 'tok'` (2).
+- **Pins / openings / `TokenKinds.def`:** `pins=2` (`clang::TargetOptions`, `clang::isASCII(char)`), `unwritten_openings=0`, `TokenKinds.def_changed=0`.
