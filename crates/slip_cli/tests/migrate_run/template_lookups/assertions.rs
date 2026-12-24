@@ -58,7 +58,8 @@ template <unsigned N> constexpr int len(const char (&)[N]) { return Sizer<N, uns
 const UNUSED: &str = "return 7 + K().k;";
 
 /// The two forms of a large code base, with one instantiation, with two and
-/// with none. 7 before and after.
+/// with none. 7 before and after. The ordinary mode has no closed world to
+/// rest a definition on, and changes nothing.
 #[test]
 fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     let own = compares();
@@ -76,9 +77,10 @@ fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_k
     ] {
         let program = arrives(&own, "", template, body);
         for standard in ENDS {
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 program.ran_in(name, standard, mode).publishes(7);
             }
+            refuses(&program, name, standard, &[], 7);
         }
     }
 }
@@ -225,9 +227,11 @@ fn wp782_an_unused_assertion_changes_in_the_closed_world() {
     for (name, program) in wrong().into_iter().filter(|(name, _)| !name.starts_with("operand")) {
         let program = program.with("m.cpp", main("return get();").1);
         for standard in ENDS {
-            for mode in MODES {
-                program.ran_in(&format!("{name}-unused"), standard, mode).publishes(5);
+            let name = format!("{name}-unused");
+            for mode in [ENGINE, LADDERS] {
+                program.ran_in(&name, standard, mode).publishes(5);
             }
+            refuses(&program, &name, standard, &[], 5);
         }
     }
 }
