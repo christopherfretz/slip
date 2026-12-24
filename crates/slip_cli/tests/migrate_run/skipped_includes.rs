@@ -2053,6 +2053,9 @@ fn answered_by_the_library() -> Program<'static> {
 #[test]
 fn units_diff_replays_a_reader_that_a_skipped_include_refuses_open_world() {
     units_diff_replays(&library(NAMES_OWNED), [OPEN, &[]], Some(": refused"));
+    // Nothing is found for the name, and an owned file's path ends with it: the replay
+    // needs the names of the owned files for this row.
+    units_diff_replays(&library(NAMES_BY_NAME), [OPEN, &[]], Some(": refused"));
     units_diff_replays(&answered_by_the_library(), [OPEN, &[]], None);
 }
 

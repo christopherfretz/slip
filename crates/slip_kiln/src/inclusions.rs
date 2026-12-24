@@ -100,8 +100,9 @@ pub struct ImportedSkippedCond {
 /// One `#include`, `#include_next`, `#import` or `#embed` inside a skipped
 /// conditional group (Kiln's `PpRecord::skipped_inclusions`): the file it
 /// would name is Kiln's answer, never a second lookup (`spec/verify.md`
-/// §2.1 limit (iii), WP-242). A malformed operand names no file and has no
-/// row here.
+/// §2.1 limit (iii), WP-242). An operand that Kiln records as malformed has no
+/// row here. It can still name a file for a build that enters the group: a header
+/// name that a macro closes does (`#include <GT` after `#define GT own.h>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedInc {
     /// The directive's `#`.
