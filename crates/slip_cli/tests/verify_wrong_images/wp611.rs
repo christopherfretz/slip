@@ -103,6 +103,9 @@ fn judge(standard: &str, tag: &str, rule: &str, pre: (&str, i32), post: (&str, i
     let tag = format!("{tag}-{}", &standard[3..]);
     let work = written(&tag, pre.0, post.0);
     for (side, value) in [("pre", pre.1), ("post", post.1)] {
+        if side == "post" && post == pre {
+            continue;
+        }
         let (source, exe) = (work.join(side).join("a.cpp"), work.join(format!("{side}.out")));
         let mut clang = oracle::oracle().link();
         clang.env("TMPDIR", &*work).arg(format!("-std={standard}")).arg("-o").arg(&exe);
@@ -298,7 +301,6 @@ fn wp611_defaulted_comparisons() {
 /// `<=>` and `==` select the templates until better functions join them. `P`
 /// has no `<=>`: a defaulted one asks for its `==`.
 const THREE_WAY: &str = "\
-#include <compare>
 using Order = std::strong_ordering;
 template<class T> struct A { int v; };
 struct E : A<int> { }; struct F : A<int> { }; struct P { int v; };
@@ -306,6 +308,40 @@ namespace target {
 template<class T> inline Order operator<=>(const A<T>&, const A<T>&) { return Order::equal; }
 template<class T> inline bool operator==(const T&, const T&) { return true; }
 template<class T> inline bool operator<(const T&, const T&) { return false; }
+}
+";
+
+/// The three types of `<compare>` that a defaulted `<=>` returns. The header
+/// is most of what its pair costs, so one standard has it and one has these.
+const ORDERINGS: &str = "\
+namespace std {
+struct partial_ordering {
+    int n;
+    friend constexpr bool operator==(partial_ordering a, int) { return a.n == 0; }
+    friend constexpr bool operator<(partial_ordering a, int) { return a.n < 0; }
+    friend constexpr bool operator>(partial_ordering a, int) { return a.n > 0; }
+    friend constexpr bool operator>=(partial_ordering a, int) { return a.n >= 0; }
+};
+struct weak_ordering {
+    int n;
+    constexpr operator partial_ordering() const { return {n}; }
+    friend constexpr bool operator==(weak_ordering a, int) { return a.n == 0; }
+    friend constexpr bool operator<(weak_ordering a, int) { return a.n < 0; }
+    friend constexpr bool operator>(weak_ordering a, int) { return a.n > 0; }
+    friend constexpr bool operator>=(weak_ordering a, int) { return a.n >= 0; }
+};
+struct strong_ordering {
+    int n;
+    static const strong_ordering less, equal, equivalent, greater;
+    constexpr operator weak_ordering() const { return {n}; }
+    constexpr operator partial_ordering() const { return {n}; }
+    friend constexpr bool operator==(strong_ordering a, int) { return a.n == 0; }
+    friend constexpr bool operator<(strong_ordering a, int) { return a.n < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) { return a.n > 0; }
+    friend constexpr bool operator>=(strong_ordering a, int) { return a.n >= 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0},
+    strong_ordering::equivalent{0}, strong_ordering::greater{1};
 }
 ";
 
@@ -356,6 +392,11 @@ const THREE_WAY_PLACES: [(&str, &str, &str); 3] = [
 /// true and 50 if none is, and each has the row of its own class's member.
 #[test]
 fn wp611_defaulted_three_way_comparisons() {
+    three_way("c++20", ORDERINGS);
+    three_way("c++23", "#include <compare>\n");
+}
+
+fn three_way(standard: &str, orderings: &str) {
     let (mut uses, mut members) = (String::new(), Vec::new());
     for (place, holder, class) in THREE_WAY_PLACES {
         for (body, question, operator) in THREE_WAY_USES {
@@ -382,14 +423,14 @@ existing template <class> bool target::operator==(const type-parameter-0-0 &, co
 existing template <class> bool target::operator<(const type-parameter-0-0 &, const type-parameter-0-0 &)
 relocate old => :: target
 ";
-    let pair = |standard: &str, right: bool| {
+    let pair = |right: bool| {
         let (e, p) = if right { ("F", "F") } else { ("E", "P") };
         let same =
             |t| format!("inline bool operator==(const {t}&, const {t}&) {{ return false; }}");
         let equal = if right { same(e) } else { same(e) + "\n" + &same(p) };
         let [pre, post] = ["old", "target"].map(|name| {
             format!(
-                "{THREE_WAY}namespace {name} {{\n\
+                "{orderings}{THREE_WAY}namespace {name} {{\n\
                  inline Order operator<=>(const {e}&, const {e}&) {{ return Order::less; }}\n\
                  {equal}\n}}\nusing namespace target;\n{uses}\nint main() {{ return g(); }}\n"
             )
@@ -397,10 +438,8 @@ relocate old => :: target
         let tag = if right { "three-way-right" } else { "three-way" };
         judge(standard, tag, rule, (&pre, 7), (&post, if right { 7 } else { 50 }))
     };
-    for standard in NEWER {
-        refused(&pair(standard, false), &members);
-        accepted("three-way", &pair(standard, true));
-    }
+    refused(&pair(false), &members);
+    accepted("three-way", &pair(true));
 }
 
 /// The default arguments a block-scope function declaration and a
@@ -473,23 +512,12 @@ fn wp611_a_lambda_in_a_type_has_a_unit() {
     let programs = programs.map(|(uses, user)| {
         (uses.replace('@', "[] { M m; return m.v; }"), format!("{user}::local(0)"))
     });
-    let programs: Vec<_> =
+    let mut programs: Vec<_> =
         programs.iter().map(|(u, n)| (u.as_str(), "derived_changed", n.as_str())).collect();
-    check(&NEWER, "in-a-type", MEMBER, &programs);
-}
-
-/// `r` has a row on the unit `name`.
-fn changed(r: &Run, name: &str) {
-    let row = ("derived_changed".to_owned(), name.to_owned());
-    assert!(r.findings.contains(&row), "no row {row:?}: {r:?}");
-}
-
-/// The lambda holds another: the inner one in a type of the outer's body,
-/// in an expression of it, in a capture; a generic lambda; a local class
-/// and a static variable in the body; a member of a local class; a method.
-#[test]
-fn wp611_what_a_lambda_in_a_type_holds() {
-    let programs = [
+    // The lambda holds another: the inner one in a type of the outer's body,
+    // in an expression of it, in a capture; a generic lambda; a local class
+    // and a static variable in the body; a member of a local class; a method.
+    let holders = [
         (
             "int g$() { return decltype([] { return decltype([] { M m; return m.v; }){}(); }){}(); }",
             "g$()::local(0)::operator()() const::local(0)",
@@ -518,9 +546,15 @@ fn wp611_what_a_lambda_in_a_type_holds() {
              int g$() { return K${}.h(); }",
             "K$::h()::local(0)",
         ),
-    ]
-    .map(|(uses, name)| (uses, "derived_changed", name));
-    check(&NEWER, "holds", MEMBER, &programs);
+    ];
+    programs.extend(holders.map(|(uses, name)| (uses, "derived_changed", name)));
+    check(&NEWER, "in-a-type", MEMBER, &programs);
+}
+
+/// `r` has a row on the unit `name`.
+fn changed(r: &Run, name: &str) {
+    let row = ("derived_changed".to_owned(), name.to_owned());
+    assert!(r.findings.contains(&row), "no row {row:?}: {r:?}");
 }
 
 /// Known loss: in a type written in a template the closure of the pattern
@@ -1363,12 +1397,12 @@ template<class T> struct S$<T, true> {
 /// does (digest §2.2). The body is reached through a standard library
 /// template, a virtual call, a conversion in a caller whose text does not
 /// change and a constant expression, in either direction, all in one image
-/// pair. The header is the one of `<memory>` that has `std::make_unique`: the
-/// whole of `<memory>` costs more than the ten programs.
+/// pair. `<memory>` would cost more than the ten programs, so the library's
+/// template is `std::pair`.
 #[test]
 fn wp611_a_body_in_one_image_is_refused_through_its_user() {
     const HEAD: &str = "\
-#include <bits/unique_ptr.h>
+#include <utility>
 namespace target { struct E { }; template<class T> char f(const T&, ...); }
 namespace NAME { int f(const target::E&, int); }
 struct M {
@@ -1385,13 +1419,13 @@ struct Base { virtual int go() { return 1; } virtual ~Base() { } };
     // The user whose row refuses the program, and the program.
     let programs = [
         (
-            "std::make_unique<Box$<target::E, L>, L &>(L &)::<definition>",
+            "std::pair<Box$<target::E, L>, int>::pair<L &, int, true>(L &, int &&)::<definition>",
             "template<class T, class X> struct Box$ {
     int v;
     template<class Q = T, typename en<S$<Q>::ok>::t = 0> Box$(const X& x) : v(0) { X c(x); v = c.m.v; }
     template<class Q = T, typename en<!S$<Q>::ok>::t = 0> Box$(const X&) : v(50) { }
 };
-int g$() { @ return std::make_unique<Box$<target::E, L>>(l)->v; }",
+int g$() { @ return std::pair<Box$<target::E, L>, int>(l, 0).first.v; }",
         ),
         (
             "make$<target::E>()::<definition>",
