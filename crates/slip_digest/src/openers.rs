@@ -256,71 +256,88 @@ pub(crate) fn asked(
         }
     }
     let changed = files.values().any(|edits| edits.directives().changed);
+    let others = if changed || wrote_directive {
+        by_directives(inc, changed, &read, &touched, owned)
+    } else {
+        HashMap::new()
+    };
+    AskedFor { read, others, wrote_directive }
+}
+
+/// [`AskedFor::others`]: the openers, those of `read` apart, that a directive
+/// decides which the change may have taken away (`changed`) or written
+/// (`touched` says where).
+fn by_directives(
+    inc: &Inclusions,
+    changed: bool,
+    read: &HashMap<Id, Vec<u32>>,
+    touched: &dyn Fn(Loc, Loc) -> bool,
+    owned: &mut dyn FnMut(FileId) -> bool,
+) -> HashMap<Id, Asked> {
+    let stream = &inc.stream;
     let mut others = HashMap::new();
-    if changed || wrote_directive {
-        // Whether an event stands in a file that a written `#include` brought
-        // in, and the names that this owned text or a written directive says.
-        let mut brought = Vec::with_capacity(stream.events.len());
-        let (mut depth, mut entering) = (0u32, false);
-        let (mut written, mut said) = (HashSet::new(), HashSet::new());
-        for event in &stream.events {
-            let name = match event.kind {
-                PpEventKind::Enter => {
-                    depth += u32::from(depth > 0 || entering);
-                    None
-                }
-                PpEventKind::Leave => {
-                    depth = depth.saturating_sub(1);
-                    None
-                }
-                PpEventKind::Define { def } => stream.defs.get(def as usize).map(|d| d.name),
-                PpEventKind::Undef { name, .. } | PpEventKind::Stack { name } => Some(name),
-                _ => None,
-            };
-            let here = touched(event.at, event.at);
-            entering = here && matches!(event.kind, PpEventKind::Inc { .. });
-            brought.push(depth > 0);
-            if let Some(name) = name.filter(|_| event.file.is_some_and(&mut *owned)) {
-                said.insert(name);
-                if here || depth > 0 {
-                    written.insert(name);
-                }
+    // Whether an event stands in a file that a written `#include` brought
+    // in, and the names that this owned text or a written directive says.
+    let mut brought = Vec::with_capacity(stream.events.len());
+    let (mut depth, mut entering) = (0u32, false);
+    let (mut written, mut said) = (HashSet::new(), HashSet::new());
+    for event in &stream.events {
+        let name = match event.kind {
+            PpEventKind::Enter => {
+                depth += u32::from(depth > 0 || entering);
+                None
             }
-        }
-        for (event, &brought) in stream.events.iter().zip(&brought) {
-            let (id, names) = match event.kind {
-                PpEventKind::Cond { cond, reads_lo, reads_hi, .. } => {
-                    let reads = stream.reads.get(reads_lo as usize..reads_hi as usize);
-                    (Id::Cond(cond), reads.unwrap_or_default().iter().map(|r| r.name).collect())
-                }
-                PpEventKind::Inc { row }
-                    if stream.incs.get(row as usize).is_some_and(|i| i.computed) =>
-                {
-                    let defs = stream.inc_defs.get(&row).into_iter().flatten();
-                    let name = |&d: &u32| stream.defs.get(d as usize).map(|d| d.name);
-                    (Id::Row(row), defs.filter_map(name).collect::<Vec<u32>>())
-                }
-                _ => continue,
-            };
-            if read.contains_key(&id) {
-                continue;
+            PpEventKind::Leave => {
+                depth = depth.saturating_sub(1);
+                None
             }
-            let ask = if !brought && names.iter().any(|name| written.contains(name))
-                || changed
-                    && (event.file.is_some_and(&mut *owned)
-                        || names.iter().any(|name| said.contains(name)))
-            {
-                Asked::IfReached
-            } else if changed && !names.is_empty() {
-                let text = |&name: &u32| stream.name_strs.get(name as usize).cloned();
-                Asked::IfOwned(names.iter().filter_map(text).collect())
-            } else {
-                continue;
-            };
-            others.insert(id, ask);
+            PpEventKind::Define { def } => stream.defs.get(def as usize).map(|d| d.name),
+            PpEventKind::Undef { name, .. } | PpEventKind::Stack { name } => Some(name),
+            _ => None,
+        };
+        let here = touched(event.at, event.at);
+        entering = here && matches!(event.kind, PpEventKind::Inc { .. });
+        brought.push(depth > 0);
+        if let Some(name) = name.filter(|_| event.file.is_some_and(&mut *owned)) {
+            said.insert(name);
+            if here || depth > 0 {
+                written.insert(name);
+            }
         }
     }
-    AskedFor { read, others, wrote_directive }
+    for (event, &brought) in stream.events.iter().zip(&brought) {
+        let (id, names) = match event.kind {
+            PpEventKind::Cond { cond, reads_lo, reads_hi, .. } => {
+                let reads = stream.reads.get(reads_lo as usize..reads_hi as usize);
+                (Id::Cond(cond), reads.unwrap_or_default().iter().map(|r| r.name).collect())
+            }
+            PpEventKind::Inc { row }
+                if stream.incs.get(row as usize).is_some_and(|i| i.computed) =>
+            {
+                let defs = stream.inc_defs.get(&row).into_iter().flatten();
+                let name = |&d: &u32| stream.defs.get(d as usize).map(|d| d.name);
+                (Id::Row(row), defs.filter_map(name).collect::<Vec<u32>>())
+            }
+            _ => continue,
+        };
+        if read.contains_key(&id) {
+            continue;
+        }
+        let ask = if !brought && names.iter().any(|name| written.contains(name))
+            || changed
+                && (event.file.is_some_and(&mut *owned)
+                    || names.iter().any(|name| said.contains(name)))
+        {
+            Asked::IfReached
+        } else if changed && !names.is_empty() {
+            let text = |&name: &u32| stream.name_strs.get(name as usize).cloned();
+            Asked::IfOwned(names.iter().filter_map(text).collect())
+        } else {
+            continue;
+        };
+        others.insert(id, ask);
+    }
+    others
 }
 
 /// Every opener at one of `places`, each time it was reached, in

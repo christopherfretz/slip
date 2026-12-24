@@ -402,9 +402,9 @@ pub(crate) struct OwnedState {
     /// the walk knows whether a rule matched a key of the translation unit
     /// (`spec/digest.md` §3.4, WP-180 fix round 3; `Walk::apply_pending_taints`).
     pub(crate) pending: Vec<Cause>,
-    /// The change turned a directive: the pending causes hold though no rule
-    /// matched a key.
-    pub(crate) turned: bool,
+    /// The first directive that the change turned: then the pending causes
+    /// hold though no rule matched a key.
+    pub(crate) turned: Option<Loc>,
     pending_opener: Option<(Vec<u8>, u64, u64)>,
     pending_groups: BTreeMap<PendingPlace, PendingEvidence>,
     /// The pending causes were applied.
@@ -1843,7 +1843,7 @@ impl Walk<'_> {
             let row = |&(row, _): &(u32, _)| Some((Id::Row(row), inc.rows.get(row as usize)?.hash));
             hits.extend(res.inclusions.iter().filter_map(row));
             let mut turned = self.turned_openers(inc, res, &hits);
-            self.owned_state.turned |= !turned.is_empty();
+            self.owned_state.turned = turned.first().map(|t| t.1);
             for (id, loc) in hits {
                 let read = turned.iter().position(|t| t.0 == id).map(|i| turned.remove(i).2);
                 if read.is_none() && self.closed_world() {

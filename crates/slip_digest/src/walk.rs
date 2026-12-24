@@ -2167,7 +2167,7 @@ fn run_decided<R>(
     if !w.rules.is_empty() {
         w.init_inclusions();
     }
-    if force || w.rule_matched.get() || w.owned_state.turned {
+    if force || w.rule_matched.get() || w.owned_state.turned.is_some() {
         w.apply_pending_taints();
     }
     crate::units::apply_taints(&w, &mut written);

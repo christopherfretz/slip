@@ -106,7 +106,7 @@ fn refused(rows: &[Row], std: &str, overlay: bool, world: &[&str]) -> BTreeSet<S
         {
             let case = format!("{name}-{place}");
             let group = format!("{}/{case}/group.h", &place[..3]);
-            let pushed = if name.starts_with("p") { PUSHED } else { "" };
+            let pushed = if name.starts_with('p') { PUSHED } else { "" };
             let text = format!(
                 "#pragma once\n{pushed}{}namespace {{-old-}}{{+fresh+}} {{ struct T; }}\n",
                 hook.replace("GROUP", &format!("../{group}"))
