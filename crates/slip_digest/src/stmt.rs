@@ -179,6 +179,16 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> Option<StmtId> {
     }
     let n = *w.ast.stmts.get(st);
     let kind = n.kind();
+    // The classes first declared inside the statement (§6 "Placed classes"),
+    // before its rows, whose types name them. A `DeclStmt` has them in its
+    // list.
+    let placed = crate::placed::in_statement(w.ast, st);
+    if !placed.is_empty() {
+        s.uv(u64::from(walk_row::PLACED)).count(placed.len());
+        for d in placed {
+            crate::local::write_decl(w, s, d);
+        }
+    }
     // kind: enum StmtKind, the node's tag.
     s.tag(stmt_kind::row(&kind));
     // loc: out. (`flags` is gone from Kiln, WP-2026.)
@@ -189,8 +199,9 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> Option<StmtId> {
             None
         }
         StmtKind::DeclStmt => {
-            // DeclStmt.a: decl*.
+            // DeclStmt.a: decl*, with the classes first declared inside it.
             let ds: Vec<DeclId> = list(w, s, a, Cause::Unaccounted("StmtNode/DeclStmt.a"));
+            let ds = crate::placed::declarations(w.ast, st, ds);
             s.count(ds.len());
             for d in ds {
                 crate::local::write_decl(w, s, d);

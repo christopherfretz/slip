@@ -2068,8 +2068,9 @@ is the owner of what its own body or initialiser declares.
   A local type has a key: its parent is its owner and its name is
   `local(n)`, `n` counting the local types of that owner in the order
   the walk of the owner's stream meets their **declarations** (the
-  declaration statement of a class or enumeration; the
-  lambda-expression of a closure). A reference never numbers a local
+  declaration statement of a class or enumeration, or the statement an
+  elaborated type specifier first declares it in,
+  `digest-kinds.md` §6 "Placed classes"; the lambda-expression of a closure). A reference never numbers a local
   type: a function's own return type can name one before the body is
   walked. The members of a local type have ordinary keys under it.
 - A local type is digested in place, at its declaration, in the stream
@@ -3386,7 +3387,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  16; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3879,6 +3880,13 @@ and a reader must not take that for "none", so it refuses the older number
 and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
+
+WP-652 numbers and writes a class that an elaborated type specifier first
+declares in a block (`spec/digest-kinds.md` §6 "Placed classes") and moves
+`scheme` to **16**; the numbers between belong to changes that land apart. The
+function that holds such a class was indeterminate, or had the class numbered
+at a later declaration, or missed it (in C). A store that says so must not meet
+one that does not. No byte changes for a function without such a class.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
