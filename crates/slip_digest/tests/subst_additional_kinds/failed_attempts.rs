@@ -126,7 +126,7 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
         template<class T> void candidate(T);
         R<int> r;";
     let rules = RuleTable::empty();
-    let attempted = |step, outcome, unaccounted| {
+    let attempted_for = |step, outcome, unaccounted, reason| {
         inspect(
             SRC,
             &rules,
@@ -148,7 +148,7 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
                 let failure = (outcome == SubstOutcome::Failed).then_some(SubstFail {
                     entry: None,
                     child: SubstFail::NO_CHILD,
-                    reason: FailReason::MISMATCH,
+                    reason,
                 });
                 refs.commit_subst_with_account(
                     SubstKind::Deduction,
@@ -169,6 +169,9 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
             }),
         )
     };
+    let attempted = |step, outcome, unaccounted| {
+        attempted_for(step, outcome, unaccounted, FailReason::MISMATCH)
+    };
     let rejected = attempted(DeductionStep::Deduce, SubstOutcome::Rejected, 0);
     let failed = attempted(DeductionStep::Deduce, SubstOutcome::Failed, 0);
     let different_step = attempted(DeductionStep::Post, SubstOutcome::Rejected, 0);
@@ -182,6 +185,16 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
     }
     assert_eq!(deduction_changes(&rejected, &failed), 1, "same identity, changed outcome");
     assert_eq!(deduction_changes(&rejected, &different_step), 2, "distinct step identities");
+    // WP-630: another reason is another digest, also for two diagnostics that are
+    // neighbours in Kiln's list, by whose position Kiln records them.
+    let because = |reason| {
+        let reason = FailReason::from_raw(reason).expect("a diagnostic");
+        attempted_for(DeductionStep::Deduce, SubstOutcome::Failed, 0, reason)
+    };
+    let [first, second] = [0, 1].map(because);
+    assert_verdict(&first, &because(0), VerdictKind::Verified, &[]);
+    assert_eq!(deduction_changes(&first, &second), 1, "same identity, another diagnostic");
+    assert_eq!(deduction_changes(&failed, &first), 1, "same identity, no diagnostic");
 
     for outcome in [SubstOutcome::Failed, SubstOutcome::Rejected] {
         let incomplete = attempted(DeductionStep::Deduce, outcome, 1);
