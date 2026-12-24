@@ -3465,6 +3465,8 @@ mod lost_calls;
 
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
+#[path = "migrate_run/partial_selection.rs"]
+mod partial_selection;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
@@ -3674,6 +3676,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/partial_selection_refusal_fields.rs"]
+mod partial_selection_refusal_fields;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]

@@ -386,7 +386,76 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
     };
 
-    let sel_indices = selected_indices(&plan, &a.run, err);
+    let judged_mode = a.site_ladders;
+    let sel_indices = if judged_mode {
+        let mut sink = std::io::sink();
+        selected_indices(&plan, &a.run, &mut sink)
+    } else {
+        selected_indices(&plan, &a.run, err)
+    };
+    if judged_mode && sel_indices.len() < plan.observers.len() {
+        let selected_set: BTreeSet<usize> = sel_indices.iter().copied().collect();
+        let first_unselected = plan
+            .observers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !selected_set.contains(i))
+            .map(|(_, o)| o.main.path.as_slice())
+            .min()
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .unwrap_or_default();
+        let not_selected = plan.observers.len() - sel_indices.len();
+        let total = plan.observers.len();
+        let tool = commands::tool();
+        if let Some(patch_path) = &a.patch {
+            write_file_atomic(patch_path, b"")?;
+        }
+        if let Some(decl_path) = &a.declared
+            && let Err(e) = fs::remove_file(decl_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(Failure::Input(format!(
+                "migrate run: remove {}: {e}",
+                decl_path.display()
+            )));
+        }
+        if let Some(vfs_path) = &a.vfs {
+            match fs::remove_file(vfs_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(Failure::Input(format!(
+                        "migrate run: remove {}: {e}",
+                        vfs_path.display()
+                    )));
+                }
+            }
+        }
+        if let Some(summary_path) = &a.summary {
+            let doc = render_incomplete_selection_summary_json(
+                &plan_id,
+                plan.closed_world,
+                &tool,
+                &rule,
+                a.max_rounds,
+                not_selected,
+                total,
+                &first_unselected,
+            );
+            let text = json::write_pretty(&doc)
+                .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
+            write_file_atomic(summary_path, text.as_bytes())?;
+        }
+        let _ = writeln!(
+            err,
+            "slip: migrate run: incomplete_verification: {not_selected} of {total} command(s) of \
+             the database not selected (first: {first_unselected}); a judged run cannot verify part of \
+             a database because a command outside the selection may read an owned file; pass the \
+             whole database without `--only` (or `--limit`) and choose what may change with \
+             `--owned`",
+        );
+        return Ok(status::USAGE);
+    }
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
     let files_bytes = ownership.to_bytes();
@@ -4157,6 +4226,38 @@ fn phase_val(m: &PhaseMetrics) -> Value {
         ("wall_ns", json_u64(m.wall_ns)),
         ("peak_rss_max", json_u64(m.peaks.max)),
         ("peak_rss_sum", json_u64(m.peaks.sum)),
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_incomplete_selection_summary_json(
+    plan_id: &Digest,
+    closed_world: bool,
+    tool: &slip_cdb::plan::Tool,
+    rule: &MigrateRule,
+    max_rounds: u64,
+    unselected_commands: usize,
+    total_commands: usize,
+    first_unselected: &str,
+) -> Value {
+    json_obj(vec![
+        ("plan", Value::Str(plan_id.to_string())),
+        ("closed_world", Value::Bool(closed_world)),
+        ("tool_slip", Value::Str(tool.slip.clone())),
+        ("tool_kiln", Value::Str(tool.kiln.clone())),
+        ("from", Value::Str(MigrateRule::format_path(&rule.from))),
+        ("to", Value::Str(MigrateRule::format_path(&rule.to))),
+        ("max_rounds", json_u64(max_rounds)),
+        ("rounds_run", json_u64(0)),
+        ("stop_reason", Value::Str("incomplete_verification".to_owned())),
+        ("plan_state", Value::Str("incomplete".to_owned())),
+        ("overlay", Value::Null),
+        ("changed_files", Value::Array(Vec::new())),
+        ("unselected_commands", json_u64(unselected_commands as u64)),
+        ("total_commands", json_u64(total_commands as u64)),
+        ("first_unselected", Value::Str(first_unselected.to_owned())),
+        ("rounds", Value::Array(Vec::new())),
+        ("units", Value::Array(Vec::new())),
     ])
 }
 
