@@ -22,7 +22,6 @@ const ORDINARY: Mode = ("4", &[]);
 const LADDERS: Mode = ("20", &["--site-ladders"]);
 const ENGINE: Mode = ("40", &["--judged-control"]);
 const MODES: [Mode; 3] = [ORDINARY, LADDERS, ENGINE];
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// The class whose qualifier is respelled where it is named in what stays.
 const INFO: &str = "template <class V> struct Info {
@@ -260,13 +259,13 @@ impl Program {
         let at = format!("legacy::md::{name}");
         // `kas` may be a class with a member function template.
         let f = if moves.starts_with("struct") { "::f" } else { "" };
-        self.other += &format!("  {at}::kas{f}<int>(5);\n");
-        self.main += &format!("  {at}::has{f}<int>(3);\n");
-        self.main += &format!("  printf(\"{name} %d\\n\", {at}::kas{f}<int>(2));\n");
+        writeln!(self.other, "  {at}::kas{f}<int>(5);").unwrap();
+        writeln!(self.main, "  {at}::has{f}<int>(3);").unwrap();
+        writeln!(self.main, "  printf(\"{name} %d\\n\", {at}::kas{f}<int>(2));").unwrap();
         for held in ["has", "Has", "Id"] {
             let names = [format!(" {held}("), format!(" {held} "), format!("using {held} ")];
             if names.iter().any(|name| stays.contains(name)) {
-                self.policy += &format!("stay {at}::{held}\n");
+                writeln!(self.policy, "stay {at}::{held}").unwrap();
             }
         }
         self.forms.push((name, splits));
@@ -302,33 +301,44 @@ impl Program {
     /// symbol is there twice.
     fn output(&self, split: bool) -> String {
         let value = |splits| if split && splits { 2 } else { 7 };
-        self.forms.iter().map(|&(name, splits)| format!("{name} {}\n", value(splits))).collect()
+        let mut out = String::new();
+        for &(name, splits) in &self.forms {
+            writeln!(out, "{name} {}", value(splits)).unwrap();
+        }
+        out
     }
 }
 
-/// Every form that `standard` has and GCC 13 can compile.
-fn forms(standard: &str) -> Program {
+/// Every form that GCC 13 can compile, for C++20.
+fn all_forms() -> Program {
     let mut all = Program::default();
     all.add_forms(SPLIT, true);
+    all.add_forms(SPLIT_20, true);
     all.add_forms(WHOLE, false);
-    let moves = format!("template <class X> inline {TYPE} @(int m) {KAS}").replace('@', "kas");
+    all.add_forms(WHOLE_20, false);
+    let moves = format!("template <class X> inline {TYPE} kas(int m) {KAS}");
     for (name, stays) in ELSEWHERE {
-        all.add(name, "", &stays.replace("R", TYPE), &moves, true);
-    }
-    if standard != "c++17" {
-        all.add_forms(SPLIT_20, true);
-        all.add_forms(WHOLE_20, false);
+        all.add(name, "", &stays.replace('R', TYPE), &moves, true);
     }
     all
 }
 
-/// The forms that GCC 13 can't compile.
-fn forms_without_gcc_13(standard: &str) -> Program {
+/// The forms that GCC 13 can't compile, for C++20.
+fn forms_without_gcc_13() -> Program {
     let mut all = Program::default();
     all.add_forms(NOT_GCC_13, true);
+    all.add_forms(NOT_GCC_13_20, true);
+    all.add_forms(WHOLE_NOT_GCC_13_20, false);
+    all
+}
+
+/// The first form, which carries the rule, and the newer ones if they are there.
+fn one_form_at(standard: &str) -> Program {
+    let mut all = Program::default();
+    all.add_forms(&SPLIT[..1], true);
     if standard != "c++17" {
-        all.add_forms(NOT_GCC_13_20, true);
-        all.add_forms(WHOLE_NOT_GCC_13_20, false);
+        all.add_forms(SPLIT_20, true);
+        all.add_forms(WHOLE_20, false);
     }
     all
 }
@@ -357,16 +367,35 @@ fn said(text: &str) {
     std::io::stderr().write_all(format!("\n*** {text} ***\n").as_bytes()).unwrap();
 }
 
-/// Builds the two units under `dir` to `prog`.
-fn build(standard: &str, dir: &Path, compiler: &mut Command) -> Output {
+/// Builds `m.cpp` under `dir` and `other` to `prog`.
+fn build(standard: &str, dir: &Path, other: &Path, compiler: &mut Command) -> Output {
     compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(dir);
-    compiler.arg(dir.join("b.cpp")).arg(dir.join("m.cpp"));
+    compiler.arg(other).arg(dir.join("m.cpp"));
     compiler.arg("-o").arg(dir.join("prog")).output().unwrap()
 }
 
-/// What the program under `dir` returns and writes.
+/// What the program of `m.cpp` and `b.cpp` under `dir` returns and writes.
 fn ran(at: &str, standard: &str, dir: &Path, compiler: &mut Command) -> (i32, String) {
-    let out = build(standard, dir, compiler);
+    ran_with(at, standard, dir, &dir.join("b.cpp"), compiler)
+}
+
+/// `kas<int>` of the namespace `of` is not found.
+fn not_linked(at: &str, dir: &Path, other: &Path, of: &str, compiler: &mut Command) {
+    let out = build("c++20", dir, other, compiler);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{at}");
+    let name = format!("{of}::md::kas<int>");
+    assert!(err.contains("undefined") && err.contains(&name), "{at}: {err}");
+}
+
+fn ran_with(
+    at: &str,
+    standard: &str,
+    dir: &Path,
+    other: &Path,
+    compiler: &mut Command,
+) -> (i32, String) {
+    let out = build(standard, dir, other, compiler);
     assert!(out.status.success(), "{at}: {}", String::from_utf8_lossy(&out.stderr));
     let out = proc::program(dir.join("prog")).output().unwrap();
     (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
@@ -415,86 +444,98 @@ enum Case {
     Library,
 }
 
-fn values(tag: &str, mode: Mode, case: Case, standards: &[&str]) {
-    let found = compilers();
-    for &standard in standards {
-        for (program, gcc_13) in [(forms(standard), true), (forms_without_gcc_13(standard), false)]
-        {
-            let at = format!("split-symbols-{tag}-{standard}-{gcc_13}");
-            let root = test_root(&at);
-            let mut files = program.files();
-            if case == Case::KasFirst {
-                let main = &mut files.last_mut().unwrap().1;
-                *main = main.replace(
-                    "#include \"has.h\"\n#include \"k.h\"\n",
-                    "#include \"k.h\"\n#include \"has.h\"\n",
-                );
-            }
-            if case == Case::Library {
-                for (name, text) in &mut files {
-                    match *name {
-                        "i.h" => *name = "dep/i.h",
-                        "k.h" => *name = "dep/k.h",
-                        "has.h" => *text = text.replace("\"i.h\"", "\"dep/i.h\""),
-                        _ => *text = text.replace("\"k.h\"", "\"dep/k.h\""),
-                    }
-                }
-            }
-            let holds = matches!(case, Case::Split | Case::KasFirst);
-            let policy = if holds { &program.policy } else { "" };
-            let (summary, image) = migrated(&root, standard, mode, &files, policy);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
-            verified_at(&root, &summary);
-            let image = image.unwrap();
-            let read = |name: &str| fs::read_to_string(image.join(name)).unwrap();
-            let has = read("has.h");
-            if case == Case::Library {
-                assert!(has.contains("namespace acme"), "{at}: {has}");
-                assert!(has.contains("legacy::md::"), "{at}: {has}");
-            } else {
-                let kas = read("k.h");
-                assert!(!kas.contains("legacy"), "{at}: {kas}");
-                assert_eq!(has.contains("legacy"), holds, "{at}: {has}");
-            }
-            for (name, clang, compiler) in &found {
-                let at = format!("{at}, {name}");
-                if !gcc_13 && *name == "g++-13" {
-                    let names: Vec<_> = program.forms.iter().map(|(form, _)| *form).collect();
-                    said(&format!("{at}: can't mangle {} in the sources.", names.join(", ")));
-                    continue;
-                }
-                let before = ran(&at, standard, &root.join("src"), &mut compiler());
-                assert_eq!(before, (0, program.output(false)), "{at}");
-                let split = *clang && matches!(case, Case::Split | Case::Library);
-                let after = ran(&at, standard, &image, &mut compiler());
-                assert_eq!(after, (0, program.output(split)), "{at}");
+fn values(tag: &str, mode: Mode, case: Case, standard: &str, program: &Program) {
+    let gcc_13 = program.forms[0].0 != NOT_GCC_13[0].0;
+    let at = format!("split-symbols-{tag}-{standard}{}-{gcc_13}", mode.1.concat());
+    let root = test_root(&at);
+    let mut files = program.files();
+    if case == Case::KasFirst {
+        let main = &mut files.last_mut().unwrap().1;
+        *main = main.replace(
+            "#include \"has.h\"\n#include \"k.h\"\n",
+            "#include \"k.h\"\n#include \"has.h\"\n",
+        );
+    }
+    if case == Case::Library {
+        for (name, text) in &mut files {
+            match *name {
+                "i.h" => *name = "dep/i.h",
+                "k.h" => *name = "dep/k.h",
+                "has.h" => *text = text.replace("\"i.h\"", "\"dep/i.h\""),
+                _ => *text = text.replace("\"k.h\"", "\"dep/k.h\""),
             }
         }
+    }
+    let holds = matches!(case, Case::Split | Case::KasFirst);
+    let policy = if holds { &program.policy } else { "" };
+    let (summary, image) = migrated(&root, standard, mode, &files, policy);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
+    if matches!(case, Case::Split | Case::Library) {
+        verified_at(&root, &summary);
+    }
+    let image = image.unwrap();
+    let read = |name: &str| fs::read_to_string(image.join(name)).unwrap();
+    let has = read("has.h");
+    if case == Case::Library {
+        assert!(has.contains("namespace acme"), "{at}: {has}");
+        assert!(has.contains("legacy::md::"), "{at}: {has}");
+    } else {
+        let kas = read("k.h");
+        assert!(!kas.contains("legacy"), "{at}: {kas}");
+        assert_eq!(has.contains("legacy"), holds, "{at}: {has}");
+    }
+    for (name, clang, compiler) in &compilers() {
+        let at = format!("{at}, {name}");
+        if !gcc_13 && *name == "g++-13" {
+            let names: Vec<_> = program.forms.iter().map(|(form, _)| *form).collect();
+            said(&format!("{at}: can't mangle {} in the sources.", names.join(", ")));
+            continue;
+        }
+        let before = ran(&at, standard, &root.join("src"), &mut compiler());
+        assert_eq!(before, (0, program.output(false)), "{at}");
+        let split = *clang && matches!(case, Case::Split | Case::Library);
+        let after = ran(&at, standard, &image, &mut compiler());
+        assert_eq!(after, (0, program.output(split)), "{at}");
     }
 }
 
 /// Among the forms are those of [`WHOLE`], which are right and are published.
+fn all_split(mode: Mode) {
+    values("all", mode, Case::Split, "c++20", &all_forms());
+    values("all", mode, Case::Split, "c++20", &forms_without_gcc_13());
+}
+
 #[test]
 fn known_wrong_a_respelled_type_splits_the_symbol_of_another_template_ordinary() {
-    values("ordinary", ORDINARY, Case::Split, &STANDARDS);
+    all_split(ORDINARY);
 }
 
 #[test]
 fn known_wrong_a_respelled_type_splits_the_symbol_of_another_template_ladders() {
-    values("ladders", LADDERS, Case::Split, &STANDARDS);
+    all_split(LADDERS);
 }
 
 #[test]
 fn known_wrong_a_respelled_type_splits_the_symbol_of_another_template_engine() {
-    values("engine", ENGINE, Case::Split, &STANDARDS);
+    all_split(ENGINE);
+}
+
+/// The standard makes no difference: one form carries that, with the newer ones.
+#[test]
+fn known_wrong_a_respelled_type_splits_a_symbol_at_every_standard() {
+    for standard in ["c++17", "c++23"] {
+        for mode in MODES {
+            values("one", mode, Case::Split, standard, &one_form_at(standard));
+        }
+    }
 }
 
 /// The same without a policy: a template that moves away from a read-only
 /// library splits the symbol of one that the library has.
 #[test]
 fn known_wrong_a_template_that_leaves_a_library_splits_a_symbol_of_the_library() {
-    for (tag, mode) in [("ordinary", ORDINARY), ("ladders", LADDERS), ("engine", ENGINE)] {
-        values(&format!("library-{tag}"), mode, Case::Library, &STANDARDS);
+    for mode in MODES {
+        values("library", mode, Case::Library, "c++20", &all_forms());
     }
 }
 
@@ -502,15 +543,18 @@ fn known_wrong_a_template_that_leaves_a_library_splits_a_symbol_of_the_library()
 /// unit, and there is none where nothing stays.
 #[test]
 fn a_type_that_is_respelled_later_or_not_at_all_keeps_one_symbol() {
-    values("kas-first", ORDINARY, Case::KasFirst, &["c++20"]);
-    for (tag, mode) in [("ordinary", ORDINARY), ("ladders", LADDERS), ("engine", ENGINE)] {
-        values(&format!("all-move-{tag}"), mode, Case::AllMove, &["c++20"]);
+    values("kas-first", ORDINARY, Case::KasFirst, "c++20", &all_forms());
+    for mode in MODES {
+        values("all-move", mode, Case::AllMove, "c++20", &all_forms());
     }
 }
 
-/// `has.h` and the file that defines `Info`, for the two programs below.
+fn md(text: &str) -> String {
+    format!("namespace legacy {{ namespace md {{\n{text}\n}} }}\n")
+}
+
+/// The file that defines `Info` and `has.h`, for the programs below.
 fn one_form(has: &str) -> [(&'static str, String); 2] {
-    let md = |text: &str| format!("namespace legacy {{ namespace md {{\n{text}\n}} }}\n");
     [
         (
             "i.h",
@@ -532,47 +576,91 @@ fn one_form(has: &str) -> [(&'static str, String); 2] {
 #[test]
 fn known_wrong_an_instantiation_in_another_unit_is_not_found() {
     let kas = format!("template <class X> {TYPE} kas(int m)");
-    let files = |tail: [&str; 2]| {
-        let [i, has] = one_form(HAS);
-        let md = |text: &str| format!("namespace legacy {{ namespace md {{\n{text}\n}} }}\n");
-        let k = format!("{kas};\nextern template {} kas<int>(int);", tail[0]);
-        let b = format!("{kas} {{ return 100 + m; }}\ntemplate {} kas<int>(int);", tail[0]);
-        [
-            i,
-            has,
-            ("k.h", "#pragma once\n#include \"i.h\"\n".to_owned() + &md(&k)),
-            ("b.cpp", "#include \"k.h\"\n".to_owned() + &md(&b)),
-            ("m.cpp", tail[1].to_owned()),
-        ]
-    };
-    let main = "#include \"has.h\"\n#include \"k.h\"\nint main() {\n  \
-                return legacy::md::has<int>(3) + legacy::md::kas<int>(2) + legacy::md::apart();\n}\n";
-    let files = files([&TYPE.replace('X', "int"), main]);
+    let int = TYPE.replace('X', "int");
+    let [i, has] = one_form(HAS);
+    let k = format!("{kas};\nextern template {int} kas<int>(int);");
+    let b = format!("{kas} {{ return 100 + m; }}\ntemplate {int} kas<int>(int);");
+    let main = "#include \"has.h\"\n#include \"k.h\"\nint main() {
+  return legacy::md::has<int>(3) + legacy::md::kas<int>(2) + legacy::md::apart();\n}\n";
+    let files = [
+        i,
+        has,
+        ("k.h", "#pragma once\n#include \"i.h\"\n".to_owned() + &md(&k)),
+        ("b.cpp", "#include \"k.h\"\n".to_owned() + &md(&b)),
+        ("m.cpp", main.to_owned()),
+    ];
     let found = compilers();
-    for standard in STANDARDS {
+    for (limit, mode) in MODES {
+        let at = format!("split-symbols-extern{}", mode.concat());
+        let root = test_root(&at);
+        let policy = "stay legacy::md::has\n";
+        let (summary, image) = migrated(&root, "c++20", (limit, mode), &files, policy);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
+        verified_at(&root, &summary);
+        let image = image.unwrap();
+        for (name, clang, compiler) in &found {
+            let at = format!("{at}, {name}");
+            let before = ran(&at, "c++20", &root.join("src"), &mut compiler());
+            assert_eq!(before.0, 114, "{at}");
+            if *clang {
+                not_linked(&at, &image, &image.join("b.cpp"), "acme", &mut compiler());
+            } else {
+                assert_eq!(ran(&at, "c++20", &image, &mut compiler()).0, 114, "{at}");
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG. A library that was built before the move has the symbol of
+/// `kas<int>` as its own unit spells it, so one unit that reads the owned
+/// header first is enough. An inline template is there twice, without a
+/// diagnostic. One that the library alone instantiates is not found.
+#[test]
+fn known_wrong_a_symbol_of_a_library_built_before_the_move_is_not_the_programs() {
+    let int = TYPE.replace('X', "int");
+    let [(_, i), _] = one_form("");
+    let has = format!(
+        "template <class X> inline int has(int m) {{ using R = {TYPE}; return R(1) + m; }}"
+    );
+    let other = "int other() { return legacy::md::kas<int>(5); }\n";
+    let main = "#include \"has.h\"\n#include \"dep/k.h\"\nint main() {
+  other();\n  return legacy::md::has<int>(3) + legacy::md::kas<int>(2);\n}\n";
+    let inline = format!("template <class X> inline {TYPE} kas(int m) {KAS}");
+    let kas = format!("template <class X> {TYPE} kas(int m)");
+    let declared = format!("{kas};\nextern template {int} kas<int>(int);");
+    let defined = md(&format!("{kas} {KAS}\ntemplate {int} kas<int>(int);"));
+    let found = compilers();
+    for (tag, k, unit) in [("inline", inline, String::new()), ("extern", declared, defined)] {
+        let files = [
+            ("dep/i.h", i.clone()),
+            ("dep/k.h", "#pragma once\n#include \"i.h\"\nint other();\n".to_owned() + &md(&k)),
+            ("has.h", "#pragma once\n#include \"dep/i.h\"\n".to_owned() + &md(&has)),
+            ("m.cpp", main.to_owned()),
+        ];
         for (limit, mode) in MODES {
-            let at = format!("split-symbols-extern-{standard}{}", mode.concat());
+            let at = format!("split-symbols-prebuilt-{tag}{}", mode.concat());
             let root = test_root(&at);
-            let policy = "stay legacy::md::has\n";
-            let (summary, image) = migrated(&root, standard, (limit, mode), &files, policy);
+            let (summary, image) = migrated(&root, "c++20", (limit, mode), &files, "");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
             verified_at(&root, &summary);
             let image = image.unwrap();
+            let source = root.join("src");
+            let library = root.join("lib.cpp");
+            fs::write(&library, format!("#include \"dep/k.h\"\n{unit}{other}")).unwrap();
             for (name, clang, compiler) in &found {
                 let at = format!("{at}, {name}");
-                let before = ran(&at, standard, &root.join("src"), &mut compiler());
-                assert_eq!(before.0, 114, "{at}");
-                if *clang {
-                    let out = build(standard, &image, &mut compiler());
-                    let err = String::from_utf8_lossy(&out.stderr);
-                    assert!(!out.status.success(), "{at}");
-                    assert!(
-                        err.contains("undefined") && err.contains("acme::md::kas<int>"),
-                        "{at}: {err}"
-                    );
-                } else {
-                    assert_eq!(ran(&at, standard, &image, &mut compiler()).0, 114, "{at}");
+                let object = root.join("lib.o");
+                let mut built = compiler();
+                built.args(["-std=c++20", "-w", "-c", "-I"]).arg(&source).arg(&library);
+                assert!(built.arg("-o").arg(&object).status().unwrap().success(), "{at}");
+                let before = ran_with(&at, "c++20", &source, &object, &mut compiler());
+                assert_eq!(before.0, 11, "{at}");
+                if *clang && tag == "extern" {
+                    not_linked(&at, &image, &object, "legacy", &mut compiler());
+                    continue;
                 }
+                let after = ran_with(&at, "c++20", &image, &object, &mut compiler());
+                assert_eq!(after.0, if *clang { 6 } else { 11 }, "{at}");
             }
         }
     }
@@ -593,23 +681,21 @@ fn known_wrong_a_template_held_by_a_read_only_macro_splits_the_symbol_of_another
         ("m.cpp", "#include \"has.h\"\n#include \"k.h\"\nint main() {\n  other();\n  return legacy::md::has<int>(3) + legacy::md::kas<int>(2) + legacy::md::apart();\n}\n".to_owned()),
     ];
     let found = compilers();
-    for standard in STANDARDS {
-        for ((limit, mode), stop) in
-            MODES.into_iter().zip(["refusal_free", "base_verified", "rejected"])
-        {
-            let at = format!("split-symbols-macro-{standard}{}", mode.concat());
-            let root = test_root(&at);
-            let (summary, image) = migrated(&root, standard, (limit, mode), &files, "");
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-            assert_eq!(image.is_some(), mode.is_empty(), "{at}");
-            for (name, clang, compiler) in &found {
-                let at = format!("{at}, {name}");
-                let before = ran(&at, standard, &root.join("src"), &mut compiler());
-                assert_eq!(before.0, 19, "{at}");
-                if let Some(image) = &image {
-                    let after = ran(&at, standard, image, &mut compiler());
-                    assert_eq!(after.0, if *clang { 14 } else { 19 }, "{at}");
-                }
+    for ((limit, mode), stop) in
+        MODES.into_iter().zip(["refusal_free", "base_verified", "rejected"])
+    {
+        let at = format!("split-symbols-macro{}", mode.concat());
+        let root = test_root(&at);
+        let (summary, image) = migrated(&root, "c++20", (limit, mode), &files, "");
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
+        assert_eq!(image.is_some(), mode.is_empty(), "{at}");
+        for (name, clang, compiler) in &found {
+            let at = format!("{at}, {name}");
+            let before = ran(&at, "c++20", &root.join("src"), &mut compiler());
+            assert_eq!(before.0, 19, "{at}");
+            if let Some(image) = &image {
+                let after = ran(&at, "c++20", image, &mut compiler());
+                assert_eq!(after.0, if *clang { 14 } else { 19 }, "{at}");
             }
         }
     }

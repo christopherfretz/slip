@@ -4696,19 +4696,26 @@ With g++ 13 and 14 each of these programs keeps one symbol and its value.
   symbol (the function's own `noexcept`, a default template argument, the
   body, the type of a variable).
 - With `k.h` before `has.h` in the first unit, nothing splits.
+- Where `kas` is a library's that was built before the move, that object has
+  the old symbol, and one unit that reads the owned header first is enough
+  (seen at C++20). An inline `kas` is then there twice, with no diagnostic;
+  one that only the library instantiates (`extern template`) is not found at
+  link.
 
 The reading that fits these results: Clang writes such an operand as the
 source spells it, equal types are one type in a unit, and the spelling that
 comes first names every function with that type. A requires-clause is
 written as spelled too, but no two templates were seen to share one. The
-tests are those of `migrate_run/split_symbols.rs`. No refusal guards against
-this. The planner alone refuses one shape, an unresolved call
+tests are those of `migrate_run/split_symbols.rs`: every form at C++20, one
+of them also at C++17 and C++23. No refusal guards against this. The planner
+alone refuses one shape, an unresolved call
 (`rq_wp4464_dependent_operand_refused`, `spell_rejected`: Kiln records no
-found entity for it), but `slip migrate run` finds the name in the image, and
-publishes the two programs of that test, wrong. The harness's link check fails
-closed on a split (`rq_link_oracle_wp4464_first_spelling_fails_closed`), but
-it is test code. Removal: open. Kiln WP-4464 asks for the spelling that the
-symbol has for each dependent operand.
+found entity for it), but `slip migrate run` finds the name in the image,
+and publishes the two programs of that test, wrong. The harness's link check
+fails closed on a split
+(`rq_link_oracle_wp4464_first_spelling_fails_closed`), but it is test code.
+Removal: open. Kiln WP-4464 asks for the spelling that the symbol has for
+each dependent operand.
 
 ### 11.5 Admissibility and the written identifiers
 
