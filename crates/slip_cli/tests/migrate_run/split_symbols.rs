@@ -17,6 +17,9 @@ use super::*;
 use std::io::Write as _;
 use std::process::{Command, Output};
 
+#[path = "zz_split_forms.rs"]
+mod zz_split_forms;
+
 type Mode = (&'static str, &'static [&'static str]);
 const ORDINARY: Mode = ("4", &[]);
 const LADDERS: Mode = ("20", &["--site-ladders"]);
