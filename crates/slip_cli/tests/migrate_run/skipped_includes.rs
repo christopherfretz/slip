@@ -404,16 +404,17 @@ impl Did {
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{what}: {}", self.text);
         let Some(row) = row.filter(|_| engine) else { return };
         for said in self.rows(what) {
-            let post = said.get("post").and_then(|p| get_str(p, "what")).unwrap();
+            let post = said.get("evidence").and_then(|e| get_str(e.get("post")?, "what")).unwrap();
             assert!(post.contains(row), "{what}: {post}");
         }
     }
 
-    /// The rows of the one reader the engine did not accept.
+    /// The rows of the one reader for which the engine refused its first image.
     fn rows(&self, what: &str) -> &[Value] {
         let rounds = rounds_of(&self.summary);
         let control = rounds.last().and_then(|r| r.get("site_ladders")?.get("judged_control"));
-        let readers = control.and_then(|c| c.get("stopped_by_verify_alone")?.as_array()).unwrap();
+        let first = control.and_then(|c| c.get("stays")?.as_array()?.first()).unwrap();
+        let readers = first.get("unpublished").and_then(|u| u.get("readers")?.as_array()).unwrap();
         let [reader] = readers else { panic!("{what}: {readers:?}") };
         let rows = reader.get("rows").and_then(Value::as_array).unwrap();
         assert!(!rows.is_empty(), "{what}");
@@ -549,7 +550,8 @@ fn framework(name: &str) {
 /// `program` includes `<string>`: published at C++17 with the reader
 /// accepted. Since C++20 the front end does not say what some substitutions
 /// in the standard library's concepts depend on, so the reader is not
-/// accepted, whatever the library skips. No row is a skipped include's.
+/// accepted, whatever the library skips. No row is a skipped include's. In the
+/// engine all that the reader has stays then, and nothing is left to publish.
 fn reads_string(program: &Program<'_>, name: &str) {
     const UNACCOUNTED: &str = "unaccounted substitution/";
     program.every(name, &[], |what, did| {
@@ -557,7 +559,7 @@ fn reads_string(program: &Program<'_>, name: &str) {
         if what.contains(STANDARDS[0]) {
             did.is_published(what, (8, 8));
         } else if judged(what) {
-            did.is_withheld(what, "rejected", Some(UNACCOUNTED));
+            did.is_withheld(what, "base_verified", Some(UNACCOUNTED));
         } else {
             did.has_value(what, (8, 8));
             assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);

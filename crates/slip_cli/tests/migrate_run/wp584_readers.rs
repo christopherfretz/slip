@@ -107,13 +107,7 @@ impl Judged {
     }
 
     /// The rows of each rejected reader: the reason, and the kind or the
-    /// message of its evidence.
-    fn rejected(&self) -> BTreeMap<&str, Vec<(&str, &str)>> {
-        self.stopped("rejected")
-    }
-
-    /// The rows of each rejected reader, in a run that ends with `stop` and
-    /// in which no unit stayed.
+    /// message of its evidence. The run ends with `stop`, and no unit stayed.
     fn stopped(&self, stop: &str) -> BTreeMap<&str, Vec<(&str, &str)>> {
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop));
         assert!(stays(&self.summary).is_empty(), "{:?}", self.control());
@@ -375,14 +369,20 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
          expected the name of type 'T'",
     )][..];
     let programs: [(_, _, _, _, (_, &[&str])); 3] = [
-        ("lost-qualified", &qualified[..], used, broken, ("rejected", &["diagnostic: legacy::f"])),
+        (
+            "lost-qualified",
+            &qualified[..],
+            used,
+            broken,
+            ("base_verified", &["diagnostic: legacy::f"]),
+        ),
         (
             "lost-read",
             &reads,
             library,
             undecided,
             (
-                "rejected",
+                "base_verified",
                 &["unaccounted spelling/pseudo-destructor-qualifier: all that m.cpp reads: \
                      legacy::unrelated()"],
             ),
@@ -449,8 +449,9 @@ fn wp584_an_enumerator_by_a_using_declaration_is_published() {
 /// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
 /// a `static_assert` at namespace scope, in the underlying type of an
 /// enumeration or in an explicit instantiation, and rejects an edited reader
-/// of one. One such line in a file that names what moves withholds the image
-/// of the whole run, although that image is right. WP-643 is to let verify
+/// of one. One such line in a file that names what moves refuses the image,
+/// although that image is right. All that the file reads stays then (WP-636),
+/// which here is all that could move. WP-643 is to let verify
 /// read them, and WP-616 to keep a row that is equal before and after from
 /// rejecting a reader. In an initializer the same lambda is read. WP-623 has
 /// the same lines in a file that no edit reaches.
@@ -471,13 +472,16 @@ fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
         ("lambda-variable", "int v = [] { return 4; }();\n", ""),
     ];
     for (name, other, kind) in programs {
-        let run = judge(name, main, &[("b.cpp", &format!("{other}{uses}"))]);
+        let b = format!("{other}{uses}");
+        let extra = [("b.cpp", &*b)];
         if kind.is_empty() {
-            run.published();
+            judge(name, main, &extra).published();
             continue;
         }
+        let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
+        let run = first(name, main, &extra, "", ("base_verified", &stays));
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
-        assert_eq!(run.rejected(), wanted, "{name}");
+        assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");
         let readers = rows(run.why(), "readers");
         let evidence = get_field(&rows(&readers[0], "rows")[0], "evidence").unwrap();
         for side in ["pre", "post"] {
@@ -626,13 +630,15 @@ fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {
         instantiation,
         "",
         why,
-        ("rejected", &["diagnostic: legacy::f"]),
+        ("base_verified", &["diagnostic: legacy::f"]),
     );
     let unrelated = "diagnostic: use of undeclared identifier 'B': \
                      all of m.cpp: legacy::unrelated()";
     rejected_first("macro-assertion", assertion, "", why, ("rejected", &[unrelated]));
     let run = judge("macro-instantiation-end", instantiation, &[("dep/dep.h", DEPK)]);
-    let undecided = [("unverified", "DerivedIndeterminate")];
-    assert_eq!(run.rows(), BTreeMap::from([("m.cpp", undecided.to_vec())]));
+    // `f` stays, so no edit reaches `m.cpp`, whose lambda has no digest (WP-623).
+    let [reader] = rows(run.control(), "overruled") else { panic!("{:?}", run.control()) };
+    let kinds = rows(reader, "rows").iter().map(|row| get_str(row, "kind").unwrap());
+    assert_eq!((file_name(reader), kinds.collect()), ("m.cpp", vec!["DerivedIndeterminate"]));
     refused_by_gcc(STANDARD, &run.root);
 }

@@ -7,7 +7,6 @@ use super::wp584_operators::write_image;
 use super::wp636_stays::{answered, causes, control, rejection, same_value, stays};
 use super::*;
 use std::collections::BTreeSet;
-use std::process::Command;
 
 /// With the default budget. The program returns `value` before and after.
 fn run(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32) -> Run {
@@ -138,7 +137,7 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
                 compiler.arg(format!("-std={standard}")).arg("-w").args(units);
                 let out = compiler.arg("-o").arg(&program).output().unwrap();
                 assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-                assert_eq!(Command::new(program).status().unwrap().code(), Some(50));
+                assert_eq!(proc::program(&program).status().unwrap().code(), Some(50));
             }
         }
     }

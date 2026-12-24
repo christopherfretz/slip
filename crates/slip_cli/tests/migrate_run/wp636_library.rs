@@ -83,11 +83,11 @@ fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
     check("skipped", SKIPPED, true, &then);
 }
 
-/// WAITS FOR WP-623. The header has something without a digest, before the
-/// edits as after them. All that the file reads stays, so its input does not
-/// change, and still it keeps the whole run from publishing.
+/// The header has something without a digest, before the edits as after them.
+/// All that the file reads stays, so its input does not change, and it is
+/// `unchanged` (WP-623). What the file does not read is published.
 #[test]
-fn wp636_waits_for_wp623_a_library_without_a_digest_publishes_nothing() {
+fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
     for (name, cause, [own, shared]) in [
         (
             "array",
@@ -106,8 +106,10 @@ fn wp636_waits_for_wp623_a_library_without_a_digest_publishes_nothing() {
             ],
         ),
     ] {
-        check(name, cause, false, &Then { stop: "rejected", stays: &[own], moves: &[] });
-        check(name, cause, true, &Then { stop: "rejected", stays: &[shared], moves: &[] });
+        let then = |stays, moves| Then { stop: "refusal_free", stays, moves };
+        let (own, shared) = ([own], [shared]);
+        check(name, cause, false, &then(&own, &["legacy::f()", "legacy::g()"]));
+        check(name, cause, true, &then(&shared, &["legacy::g()"]));
     }
 }
 

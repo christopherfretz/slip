@@ -780,9 +780,12 @@ fn closure_in_a_key(program: &closures::Program) -> bool {
         .contains(&program.tag.as_str())
 }
 
-/// The judged engine publishes no form of these programs, right or wrong. The
-/// tests above check that the programs return 7, but for the form that only
-/// the engine runs.
+/// The judged engine publishes no form of these programs, right or wrong. It
+/// refuses the image that has the edit: for a finding where a wrong image has a
+/// row that says so ([`has_a_row`]), else for undecided rows alone. Then all that
+/// `m.cpp` declares stays, and the run ends with the program as it was: no edit
+/// reaches the reader any more, which is `unchanged` (WP-623). Each program
+/// returns 7.
 fn rejected_by_the_engine(
     form: &str,
     names: [&str; 2],
@@ -795,11 +798,14 @@ fn rejected_by_the_engine(
         let tag = format!("{}-{form}", program.tag);
         for standard in ["c++20", "c++23"] {
             let ran = run_mode(standard, &tag, names, &files, None, ENGINE);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "rejected", "{tag} {standard}");
-            if form == "alone" {
-                assert_eq!(value(&ran.root, standard, &files, false), 7, "{tag} {standard}");
-            }
+            ran.assert_source_kept(standard, &files, &tag);
+            let first = ran.engine_rows();
+            assert!(!first.is_empty(), "{tag} {standard}");
+            let changes = matches!(form, "wrong" | "moved") && has_a_row(program);
+            let reason = if changes { "finding" } else { "unverified" };
+            assert!(first.iter().all(|row| row.0 == reason), "{tag} {standard}: {first:?}");
+            let control = report(&ran.summary).get("judged_control").unwrap();
+            assert_eq!(rows(control, "overruled").len(), 1, "{tag} {standard}");
         }
     }
 }
