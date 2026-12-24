@@ -381,8 +381,11 @@ fn a_friend_that_the_dependency_declares_at_block_scope_keeps_its_class() {
     }
 }
 
-/// Known limit: `--judged-control` publishes nothing for a friend function
-/// template behind a nearer name, where the class of a plain friend moves.
+/// Known limit: behind a nearer name `--judged-control` publishes nothing for a
+/// friend function template, and for a friend function whose owned definition
+/// reads the member itself. The error of the first path is at that read, not
+/// at the friend, so `::legacy::cf` is not tried. Before the friend's path the
+/// class of the function stayed there and the other file was published.
 #[test]
 fn known_limit_the_engine_publishes_nothing_for_a_friend_template_behind_a_nearer_name() {
     let value = "namespace legacy { template <class T> int g(const T &t) { return t.v; } }
@@ -391,12 +394,23 @@ namespace acme { namespace legacy { template <class T> int g(const T &) { return
     let class = "namespace legacy { struct R { int v; }; template <class T> R g(const T &t) { return {t.v}; } }
 namespace acme { namespace legacy { template <class T> ::legacy::R g(const T &) { return {9}; } } }
 ";
+    let ends = [Nothing("rejected"), Stays, Stays];
     for (tag, dep, result, read) in [("near", value, "int", ""), ("near-class", class, "R", ".v")] {
         let main = format!(
             "namespace legacy {{ class A {{ template <class T> friend {result} g(const T &); int v = 7; }}; }}\n\
              int main() {{ return ::legacy::g(::legacy::A{{}}){read}; }}\n"
         );
-        check("c++23", tag, dep, &main, &[], [Nothing("rejected"), Stays, Stays]);
+        check("c++23", tag, dep, &main, &[], ends);
+    }
+    for (tag, linkage) in [("near-c-read", "extern \"C\" "), ("near-read", "")] {
+        let near = "namespace acme { namespace legacy { inline int cf(int) { return 9; } } }";
+        let dep = format!("namespace legacy {{ {linkage}int cf(int); }}\n{near}\n");
+        let definition =
+            format!("namespace legacy {{ {linkage}int cf(int) {{ return A{{}}.v; }} }}");
+        let main = format!("{C_CLASS}{definition}\nint main() {{ return ::legacy::cf(1); }}\n");
+        for standard in STANDARDS {
+            check(standard, tag, &dep, &main, &[], ends);
+        }
     }
 }
 
