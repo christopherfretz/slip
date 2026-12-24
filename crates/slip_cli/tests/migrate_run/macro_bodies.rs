@@ -517,3 +517,6 @@ fn a_run_that_publishes_nothing_says_so() {
         assert!(!run.stdout.contains("owned macro bod"), "{mode}: {}", run.stdout);
     }
 }
+
+#[path = "zz_macro_bodies_review.rs"]
+mod zz_macro_bodies_review;
