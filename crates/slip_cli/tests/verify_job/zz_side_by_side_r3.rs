@@ -83,7 +83,6 @@ fn zz_r3_notes_of_the_accepted_units() {
 /// permanent runner must fail, and for a refused row must name that row alone.
 #[test]
 fn zz_r3_one_row_at_a_time_without_a_change() {
-    std::panic::set_hook(Box::new(|_| ()));
     let (mut hidden, mut runs) = (Vec::new(), 0);
     for (group, yes, no, quiet) in tables() {
         for i in 0..yes.len() {
@@ -114,7 +113,6 @@ fn zz_r3_one_row_at_a_time_without_a_change() {
             }
         }
     }
-    let _ = std::panic::take_hook();
     eprintln!("RUNS {runs} HIDDEN {hidden:#?}");
     assert!(hidden.is_empty(), "{hidden:#?}");
 }
@@ -136,7 +134,7 @@ fn zz_r3_each_row_alone() {
                     }
                     if !want {
                         let own: Vec<_> = v.verdict.as_ref().unwrap().findings.iter().collect();
-                        check_refused_findings(&own, &label, &mut wrong);
+                        check_refused_findings(&own, &format!("{label} {flags:?}"), &mut wrong);
                     }
                 }
             }
