@@ -3017,8 +3017,10 @@ no bytes. The refused edit set stays refused and is never applied.
 A successful check of that candidate gives `base_verified`. Both the
 identity candidate and any image after a fixed-point withdrawal require
 a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. If the ordinary gate would publish and this stricter
-check fails, withdraw the still-contributing readers that verify marked
+unverified reader. Under the judged control a reader that is `unchanged`
+(`spec/landed/migrate/WP-623.md`) is not an unverified reader: no edit
+reaches any reader of the identity candidate. If the ordinary gate would
+publish and this stricter check fails, withdraw the still-contributing readers that verify marked
 unverified, including those with only a cleared nomination. Their causes
 are `unverified` and `nomination_only` respectively. Re-fold and verify the
 remainder, including the inputs of every withdrawn reader. Only a new

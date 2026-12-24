@@ -238,6 +238,8 @@ mod groups;
 mod injected;
 mod keys;
 pub use keys::forwarder_keys;
+mod linker_text;
+pub use linker_text::has_linker_text;
 mod local;
 mod macro_walk;
 pub mod map;

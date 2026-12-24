@@ -2523,6 +2523,9 @@ overlay creates no file (§7.1): an overlay file with no identity is a
 path that finds nothing, which a lookup that failed in the pre-image
 (an `#include` or `__has_include` probed and not found) could find in
 the post-image, so then no observer is unchanged (`verify.md` §5.5 (b)).
+In a migration, an entry whose `post` is its `pre` edits nothing, and the
+response files of the command are inputs too
+(`spec/landed/migrate/WP-623.md` §2).
 
 ("Open questions": a trusted filter of keys in the map shard would let
 most observers that read no overlay file skip the job.)

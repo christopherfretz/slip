@@ -341,6 +341,10 @@ fn compare_live(
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    if through.is_some() && slip_digest::has_linker_text(input) {
+        let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: 1 });
+    }
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     let unverifiable_now =
         |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));

@@ -90,6 +90,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
         .map_err(|e| commands::store_failure(store.root(), &e))?
         .join(format!("observations-{verify}")))
 }
+pub(crate) mod command_files;
 mod repairs;
 mod requal_chains;
 mod rollback;
@@ -388,6 +389,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
     };
 
+    let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
     let world = World::of(&plan, selected.iter().map(|o| o.id));
@@ -1086,6 +1088,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: (a.passes > 1).then_some(&file_source),
                 store: &store,
                 plan: &plan,
@@ -1471,6 +1474,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             offers.withhold(&withheld);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: None,
                 store: &store,
                 plan: &plan,
@@ -1730,6 +1734,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             #[cfg(test)]
             passes::driver::lose_from(&mut edit_set_id, &mut edit_set);
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: None,
                 store: &store,
                 plan: &plan,
@@ -2015,6 +2020,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let frame = frames.last().expect("last pass");
         let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
+            command_files: &command_files,
             pass: None,
             rollback: &rollback,
             store: &store,

@@ -1019,6 +1019,10 @@ pub struct PendingAt {
 pub struct IdenticalFold {
     /// Rule U made them `unchanged`.
     pub unchanged: u64,
+    /// The `unchanged` ones whose comparison was `mismatch`: what the
+    /// digests cannot decide has rows in the same bytes too. By plan
+    /// position; their rows are in the shard. The report does not print it.
+    pub overruled: BTreeMap<u64, Digest>,
     /// A rule matched a key of theirs (some `Use` with `via` not 0): the
     /// comparison's verdict stands.
     pub rule_matched: u64,
@@ -1086,6 +1090,12 @@ pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
 /// holed at it, is aligned; written only when not 0. The observer is by
 /// outcome at best (§7.4 `declared_site`).
 pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
+
+/// Verify shard counter of a job over an overlay: 1 if the front end recorded
+/// text for the assembler or a linkage name written as a string outside a
+/// system header (§5.5): an asm label, a `weakref`, `alias` or `ifunc`
+/// attribute, an `asm` declaration or statement. Written only when not 0.
+pub const LINKER_TEXT_COUNTER: &str = "verify.linker_text";
 
 /// §7.2 (WP-291): the prefix of the counters of the specialisations that
 /// hold a declared site and that Rule S did not accept, by reason
@@ -1212,6 +1222,8 @@ struct Identities {
     ids: BTreeMap<Vec<u8>, FileId>,
     /// The identities of the overlay's files.
     overlaid: BTreeSet<FileId>,
+    /// Of those, the files whose bytes the overlay changes.
+    edited: BTreeSet<FileId>,
     /// The first overlay file with no identity in `ids`.
     unknown: Option<Vec<u8>>,
 }
@@ -1488,6 +1500,10 @@ pub struct Report {
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
     identities: Option<Identities>,
+    /// [`Report::migration_edits`]: whether Rule U replaces a verdict.
+    migration_edits: Option<bool>,
+    /// [`Report::command_files`], by observer.
+    command_files: BTreeMap<Digest, Result<Vec<Vec<u8>>, String>>,
     /// The notes `names_changed` of the `verified` and `mismatch` shards,
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
@@ -1679,6 +1695,8 @@ impl Report {
             sites_by_outcome: BTreeMap::new(),
             string_qualified: BTreeMap::new(),
             identities: None,
+            migration_edits: None,
+            command_files: BTreeMap::new(),
             rebuilt,
             surplus: BTreeMap::new(),
             existing: declared.existing().to_vec(),
@@ -1938,18 +1956,51 @@ impl Report {
         assert!(self.identities.is_none(), "Report::identities called twice");
         let o = self.overlay.as_ref().expect("Report::identities before Report::overlay");
         let mut overlaid = BTreeSet::new();
+        let mut edited = BTreeSet::new();
         let mut unknown = None;
         for f in &o.overlay.files {
             match ids.get(&f.path) {
                 Some(id) => {
                     overlaid.insert(*id);
+                    if f.pre != f.post {
+                        edited.insert(*id);
+                    }
                 }
                 None => {
                     unknown.get_or_insert_with(|| f.path.clone());
                 }
             }
         }
-        self.identities = Some(Identities { ids, overlaid, unknown });
+        self.identities = Some(Identities { ids, overlaid, edited, unknown });
+    }
+
+    /// Adds the identities of more files, such as the inputs of the
+    /// observer to come, to those given to [`Report::identities`].
+    ///
+    /// # Panics
+    ///
+    /// If [`Report::identities`] was not called.
+    pub fn more_identities(&mut self, ids: impl IntoIterator<Item = (Vec<u8>, FileId)>) {
+        let known = self.identities.as_mut().expect("Report::identities was called");
+        known.ids.extend(ids);
+    }
+
+    /// Before the first `add`: the run is a migration, and a pre shard given
+    /// with an observer says whether an edit reaches it (§5.5). An overlay
+    /// entry whose bytes are the original's is then no edit. Rule U replaces
+    /// a verdict only if `accept`, as the judged control asks; otherwise
+    /// only [`Report::migration_base_readers`] and the sites read the answer.
+    pub fn migration_edits(&mut self, accept: bool) {
+        assert!(self.selected == 0, "Report::migration_edits after Report::add");
+        self.migration_edits = Some(accept);
+    }
+
+    /// The files other than its inputs that give `observer` its command (the
+    /// response files, `spec/cdb.md` §4), or why they are not known. They
+    /// count as its inputs in §5.5's check. Their identities are given with
+    /// the others.
+    pub fn command_files(&mut self, observer: Digest, files: Result<Vec<Vec<u8>>, String>) {
+        self.command_files.insert(observer, files);
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -2052,6 +2103,7 @@ impl Report {
                 tier_refused: None,
             },
             None,
+            false,
         );
     }
 
@@ -2685,9 +2737,10 @@ impl Report {
         let strict = self.fold_notes(index, main, ours, judged.state);
         // Rule U (§5.5): only the comparison's verdict is replaced, after
         // every section was read as for the job's own verdict.
+        let no_edit = pre.is_some_and(|pre| self.edit_reaches(observer, pre).is_none());
         let unchanged = match (pre, ours) {
             (Some(pre), Some(post))
-                if matches!(judged.state, State::Verified | State::Mismatch) =>
+                if no_edit && matches!(judged.state, State::Verified | State::Mismatch) =>
             {
                 self.rule_u(index, observer, main, pre, post)
             }
@@ -2895,6 +2948,7 @@ impl Report {
                 consequence_only,
             },
             ours,
+            no_edit,
         );
     }
 
@@ -2968,10 +3022,18 @@ impl Report {
                 tier_refused: None,
             },
             None,
+            state == State::Unchanged,
         );
     }
 
-    fn record_state(&mut self, position: u64, mut entry: NotVerified, post: Option<&Shard>) {
+    /// `no_edit`: [`Report::edit_reaches`] has no reason.
+    fn record_state(
+        &mut self,
+        position: u64,
+        mut entry: NotVerified,
+        post: Option<&Shard>,
+        no_edit: bool,
+    ) {
         if entry.overlay_read.is_none() {
             entry.overlay_read = post.and_then(|s| self.overlay_read(s));
         }
@@ -2981,6 +3043,7 @@ impl Report {
                 entry.state,
                 self.overlay.as_deref(),
                 post,
+                no_edit,
             );
             observers.insert(position, row);
         }
@@ -3031,16 +3094,21 @@ impl Report {
         if self.has_rules() {
             return Some("the observer got no verify job in a run with rules".to_owned());
         }
-        self.not_identical(observer, map)
+        self.edit_reaches(observer, map)
             .map(|why| format!("the observer got no verify job and {why}"))
     }
 
-    /// The trusted identity check of `spec/edits.md` §8.2, over `map`, the
-    /// observer's map shard of the pre round: why the observer may have
-    /// read an overlay file, or `None` when it read none. Fails closed: a
-    /// run with no overlay, an input or an overlay file with no identity,
-    /// or no identities given, is a reason.
-    fn not_identical(&self, observer: &Digest, map: &Shard) -> Option<String> {
+    /// The one answer to "does an edit reach this reader": the trusted
+    /// identity check of `spec/edits.md` §8.2, over `map`, the observer's
+    /// map shard of the pre round. Why the observer may have read an overlay
+    /// file, or `None` when it read none. Its inputs are the original ones,
+    /// with its [`Report::command_files`], by path and by identity. In a
+    /// migration only a file whose bytes change is an edit
+    /// ([`Report::migration_edits`]). Rule U, [`Report::add_unchanged_at`]
+    /// and [`Report::migration_base_readers`] all read this answer. Fails
+    /// closed: a run with no overlay, an input or an overlay file with no
+    /// identity, or no identities given, is a reason.
+    fn edit_reaches(&self, observer: &Digest, map: &Shard) -> Option<String> {
         let Some(o) = &self.overlay else {
             return Some("the run has no overlay".to_owned());
         };
@@ -3056,10 +3124,32 @@ impl Report {
         let Some(inputs) = &map.inputs else {
             return Some("its map shard has no inputs".to_owned());
         };
-        if let Some(read) = inputs.iter().find(|i| o.overlay.find(&i.path).is_some()) {
+        let command_files = match self.command_files.get(observer) {
+            None => &[][..],
+            Some(Ok(files)) => files,
+            Some(Err(why)) => {
+                return Some(format!("the files of its command are not known: {why}"));
+            }
+        };
+        let migration = self.migration_edits.is_some();
+        // An input that had other bytes than the entry's `pre` is not known
+        // to be identical.
+        let edited = |path: &[u8], read: Option<&slip_model::FileRef>| {
+            o.overlay.find(path).is_some_and(|at| {
+                let f = &o.overlay.files[at];
+                !migration
+                    || f.pre != f.post
+                    || read.is_some_and(|i| (i.size, i.content) != (f.pre.size, f.pre.content))
+            })
+        };
+        let inputs = || {
+            let read = inputs.iter().map(|i| (&i.path, Some(i)));
+            read.chain(command_files.iter().map(|path| (path, None)))
+        };
+        if let Some((read, _)) = inputs().find(|(path, i)| edited(path, *i)) {
             return Some(format!(
                 "its map shard read the overlay's {}",
-                String::from_utf8_lossy(&read.path)
+                String::from_utf8_lossy(read)
             ));
         }
         // By identity (`spec/edits.md` §8.2): a file of the overlay may be
@@ -3078,18 +3168,19 @@ impl Report {
                 String::from_utf8_lossy(path)
             ));
         }
-        for i in inputs {
-            match ids.ids.get(&i.path) {
+        let edited = if migration { &ids.edited } else { &ids.overlaid };
+        for (path, _) in inputs() {
+            match ids.ids.get(path) {
                 None => {
                     return Some(format!(
                         "its input {} has no identity",
-                        String::from_utf8_lossy(&i.path)
+                        String::from_utf8_lossy(path)
                     ));
                 }
-                Some(id) if ids.overlaid.contains(id) => {
+                Some(id) if edited.contains(id) => {
                     return Some(format!(
                         "its map shard read an overlay file as {}",
-                        String::from_utf8_lossy(&i.path)
+                        String::from_utf8_lossy(path)
                     ));
                 }
                 Some(_) => {}
@@ -3098,10 +3189,11 @@ impl Report {
         None
     }
 
-    /// Rule U (§5.5) for an observer whose job's verdict, `post`, the state
-    /// table accepted as `verified` or `mismatch`: whether it is
-    /// `unchanged` (the identity check holds of `pre`, and no rule matched
-    /// a key of it). Folds [`IdenticalFold`].
+    /// Rule U (§5.5) for an observer that no edit reaches
+    /// ([`Report::edit_reaches`]) and whose job's verdict, `post`, the state
+    /// table accepted as `verified` or `mismatch`: whether it is `unchanged`
+    /// (no rule matched a key of it, and in a migration it has no
+    /// [`LINKER_TEXT_COUNTER`]). Folds [`IdenticalFold`].
     fn rule_u(
         &mut self,
         index: u64,
@@ -3110,14 +3202,21 @@ impl Report {
         pre: &Shard,
         post: &Shard,
     ) -> bool {
-        if self.not_identical(observer, pre).is_some() {
+        if self.migration_edits == Some(false) {
             return false;
         }
         if post.rule_use.as_ref().is_some_and(|u| u.uses.iter().any(|x| x.via != 0)) {
             self.identical.rule_matched += 1;
             return false;
         }
+        // The migration can change the entity that the text names.
+        if self.migration_edits.is_some() && counter(post, LINKER_TEXT_COUNTER).is_some() {
+            return false;
+        }
         self.identical.unchanged += 1;
+        if post.verdict.as_ref().is_some_and(|v| v.kind == VerdictKind::Mismatch) {
+            self.identical.overruled.insert(index, *observer);
+        }
         if !equal_group_sums(pre, post) {
             self.identical.walks_differ.insert(index, main.to_vec());
         }
