@@ -2241,8 +2241,10 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    and a skipped `#if` group of a read-only file that asks for an owned macro
    makes its `<order>` indeterminate and not that of the pre-image (§2.1).
    If the other image has no unit of the key, there is nothing to compare
-   with, and without the mark nothing in the program can name the definition
-   but a use, which is a row of its own.
+   with. Without the mark the program is taken to reach the definition by a
+   use only, which is a row of its own. That is not so for the two known
+   wrong shapes that the mark does not see (digest.md §11, "The mark"): there
+   the finding is not counted, or there is none, until WP-711.
 
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a

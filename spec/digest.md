@@ -3947,8 +3947,9 @@ defined. One is marked when any of these holds:
    another name, here or in another unit, may have the same label, and so
    refer to it. A member function of a local class has no unit of its own:
    there the label marks the unit around it, in place and by rule 2, as the
-   three attributes do. A declaration at block scope with a label that has no
-   definition marks nothing: it only refers to a function that is elsewhere.
+   three attributes do. A declaration at block scope with a label or one of
+   the attributes that has no definition marks nothing: it only refers to a
+   function that is elsewhere.
 7. It is a function defined by a friend declaration that instantiating a
    class made (its lexical context is an implicitly instantiated class and
    its semantic context is not), and one of its declarations is not such a
@@ -3966,7 +3967,9 @@ A unit in a **collision** (§3.4) is marked whatever its entity is
 (WP-609). Several entities have its key, so which declarations are one
 entity is not known, and rule 7 cannot be decided: the front end does not
 join a friend with a declaration at block scope before it, and the friend
-has then no declaration outside its class.
+has then no declaration outside its class. This needs a unit of the other
+declaration. An entity that only templated bodies declare has none, so there
+the friend is alone with its key and has no mark (below).
 
 Thread-local variables follow the same rules as variables of static
 storage duration.
@@ -4022,13 +4025,27 @@ marked an entity for. It is zero over every fixture; a shape that makes
 it non-zero is a mark too few the walk can see, and is listed in
 `spec/landed/verify/WP-155.md`.
 
-Two ways to observe a one-sided instantiation have no mark, for no fact
-of the program ties them to the entity (WP-609): a declaration whose
-assembler label spells the mangled name of an entity that has no label
-itself, and the order in which
-the dynamic initialisers of implicitly instantiated specialisations run,
-which the standard leaves open ([basic.start.dynamic]: their
-initialisation is unordered).
+The mark does not see every way to observe a one-sided instantiation
+(WP-609). Two are open because no fact of the program ties them to the
+entity: a declaration whose assembler label spells the mangled name of an
+entity that has no label itself, and the order in which the dynamic
+initialisers of implicitly instantiated specialisations run, which the
+standard leaves open ([basic.start.dynamic]: their initialisation is
+unordered). Two more are known wrong, and `verify` accepts an image that
+changes what the program does:
+
+- a function that only a friend declaration defines, and that only
+  declarations at block scope in **templated** bodies name: there is no
+  collision (above), and rule 7 finds no declaration outside the class;
+- a variable that takes an assembler label, or a function that takes a
+  section, from a declaration at block scope in a function that one image
+  alone instantiates. The definition is in both images, and in one of them
+  under another name or in another section. Rule 2 reads the local functions
+  only, and no rule reads a section.
+
+`definitions_without_a_row.rs` of the tests of `migrate run` pins both. No
+rule is to be added here for them: WP-711 compares the definitions that both
+images make, by name, section and kind.
 
 A mark too many is a finding too many; a mark too few a wrong `verified`.
 The marks too many that remain are listed in `spec/landed/verify/WP-155.md`
@@ -4095,7 +4112,7 @@ comparison of unit sets (`verify.md`).
 | `digest.units` | units, declared and derived |
 | `digest.units.derived` | derived units |
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
-| `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
+| `digest.emitted.unplaced` | local functions that have a definition and `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
