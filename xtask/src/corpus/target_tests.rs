@@ -2687,6 +2687,16 @@ mod tests {
 
         let pct_only = json::parse(br#"{"target":"t","moved_pct":92.5}"#).unwrap();
         assert_eq!(moved_owned_pct_of(&pct_only), Some(92.5));
+
+        // WP-636: an image was rejected and all that its reader reads stays.
+        // The run ends `base_verified` with a complete plan, and is not met.
+        let stayed = json::parse(
+            br#"{"target":"t","status":"ok","stop_reason":"base_verified",
+                 "plan_state":"complete","rounds":[{"movers":0,"stayers":2}]}"#,
+        )
+        .unwrap();
+        assert_eq!(moved_owned_pct_of(&stayed), Some(0.0));
+        assert!(!is_met(moved_owned_pct_of(&stayed), BuildStatus::Ok, BuildStatus::Ok, true));
     }
 
     #[test]

@@ -159,9 +159,10 @@ fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_publishe
                     assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{at}");
                 }
                 if mode == "engine" {
-                    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{at}");
+                    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
                     let control = report(&summary).get("judged_control").unwrap();
-                    let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
+                    let first = &rows(control, "stays")[0];
+                    let [reader] = rows(first.get("unpublished").unwrap(), "readers") else {
                         panic!("{at}: {control:?}")
                     };
                     let [row] = rows(reader, "rows") else { panic!("{at}: {reader:?}") };
