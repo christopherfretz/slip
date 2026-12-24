@@ -417,6 +417,43 @@ mod tests {
         }
     }
 
+    // A guide in source has its default argument as any function has, and the
+    // guide's unit writes it. The only guide without one is a constructor's.
+    #[test]
+    fn a_default_argument_of_a_guide_in_source_is_a_body() {
+        const HEAD: &str = "struct M { int v; M() : v(7) { } };\n\
+             template<class T> struct G { T t; G(T a, int = 0) : t(a) { } };\n";
+        for std in ["c++17", "c++20", "c++23"] {
+            for (guide, want) in [
+                (
+                    "template<class T> G(T, int = M().v) -> G<T>;\n\
+                     int g() { G x(1, 2); return x.t; }",
+                    &["DefaultArgument pattern guide local"][..],
+                ),
+                (
+                    "template<class T> G(T, int = M().v) -> G<T>;\n\
+                     int g() { G x(1); return x.t; }",
+                    &["DefaultArgument pattern guide local"],
+                ),
+                (
+                    "G(char, int = M().v) -> G<long>;\nint g() { G x('a', 2); return x.t; }",
+                    &["DefaultArgument guide local"],
+                ),
+                (
+                    "template<class U> struct O { template<class T> struct I { T t; I(T, int); }; \
+                     template<class T> I(T, int = M().v + sizeof(U)) -> I<T>; };\n\
+                     int g() { O<int>::I x(1, 2); return x.t; }",
+                    &["DefaultArgument pattern guide local member"],
+                ),
+            ] {
+                let (k, out) = read(&format!("{HEAD}{guide}"), std, kinds);
+                let of_guides = k.iter().filter(|k| k.contains("guide")).collect::<Vec<_>>();
+                assert_eq!(of_guides, want, "{std}: {guide}");
+                assert_eq!(held(&out), Held::default(), "{std}: {guide}");
+            }
+        }
+    }
+
     // A lambda in a constant array bound: Kiln holds its body and the array
     // type its value, so the body is in no unit and has its own count
     // (digest §2.2). Each program has one such lambda, but the last, whose
