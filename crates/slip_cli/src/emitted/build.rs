@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use slip_exec::process::{self, Child, GroupSampler, Io, Killed, Limits, SAMPLE_INTERVAL};
+use slip_exec::process::{self, Child, Exit, GroupSampler, Io, Killed, Limits, SAMPLE_INTERVAL};
 use slip_model::hash::{Hasher, content_digest};
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Command, Digest};
@@ -210,24 +210,44 @@ impl Builder {
         Ok(side)
     }
 
-    fn compile(
+    /// The files the compiler reads for `command` on the source. It is asked
+    /// for the list alone, which takes no compile.
+    pub fn reads(
         &self,
-        mut line: Line,
         command: &Command,
         compiler: &Compiler,
-    ) -> Result<Side, String> {
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let mut line = Line::of(command);
+        let files = self.files();
+        let [_, depends, errors] = &files.0;
+        line.add([b"-M".to_vec(), b"-MF".to_vec(), words(depends)]);
+        self.run(&line, command, compiler, errors)?;
+        let of = |path: PathBuf| {
+            real_path(&path).map_err(|e| format!("{} cannot be read again: {e}", path.display()))
+        };
+        listed(depends, &line)?.map(of).collect()
+    }
+
+    /// Names for what one run of a compiler writes.
+    fn files(&self) -> Files {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
-        let file = |ending: &str| self.dir.join(format!("{n}.{ending}"));
-        let (text, depends, errors) = (file("s"), file("d"), file("err"));
-        let files = Files([text.clone(), depends.clone(), errors.clone()]);
-        let words = |path: &Path| path.as_os_str().as_bytes().to_vec();
-        line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(&depends), b"-o".to_vec(), words(&text)]);
+        Files(["s", "d", "err"].map(|ending| self.dir.join(format!("{n}.{ending}"))))
+    }
+
+    /// Runs `line`, the errors of which go to the file `errors`.
+    fn run(
+        &self,
+        line: &Line,
+        command: &Command,
+        compiler: &Compiler,
+        errors: &Path,
+    ) -> Result<Exit, String> {
         let mut process = process::command(&compiler.program);
         process.args(line.argv.iter().skip(1).map(|w| OsStr::from_bytes(w)));
         process.current_dir(&line.directory);
         environment(&mut process, &command.env);
         let failed = |e: io::Error| format!("cannot run {}: {e}", compiler.program.display());
-        let stderr = fs::File::create(&errors).map_err(failed)?;
+        let stderr = fs::File::create(errors).map_err(failed)?;
         let io = Io { stdin: Stdio::null(), stdout: Stdio::null(), stderr: stderr.into() };
         let mut child = Child::spawn_command(&mut process, io, &self.limits).map_err(failed)?;
         let exit = child.wait_supervised(&GroupSampler, SAMPLE_INTERVAL).map_err(failed)?;
@@ -238,19 +258,26 @@ impl Builder {
             None => {}
         }
         if !exit.status.success() {
-            let said = fs::read(&errors).unwrap_or_default();
+            let said = fs::read(errors).unwrap_or_default();
             let said = String::from_utf8_lossy(&said);
             let first = said.lines().find(|l| l.contains("error")).or_else(|| said.lines().next());
             return Err(format!("does not compile: {}", first.unwrap_or("no message")));
         }
-        let asm = fs::read(&text).map_err(|e| format!("the compiler wrote no text: {e}"))?;
-        let listed = fs::read(&depends)
-            .map_err(|e| format!("the compiler did not list what it read: {e}"))?;
-        drop(files);
-        let read = dependencies(&listed)
-            .into_iter()
-            .map(|path| (line.directory.join(path), Digest([0; 32])))
-            .collect();
+        Ok(exit)
+    }
+
+    fn compile(
+        &self,
+        mut line: Line,
+        command: &Command,
+        compiler: &Compiler,
+    ) -> Result<Side, String> {
+        let files = self.files();
+        let [text, depends, errors] = &files.0;
+        line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(depends), b"-o".to_vec(), words(text)]);
+        let exit = self.run(&line, command, compiler, errors)?;
+        let asm = fs::read(text).map_err(|e| format!("the compiler wrote no text: {e}"))?;
+        let read = listed(depends, &line)?.map(|path| (path, Digest([0; 32]))).collect();
         Ok(Side {
             text: String::from_utf8(asm).map_err(|_| "the text is not UTF-8".to_owned())?,
             read,
@@ -281,6 +308,18 @@ impl Builder {
             total -= freed;
         }
     }
+}
+
+fn words(path: &Path) -> Vec<u8> {
+    path.as_os_str().as_bytes().to_vec()
+}
+
+/// The paths of the list at `depends` that a compiler wrote for `line`.
+fn listed(depends: &Path, line: &Line) -> Result<impl Iterator<Item = PathBuf>, String> {
+    let list =
+        fs::read(depends).map_err(|e| format!("the compiler did not list what it read: {e}"))?;
+    let directory = line.directory.clone();
+    Ok(dependencies(&list).into_iter().map(move |path| directory.join(path)))
 }
 
 /// Files that go with the value.

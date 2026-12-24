@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -72,6 +72,8 @@ struct Row {
 #[derive(Debug, Default)]
 pub(super) struct Entities {
     files: HashMap<Digest, Arc<Vec<Row>>>,
+    /// The same by the path of the file. Two commands may see it in two ways.
+    paths: BTreeMap<PathBuf, BTreeSet<Digest>>,
     observers: BTreeMap<Digest, Vec<Arc<Vec<Row>>>>,
 }
 
@@ -87,8 +89,10 @@ impl Entities {
                     .read_blob(id)
                     .map_err(|e| commands::store_failure(store.root(), &e))?
                     .ok_or_else(|| Failure::Input(format!("the facts {id} are missing")))?;
-                let rows = rows(&bytes).map_err(|e| Failure::Input(format!("facts {id}: {e}")))?;
+                let (file, rows) =
+                    rows(&bytes).map_err(|e| Failure::Input(format!("facts {id}: {e}")))?;
                 let rows = Arc::new(rows);
+                self.paths.entry(path(&file)).or_default().insert(*id);
                 self.files.insert(*id, Arc::clone(&rows));
                 rows
             };
@@ -99,9 +103,33 @@ impl Entities {
         self.observers.insert(shard.observer, own);
         Ok(())
     }
+
+    /// What the parses of the run found in `file`.
+    fn in_file(&self, file: &Path) -> impl Iterator<Item = &Row> {
+        let ids = self.paths.get(file).into_iter().flatten();
+        ids.filter_map(|id| self.files.get(id)).flat_map(|rows| rows.iter())
+    }
+
+    /// The units of `movers` that `names` name for `reader`: by its own
+    /// parse, and by all of the run for a name that moves nothing there.
+    fn named(
+        &self,
+        reader: Digest,
+        names: &BTreeSet<String>,
+        moving: &BTreeSet<Digest>,
+    ) -> BTreeSet<Digest> {
+        let moves = |row: &&Row| names.contains(&row.path) && moving.contains(&row.unit);
+        let own = self.observers.get(&reader).into_iter().flatten();
+        let own: Vec<&Row> = own.flat_map(|rows| rows.iter()).filter(moves).collect();
+        let found: BTreeSet<&str> = own.iter().map(|row| row.path.as_str()).collect();
+        let all = self.files.values().flat_map(|rows| rows.iter()).filter(moves);
+        let others = all.filter(|row| !found.contains(row.path.as_str()));
+        own.iter().copied().chain(others).map(|row| row.unit).collect()
+    }
 }
 
-fn rows(bytes: &[u8]) -> std::result::Result<Vec<Row>, String> {
+/// The path of the file of a fact blob, and its entities.
+fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
     let blob = FactBlob::from_bytes(bytes).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for row in blob.rows.iter().filter(|r| r.kind == FACT_KIND_OWNERSHIP) {
@@ -118,7 +146,7 @@ fn rows(bytes: &[u8]) -> std::result::Result<Vec<Row>, String> {
             out.push(Row { unit, kind, path, display: e.name.clone() });
         }
     }
-    Ok(out)
+    Ok((blob.file, out))
 }
 
 /// Why the comparison refuses a reader's image.
@@ -128,6 +156,8 @@ pub(super) struct Refusal {
     pub first: Option<String>,
     /// The units that move and that the difference names.
     pub movers: BTreeSet<Digest>,
+    /// The changed files that its compiler reads and the front end does not.
+    pub unlisted: BTreeSet<Vec<u8>>,
     /// How verify accepts the reader.
     verify: &'static str,
 }
@@ -278,11 +308,15 @@ impl Second {
                     .map(|files| files.iter().map(|f| path(f)).collect()),
             })
             .collect();
-        let dirs = self.directories(&readers, &changed);
-        let moved = |observer: &Observer| {
+        let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
+        let moved = |observer: &Observer, more: &BTreeSet<PathBuf>| {
             let rows = self.entities.observers.get(&observer.id);
             let rows = rows.ok_or_else(|| "the survey has no entities for it".to_owned())?;
-            let entities = rows.iter().flat_map(|rows| rows.iter()).map(|row| Entity {
+            let own = rows.iter().flat_map(|rows| rows.iter());
+            // What the front end did not read for this command, other
+            // commands know.
+            let more = more.iter().flat_map(|file| self.entities.in_file(file));
+            let entities = own.chain(more).map(|row| Entity {
                 kind: row.kind,
                 path: &row.path,
                 display: &row.display,
@@ -299,7 +333,7 @@ impl Second {
         };
         let answers = self
             .judge
-            .compare(&readers, &changed, &dirs, &moved, &stringized)
+            .compare(&readers, &changed, &near, &moved, &stringized)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -312,12 +346,12 @@ impl Second {
                 continue;
             }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
-            let rows = self.entities.observers.get(observer).into_iter().flatten();
-            let units = rows.flat_map(|rows| rows.iter()).filter(|row| names.contains(&row.path));
-            let movers = units.map(|row| row.unit).filter(|unit| movers.contains(unit)).collect();
+            let movers = self.entities.named(*observer, names, movers);
+            let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
-            let refusal = Refusal { why: why.clone(), first: first.clone(), movers, verify };
+            let (why, first) = (why.clone(), first.clone());
+            let refusal = Refusal { why, first, movers, unlisted, verify };
             images
                 .doubts
                 .entry(*observer)
@@ -331,28 +365,33 @@ impl Second {
         Ok(())
     }
 
-    /// The directories a command may reach by a relative path from a file
-    /// the image changes, or from its own.
-    fn directories(
+    /// The changed files that only the compiler of `reader` reads.
+    fn unlisted(
         &self,
+        reader: Digest,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
-    ) -> BTreeSet<PathBuf> {
+    ) -> BTreeSet<Vec<u8>> {
+        let Some(reader) = readers.iter().find(|r| r.observer.id == reader) else {
+            return BTreeSet::new();
+        };
+        let read = self.judge.reads(reader.observer).ok().flatten();
+        let listed = |f: &PathBuf| reader.inputs.as_ref().is_some_and(|files| files.contains(f));
+        let files = read.iter().flat_map(|read| read.iter());
+        let files = files.filter(|f| changed.contains_key(*f) && !listed(f));
+        files.map(|f| f.as_os_str().as_bytes().to_vec()).collect()
+    }
+
+    /// The directories a command that reads `files` may reach by a relative
+    /// path from a file the image changes, or from its own.
+    fn near(&self, observer: &Observer, files: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
         let o = &self.ownership;
         let listed: Vec<PathBuf> =
             o.owned.iter().chain(&o.readonly).chain(&o.rebuilt).map(|p| path(p)).collect();
-        let mut dirs = BTreeSet::new();
-        for reader in readers {
-            let Some(inputs) = &reader.inputs else { continue };
-            if !changed.keys().any(|f| inputs.contains(f)) {
-                continue;
-            }
-            let main = path(&reader.observer.main.path);
-            dirs.extend(main.parent().map(Path::to_owned));
-            dirs.extend(real_path(&path(&reader.observer.command.directory)).ok());
-            let own = inputs.iter().filter(|f| listed.iter().any(|l| f.starts_with(l)));
-            dirs.extend(own.filter_map(|f| f.parent().map(Path::to_owned)));
-        }
+        let own = files.iter().filter(|f| listed.iter().any(|l| f.starts_with(l)));
+        let mut dirs: BTreeSet<_> = own.filter_map(|f| f.parent().map(Path::to_owned)).collect();
+        dirs.extend(path(&observer.main.path).parent().map(Path::to_owned));
+        dirs.extend(real_path(&path(&observer.command.directory)).ok());
         dirs
     }
 }

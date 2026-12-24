@@ -3490,6 +3490,8 @@ mod using_enum;
 mod emitted_ends;
 #[path = "migrate_run/emitted_images.rs"]
 mod emitted_images;
+#[path = "migrate_run/emitted_unlisted.rs"]
+mod emitted_unlisted;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 

@@ -19,10 +19,10 @@ const SAID: &str = "the compiler emits something else";
 const ABSENT: &str = "/nowhere/bin/clang++-19";
 
 /// The compiler of the database and how to build with it.
-struct Compiler {
-    name: &'static str,
-    path: PathBuf,
-    build: Box<dyn Fn() -> std::process::Command>,
+pub(super) struct Compiler {
+    pub name: &'static str,
+    pub path: PathBuf,
+    pub build: Box<dyn Fn() -> std::process::Command>,
 }
 
 fn clang() -> Compiler {
@@ -31,7 +31,7 @@ fn clang() -> Compiler {
 }
 
 /// GCC 14, which the gate has, and GCC 13 where it is installed.
-fn gccs(what: &str) -> Vec<Compiler> {
+pub(super) fn gccs(what: &str) -> Vec<Compiler> {
     let of = |name, gcc: oracle::Subject| Compiler {
         name,
         path: gcc.path().to_owned(),
@@ -42,7 +42,7 @@ fn gccs(what: &str) -> Vec<Compiler> {
 }
 
 /// Sets the first word of every command.
-fn compiled_by(db: &Path, compiler: &str) {
+pub(super) fn compiled_by(db: &Path, compiler: &str) {
     let own = format!("[\"{}\"", oracle::oracle().as_command_word().display());
     let raw = fs::read_to_string(db).unwrap();
     assert!(raw.contains(&own), "{raw}");

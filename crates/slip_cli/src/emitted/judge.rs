@@ -1,15 +1,15 @@
 //! The comparison for the readers of an image, each with its own compiler
 //! (`spec/landed/migrate/WP-713.md` §1, §4 and §6 to §8).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use slip_exec::jobserver::Pool;
 use slip_exec::process::{self, Child, GroupSampler, Io, Limits, SAMPLE_INTERVAL};
@@ -31,6 +31,11 @@ pub(crate) struct Compilers {
     /// `--allow-not-compiled=<compiler>`, as written.
     pub not_compiled: BTreeSet<Vec<u8>>,
 }
+
+/// Gives the entity map of a command. The files are those that its compiler
+/// read and the front end did not.
+pub(crate) type Map<'a> =
+    dyn Fn(&Observer, &BTreeSet<PathBuf>) -> Result<Moved, String> + Sync + 'a;
 
 /// One reader of an image.
 #[derive(Debug)]
@@ -105,6 +110,10 @@ fn refused(why: impl Into<String>) -> Answer {
     Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() }
 }
 
+fn not_compiled(observer: &Observer) -> Answer {
+    Answer::NotCompiled { compiler: shown(&named(observer).0) }
+}
+
 /// How the program of a command was found.
 #[derive(Clone, Debug)]
 enum Found {
@@ -112,6 +121,9 @@ enum Found {
     /// Not on this machine, or it does not run.
     Missing,
 }
+
+/// See [`Judge::reads`].
+type ReadList = Result<Option<Arc<BTreeSet<PathBuf>>>, String>;
 
 /// The program a command names. One given by a relative path depends on the
 /// directory too.
@@ -133,6 +145,8 @@ pub(crate) struct Judge {
     dir: PathBuf,
     builder: Builder,
     compilers: BTreeMap<Named, Found>,
+    /// What the compiler of a command said that it reads of the source.
+    lists: Mutex<BTreeMap<Digest, ReadList>>,
     pool: Pool,
     /// The memory all compiles together may use, 0 for no limit.
     budget: u64,
@@ -264,65 +278,117 @@ impl Judge {
         }
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
-        Ok(Self { dir, builder, compilers, pool, budget, filter })
+        Ok(Self { dir, builder, compilers, pool, budget, filter, lists: Mutex::default() })
     }
 
-    /// Compares what each of `readers` that reads a file of `changed` emits.
-    /// `changed` are the files the image changes, by their real paths. The
-    /// others of `readers` have no answer: the image is not theirs.
+    /// The files that the compiler of `observer` reads of the source; `None`
+    /// if the command line allows that it is not on the machine. It is asked
+    /// once in a run.
+    pub fn reads(&self, observer: &Observer) -> ReadList {
+        let known = |lists: &BTreeMap<_, _>| lists.get(&observer.id).cloned();
+        if let Some(list) = known(&self.lists.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return list;
+        }
+        let list = self.compiler(observer).and_then(|compiler| {
+            let read = |compiler| self.builder.reads(&observer.command, compiler).map(Arc::new);
+            compiler.map(read).transpose().map_err(|e| format!("the files the compiler reads: {e}"))
+        });
+        let mut lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
+        lists.insert(observer.id, list.clone());
+        list
+    }
+
+    /// Compares what each of `readers` emits whose compiler reads a file of
+    /// `changed`: those are the files the image changes, by their real
+    /// paths. The others of `readers` have no answer: the image is not
+    /// theirs. The front end's list is enough where it has such a file;
+    /// where it has none the compiler is asked, for a branch on one of its
+    /// macros can lead it to another file.
+    ///
+    /// `near` gives the directories that a reader may reach by a relative
+    /// path, and `moved` its entity map; both are given files too, the
+    /// second those that the compiler read and the front end did not.
     pub fn compare(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
-        dirs: &BTreeSet<PathBuf>,
-        moved: &(dyn Fn(&Observer) -> Result<Moved, String> + Sync),
+        near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
+        moved: &Map<'_>,
         stringized: &(dyn Fn(&Observer) -> u64 + Sync),
     ) -> io::Result<BTreeMap<Digest, Answer>> {
-        let mut answers = BTreeMap::new();
-        let mut open = VecDeque::new();
-        for reader in readers {
-            match &reader.inputs {
-                None => {
-                    let why = "the front end does not say which files it read";
-                    answers.insert(reader.observer.id, refused(why));
+        let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
+        let answers = Mutex::new(BTreeMap::new());
+        let answer = |id, answer| {
+            answers.lock().unwrap_or_else(PoisonError::into_inner).insert(id, answer);
+        };
+        let open = Mutex::new(Vec::new());
+        self.each(readers, |reader, _| {
+            let id = reader.observer.id;
+            let Some(inputs) = &reader.inputs else {
+                return answer(id, refused("the front end does not say which files it read"));
+            };
+            let read = if changed.is_empty() || of_image(inputs) {
+                None
+            } else {
+                match self.reads(reader.observer) {
+                    Ok(Some(read)) => Some(read).filter(|read| of_image(read)),
+                    Ok(None) => return answer(id, not_compiled(reader.observer)),
+                    Err(why) => return answer(id, refused(why)),
                 }
-                Some(inputs) if changed.keys().any(|f| inputs.contains(f)) => {
-                    open.push_back((reader.observer, inputs));
-                }
-                Some(_) => {}
+            };
+            if read.is_some() || of_image(inputs) {
+                let all = read.iter().flat_map(|read| read.iter()).chain(inputs).cloned();
+                let all: BTreeSet<PathBuf> = all.collect();
+                open.lock().unwrap_or_else(PoisonError::into_inner).push((reader, inputs, all));
             }
+        });
+        let open = open.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if !open.is_empty() {
+            let dirs: BTreeSet<_> =
+                open.iter().flat_map(|(reader, _, all)| near(reader.observer, all)).collect();
+            let tree = Tree::build(self.dir.join("image"), changed, dirs)?;
+            let digests: BTreeMap<PathBuf, Digest> =
+                changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
+            self.each(&open, |(reader, front_end, all), peak| {
+                let image = OfImage { tree: &tree, changed: &digests, inputs: all };
+                let found = self.one(reader.observer, &image, front_end, moved, stringized, peak);
+                answer(reader.observer.id, found.unwrap_or_else(refused));
+            });
         }
-        if open.is_empty() {
-            return Ok(answers);
-        }
-        let tree = Tree::build(self.dir.join("image"), changed, dirs.iter().cloned())?;
-        let digests: BTreeMap<PathBuf, Digest> =
-            changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
-        let workers = self.pool.jobs().min(open.len()).max(1);
-        let open = Mutex::new(open);
-        let answers = Mutex::new(answers);
-        let peak = AtomicU64::new(FIRST_PEAK);
+        Ok(answers.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Does `work` for each of `items`, as many at once as the run may. It
+    /// is given where to note what one compile was seen to need.
+    fn each<'t, T: Sync>(&self, items: &'t [T], work: impl Fn(&'t T, &AtomicU64) + Sync) {
+        let workers = self.pool.jobs().min(items.len()).max(1);
+        let (next, peak) = (AtomicUsize::new(0), AtomicU64::new(FIRST_PEAK));
         let running = Running::default();
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| {
-                    loop {
-                        let next = open.lock().unwrap_or_else(PoisonError::into_inner).pop_front();
-                        let Some((observer, inputs)) = next else { break };
+                    while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
                         running.enter(self.budget, &peak);
                         let token = self.pool.acquire();
-                        let image = OfImage { tree: &tree, changed: &digests, inputs };
-                        let answer = self.one(observer, &image, moved, stringized, &peak);
+                        work(item, &peak);
                         drop(token);
                         running.leave();
-                        let answer = answer.unwrap_or_else(refused);
-                        let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
-                        answers.insert(observer.id, answer);
                     }
                 });
             }
         });
-        Ok(answers.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The compiler of `observer`; `None` if the command line allows that it
+    /// is not on the machine.
+    fn compiler(&self, observer: &Observer) -> Result<Option<&Compiler>, String> {
+        let name = named(observer);
+        match self.compilers.get(&name) {
+            Some(Found::Here(compiler)) => Ok(Some(compiler)),
+            // `new` let it pass, so the command line allows it.
+            Some(Found::Missing) => Ok(None),
+            None => Err(format!("the compiler `{}` was not looked up", shown(&name.0))),
+        }
     }
 
     /// An error is the reason of a refusal.
@@ -330,22 +396,17 @@ impl Judge {
         &self,
         observer: &Observer,
         image: &OfImage<'_>,
-        moved: &(dyn Fn(&Observer) -> Result<Moved, String> + Sync),
+        front_end_read: &BTreeSet<PathBuf>,
+        moved: &Map<'_>,
         stringized: &(dyn Fn(&Observer) -> u64 + Sync),
         peak: &AtomicU64,
     ) -> Result<Answer, String> {
         let command = &observer.command;
-        let name = named(observer);
-        let written = shown(&name.0);
-        let compiler = match self.compilers.get(&name) {
-            Some(Found::Here(compiler)) => compiler,
-            // `new` let it pass, so the command line allows it.
-            Some(Found::Missing) => return Ok(Answer::NotCompiled { compiler: written }),
-            None => return Err(format!("the compiler `{written}` was not looked up")),
-        };
+        let Some(compiler) = self.compiler(observer)? else { return Ok(not_compiled(observer)) };
         let front_end = cxx_library(command)
             .ok_or_else(|| "the front end cannot tell which C++ library it read".to_owned())?;
         if front_end.doubt == Some(CompilerDoubt::NotRecognized) {
+            let written = shown(&named(observer).0);
             return Err(format!("`{written}` is not known to be a compiler"));
         }
         let source =
@@ -362,7 +423,9 @@ impl Judge {
                 return Err(format!("library mismatch: {own} / {}", read.display()));
             }
         }
-        let moved = moved(observer)?;
+        let read_too = source.read.keys().chain(after.read.keys());
+        let more = read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
+        let moved = moved(observer, &more)?;
         let found =
             compare(&source.text, &after.text, &moved, |names| demangle(&self.filter, names))?;
         let same = Same {

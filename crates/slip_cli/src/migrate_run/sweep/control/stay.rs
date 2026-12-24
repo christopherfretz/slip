@@ -151,7 +151,12 @@ impl Projection {
         last: bool,
     ) -> (Units, Vec<Whole>) {
         let read = |track: &UnitTrack| {
-            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            // With the files that only its compiler reads, if it is refused
+            // for them (WP-713).
+            let refusal = m.verdict.emitted.get(&track.observer);
+            let more = refusal.into_iter().flat_map(|refusal| &refusal.unlisted);
+            let all = track.inputs.iter().chain(more);
+            let all = all.flat_map(|path| self.survey.moving(path, movers));
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));

@@ -117,18 +117,25 @@ fn wp713_another_compiler_has_the_same_major_version() {
     assert!(judge.is_ok() && said.len() == 1, "{said:?}");
 }
 
-/// WP-713 §1, §7 and §8, with the compiler this machine has: a reader that
-/// reads no changed file has no answer, one without a list of its files is
-/// refused, and so is a change of what is emitted.
+/// WP-713 §1, §7 and §8, with the compiler this machine has: a reader whose
+/// compiler reads no changed file has no answer, one without a list of its
+/// files is refused, and so is a change of what is emitted. The third reads
+/// the changed file although the front end's list does not have it.
 #[test]
 fn wp713_each_reader_of_a_change_has_an_answer() {
     let dir = scratch("readers");
     let header = write(&dir, "a.h", "namespace legacy { inline int f() { return 1; } }\n");
     let text = "#include \"a.h\"\nint g() { return NS::f(); }\n";
-    let readers = [("a.cpp", "-DNS=legacy"), ("b.cpp", "-DNS=acme"), ("c.cpp", "-DNS=legacy")];
+    let alone = "int alone() { return 1; }\n";
+    let readers = [
+        ("a.cpp", "-DNS=legacy", text),
+        ("b.cpp", "-DNS=acme", text),
+        ("c.cpp", "-DNS=legacy", text),
+        ("d.cpp", "-DNS=legacy", alone),
+    ];
     let observers: Vec<Observer> = (1..)
         .zip(readers)
-        .map(|(n, (name, define))| {
+        .map(|(n, (name, define, text))| {
             write(&dir, name, text);
             observer(n, &dir, &["clang++-19", "-std=c++20", "-O1", define, name])
         })
@@ -143,37 +150,46 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
         &mut |line| panic!("{line}"),
     )
     .unwrap();
-    let asked = |inputs: [Option<&[&str]>; 3]| {
+    let asked = |inputs: [Option<&[&str]>; 4]| {
         let files = |names: &[&str]| names.iter().map(|n| dir.join(n)).collect();
         let readers = observers.iter().zip(inputs);
         readers
             .map(|(observer, inputs)| Reader { observer, inputs: inputs.map(files) })
             .collect::<Vec<_>>()
     };
-    let map = |_: &Observer| Ok(functions(&["legacy::f()"], &["g()"]));
+    // Only the third is told of files that its front end did not read.
+    let map = |reader: &Observer, more: &BTreeSet<PathBuf>| {
+        assert_eq!(more.contains(&header), reader.id == Digest([3; 32]), "{more:?}");
+        Ok(functions(&["legacy::f()"], &["g()"]))
+    };
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
-        let dirs = [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &dirs, &map, &|_| 0).unwrap()
+        let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+        judge.compare(readers, &changed, &near, &map, &|_| 0).unwrap()
     };
     let both = |value: u8| {
         format!(
             "namespace acme {{ inline int f() {{ return {value}; }} }}\nnamespace legacy = acme;\n"
         )
     };
-    let readers = asked([Some(&["a.cpp", "a.h"]), Some(&["b.cpp"]), None]);
+    let readers = asked([Some(&["a.cpp", "a.h"]), None, Some(&["c.cpp"]), Some(&["d.cpp"])]);
     let said = ask(&judge, &readers, &both(1));
-    let [first, _, third] = [1, 2, 3].map(|n| said.get(&Digest([n; 32])));
+    let [first, second, third] = [1, 2, 3].map(|n| said.get(&Digest([n; 32])));
     let Some(Answer::Same(same)) = first else { panic!("{said:?}") };
+    assert_eq!(third, first);
     // `f` is inlined: nothing that holds a name that moved is left.
     assert_eq!((same.entities, same.moved, &same.library), (1, 0, &None));
     assert!(same.version.contains("clang version 19"), "{same:?}");
-    assert_eq!(said.len(), 2);
-    assert_eq!(why(third.unwrap()), "the front end does not say which files it read");
+    assert_eq!(said.len(), 3);
+    assert_eq!(why(second.unwrap()), "the front end does not say which files it read");
 
-    let readers = asked([Some(&["a.cpp", "a.h"]), Some(&["b.cpp", "a.h"]), Some(&["c.cpp"])]);
+    let lists: [Option<&[&str]>; 4] =
+        [Some(&["a.cpp", "a.h"]), Some(&["b.cpp", "a.h"]), Some(&["c.cpp"]), Some(&["d.cpp"])];
+    let readers = asked(lists);
     let said = ask(&judge, &readers, &both(2));
-    assert!(why(&said[&Digest([1; 32])]).starts_with("the compiler emits something else: "));
+    for n in [1, 3] {
+        assert!(why(&said[&Digest([n; 32])]).starts_with("the compiler emits something else: "));
+    }
     // The source of the second does not compile.
     let second = why(&said[&Digest([2; 32])]);
     assert!(second.starts_with("source: does not compile: "), "{second}");
@@ -219,8 +235,8 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
             let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
             let answer = |image: &str| {
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
-                let near = [dir.to_path_buf()].into();
-                let map = |_: &Observer| Ok(functions(&[], &stay));
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &stay));
                 let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
                 said[&reader.id].clone()
             };
