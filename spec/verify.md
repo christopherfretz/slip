@@ -5557,7 +5557,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   - *The judged engine* (`--judged-control`) publishes none of the tests'
     programs, right or wrong, whichever namespace moves. It stops with
     `rejected`, because it needs an accepted verdict for every reader too.
-    (`the_engine_withholds_an_undecided_*`.)
+    (`the_engine_withholds_an_undecided_*`.) In three programs the closure is
+    in the key of a member that would move. The plan refuses that edit, and the
+    run ends with the unchanged source, `base_verified`
+    (`the_engine_keeps_the_source_when_an_undecided_closure_is_in_a_key_that_would_move`).
   (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
