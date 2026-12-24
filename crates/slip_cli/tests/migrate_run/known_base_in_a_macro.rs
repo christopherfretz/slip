@@ -72,7 +72,8 @@ fn write_image(src: &Path, vfs: &Path, image: &Path, files: &Files) {
 /// The patch of one run, its stop reason and the verdict on what it publishes. Each
 /// compiler gives the image the value `value` of the program before. An image that is not
 /// verified has one fault: it serves `legacy::B` to a name that has no route, which
-/// `slip verify` counts as stale.
+/// `slip verify` counts as stale. The verdict on a rejected image is `kept` if the compiler
+/// misses `legacy` in it.
 fn run(
     tag: &str,
     files: &Files,
@@ -109,11 +110,8 @@ fn run(
         },
     );
     let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
-    if stop == "rejected" {
-        // The judged image kept the old name. No reading's spelling was written over
-        // another's.
-        let said = rejections(&summary);
-        assert!(said.iter().any(|said| said.contains("'legacy'")), "{tag}: {said:?}");
+    if stop == "rejected" && rejections(&summary).iter().any(|said| said.contains("'legacy'")) {
+        return (stop, Some("kept"), patch);
     }
     if patch.is_empty() {
         return (stop, None, patch);
@@ -185,7 +183,12 @@ fn a_macro_body_moves_only_if_every_expansion_reads_the_same_base() {
     let elsewhere = "namespace X {\nnamespace legacy { struct B { int m() { return 50; } }; }\n\
                      template <class T> struct D : A<T>, legacy::B { int g() { return CALL; } };\n\
                      }\nusing X::D;\n";
-    stays("body-other-namespace", &two(elsewhere), 54, Some("stale"));
+    let files = two(elsewhere);
+    stays("body-other-namespace", &files, 54, Some("stale"));
+    // The image that the engine rejected kept the old name. It did not write the spelling
+    // of one class over that of the other, which the judge would reject as well.
+    let (_, verdict, _) = run("body-one-spelling", &files, "c++20", ENGINE_MODE, 54);
+    assert_eq!(verdict, Some("kept"));
 }
 
 /// Two classes read one argument, which has one text too.
