@@ -2485,9 +2485,11 @@ fixed by node kind alone:
   2. `TemplateTables.oper_lookups` (`by_expr` `ref*sorted` payload immediately
      after its `opt` presence byte);
   3. `Fact::Found` and `Fact::Oper` entries in the unit's own fact list
-     (`digest-kinds.md` §4.4 rule 6).
+     (`digest-kinds.md` §4.4 rule 6);
+  4. the operator set of a dependent range-for (`by_stmt` `ref*sorted`
+     payload immediately after its `opt` presence byte; WP-730).
 - **(L) String candidates**:
-  4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
+  5. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
      and `string` value; §9).
 
 A candidate counts **only** when its bytes go directly into the unit's own
@@ -2503,7 +2505,8 @@ stream before the fact list, and `list'` is the unit's fact list, with **one
 site byte immediately before every candidate's payload**:
 
 - `0`: not a site; the strict payload follows unchanged;
-- `1`: a set site (valid only at `(S)` candidates); nothing follows;
+- `1`: a set site, or the four of a range-for (valid only at `(S)`
+  candidates); nothing follows;
 - `2`: a string site (valid only at `(L)` candidates); the marked content
   follows (`tag StringKind`, element `type` digest without array bound,
   `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
@@ -2546,6 +2549,22 @@ no `RelaxedUnit` is emitted.
     set (`ast.first(ast.strip_shadow(d))`) equals the walk's set. A candidate
     failing the join or entry-set check stays strict (byte `0`) and increments
     `digest.relax.sites.not_admitted`.
+- **A range-for (WP-730).** Kiln keeps one set for the operators that a
+  dependent range-for looks up at its definition, and no written reference
+  names them. The set is **four sites**, in the order `!=`, `==`, `++`, `*`,
+  each with the elements of that name. The rows of a site are Kiln's
+  token-less rows of the statement (`token_less_for`, asked with the
+  statement of the pattern) that are not dependent: those of `RangeNe` for
+  `!=` and for `==`, which a rewritten `!=` calls, of `RangeInc` for `++`
+  and of `RangeDeref` for `*`. A row is encoded as a row of a written
+  reference is, its slot the role; one with no entity selected a built-in
+  operation. The site's place is that of the pattern's own row. The set
+  stays strict (byte `0`, `digest.relax.sites.not_admitted`) when Kiln does
+  not call the rows complete (`stmt_oper_routes_complete`), when the pattern
+  has no row, when a row has no specialisation or cannot be written, and
+  when an element has none of the four names. `begin` and `end` are not in
+  the set: only argument-dependent lookup finds them, and what each
+  specialisation calls is in its digest.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's
   `requires`-clause (template head or trailing) or inside an unevaluated
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,

@@ -15,8 +15,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, RawId};
+use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
+use slip_kiln::kiln::ast::written_refs::{
+    SpecRefId, TokenLessCause, TokenLessRole, TokenLessSelection, WrittenRefId,
+};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, RawId, StmtId};
 use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
@@ -616,6 +619,14 @@ pub(crate) enum PendingEdit {
         decls: Vec<DeclId>,
         join: SetJoin,
     },
+    /// The operator set of a dependent range-for (WP-730): one byte, and a
+    /// site for each operator.
+    RangeFor {
+        start: usize,
+        end: usize,
+        decls: Vec<DeclId>,
+        stmt: StmtId,
+    },
     /// A G-str string site (WP-188), final when recorded: byte `2` and its
     /// marked content replace the strict payload.
     String {
@@ -1025,6 +1036,34 @@ impl Walk<'_> {
             .collect()
     }
 
+    /// Records the operator set of a dependent range-for, whose strict payload
+    /// occupies `s.as_bytes()[start..end]` (WP-730). Only production G-pat
+    /// makes sites of it: a test predicate sees expressions.
+    pub(crate) fn relax_range_for(
+        &mut self,
+        s: &Stream,
+        stmt: StmtId,
+        decls: &[DeclId],
+        start: usize,
+        end: usize,
+    ) {
+        if !self.relax_in_unit_stream(s) {
+            return;
+        }
+        let tables = self.relax.as_ref().is_some_and(|r| r.config.tables.has_set_tables());
+        let excluded = self.is_s6_excluded();
+        let Some(ur) = &mut self.unit.relax else { return };
+        if !ur.is_production() {
+            return;
+        }
+        if !tables || excluded {
+            ur.pending_edits.push(PendingEdit::Strict { start, end });
+            return;
+        }
+        ur.has_pending_site = true;
+        ur.pending_edits.push(PendingEdit::RangeFor { start, end, decls: decls.to_vec(), stmt });
+    }
+
     /// Records a set candidate (`UnresolvedLookupExpr.b` or `oper_lookups`)
     /// whose strict payload occupies `s.as_bytes()[start..end]`.
     #[allow(
@@ -1427,6 +1466,37 @@ fn finalize_pending_unit(
                 }
                 cursor = *end;
             }
+            PendingEdit::RangeFor { start, end, decls, stmt } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                let payload_bytes = &strict[*start..*end];
+                let found = scope.map(|(rule_scope, _)| {
+                    finalize_range_for(w, payload_bytes, decls, *stmt, rule_scope)
+                });
+                if let Some(Some(found)) = found {
+                    if let Some(st) = &mut w.relax {
+                        st.sites_sets += found.len() as u64;
+                    }
+                    stream_prime.push(1);
+                    for (site, sel_rows) in found {
+                        sites.push(site);
+                        set_sels.push(sel_rows);
+                    }
+                    has_stream_site = true;
+                } else {
+                    if found.is_some()
+                        && let Some(st) = &mut w.relax
+                    {
+                        st.sites_not_admitted += 1;
+                    }
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(payload_bytes);
+                }
+                cursor = *end;
+            }
             PendingEdit::String { start, end, kind_tag, elem_type_digest, parts, site } => {
                 assert!(
                     *start >= cursor && *end >= *start && *end <= strict.len(),
@@ -1518,7 +1588,6 @@ fn finalize_pending_unit(
     Some(RelaxedDraft { relaxed, frame, sites })
 }
 
-#[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
 fn finalize_set_site(
     w: &mut Walk<'_>,
     strict_payload: &[u8],
@@ -1527,26 +1596,86 @@ fn finalize_set_site(
     rule_scope: &RuleScope,
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
 ) -> Option<(RelaxedSite, Vec<Vec<u8>>)> {
-    let payload = payload_digest(strict_payload);
+    let SetJoin::Pattern { entries, site_name } = join else { return None };
     // The site's context (WP-189 FR2 MF2): a rule-namespace member passes only
     // where the site itself moved.
-    let site_enclosing = match join {
-        SetJoin::Pattern { entries, .. } => {
-            entries.first().and_then(|&(_, id)| w.ast.written_refs.get(id).enclosing)
-        }
-        SetJoin::NotSite | SetJoin::NotAdmitted => None,
+    let entry = entries.first().map(|&(_, id)| w.ast.written_refs.get(id));
+    let place = SitePlace {
+        enclosing: entry.and_then(|e| e.enclosing),
+        loc: entry.map_or(Loc::INVALID, |e| e.range.lo),
     };
-    let ctx_moved = rule_scope.site_context_moved(w, site_enclosing);
-    // The site's place (WP-189 FR2 MF3): written in the observer's main file.
-    let site_loc = match join {
-        SetJoin::Pattern { entries, .. } => {
-            entries.first().map(|&(_, id)| w.ast.written_refs.get(id).range.lo)
-        }
-        SetJoin::NotSite | SetJoin::NotAdmitted => None,
-    };
-    let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
-    let main = site_loc.is_some_and(|l| written_in_main(w.sm, main_file, l));
-    let mut elems: Vec<(SetElem, u32)> = Vec::with_capacity(decls.len());
+    let elems = set_elems(w, decls, place, rule_scope)?;
+    if set_payload(&elems) != Some(payload_digest(strict_payload)) {
+        return None;
+    }
+    let sel = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
+    set_site(w, elems, *site_name, place, sel, rule_scope)
+}
+
+/// The operators that a range-for looks up at its definition, each with the
+/// selection that a change of it can be in: `!=` can be a rewritten `==`.
+const RANGE_FOR: [(OverloadedOperator, TokenLessRole); 4] = [
+    (OverloadedOperator::ExclaimEqual, TokenLessRole::RangeNe),
+    (OverloadedOperator::EqualEqual, TokenLessRole::RangeNe),
+    (OverloadedOperator::PlusPlus, TokenLessRole::RangeInc),
+    (OverloadedOperator::Star, TokenLessRole::RangeDeref),
+];
+
+/// The set of a dependent range-for as one site for each operator (WP-730).
+/// No token names them, so the selections are Kiln's rows of the statement.
+/// `None`, and the set stays strict, where those rows are not complete.
+fn finalize_range_for(
+    w: &mut Walk<'_>,
+    strict_payload: &[u8],
+    decls: &[DeclId],
+    stmt: StmtId,
+    rule_scope: &RuleScope,
+) -> Option<Vec<(RelaxedSite, Vec<Vec<u8>>)>> {
+    let ast = w.ast;
+    let refs = &ast.written_refs;
+    if !refs.stmt_oper_routes_complete(stmt) {
+        return None;
+    }
+    let root = refs.stmt_pattern_origin(stmt).unwrap_or(stmt);
+    let rows: Vec<TokenLessSelection> =
+        refs.token_less_for(TokenLessCause::Stmt(root)).copied().collect();
+    let head = rows.iter().find(|r| r.is_dependent())?;
+    let place = SitePlace { enclosing: head.holder, loc: head.loc };
+    let elems = set_elems(w, decls, place, rule_scope)?;
+    if set_payload(&elems) != Some(payload_digest(strict_payload)) {
+        return None;
+    }
+    let mut named = 0;
+    let mut sites = Vec::with_capacity(RANGE_FOR.len());
+    for (operator, role) in RANGE_FOR {
+        let name = DeclName::operator(operator);
+        let elems: Vec<_> =
+            elems.iter().filter(|(_, d)| ast.decls.get(*d).name() == name).cloned().collect();
+        named += elems.len();
+        let sel = crate::gpat::encode_range_for_rows(w, &rows, role)?;
+        sites.push(set_site(w, elems, Some(name), place, sel, rule_scope)?);
+    }
+    (named == elems.len()).then_some(sites)
+}
+
+/// Where a set site is: the scope that its lookup starts in, and its place in
+/// the text.
+#[derive(Clone, Copy)]
+struct SitePlace {
+    enclosing: Option<DeclId>,
+    loc: Loc,
+}
+
+/// The elements of a set, ascending by their bytes, each with its
+/// declaration. `None` if one cannot be written.
+fn set_elems(
+    w: &mut Walk<'_>,
+    decls: &[DeclId],
+    place: SitePlace,
+    rule_scope: &RuleScope,
+) -> Option<Vec<(SetElem, DeclId)>> {
+    let ctx_moved = rule_scope.site_context_moved(w, place.enclosing);
+    let mut elems: Vec<(SetElem, DeclId)> = Vec::with_capacity(decls.len());
     for &d in decls {
         let mut one = Stream::new();
         let before_locals = w.unit.local_uses;
@@ -1557,7 +1686,7 @@ fn finalize_set_site(
         let ref_bytes = one.as_bytes().to_vec();
         let key = extract_unit_key(&ref_bytes);
         let scoped = rule_scope.scoped_of_entity(w, d, key, ctx_moved);
-        elems.push((SetElem { ref_bytes, key, scoped }, d.raw()));
+        elems.push((SetElem { ref_bytes, key, scoped }, d));
     }
     elems.sort_by(|(a, _), (b, _)| a.ref_bytes.cmp(&b.ref_bytes));
     // Fail closed if two distinct declarations produced identical ref_bytes
@@ -1568,40 +1697,50 @@ fn finalize_set_site(
         }
     }
     elems.dedup_by(|(a, _), (b, _)| a.ref_bytes == b.ref_bytes);
-    let (elems, decls): (Vec<_>, _) = elems.into_iter().unzip();
-    let source = SiteSource { loc: site_loc.map_or(0, Loc::to_raw), decls };
-    if set_payload_digest_checked(&elems) != Some(payload) {
-        return None;
-    }
+    Some(elems)
+}
 
-    match join {
-        SetJoin::Pattern { entries, site_name } => {
-            let (sel_rows, rows) = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
-            let chain = entries.first().map_or(crate::gpat::Chain::Closed, |&(_, id)| {
-                rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
-            });
-            // Only a site that no instantiation uses is reported.
-            let source = if rows == 0 { source } else { SiteSource::default() };
-            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
-            Some((
-                RelaxedSite {
-                    kind: SiteKind::Set,
-                    payload,
-                    keep: false,
-                    rows,
-                    hider,
-                    clear,
-                    hider_refs,
-                    elems,
-                    main,
-                    marks: Vec::new(),
-                    source,
-                },
-                sel_rows,
-            ))
-        }
-        SetJoin::NotSite | SetJoin::NotAdmitted => None,
-    }
+fn set_payload(elems: &[(SetElem, DeclId)]) -> Option<Digest> {
+    let elems: Vec<SetElem> = elems.iter().map(|(e, _)| e.clone()).collect();
+    set_payload_digest_checked(&elems)
+}
+
+/// The set site of `elems` with the selections `sel`.
+fn set_site(
+    w: &mut Walk<'_>,
+    elems: Vec<(SetElem, DeclId)>,
+    name: Option<DeclName>,
+    place: SitePlace,
+    (sel_rows, rows): (Vec<Vec<u8>>, u64),
+    rule_scope: &RuleScope,
+) -> Option<(RelaxedSite, Vec<Vec<u8>>)> {
+    let payload = set_payload(&elems)?;
+    let chain = rule_scope.chain_at(w.ast, w.sm, w.rules, place.enclosing, place.loc, name);
+    let (hider, clear, hider_refs) = site_chain(w, chain, name);
+    // The site's place (WP-189 FR2 MF3): written in the observer's main file.
+    let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
+    let main = place.loc.is_valid() && written_in_main(w.sm, main_file, place.loc);
+    let (elems, decls): (Vec<_>, Vec<_>) = elems.into_iter().map(|(e, d)| (e, d.raw())).unzip();
+    // Only a site that no instantiation uses is reported.
+    let source = if rows == 0 {
+        SiteSource { loc: place.loc.to_raw(), decls }
+    } else {
+        SiteSource::default()
+    };
+    let site = RelaxedSite {
+        kind: SiteKind::Set,
+        payload,
+        keep: false,
+        rows,
+        hider,
+        clear,
+        hider_refs,
+        elems,
+        main,
+        marks: Vec::new(),
+        source,
+    };
+    Some((site, sel_rows))
 }
 
 /// A set site's `(hider, clear, hider_refs)` from its chain (WP-189 FR5,
@@ -1610,7 +1749,7 @@ fn finalize_set_site(
 fn site_chain(
     w: &mut Walk<'_>,
     chain: crate::gpat::Chain,
-    site_name: Option<slip_kiln::kiln::ast::names::DeclName>,
+    site_name: Option<DeclName>,
 ) -> (bool, bool, Vec<Vec<u8>>) {
     match (chain, site_name) {
         (crate::gpat::Chain::Hider(ns), Some(name)) => match RuleScope::hider_refs(w, ns, name) {

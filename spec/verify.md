@@ -75,8 +75,9 @@ nothing else is wrong with it (§7).
 
 The premise extends step 2r to selected changes of found sets, of an owned
 template and of one in a read-only file (WP-730): who may change the text says
-nothing about who instantiates it. Every instantiated selection still compares in both images. When
-the full run records no instantiation at an eligible site, the
+nothing about who instantiates it. The operators of a range-for are such a set
+too (`digest.md` §8.1). Every instantiated selection still compares in both
+images. When the full run records no instantiation at an eligible site, the
 outcome tier can accept the site while listing the difference (§9.3).
 `--strict-patterns` requests the open-world comparison and outcome rules
 for this run. The report still states the stored declaration and reports
@@ -2548,8 +2549,9 @@ finding is emitted). Each changed set site records `flags` (`model.md`
 honours a record without it), and `main_file` (bit 1) when some element
 passed by the main-file exemption alone. `owned` (bit 2) records that the
 comparison has the closed-world premise (the name is from before WP-730, when
-it covered owned templates alone). `premise` (bit 4, WP-730) records that the site passes
-only by that premise: without it, condition 2 below refuses an element. A site passes when its strict payloads are equal; or it is
+it covered owned templates alone). `premise` (bit 4, WP-730) records that the
+site passes only by that premise: without it, condition 2 below refuses an
+element. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
@@ -6785,8 +6787,8 @@ index, file, name)`). Unwitnessed pattern sites are **residue** of category
 
 With an effective closed-world premise, an unwitnessed site is eligible
 for `verified-by-outcome` if every contributing comparison had the premise
-(the `owned` bit of step 2r). The report retains the site in the unwitnessed listing and identifies
-the outcome-tier acceptance. An observer gets that tier only when all its
+(the `owned` bit of step 2r). The report retains the site in the unwitnessed
+listing and identifies the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
 verdict and residue are retained. With `--strict-patterns`, the usual
 open-world comparison, verdict and residue rules apply. An actual

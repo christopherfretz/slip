@@ -130,15 +130,15 @@ inline os &operator<<(os &o, int v) { o.n += v; return o; }
 ";
 
 /// `lost` leaves the lookup of `template`; `other` stays with the argument.
-struct Form {
-    other: &'static str,
-    lost: &'static str,
-    template: &'static str,
+struct Form<'a> {
+    other: &'a str,
+    lost: &'a str,
+    template: &'a str,
     /// The call, with `$DEP` before the names of the template.
-    call: &'static str,
+    call: &'a str,
 }
 
-impl Form {
+impl Form<'_> {
     fn other(&self) -> String {
         format!("{HEAD}namespace other {{ struct W {{ int w = 1; }}; {} }}\n", self.other)
     }
@@ -172,7 +172,7 @@ const ELEVEN: &str = "inline int operator%(other::W, int) { return 11; }";
 const FIVE: &str = "template <class T> int operator%(W, T) { return 5; }";
 const NARROW: &str = "template <class T> char operator%(W, T) noexcept { return 5; }";
 /// Calls the operator.
-const CALLS: Form = Form {
+const CALLS: Form<'_> = Form {
     other: FIVE,
     lost: ELEVEN,
     template: "template <class T> int pick(T t) { return t % 1; }\n",
@@ -180,7 +180,7 @@ const CALLS: Form = Form {
 };
 /// Forms in which no call of the operator is left in the instantiation: it
 /// decides something else. Each with its first standard.
-const DECIDES: [(&str, &str, Form); 6] = [
+const DECIDES: [(&str, &str, Form<'_>); 6] = [
     (
         "overload",
         "c++17",
@@ -321,6 +321,51 @@ template <unsigned long N> int rep(const char (&)[N], Q) {{ return N; }}
     ])
 }
 
+const NE: &str = "inline bool operator!=(It a, It b) { return a.p != b.p; }\n";
+const INC: &str = "inline It &operator++(It &a) { ++a.p; return a; }\n";
+const DEREF: &str = "inline int operator*(It a) { return *a.p; }\n";
+
+/// The sum of a range, 7, by a range-for over `other::It`, whose operators
+/// are `operators`.
+fn range(operators: &[&str]) -> String {
+    format!(
+        "struct It {{ const int *p; }}; struct Any {{ It i; Any(It x) : i(x) {{}} }};
+{}struct R {{
+  int a[3] = {{1, 2, 4}};
+  It begin() const {{ return {{a}}; }}
+  It end() const {{ return {{a + 3}}; }}
+}};
+",
+        operators.concat()
+    )
+}
+
+/// The templates that have the loop, each with its call: a class template, a
+/// generic lambda in one, and a generic lambda in no template.
+const LOOPS: [(&str, &str, &str); 3] = [
+    (
+        "class",
+        "template <class T> struct Sum { static int of(const T &r) {
+  int s = 0; for (int v : r) s += v; return s; } };
+",
+        "$DEPSum<other::R>::of(other::R())",
+    ),
+    (
+        "lambda-in-class",
+        "template <class T> struct Sum { static int of(const T &r) {
+  return [](const auto &q) { int s = 0; for (int v : q) s += v; return s; }(r); } };
+",
+        "$DEPSum<other::R>::of(other::R())",
+    ),
+    (
+        "lambda",
+        "inline constexpr auto sum = [](const auto &q) {
+  int s = 0; for (int v : q) s += v; return s; };
+",
+        "$DEPsum(other::R())",
+    ),
+];
+
 /// Right programs, and what each returns.
 fn right() -> Vec<(&'static str, i32, Program)> {
     let ostream = || ("dep/os.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n"));
@@ -332,7 +377,7 @@ inline $DEPos &operator<<($DEPos &o, const Value &x) {{ o.n += 10 * x.v; return 
         );
         ("own.h", text)
     };
-    let own = |template| {
+    let own = |template: &str| {
         ("own.h", format!("{HEAD}#include \"dep/op.h\"\nnamespace $NS {{\n{template}}}\n"))
     };
     let mover = program([
@@ -378,7 +423,36 @@ template <class E, class = decltype(E::mark)> E operator&(E a, E b) {{ return (E
             ),
         ),
     ]);
+    // The loop loses operators of another type, and has its own by the argument.
+    let all = range(&[NE, INC, DEREF]);
+    let others = "struct Z {}; inline bool operator!=(Z, Z) { return false; }
+inline Z operator*(Z) { return Z(); } inline Z operator++(Z) { return Z(); }";
+    let loops = LOOPS.map(|(_, template, call)| Form { other: &all, lost: others, template, call });
+    // `begin` is no operator: the argument of the range's type finds it.
+    let begin = program([
+        main("return Sum<other::R<Tag>>::of(other::R<Tag>());"),
+        own(&format!("struct Tag {{}};\n{}", LOOPS[0].1)),
+        (
+            "dep/op.h",
+            format!(
+                "{HEAD}namespace other {{
+template <class T> struct R {{ int a[3] = {{1, 2, 4}}; }};
+template <class T> const int *end(const R<T> &r) {{ return r.a + 3; }}
+template <class T> const int *begin(const R<T> &r) {{ return r.a; }}
+}}
+namespace legacy {{ struct Z {{}}; inline bool operator!=(Z, Z) {{ return false; }} }}\n"
+            ),
+        ),
+    ]);
     vec![
+        ("range-for-class", 7, loops[0].owned()),
+        ("range-for-class-read-only", 7, loops[0].read_only()),
+        ("range-for-lambda-in-class", 7, loops[1].owned()),
+        ("range-for-lambda-in-class-read-only", 7, loops[1].read_only()),
+        ("range-for-lambda", 7, loops[2].owned()),
+        ("range-for-lambda-read-only", 7, loops[2].read_only()),
+        ("range-for-begin-of-the-argument", 7, begin),
+        ("range-for-not-instantiated", 3, loops[0].owned().with("m.cpp", main(THREE).1)),
         ("read-only-loses-an-owned-operator", 25, mover),
         ("found-by-the-argument", 20, by_argument),
         ("owned-loses-an-operator-of-the-dependency", 7, stayer),
@@ -442,6 +516,54 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
             let rows = rows.iter().map(|r| r.to_string()).collect();
             assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
+        }
+    }
+}
+
+/// A range-for has no token for its operators. Each program loses the one
+/// that its loop selects, and a worse one, `other`'s, is left. In a class
+/// template g++ alone looks in the definition, as the standard says. There
+/// Clang selects `other`'s from the start, so g++ is the one that decides.
+#[test]
+fn wp730_a_range_for_that_selects_another_operator_is_refused() {
+    let ne = "inline bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }\n";
+    let inc = "struct Ref { It &i; Ref(It &x) : i(x) {} };
+inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
+    let deref = "inline int operator*(Any a) { return *a.i.p + 1; }\n";
+    let first = "inline bool operator!=(other::It a, other::It b) { return a.p != b.p; }";
+    let equal = "inline bool operator==(other::It a, other::It b) { return a.p == b.p; }";
+    let next = "inline other::It &operator++(other::It &a) { ++a.p; return a; }";
+    let value = "inline int operator*(other::It a) { return *a.p; }";
+    for (operator, from, after, lost, operators) in [
+        ("ne", "c++17", 3, first, [ne, INC, DEREF]),
+        // `a != b` as `!(a == b)`.
+        ("eq", "c++20", 3, equal, [ne, INC, DEREF]),
+        ("inc", "c++17", 5, next, [NE, inc, DEREF]),
+        ("deref", "c++17", 10, value, [NE, INC, deref]),
+    ] {
+        let other = range(&operators);
+        for (kind, template, call) in LOOPS {
+            let form = Form { other: &other, lost, template, call };
+            let mut programs = vec![("owned", form.owned())];
+            if kind != "lambda-in-class" {
+                programs.push(("read-only", form.read_only()));
+            }
+            for (owner, program) in &programs {
+                for standard in STANDARDS.into_iter().filter(|s| *s >= from) {
+                    let name = format!("for-{operator}-{kind}-{owner}");
+                    let ran = program.ran(&name, standard, &[]);
+                    ran.withholds("rejected");
+                    let clang = if kind == "lambda" { 7 } else { after };
+                    assert_eq!(ran.before, [clang, 7][..ran.before.len()], "{name} {standard}");
+                    // Clang looks from the caller of a generic lambda, which
+                    // moves with an owned operator.
+                    let moved = program.moved(&name, standard);
+                    let with = if (kind, *owner) == ("lambda", "read-only") { 7 } else { after };
+                    assert_eq!(moved, [with, after][..moved.len()], "{name} {standard}");
+                    let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+                    assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
+                }
+            }
         }
     }
 }
@@ -586,12 +708,27 @@ fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
     const SHOW: &str = "template <class> legacy::os & legacy::show(legacy::os &, \
                         const type-parameter-0-0 &)";
     const PICK: &str = "template <class> int legacy::pick(type-parameter-0-0)";
+    const SUM: &str = "legacy::Sum::of(const type-parameter-0-0 &)";
+    /// The names that one lookup lost, and those that it gained.
+    type Site = (&'static [&'static str], &'static [&'static str]);
+    let of_loop: [Site; 3] = [
+        (&["legacy::operator!=(legacy::Z, legacy::Z) at $SRC/dep/op.h:12"], &[]),
+        (&["legacy::operator++(legacy::Z) at $SRC/dep/op.h:13"], &[]),
+        (&["legacy::operator*(legacy::Z) at $SRC/dep/op.h:13"], &[]),
+    ];
     for (name, _, program) in right() {
-        let open = match name {
-            "read-only-not-instantiated" => Some(("dep/show.h", 3, SHOW, &[LOST][..], &[][..])),
-            "owned-not-instantiated" => Some(("own.h", 4, PICK, &[OWNED][..], &[][..])),
-            "owned-gains-not-instantiated" => Some(("own.h", 4, PICK, &[][..], &[GAINED][..])),
-            _ => None,
+        let (file, line, entity, open): (_, _, _, &[Site]) = match name {
+            "read-only-not-instantiated" => ("dep/show.h", 3, SHOW, &[(&[LOST], &[])]),
+            "owned-not-instantiated" => ("own.h", 4, PICK, &[(&[OWNED], &[])]),
+            "owned-gains-not-instantiated" => ("own.h", 4, PICK, &[(&[], &[GAINED])]),
+            "range-for-not-instantiated" => ("own.h", 5, SUM, &of_loop),
+            _ => ("", 0, "", &[]),
+        };
+        // The lambda's operator is a template of its own.
+        let compared = match name {
+            _ if !open.is_empty() => 0,
+            "range-for-lambda-in-class" | "range-for-lambda-in-class-read-only" => 2,
+            _ => 1,
         };
         let tag = format!("said-{name}");
         let ran = program.ran(&tag, "c++23", &[]);
@@ -601,31 +738,33 @@ fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
             .collect();
         let listed = ran.summary.get("template_lookups").unwrap();
         let rows = rows(listed, "declared_only");
-        assert_eq!(get_u64(listed, "compared"), Some(u64::from(open.is_none())), "{name}");
-        assert_eq!(rows.len(), usize::from(open.is_some()), "{name}: {rows:?}");
-        let Some((file, line, entity, lost, gained)) = open else {
-            assert_eq!(said, ["template lookups: 1 accepted by compared instantiations"]);
-            continue;
-        };
-        let at = get_str(&rows[0], "file").unwrap();
-        let src = at.strip_suffix(file).unwrap().trim_end_matches('/');
-        assert_eq!(get_u64(&rows[0], "line"), Some(line));
-        assert_eq!(get_str(&rows[0], "entity"), Some(entity));
-        let mut want = format!("  {at}:{line}: {entity}");
-        for (member, words, names) in
-            [("lost", "no longer finds", lost), ("gained", "now finds", gained)]
-        {
-            let names: Vec<_> = names.iter().map(|n| n.replace("$SRC", src)).collect();
-            let found = rows[0].get(member).unwrap();
-            assert_eq!(get_u64(found, "more"), Some(0));
-            let found = found.get("names").unwrap().as_array().unwrap().iter();
-            assert_eq!(found.map(|n| n.as_str().unwrap()).collect::<Vec<_>>(), names);
-            if !names.is_empty() {
-                want += &format!("; {words} {}", names.join(", "));
-            }
+        assert_eq!(get_u64(listed, "compared"), Some(compared), "{name}");
+        assert_eq!(rows.len(), open.len(), "{name}: {rows:?}");
+        let mut want =
+            vec![format!("template lookups: {compared} accepted by compared instantiations")];
+        if !open.is_empty() {
+            want[0] += ", 1 with no instantiation in this run (they rest on the closed world)";
         }
-        let head = "template lookups: 0 accepted by compared instantiations, 1 with no \
-                    instantiation in this run (they rest on the closed world)";
-        assert_eq!(said, [head, want.as_str()], "{name}");
+        for (row, (lost, gained)) in rows.iter().zip(open) {
+            let at = get_str(row, "file").unwrap();
+            let src = at.strip_suffix(file).unwrap().trim_end_matches('/');
+            assert_eq!(get_u64(row, "line"), Some(line), "{name}");
+            assert_eq!(get_str(row, "entity"), Some(entity));
+            let mut text = format!("  {at}:{line}: {entity}");
+            for (member, words, names) in
+                [("lost", "no longer finds", lost), ("gained", "now finds", gained)]
+            {
+                let names: Vec<_> = names.iter().map(|n| n.replace("$SRC", src)).collect();
+                let found = row.get(member).unwrap();
+                assert_eq!(get_u64(found, "more"), Some(0));
+                let found = found.get("names").unwrap().as_array().unwrap().iter();
+                assert_eq!(found.map(|n| n.as_str().unwrap()).collect::<Vec<_>>(), names);
+                if !names.is_empty() {
+                    text += &format!("; {words} {}", names.join(", "));
+                }
+            }
+            want.push(text);
+        }
+        assert_eq!(said, want, "{name}");
     }
 }

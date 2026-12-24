@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::written_refs::{
     PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, SPEC_BUILTIN, SpecRef, SpecRefId,
-    WrittenRefId,
+    TokenLessRole, TokenLessSelection, WrittenRefId,
 };
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
@@ -784,28 +784,9 @@ impl RuleScope {
         namespace_keys(ast, rules, ns).iter().any(|k| self.target_keys.contains(k))
     }
 
-    /// The state of the site's lexical chain ([`Chain`]) at a written
-    /// reference (`m4-trusted-base-gaps.md` §3.1, revision 2 ruling; WP-189;
-    /// FR5): `hider` is [`Chain::Hider`] (some namespace on the chain that a
-    /// used rule matches or produces, or nested in one, declares a visible
-    /// non-shadow member with the name before the site, and no
-    /// using-directive or using-declaration of the name is on the chain up to
-    /// and including it before the site), `clear` is [`Chain::Clear`].
-    pub(crate) fn chain_on_lexical_chain(
-        &self,
-        ast: &Ast,
-        sm: &SourceManager,
-        rules: &RuleTable,
-        entry_id: WrittenRefId,
-        site_name: Option<DeclName>,
-    ) -> Chain {
-        let entry = ast.written_refs.get(entry_id);
-        self.chain_at(ast, sm, rules, entry.enclosing, entry.range.lo, site_name)
-    }
-
     /// Walks the site's lexical chain from `enclosing` up to the global
-    /// namespace (WP-189 FR5, WA-fr5-u; `spec/digest.md` §8.1 `hider` and
-    /// `clear`). At each scope, a using-directive, or a using-declaration of
+    /// namespace (`m4-trusted-base-gaps.md` §3.1; WP-189 FR5, WA-fr5-u;
+    /// `spec/digest.md` §8.1 `hider` and `clear`). At each scope, a using-directive, or a using-declaration of
     /// `site_name`, declared before `site_loc` (or without a location) closes
     /// the chain ([`Chain::Closed`]); a namespace a used rule matches or
     /// produces (or nested in one) that declares a visible non-shadow member
@@ -994,16 +975,69 @@ pub(crate) fn encode_sel_rows(
             rows_with_kind.push(encode_one_sel_row(w, slot, row)?);
         }
     }
+    Some(sorted_sel_rows(rows_with_kind))
+}
+
+/// The same for the operators of a range-for, which no token names: the rows
+/// of `role` among `rows`, Kiln's selections of the statement in each
+/// specialization (WP-730). The slot is the role.
+pub(crate) fn encode_range_for_rows(
+    w: &mut Walk<'_>,
+    rows: &[TokenLessSelection],
+    role: TokenLessRole,
+) -> Option<(Vec<Vec<u8>>, u64)> {
+    let mut rows_with_kind: Vec<(Vec<u8>, u64)> = Vec::new();
+    for row in rows.iter().filter(|r| r.role == role && !r.is_dependent()) {
+        let row = Selected {
+            spec: row.spec?,
+            entity: row.entity,
+            // Kiln: a row with no entity selected a built-in operation.
+            builtin: row.entity.is_none(),
+            rewritten: row.flags & REF_REWRITTEN != 0,
+            reversed: row.flags & REF_REVERSED != 0,
+        };
+        rows_with_kind.push(encode_one_sel_row(w, role as u8, row)?);
+    }
+    Some(sorted_sel_rows(rows_with_kind))
+}
+
+/// What one specialization selects at a set site.
+struct Selected {
+    spec: DeclId,
+    entity: Option<DeclId>,
+    builtin: bool,
+    rewritten: bool,
+    reversed: bool,
+}
+
+impl From<SpecRef> for Selected {
+    fn from(row: SpecRef) -> Self {
+        Selected {
+            spec: row.spec,
+            entity: row.entity,
+            builtin: row.flags & SPEC_BUILTIN != 0,
+            rewritten: row.flags & REF_REWRITTEN != 0,
+            reversed: row.flags & REF_REVERSED != 0,
+        }
+    }
+}
+
+fn sorted_sel_rows(mut rows_with_kind: Vec<(Vec<u8>, u64)>) -> (Vec<Vec<u8>>, u64) {
     // Sort and deduplicate so `rows` matches the deduplicated `sel` rows and is
     // independent of recording order across binary-fold slots.
     rows_with_kind.sort_unstable();
     rows_with_kind.dedup();
     let count_1_2 = rows_with_kind.iter().filter(|&&(_, k)| k == 1 || k == 2).count() as u64;
     let sel_rows = rows_with_kind.into_iter().map(|(b, _)| b).collect();
-    Some((sel_rows, count_1_2))
+    (sel_rows, count_1_2)
 }
 
-fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u8>, u64)> {
+fn encode_one_sel_row(
+    w: &mut Walk<'_>,
+    slot: u8,
+    row: impl Into<Selected>,
+) -> Option<(Vec<u8>, u64)> {
+    let row = row.into();
     let mut s = Stream::new();
     let before_locals = w.unit.local_uses;
     w.write_ref(&mut s, row.spec);
@@ -1013,15 +1047,14 @@ fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u
         s.uv(1);
         w.write_ref(&mut s, target);
         1
-    } else if row.flags & SPEC_BUILTIN != 0 {
+    } else if row.builtin {
         s.uv(2);
         2
     } else {
         s.uv(3);
         3
     };
-    let flags: u64 =
-        u64::from(row.flags & REF_REWRITTEN != 0) | (u64::from(row.flags & REF_REVERSED != 0) << 1);
+    let flags = u64::from(row.rewritten) | (u64::from(row.reversed) << 1);
     s.uv(flags);
     if s.cause().is_some() || w.unit.local_uses != before_locals {
         return None;
