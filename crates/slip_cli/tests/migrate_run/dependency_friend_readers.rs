@@ -216,6 +216,43 @@ fn a_class_stays_if_one_of_its_friend_lines_is_a_macros() {
     check("macro", &storage("legacy"), &format!("{BEFORE}{USE}"), &files, [Stays; 3]);
 }
 
+/// The parameter of the befriended function is an owned class, and not the one that
+/// befriends it. GCC finds that name only with a path (`WP-718.md`), in each reader.
+#[test]
+fn a_friend_function_moves_with_a_parameter_of_another_owned_class() {
+    let forms = [
+        ("one(V)", "one<>(Arg)", "one(legacy::Arg())"),
+        ("two(V)", "two<Arg>(Arg)", "two<legacy::Arg>(legacy::Arg())"),
+        ("three(const V &)", "three<>(const Arg &)", "three(legacy::Arg())"),
+        ("four(V *)", "four<>(Arg *)", "four((legacy::Arg *)0)"),
+    ];
+    let mut ahead = String::from("class A; class Arg { public: typedef A Type; };");
+    let (mut dep, mut friends, mut calls) = (String::new(), String::new(), Vec::new());
+    for (declared, friend, call) in forms {
+        write!(ahead, " template <class V> int {declared};").unwrap();
+        write!(friends, "friend int {friend}; ").unwrap();
+        calls.push(format!("legacy::{call}"));
+        let defined = declared.replace(')', " x)").replace(" * x", " *x").replace(" & x", " &x");
+        let body = "{ (void)x; return typename V::Type().v; }";
+        writeln!(dep, "namespace legacy {{ template <class V> int {defined} {body} }}").unwrap();
+    }
+    let header = header(&ahead, &friends);
+    let sum = calls.join(" + ");
+    let main = format!("{BEFORE}int main() {{ return {sum} == 28 ? 7 : 8; }}\n");
+    let files = [("a.h", &*header), ("lacks.cpp", LACKS)];
+    for standard in STANDARDS {
+        for options in MODES {
+            let run = migrate(standard, "readers-parameter", &dep, &main, &files, options);
+            assert_writes(&run, "readers-parameter", &[OTHER_IMAGE]);
+            for (_, friend, _) in forms {
+                let (name, _) = friend.split_once('<').unwrap();
+                let written = format!("friend int legacy::{name}<");
+                assert!(run.patch.contains(&written), "{options:?}: {}", run.patch);
+            }
+        }
+    }
+}
+
 /// The dependency's class befriends the template before the owned header declares it.
 /// The template has a declaration that is no friend, but Kiln's chain of `Storage<A>`
 /// has none before the friend line.
