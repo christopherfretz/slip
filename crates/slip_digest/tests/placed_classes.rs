@@ -215,10 +215,13 @@ fn a_placed_class_is_the_block_s_own_and_not_the_namespace_s() {
     }
 }
 
+/// A program's name and text, the declarations of its statements that have
+/// any, and the class or namespace whose written members follow.
+type Request<'a> = (&'a str, &'a str, &'a [&'a str], &'a str, &'a [&'a str]);
+
 /// The programs of the request to the front end, each with the lists it
-/// gives: the declarations of the statements that have any, and those written
-/// in the class or namespace that is named. At C++17, C++20 and C++23.
-const REQUEST: &[(&str, &str, &[&str], &str, &[&str])] = &[
+/// gives. At C++17, C++20 and C++23.
+const REQUEST: &[Request] = &[
     ("block", "void f() { struct Q *p; }", &["Q p"], "", &[]),
     ("cast", "int f() { return (struct Q *)0 == 0; }", &["Q"], "", &[]),
     (
@@ -501,7 +504,7 @@ fn the_front_end_rejects_three_instantiations_with_a_placed_class() {
                 std,
             };
             let (errors, said) =
-                slip_kiln::snippet::parse(&snippet, |p| (p.errors, p.diagnostics.to_string()))
+                slip_kiln::snippet::parse(&snippet, |p| (p.errors, p.diagnostics.clone()))
                     .expect("parses");
             assert_eq!(errors, 1, "{std}: {text}\n{said}");
             assert!(said.contains(&format!("error: {diagnostic}")), "{std}: {text}\n{said}");

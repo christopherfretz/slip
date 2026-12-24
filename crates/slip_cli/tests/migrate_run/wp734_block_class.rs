@@ -62,9 +62,8 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
         };
         for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS), ("engine", ENGINE)] {
             let stop = match (form, mode) {
-                ("free", _) | (_, "ordinary") => "refusal_free",
                 ("handler", "ladders") => "base_verified",
-                (_, "ladders") => "refusal_free",
+                ("free", _) | (_, "ordinary" | "ladders") => "refusal_free",
                 _ => "rejected",
             };
             for standard in ["c++17", "c++20", "c++23"] {
