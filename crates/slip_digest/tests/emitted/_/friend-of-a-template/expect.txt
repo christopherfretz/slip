@@ -1,3 +1,6 @@
 marked-a hook(int)::<definition>
 marked-a tagged(Key)::<definition>
 marked-a many<int>(int)::<definition>
+injected-a hook(int)
+injected-a tagged(Key)
+injected-a template <class> int many(type-parameter-0-0)

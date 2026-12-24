@@ -1,3 +1,8 @@
 # equal (WP-119 item 1); was indeterminate u(), g(S<int>), S<int> and its friend unit
 use 4 via 1 direct 0
 use 5 via 1 direct 0
+# An instantiated class defines a friend that is declared elsewhere too: the
+# friend has a unit of its own, which is indeterminate (digest §2.1a).
+exact derived
+indeterminate f(S<int>)::<injected_friend>
+indeterminate g(S<int>)::<injected_friend>

@@ -547,9 +547,17 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
             // The ladders' record keeps no row: their judge gives the reader up.
             if options.is_empty() {
                 let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
-                assert!(rows.contains(&(row.to_owned(), 1)), "{tag} {standard}: {rows:?}");
-                let definite = |(kind, _): &&(String, u64)| !kind.ends_with("indeterminate");
-                assert_eq!(rows.iter().filter(definite).count(), 1, "{tag} {standard}: {rows:?}");
+                // A friend that a declaration outside a function names too has
+                // the row of WP-631 beside the one of this gate.
+                let friend = user.contains("Set<T>") && !entity.starts_with("template <class T>");
+                let mut expected = vec![row];
+                expected.extend(friend.then_some("side_effect_unplaced"));
+                let mut definite = rows.clone();
+                definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
+                definite.sort();
+                let expected: Vec<_> =
+                    expected.iter().map(|kind| ((*kind).to_owned(), 1)).collect();
+                assert_eq!(definite, expected, "{tag} {standard}: {rows:?}");
             }
         }
     }
@@ -823,19 +831,36 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     }
 }
 
-/// The same move without a label, and with a friend that nothing calls.
+/// The same move without a label.
 #[test]
 fn a_definition_of_one_image_that_nothing_can_name_is_published() {
     let plain = "template <class T> struct Reg { static int r() { return 50; } };";
-    for (name, entity, user) in
-        [("plain", plain, "(void)&Reg<T>::r"), ("uncalled", ENTITIES[2].1, ENTITIES[2].2)]
-    {
-        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
-        let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
-        for standard in STANDARDS {
-            for (mode, options) in MODES {
-                let end = migrate(&format!("{name}-{mode}"), standard, options, &dep, &main);
-                assert_eq!(end.exits, (7, Some(7)), "{name} {mode} {standard}: {}", end.out);
+    let dep = CANDIDATE.replace("@ENTITY@", plain).replace("@USE@", "(void)&Reg<T>::r");
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("plain-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
+        }
+    }
+}
+
+/// A right move, 7 and 7, that is lost until WP-711 compares the definitions
+/// of both images: a friend that nothing calls. The row is the one of WP-631,
+/// which a friend has that a declaration outside its class names.
+#[test]
+fn lost_move_a_friend_of_one_image_that_nothing_calls_is_refused() {
+    let (_, entity, user, _) = ENTITIES[2];
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("uncalled-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+            assert_eq!(end.frozen, ["verify_rejected"], "{mode} {standard}");
+            if options.is_empty() {
+                let row = ("side_effect_unplaced".to_owned(), 1);
+                assert_eq!(end.rejected, [[row]], "{standard}");
             }
         }
     }

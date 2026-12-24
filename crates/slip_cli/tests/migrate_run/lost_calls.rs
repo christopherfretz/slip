@@ -8,7 +8,11 @@
 //! These are the wrong images of WP-620's measurement. All but one hold no
 //! `using enum`; that one has a twin without it.
 
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
+use super::wp571_split::migrate_at;
+use super::wp584_compilers::{code_at, published};
+use super::wp584_engine::verified_at;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -310,4 +314,177 @@ fn a_staying_call_that_finds_another_function_is_refused() {
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
         assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
+}
+
+/// The class moves to the namespace in which a read-only header has a better
+/// match for the call in the template. The image would build, and the program
+/// would return 1. The engine keeps the value, today by publishing nothing.
+#[test]
+fn a_better_match_beside_the_moved_argument_type_does_not_change_the_value() {
+    let dep = "#pragma once
+namespace legacy { namespace detail { inline constexpr int inner = 4; } }
+namespace acme { template <class X> int hook(X, int) { return 1; } }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return 0; } }
+int g();
+int main() { return g(); }
+";
+    let other = "#include \"dep/dep.h\"
+namespace legacy {
+struct T { int q; };
+template <class X> int add(X x) { return hook(x, 0); }
+template <class X> int hook(X, long) { return 4; }
+}
+int g() { return legacy::add(legacy::T{0}); }
+";
+    let extra = [("dep/dep.h", dep), ("b.cpp", other)];
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("better-match-{standard}");
+        // Builds the sources and what is published. Both return the same.
+        let run = migrate_at(standard, &tag, main, &extra, "", &["--judged-control"], None);
+        assert_eq!(run.code, 4, "{standard}: {}", run.patch);
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: every mode publishes an image whose
+/// program returns 50 instead of 7. The class moves, and an overload in its
+/// new namespace makes the compiler instantiate one of two templates earlier
+/// than before. What they do when the program starts or ends then runs in the
+/// other order. No name in the sources selects anything else. A comparison of
+/// what runs at start-up (WP-631, Part B or its successor) turns the
+/// expectations round. `by_clang` is the value of the image with Clang. With
+/// GCC it is 50.
+fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
+    // Prints that GCC's half is skipped where GCC 14 is not installed.
+    let gcc = gcc(&format!("the order at start-up ({tag})"));
+    let extra = [("dep/dep.h", dep)];
+    for standard in ["c++20", "c++23"] {
+        for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
+            let at = format!("start-up-{tag}-{standard}{}", mode.concat());
+            let root = test_root(&at);
+            let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
+            let options = [mode, &["--declared", &declared]].concat();
+            let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
+            verified_at(&root, &summary);
+            let files = [(root.join("src/m.cpp"), 7, 7), (published(&root), by_clang, 50)];
+            for (file, clang, by_gcc) in files {
+                let value = code_at(standard, &root, oracle::oracle().link(), &file);
+                assert_eq!(value, Some(clang), "{at}, Clang");
+                if let Some(gcc) = &gcc {
+                    let value = code_at(standard, &root, with_linker(gcc), &file);
+                    assert_eq!(value, Some(by_gcc), "{at}, GCC");
+                }
+            }
+        }
+    }
+}
+
+/// `hit` takes a `K<long>` in the destination.
+fn variable_order(tag: &str, variables: &str, [int, long]: [&str; 2]) {
+    let dep = format!(
+        "#pragma once
+inline int n = 7;
+{variables}int hit(...);
+namespace acme {{ inline constexpr int hit(const K<long> &) {{ return 1; }} }}
+"
+    );
+    let main = format!(
+        "#include \"dep/dep.h\"
+namespace legacy {{ struct E {{ int v; }}; }}
+static_assert(requires(legacy::E e) {{ hit(e); }});
+int *first = &{int};
+int *second = &{long};
+int main() {{ return n; }}
+"
+    );
+    start_up_order(tag, &dep, &main, 50);
+}
+
+#[test]
+fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value() {
+    let variables = "template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
+";
+    variable_order("member", variables, ["St<int>::v", "St<long>::v"]);
+}
+
+#[test]
+fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value() {
+    let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &v<T>; }
+template <class T> struct K { char c[sizeof(touch<T>())]; };
+";
+    variable_order("template", variables, ["v<int>", "v<long>"]);
+}
+
+/// After the move, the call of `hit` has to look into `K<int>`, and that
+/// instantiates `template` for the type `early`.
+fn attribute_order(tag: &str, [early, template, main]: [&str; 3], by_clang: i32) {
+    let dep = format!(
+        "#pragma once
+template <class T, class U> struct Second {{ using type = U; }};
+template <class T> using Early = typename Second<T, {early}>::type;
+{template}struct B {{ }};
+constexpr int hit(const B &) {{ return 1; }}
+namespace acme {{ constexpr int hit(const K<int> &) {{ return 1; }} }}
+"
+    );
+    let main = format!(
+        "#include \"dep/dep.h\"
+namespace legacy {{ struct E : B {{ int v; }}; }}
+int x = hit(legacy::E{{}}) * 0;
+{main}"
+    );
+    start_up_order(tag, &dep, &main, by_clang);
+}
+
+#[test]
+fn known_wrong_a_constructor_function_that_is_instantiated_earlier_changes_the_value() {
+    let template = "inline int n = 7;
+template <class T> __attribute__((constructor)) void run() { n = sizeof(T) == 4 ? 50 : 7; }
+template <class T> auto touch() { return &run<T>; }
+template <class T> struct K { char c[sizeof(touch<Early<T>>())]; };
+";
+    let main = "void (*first)() = &run<int>;
+void (*second)() = &run<long>;
+int size = sizeof(K<int>);
+int main() { return n; }
+";
+    attribute_order("constructor", ["long", template, main], 50);
+}
+
+#[test]
+fn known_wrong_a_destructor_function_that_is_instantiated_earlier_changes_the_value() {
+    let template = "extern \"C\" void _exit(int);
+template <class T> __attribute__((destructor)) void run() { _exit(sizeof(T) == 4 ? 7 : 50); }
+template <class T> auto touch() { return &run<T>; }
+template <class T> struct K { char c[sizeof(touch<Early<T>>())]; };
+";
+    let main = "void (*first)() = &run<long>;
+void (*second)() = &run<int>;
+int size = sizeof(K<int>);
+int main() { return 0; }
+";
+    attribute_order("destructor", ["int", template, main], 50);
+}
+
+/// Clang 19 leaves the objects of the section where they were. GCC 14 does not.
+#[test]
+fn known_wrong_an_object_in_a_named_section_changes_its_place_with_gcc() {
+    let template = "template <class T> struct St {
+  __attribute__((section(\"regset\"), used)) static int v;
+};
+template <class T> int St<T>::v = sizeof(T) == 4 ? 7 : 50;
+extern int __start_regset[];
+template <class T> struct K { static constexpr int *p = &St<Early<T>>::v; char c[p ? 1 : 2]; };
+";
+    let main = "int *first = &St<int>::v;
+int *second = &St<long>::v;
+int size = sizeof(K<int>);
+int main() { return __start_regset[0]; }
+";
+    attribute_order("section", ["long", template, main], 7);
 }

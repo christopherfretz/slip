@@ -336,6 +336,7 @@ fn rejecting(shard: &Shard) -> Option<String> {
         FindingKind::DerivedChanged => "derived_changed",
         FindingKind::DerivedOnlyPre => "derived_only_pre",
         FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
         FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => "recorded_part_differs",
     };
     let definite = first(|kind| {
@@ -482,7 +483,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
         move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
     };
     let fixture = include_str!("derived_rows/unevaluated_lambdas.txt");
-    check("lambdas", fixture, twins(|name| name.contains("_same_")));
+    check("lambdas", fixture, |p| if p.name.contains("_same_") { lost(p) } else { kept(p) });
     let fixture = include_str!("derived_rows/lookup_places.txt");
     check("places", fixture, twins(|name| name.starts_with("same_")));
     let fixture = include_str!("derived_rows/strings.txt");

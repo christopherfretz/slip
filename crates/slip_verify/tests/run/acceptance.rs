@@ -6,7 +6,7 @@
 use slip_model::Counter;
 use slip_model::agreement::{How, Named, RuleUse, Use};
 use slip_model::digests::GroupClass;
-use slip_model::relaxed::{Accepted, CHANGED_OWNED, ChangedSite};
+use slip_model::relaxed::{Accepted, CHANGED_OWNED, CHANGED_STRING, ChangedSite};
 use slip_model::result::RunReason;
 use slip_verify::ownership::OwnershipFoldResult;
 use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
@@ -186,7 +186,7 @@ fn s7_4_a_derived_changed_finding_is_never_by_outcome() {
     let mut s = tier_shard(2, 2, true);
     let v = s.verdict.as_mut().unwrap();
     v.findings[0].kind = FindingKind::DerivedChanged;
-    s.counters = super::counters_all([0, 0, 0, 0, 1, 1, 0, 0])
+    s.counters = super::counters_all([0, 0, 0, 0, 1, 1, 0, 0, 0])
         .into_iter()
         .chain([Counter { name: "verify.outcome.waived".into(), value: 2 }])
         .collect();
@@ -227,8 +227,42 @@ fn s7_4_c1_an_unwitnessed_pattern_site_is_never_strict() {
     assert_eq!(open.run, Tier::NotAccepted);
 }
 
-/// §7.4 C3: the closed world is needed only beside a changed set site with
-/// `CHANGED_OWNED` (or when requested); a run that did not request it and
+/// WP-526: a deferred string site without an instantiation is the same
+/// residue as a set site: by outcome under the closed world, not accepted
+/// without it, and strict never. It needs no used namespace rule. With an
+/// instantiation it bars nothing.
+#[test]
+fn wp526_an_unwitnessed_string_site_is_residue() {
+    let run = |closed_world, rows, flags| {
+        let declared = existing_declared(&[], &[]);
+        let mut report = overlay_only(existing_report(&declared, 1), closed_world, false, vec![]);
+        let mut s = with_pattern(rule_shard(1, &declared), rows, CHANGED_STRING | flags);
+        s.rule_use.as_mut().unwrap().uses.clear();
+        s.relaxed.as_mut().unwrap()[0].strings = 1;
+        let counts = [("deferred_strings", 1), ("unwitnessed_strings", u64::from(rows == 0))];
+        for (name, value) in counts.into_iter().filter(|c| c.1 > 0) {
+            s.counters.push(Counter { name: format!("verify.relaxed.{name}"), value });
+        }
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        add_parse(&mut report, 0, s);
+        report.set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
+        report
+    };
+    let waived = run(true, 0, CHANGED_OWNED);
+    assert_eq!(waived.acceptance().run, Tier::ByOutcome);
+    assert_eq!(waived.unwitnessed_patterns().len(), 1);
+    let unowned = run(true, 0, 0);
+    assert_eq!(unowned.acceptance().run, Tier::NotAccepted);
+    let open = run(false, 0, 0);
+    assert_eq!(open.acceptance().reasons, [RunReason::PatternResidue]);
+    assert!(open.has_unwitnessed_patterns());
+    let seen = run(true, 1, CHANGED_OWNED);
+    assert_eq!(seen.acceptance().run, Tier::Strict);
+    assert!(!seen.has_unwitnessed_patterns());
+}
+
+/// §7.4 C3: the closed world is needed only beside a changed site, here a set
+/// site, with `CHANGED_OWNED` (or when requested); a run that did not request it and
 /// has one is not by outcome. A witnessed site without the bit needs none.
 #[test]
 fn s7_4_c3_an_owned_set_site_needs_the_closed_world() {

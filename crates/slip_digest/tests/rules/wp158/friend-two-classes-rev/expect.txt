@@ -5,3 +5,6 @@
 # friend's definition unit differs (matching friend-two-classes).
 exact derived
 derived-changed fr(X, D *)::<definition>
+# An instantiated class defines a friend that is declared elsewhere too: the
+# friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate fr(X, D *)::<injected_friend>

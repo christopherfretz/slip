@@ -1125,3 +1125,20 @@ fn wp477_both_folds_must_cover_the_selected_readers() {
         }
     }
 }
+
+/// WP-631 (spec/migrate.md §8): a side effect that nothing places rejects
+/// its reader on its own, and the gate's record names it.
+#[test]
+fn wp631_an_unplaced_side_effect_rejects_its_reader() {
+    let mut report = report(false, false);
+    let friend = finding(FindingKind::SideEffectUnplaced, 7, "/s/dep.h", "flag(Tag)");
+    add_parse(&mut report, 0, mismatch(1, vec![friend]));
+    let derived = finding(FindingKind::DerivedIndeterminate, 8, "/s/dep.h", "other");
+    add_parse(&mut report, 1, mismatch(2, vec![derived]));
+    let definite = report.migration_definite_rejections();
+    assert_eq!(definite.rejected, [d(1)].into());
+    assert!(definite.nomination_only.is_empty());
+    let unplaced = report.migration_unplaced();
+    assert_eq!(unplaced.keys().collect::<Vec<_>>(), [&d(1)]);
+    assert_eq!(unplaced[&d(1)].iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["flag(Tag)"]);
+}

@@ -105,10 +105,11 @@ pub mod kiln {
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, LandingReason, MemberDeclaratorForm,
             OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
-            UnchangedDeclarator, UnplacedMember, placement_certificate, projected_respell_target,
-            respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
-            respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-            respell_out_of_line_in_place, respell_stringized_argument_admissible,
+            StringizedKind, UnchangedDeclarator, UnplacedMember, placement_certificate,
+            projected_respell_target, respell_admissible, respell_admissible_projected,
+            respell_member_declarator_admissible, respell_member_declarator_in_place,
+            respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+            respell_stringized_argument_admissible, stringized_literal_holders,
         };
     }
 }
@@ -129,11 +130,11 @@ pub mod written;
 mod written_assoc;
 mod written_ops;
 
-pub use check::KilnCheck;
+pub use check::{KilnCheck, kiln_switch_in_environment};
 pub use lookups::Lookups;
 pub use parse::{
     EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,
-    parse_observer_with, parse_with_diagnostics, parse_with_migration_diagnostics,
+    parse_observer_with, parse_with_diagnostics, parse_with_migration_diagnostics, switch_message,
     with_verify_snapshot,
 };
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};

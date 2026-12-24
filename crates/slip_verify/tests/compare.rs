@@ -21,7 +21,7 @@ use slip_verify::{
 
 use FindingKind::{
     Added, Changed, DerivedChanged, DerivedIndeterminate, DerivedOnlyPost, DerivedOnlyPre,
-    Indeterminate, Removed,
+    Indeterminate, Removed, SideEffectUnplaced,
 };
 use GroupClass::{Declared, Derived, Tu};
 
@@ -225,7 +225,9 @@ fn check_valid(v: &Verdict) {
     for x in &v.findings {
         match x.kind {
             Indeterminate => {}
-            Changed | DerivedChanged | DerivedIndeterminate => assert!(x.key.is_some()),
+            Changed | DerivedChanged | DerivedIndeterminate | SideEffectUnplaced => {
+                assert!(x.key.is_some());
+            }
             Removed | DerivedOnlyPre => assert!(x.key.is_some() && x.post.is_none()),
             Added | DerivedOnlyPost => assert!(x.key.is_some() && x.pre.is_none()),
         }
@@ -883,6 +885,46 @@ fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let pre = [decl("/a.h", &[u(1, 1)])];
     let post = [deriv("/b.h", &[ue(1, 2)])];
     assert_eq!(plain(&pre, &post), only(vec![f(Changed, 1, "/a.h", Some(1), None)]));
+}
+
+// §4 step 1b (WP-631): a friend an instantiation defines, in either image,
+// is one finding that no exemption prevents, also when the two images are
+// equal. The friend's own `removed` or `added` is not a second one; any
+// other finding stays.
+#[test]
+fn s4_1b_a_friend_an_instantiation_defines() {
+    let friend = key(1);
+    let id = Key::injected_friend(friend).id();
+    let unit = Unit { key: id, digest: dg(1), flags: Unit::INJECTED_FRIEND | Unit::INDETERMINATE };
+    let with = |own: &[Unit]| vec![decl("/a.h", own), tu(&[u(9, 9), unit])];
+    let without = |own: &[Unit]| vec![decl("/a.h", own), tu(&[u(9, 9)])];
+    let of = |pre, post| Finding { key: Some(id), ..f(SideEffectUnplaced, 0, "", pre, post) };
+    let keys = |mut v: Vec<Digest>| {
+        v.sort();
+        v
+    };
+    let all = keys(vec![friend, id]);
+    let all = Exemptions::new(all.clone(), all.clone(), all).unwrap();
+    for ex in [Exemptions::none(), all] {
+        let found = |p: &[Group], q: &[Group]| run(p, q, &ex);
+        let (own, other) = ([u(1, 1), u(2, 2)], [u(2, 2)]);
+        assert_eq!(found(&with(&own), &with(&own)), only(vec![of(Some(1), Some(1))]));
+        assert_eq!(found(&with(&own), &without(&own)), only(vec![of(Some(1), None)]));
+        assert_eq!(found(&without(&own), &with(&own)), only(vec![of(None, Some(1))]));
+        assert_eq!(found(&without(&own), &without(&own)), none());
+        // The friend itself is in one image only.
+        for (p, q, one) in [
+            (with(&own), without(&other), of(Some(1), None)),
+            (without(&other), with(&own), of(None, Some(1))),
+        ] {
+            assert_eq!(found(&p, &q).findings, [one]);
+        }
+    }
+    // Another entity's row, and the friend's own change, stay.
+    let ex = Exemptions::none();
+    let got = run(&with(&[u(1, 1), u(2, 2)]), &without(&[u(1, 3)]), &ex).findings;
+    let changed = f(Changed, 1, "/a.h", Some(1), Some(3));
+    assert_eq!(got, [changed, f(Removed, 2, "/a.h", Some(2), None), of(Some(1), None)]);
 }
 
 // digest.md §11 (WP-155): the mark is part of no group digest, so a group
@@ -1687,12 +1729,15 @@ fn s4_2_malformed_groups_are_rejected() {
         Group { digest: group_digest(&flagged), units: Some(flagged), ..good.clone() },
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
-    // WP-318: the flag space ends at bit 3.
-    let flags = vec![u(1, 1), Unit { flags: 16, ..u(2, 2) }];
-    check(
-        Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
-        |file, post| CompareError::BadFlags { class: Declared, file, post },
-    );
+    // WP-631: the flag space ends at bit 4, which only an indeterminate
+    // unit of the `tu` group has.
+    for flag in [32, Unit::INJECTED_FRIEND, Unit::INJECTED_FRIEND | Unit::INDETERMINATE] {
+        let flags = vec![u(1, 1), Unit { flags: flag, ..u(2, 2) }];
+        check(
+            Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
+            |file, post| CompareError::BadFlags { class: Declared, file, post },
+        );
+    }
     check(Group { count: 3, ..good.clone() }, |file, post| CompareError::CountMismatch {
         class: Declared,
         file,

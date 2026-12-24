@@ -257,13 +257,13 @@ fn rejected(summary: &Value) -> Vec<&Value> {
     rounds.iter().filter_map(rows).flatten().collect()
 }
 
-/// The lambda is in an alias template, so neither it nor its `using enum` has
-/// a row that says it changed (`local/closure-owner`,
-/// `operands/dependent-body`; a precise row is WP-611's). The part of the
-/// alias template that is recorded differs, and the publication gate rejects
-/// for that (WP-609): the image finds the destination's enumeration, 50 for 7.
-/// `return int(E::a);` in its place is the same. The programs return 7 with
-/// g++-14 and with clang++-19.
+/// The lambda is in an alias template, so it has no row that says it changed
+/// (`local/closure-owner`, `operands/dependent-body`; a precise row is
+/// WP-611's). The part of the alias template that is recorded differs, and the
+/// publication gate rejects for that (WP-609): the image finds the
+/// destination's enumeration, 50 for 7. The `using enum` has a row of its own
+/// besides (WP-602), `return int(E::a);` in its place has none. The programs
+/// return 7 with g++-14 and with clang++-19.
 #[test]
 fn a_using_enum_in_a_lambda_of_an_alias_template_is_refused() {
     let dep = "namespace acme { enum class E { a = 50 }; }\n";
@@ -395,10 +395,67 @@ fn a_lambda_in_a_value_argument_is_refused() {
                 let [reader] = rejected[..] else { panic!("{at}: {rejected:?}") };
                 let findings = reader.get("findings").unwrap();
                 assert!(get_u64(findings, row) >= Some(1), "{at}: {reader:?}");
-                if row != "changed" {
-                    assert_eq!(findings.get("changed"), None, "{at}: {reader:?}");
-                }
+                // The `using enum` has a row of its own (WP-602).
+                let own = row == "changed" || operand == "using";
+                assert_eq!(findings.get("changed").is_some(), own, "{at}: {reader:?}");
             }
         }
     }
 }
+
+/// A lambda in a type, a template argument or an enumerator is in no stream
+/// that decides. In these seven places its `using enum` has a unit of its own
+/// beside the holder's (`digest-kinds.md` §11.12), and that is a finding. In
+/// others it has none, and an ordinary run publishes the wrong image: see
+/// `known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`
+/// in `block_scope_names`.
+#[test]
+fn a_using_enum_in_a_lambda_of_a_type_is_not_published() {
+    let k = "template <class T> int k()";
+    for (tag, holder) in [
+        (
+            "alias-template",
+            format!("template <class T> using X = decltype(@); {k} {{ return X<T>()(); }}"),
+        ),
+        (
+            "base",
+            format!(
+                "template <class T> struct X : decltype(@) {{ }}; {k} {{ return X<T>{{}}(); }}"
+            ),
+        ),
+        (
+            "field",
+            format!(
+                "template <class T> struct X {{ decltype(@) f; }}; {k} {{ return X<T>{{}}.f(); }}"
+            ),
+        ),
+        ("enumerator", format!("{k} {{ enum Q {{ q = @() }}; return q; }}")),
+        (
+            "parameter",
+            format!(
+                "struct X {{ int g(decltype(@) f) {{ return f(); }} }}; {k} {{ return X().g({{}}); }}"
+            ),
+        ),
+        ("return", format!("inline decltype(@) g() {{ return {{}}; }} {k} {{ return g()(); }}")),
+        (
+            "argument",
+            format!(
+                "template <auto U> struct X {{ static int r() {{ return U(); }} }}; {k} {{ return X<@>::r(); }}"
+            ),
+        ),
+    ] {
+        for (side, operand) in [("found", "E"), ("rooted", "::E")] {
+            let lambda = format!("[] {{ using enum {operand}; return int(a); }}");
+            let user = holder.replace('@', &lambda);
+            let user = format!("namespace legacy {{ {user} }}\n{MAIN}");
+            for standard in ["c++20", "c++23"] {
+                let tag = format!("lambda-{tag}-{side}");
+                let moves = publishes(&tag, "", IN_FRONT, &user, true, false, standard);
+                assert_eq!(moves, side == "rooted", "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// What a dependency holds of `E` at the root and in the destination.
+const IN_FRONT: &str = "enum class E { a = 7 };\nnamespace acme { enum class E { a = 50 }; }\n";

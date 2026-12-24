@@ -9,7 +9,7 @@ use crate::hash::tagged_digest;
 use crate::wire::Encoder;
 
 /// The digest scheme this crate reads and writes (`Digests::scheme`).
-pub const SCHEME: u64 = 4;
+pub const SCHEME: u64 = 6;
 
 /// Tag of a group's digest: `H("slip.group.v1", list<Unit>)`.
 pub const GROUP_TAG: &str = "slip.group.v1";
@@ -38,6 +38,7 @@ pub struct Unit {
     pub digest: Digest,
     /// Bit 0: indeterminate. Bit 1: emitted unreferenced (WP-155). Bit 2:
     /// operand. Bit 3: failed or rejected substitution attempt (WP-318).
+    /// Bit 4: a friend an instantiation defines (WP-631).
     pub flags: u64,
 }
 
@@ -57,9 +58,17 @@ impl Unit {
     pub const OPERAND: u64 = 4;
     /// An attempt whose absence from either image is a finding (WP-318).
     pub const SUBSTITUTION_ATTEMPT: u64 = 8;
+    /// The flag of a unit that says an instantiation defines a friend
+    /// declared elsewhere too (`spec/digest.md` §2.1a, WP-631): a unit
+    /// whose key is of kind `injected_friend`, always indeterminate. It
+    /// tells `spec/verify.md` §4 step 1b which keys those are.
+    pub const INJECTED_FRIEND: u64 = 16;
     /// Every flag bit a unit may carry.
-    pub const FLAGS: u64 =
-        Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND | Unit::SUBSTITUTION_ATTEMPT;
+    pub const FLAGS: u64 = Unit::INDETERMINATE
+        | Unit::EMITTED
+        | Unit::OPERAND
+        | Unit::SUBSTITUTION_ATTEMPT
+        | Unit::INJECTED_FRIEND;
 
     pub fn is_indeterminate(&self) -> bool {
         self.flags & Unit::INDETERMINATE != 0
@@ -78,6 +87,19 @@ impl Unit {
     /// Whether the unit carries [`Unit::SUBSTITUTION_ATTEMPT`].
     pub fn is_substitution_attempt(&self) -> bool {
         self.flags & Unit::SUBSTITUTION_ATTEMPT != 0
+    }
+
+    /// Whether a unit in a group of `class` may carry these flags: known
+    /// bits only, and [`Unit::INJECTED_FRIEND`] on an indeterminate unit of
+    /// the `tu` group only.
+    pub fn flags_allowed(&self, class: GroupClass) -> bool {
+        self.flags & !Unit::FLAGS == 0
+            && (!self.is_injected_friend() || (self.is_indeterminate() && class == GroupClass::Tu))
+    }
+
+    /// Whether the unit carries [`Unit::INJECTED_FRIEND`].
+    pub fn is_injected_friend(&self) -> bool {
+        self.flags & Unit::INJECTED_FRIEND != 0
     }
 }
 
