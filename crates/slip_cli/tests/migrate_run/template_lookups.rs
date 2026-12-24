@@ -10,6 +10,8 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
 
+#[path = "template_lookups/pins.rs"]
+mod pins;
 #[path = "template_lookups/programs.rs"]
 mod programs;
 

@@ -11,14 +11,14 @@ use super::*;
 type Text = Vec<(&'static str, String)>;
 
 #[derive(Clone)]
-struct Program {
+pub(super) struct Program {
     files: Text,
     /// Units that are linked and that the database does not have.
     absent: &'static [&'static str],
     options: Vec<&'static str>,
 }
 
-fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
+pub(super) fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
     Program { files: files.into(), absent: &[], options: Vec::new() }
 }
 
@@ -56,7 +56,7 @@ impl Program {
     }
 
     /// What the program returns with everything owned moved by hand.
-    fn moved(&self, name: &str, standard: &str) -> Vec<i32> {
+    pub(super) fn moved(&self, name: &str, standard: &str) -> Vec<i32> {
         let root = test_root(&format!("template-lookups-hand-{name}-{standard}"));
         let tree = root.join("src");
         fs::create_dir_all(&tree).unwrap();
@@ -66,7 +66,12 @@ impl Program {
 
     /// The run of the engine: its exit code, what it says on the standard
     /// error, and what [`migrate`] gives where there is a summary.
-    fn run(&self, name: &str, standard: &str, options: &[&str]) -> (i32, String, Option<Ran>) {
+    pub(super) fn run(
+        &self,
+        name: &str,
+        standard: &str,
+        options: &[&str],
+    ) -> (i32, String, Option<Ran>) {
         let root = test_root(&format!("template-lookups-{name}-{standard}{}", options.concat()));
         let src = root.join("src");
         fs::create_dir_all(src.join("dep")).unwrap();
@@ -570,7 +575,8 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
 
 /// A string that a macro of a read-only file makes of an owned macro is
 /// compared as it is where a template with it is instantiated (KNOWN LIMIT:
-/// the program is right). The closed world never decides about one.
+/// the program is right). The closed world never decides about one: each mode
+/// ends as it did before the rule for template lookups.
 #[test]
 fn wp730_a_string_of_a_read_only_template_is_compared_as_it_is_known_limit() {
     for standard in STANDARDS {
