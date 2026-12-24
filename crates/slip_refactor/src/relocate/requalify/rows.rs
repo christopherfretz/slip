@@ -2457,7 +2457,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         id: WrittenRefId,
         world: &mut World<'_>,
     ) -> Option<(Side, DeclId)> {
-        std::env::var_os("U_GLOBAL")?;
         let found = self.found(id, self.ast.written_refs.get(id))?;
         let mut side = None;
         for &d in &found {

@@ -929,12 +929,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                             Some(target),
                                             Some(expected),
                                         );
-                                        if std::env::var_os("U_TRACE").is_some() {
-                                            eprintln!("UX site {site:?} view {target:?} {}", spellings.iter().map(|(r, s)| match s {
-                                                Ok(s) => format!("{r:?}=ok"  ) + &format!(" {:?}", match &s.spelling { spell::Spelled::Replace(p) => p.bytes().map(|b| String::from_utf8_lossy(&b).into_owned()), _ => None }),
-                                                Err(e) => format!("{r:?}=ERR {e:?}"),
-                                            }).collect::<Vec<_>>().join(" | "));
-                                        }
                                         Offer::from_edit(spellings, expected)
                                     });
                                     Offer::keep(
