@@ -893,11 +893,12 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_sidecar_requires_one_completed_job_even_after_eviction() {
+    fn diagnostic_sidecar_requires_that_the_last_start_completed() {
         let good = Digest([1; 32]);
         let evicted = Digest([2; 32]);
         let retried = Digest([3; 32]);
         let twice = Digest([4; 32]);
+        let stopped = Digest([5; 32]);
         let id = Some(Digest([9; 32]));
         let jobs = [
             job(good, id),
@@ -906,21 +907,21 @@ mod tests {
             slip_model::Job { attempt: 2, ..job(retried, id) },
             job(twice, id),
             job(twice, id),
+            job(stopped, id),
+            slip_model::Job { end: End::KilledMemory, ..job(stopped, None) },
         ];
-        let eligible = single_completed_jobs(&jobs);
-        assert!(eligible[&good]);
-        assert!(!eligible[&evicted]);
-        assert!(!eligible[&retried]);
-        assert!(!eligible[&twice]);
+        let completed = last_start_completed(&jobs);
+        for observer in [good, evicted, retried, twice] {
+            assert!(completed[&observer], "{observer}");
+        }
+        assert!(!completed[&stopped]);
     }
 
-    // Review round 2 (F6, M13): a sidecar has no attempt nonce, so the fold
-    // (`slip verify` and `check`'s verify phase, both through `Sidecars`)
-    // reads one only for an observer whose one job completed at its first
-    // attempt. The same sidecar, named by the observer's last shard, is not
-    // read after an eviction restarted the job, nor after a retry.
+    // The fold (`slip verify` and `check`'s verify phase, both through
+    // `Sidecars`) reads the sidecar of an observer whose last start
+    // completed, also after an eviction restarted the job, or a retry.
     #[test]
-    fn sidecar_read_only_for_a_single_completed_job() {
+    fn sidecar_read_only_after_a_last_start_that_completed() {
         use slip_model::{DiagnosticPoint, FileRef, MigrationDiagnostic};
 
         let dir = case_scratch::Scratch::in_temp("slip-sidecar-single-job").unwrap();
@@ -944,14 +945,18 @@ mod tests {
 
         assert_eq!(read(vec![job(observer, Some(id))]).as_deref(), Some(&entries[..]));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
-        assert_eq!(read(vec![evicted, job(observer, Some(id))]), None, "restarted after eviction");
+        let restarted = read(vec![evicted.clone(), job(observer, Some(id))]);
+        assert_eq!(restarted.as_deref(), Some(&entries[..]), "restarted after eviction");
         let retried = slip_model::Job { attempt: 2, ..job(observer, Some(id)) };
-        assert_eq!(read(vec![retried]), None, "a second attempt");
+        assert_eq!(read(vec![retried]).as_deref(), Some(&entries[..]), "a second attempt");
+        // It names the shard, so nothing but its end speaks against it.
+        let stopped = slip_model::Job { shard: Some(id), ..evicted };
+        assert_eq!(read(vec![job(observer, Some(id)), stopped]), None, "evicted last");
         assert_eq!(read(vec![]), None, "no job");
     }
 
     #[test]
-    fn wp465_finding_points_require_one_matching_attempt_and_a_whole_sidecar() {
+    fn wp465_finding_points_require_a_matching_attempt_and_a_whole_sidecar() {
         use crate::verify_diagnostics::{Evidence, UnitEvidence, write_ladder};
         use slip_model::overlay::Content;
         use slip_model::verdict::{
@@ -1031,7 +1036,7 @@ mod tests {
         write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
         assert_eq!(read(good(), binding), place);
         assert_eq!(read(good(), slip_model::Binding { pre: 2, ..binding }), empty);
-        assert_eq!(read(vec![job(observer, Some(id)), job(observer, Some(id))], binding), empty);
+        assert_eq!(read(vec![job(observer, Some(id)), job(observer, Some(id))], binding), place);
         // WP-603: a token's written place lies inside its buffer of 50 bytes.
         for (at, inside) in [(49, true), (50, false)] {
             let mut moved = place.clone();
@@ -1102,7 +1107,7 @@ mod tests {
         assert_eq!(read(good(), binding), unit);
         lost(read(good(), Binding { overlay: None, ..binding }));
         let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
-        lost(read(vec![evicted, job(observer, Some(id))], binding));
+        assert_eq!(read(vec![evicted, job(observer, Some(id))], binding), unit);
         // An interrupted parse never ran the opening walk. Reject a
         // contradictory record, but retain its diagnostic sites when
         // the opening list is correctly empty.
