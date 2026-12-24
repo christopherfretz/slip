@@ -81,6 +81,27 @@ fn wp783_the_same_in_a_nested_namespace() {
     }
 }
 
+/// An owned file opens the destination with the same macro. The call moves, and
+/// where the other opening is in the same file, that file stays as it is.
+#[test]
+fn wp783_an_owned_file_that_opens_the_destination_with_the_same_macro() {
+    let dep = "#pragma once
+namespace lib { inline int f(long) { return 1; } }\n#define ENABLE() using ::lib::f\n";
+    let old = "#pragma once\n#include \"dep/d.h\"\nnamespace acme { ENABLE(); }\n";
+    let apart = "#pragma once\n#include \"k.h\"\nnamespace legacy { ENABLE(); }\n";
+    let both = format!("{old}namespace legacy {{ ENABLE(); }}\n");
+    for standard in ["c++17", "c++23"] {
+        for (tag, header, edited) in [("own", &*both, 1), ("own-apart", apart, 2)] {
+            let extra = [("dep/d.h", dep), ("k.h", old), ("l.h", header)];
+            let run = migrate(tag, 0, standard, MAIN_F, &extra);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            let files = run.patch.lines().filter(|line| line.starts_with("+++ ")).count();
+            assert_eq!(files, edited, "{tag}: {}", run.patch);
+            same_value(standard, &run.root, &run.summary, 1);
+        }
+    }
+}
+
 /// STAYS REFUSED: the destination has a function that the call selects.
 #[test]
 fn wp783_a_better_overload_in_the_destination_is_not_published() {
