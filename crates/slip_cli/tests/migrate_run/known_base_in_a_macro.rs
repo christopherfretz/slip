@@ -109,6 +109,12 @@ fn run(
         },
     );
     let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
+    if stop == "rejected" {
+        // The judged image kept the old name. No reading's spelling was written over
+        // another's.
+        let said = rejections(&summary);
+        assert!(said.iter().any(|said| said.contains("'legacy'")), "{tag}: {said:?}");
+    }
     if patch.is_empty() {
         return (stop, None, patch);
     }
@@ -119,6 +125,16 @@ fn run(
     }
     assert!(stale.iter().all(|name| *name == "legacy::B"), "{tag}: {report:?}");
     (stop, Some("stale"), patch)
+}
+
+/// What the compiler said to the image for which the engine published nothing.
+fn rejections(summary: &Value) -> Vec<&str> {
+    let control = wp463_ladders::report(summary).get("judged_control").unwrap();
+    wp463_ladders::rows(control.get("unpublished").unwrap(), "readers")
+        .iter()
+        .flat_map(|reader| wp463_ladders::rows(reader, "rows"))
+        .filter_map(|row| get_str(get_field(row, "evidence").unwrap(), "message"))
+        .collect()
 }
 
 const ENGINE_MODE: (&str, &[&str]) = ("engine", ENGINE);
