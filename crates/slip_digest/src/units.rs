@@ -886,10 +886,16 @@ pub(crate) fn instantiated_outside_class(w: &Walk<'_>, d: DeclId) -> bool {
 
 /// Declaration `d` was made by the instantiation of an entity that does
 /// not contain what it declares (WP-696): [`instantiated_outside_class`],
-/// or a block-scope `extern` declaration of an instantiated function.
+/// or a block-scope `extern` declaration of an instantiated function. The
+/// call operator of a generic lambda is local, so it has no effective kind:
+/// Kiln's own record of it says that it is instantiated.
 pub(crate) fn made_by_another(w: &Walk<'_>, d: DeclId) -> bool {
-    instantiated_outside_class(w, d)
-        || (w.is_local_extern(d) && implicit_from(w, w.ast.decls.lexical_ctx(d)))
+    let in_instantiated_body = || {
+        let function = w.ast.decls.lexical_ctx(d);
+        implicit_from(w, function)
+            || function.and_then(|f| own_spec_kind(w, f)) == Some(SpecKind::ImplicitInstantiation)
+    };
+    instantiated_outside_class(w, d) || (w.is_local_extern(d) && in_instantiated_body())
 }
 
 /// Declaration `d` is one an instantiation made outside its class for a

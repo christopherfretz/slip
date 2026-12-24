@@ -145,6 +145,37 @@ int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\
     right(&[of("block-plain", "")]);
 }
 
+/// The body of a generic lambda declares the function, and only the lost
+/// candidate calls the lambda.
+#[test]
+fn an_attribute_that_a_generic_lambda_adds_is_not_published() {
+    let of = |name, attribute: &str, main: &str| {
+        let dep = format!(
+            "inline int n = 7;
+inline constexpr auto l = [](auto) {{ extern {attribute} int probe(int); return 1; }};
+template <class T> struct K {{ char c[sizeof(l(T()))]; }};\n"
+        );
+        program(name, &dep, &format!("int probe(int);\n{main}"))
+    };
+    let calls = "int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
+    let counted = |name, attribute: &str| {
+        let second = "#include \"dep/dep.h\"\nint probe(int) { n += 1; return 1; }\n";
+        Program { second: Some(second), ..of(name, attribute, calls) }
+    };
+    let (seven, clang) = ([Some(7), Some(50)], [Some(50), Some(7)]);
+    let base = [Some("base_verified"); 2];
+    let p = counted("lambda-const", "__attribute__((const))");
+    refused(&p, "probe(int)", [seven, [Some(50); 2]], base);
+    // Nothing defines `probe`: a weak one has no address.
+    let weak = "__attribute__((weak))";
+    let p = of("lambda-weak", weak, "int main() { return &probe ? 7 : 50; }\n");
+    refused(&p, "probe(int)", [SEVEN, clang], base);
+    // Both images call the lambda, so both have what it adds.
+    let mut both = counted("lambda-both", weak);
+    both.dep.push_str("constexpr int z = sizeof(l(1));\n");
+    right(&[counted("lambda-plain", ""), both]);
+}
+
 /// Refused by design, value unchanged: each program gives 7 before and after
 /// the move with every compiler. The image still has a declaration that says
 /// more, and equal values here do not show that the property is harmless.

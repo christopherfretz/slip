@@ -1217,6 +1217,37 @@ fn a_friend_that_the_unit_reads_adds_nothing() {
     )));
 }
 
+/// A block-scope declaration in the body of a generic lambda is made when the
+/// call operator is instantiated. One that an explicit instantiation makes is
+/// written: every image that has the directive has it.
+#[test]
+fn a_block_scope_declaration_of_a_generic_lambda_adds() {
+    let cold = "extern __attribute__((cold)) void g(int);";
+    let adds = |src: &str| {
+        with_walk(&format!("void g(int); {src}"), |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            let g = w.entity(g[0]);
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            !s.as_bytes().is_empty()
+        })
+    };
+    let lambda = format!("inline constexpr auto l = [](auto) {{ {cold} }};");
+    assert!(adds(&format!("{lambda} void use() {{ l(1); }}")));
+    assert!(!adds(&lambda));
+    assert!(!adds(&format!(
+        "inline constexpr auto l = [](int) {{ {cold} }}; void use() {{ l(1); }}"
+    )));
+    let plain = lambda.replace("__attribute__((cold)) ", "");
+    assert!(!adds(&format!("{plain} void use() {{ l(1); }}")));
+    let class = format!("template <class T> struct K {{ void f() {{ {cold} }} }};");
+    assert!(adds(&format!("{class} void use() {{ K<int>().f(); }}")));
+    assert!(!adds(&format!("{class} template struct K<int>;")));
+    // The call instantiates the body first.
+    let first = "void use() { K<int>().f(); } template struct K<int>;";
+    assert!(!adds(&format!("{class} {first}")));
+}
+
 /// KNOWN WRONG, owner Kiln WP-5751. Clang 19 and 22 link the friend to the
 /// block-scope declaration. Kiln does so only where the friend is not the
 /// later one of the two, so an attribute of the block-scope declaration is not
