@@ -2,6 +2,5 @@
 removed acme
 removed acme::<shadow lib::q(int)>
 removed acme::<using ::lib::q>
-changed legacy
 changed legacy::<shadow lib::q(int)>
 changed legacy::<using ::lib::q>

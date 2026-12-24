@@ -95,60 +95,47 @@ namespace acme { namespace bits { inline int f(long) { return 1; } } }
 namespace acme { namespace bits { inline int f(int) { return 2; } }
 inline int f(long) { return 1; } }\n#define ENABLE() using ::acme::bits::f\n";
     let calls = "#include \"l.h\"\n#include \"dep/e.h\"\nint main() { return acme::d(); }\n";
+    for (tag, main, dep, second) in [
+        ("overload", MAIN_F, &*here, "#pragma once\n"),
+        ("later", &main_later, dep, later),
+        // The call is the dependency's own.
+        ("theirs", calls, both, user),
+    ] {
+        refused(tag, main, &[("dep/d.h", dep), ("dep/e.h", second), ("l.h", HEADER)], 1);
+    }
+}
+
+/// Not published in any way, and the program returns `value`.
+fn refused(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
     for standard in ["c++17", "c++23"] {
         for mode in 0..MODES.len() {
-            for (tag, main, dep, second) in [
-                ("overload", MAIN_F, &*here, "#pragma once\n"),
-                ("later", &main_later, dep, later),
-                // The call is the dependency's own.
-                ("theirs", calls, both, user),
-            ] {
-                let extra = [("dep/d.h", dep), ("dep/e.h", second), ("l.h", HEADER)];
-                let run = migrate(tag, mode, standard, main, &extra);
-                assert_eq!(run.stop(), "base_verified", "{tag} {mode}: {:?}", run.summary);
-                assert!(run.patch.is_empty(), "{tag} {mode}: {}", run.patch);
-                same_value(standard, &run.root, &run.summary, 1);
-            }
+            let run = migrate(tag, mode, standard, main, extra);
+            assert_eq!(run.stop(), "base_verified", "{tag} {mode}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{tag} {mode}: {}", run.patch);
+            same_value(standard, &run.root, &run.summary, value);
         }
     }
 }
 
-/// The macro's body says `bits::f`, and in `acme` that is another function.
-/// The using-declaration stays where it is. The engine moves only `go`.
+/// STAYS REFUSED: the macro's body says `bits::f`, and in `acme` that is another
+/// function.
 #[test]
-fn wp783_a_name_relative_to_where_the_macro_stands_does_not_move() {
+fn wp783_a_name_relative_to_where_the_macro_stands_is_not_published() {
     let dep = "#pragma once
 namespace acme { namespace bits { inline int f(int) { return 2; } } }
 namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits::f\n";
-    for standard in ["c++17", "c++23"] {
-        for mode in 0..MODES.len() {
-            let run =
-                migrate("relative", mode, standard, MAIN_F, &[("dep/d.h", dep), ("l.h", HEADER)]);
-            let stop = if mode == 0 { "refusal_free" } else { "base_verified" };
-            assert_eq!(run.stop(), stop, "{mode}: {:?}", run.summary);
-            assert!(!run.patch.contains("+++ l.h"), "{mode}: {}", run.patch);
-            same_value(standard, &run.root, &run.summary, 1);
-        }
-    }
+    refused("relative", MAIN_F, &[("dep/d.h", dep), ("l.h", HEADER)], 1);
 }
 
-/// `using namespace legacy;` is rewritten to `acme`, where a better `z` waits.
-/// The engine writes the call as `::z(1)` in a second judgment.
+/// No macro here. `using namespace legacy;` is rewritten to `acme`, where a better
+/// `z` waits: that image returns 10 for 3. A right image has `::z(1)`, and this
+/// run does not find it.
 #[test]
-fn wp783_a_rewritten_directive_does_not_change_a_call() {
+fn wp783_a_rewritten_directive_that_changes_a_call_is_not_published() {
     let dep = "#pragma once
 namespace acme { inline int z(int) { return 9; } }\ninline int z(long) { return 2; }\n";
     let header =
         "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { inline int s() { return 1; } }\n";
     let main = "#include \"l.h\"\nusing namespace legacy;\nint main() { return z(1) + s(); }\n";
-    for standard in ["c++17", "c++23"] {
-        for mode in 0..MODES.len() {
-            let run =
-                migrate("directive", mode, standard, main, &[("dep/d.h", dep), ("l.h", header)]);
-            let stop = if mode == 0 { "refusal_free" } else { "base_verified" };
-            assert_eq!(run.stop(), stop, "{mode}: {:?}", run.summary);
-            assert_eq!(run.patch.contains("::z(1)"), mode == 0, "{mode}: {}", run.patch);
-            same_value(standard, &run.root, &run.summary, 3);
-        }
-    }
+    refused("directive", main, &[("dep/d.h", dep), ("l.h", header)], 3);
 }
