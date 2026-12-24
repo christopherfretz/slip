@@ -555,10 +555,10 @@ fn slots_bound_the_jobs_and_come_back_unchanged() {
         });
         assert_eq!(peak.load(Ordering::SeqCst), 4, "{form:?}");
         drop(pool);
-        let count = server.count();
-        assert_eq!((count.held, count.unknown), (0, 0), "{form:?}");
+        let count = server.wait_held(0);
+        assert_eq!(count.unknown, 0, "{form:?}");
         assert!(count.high <= 3, "{form:?}: {count:?}");
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
     }
 }
 
@@ -624,9 +624,9 @@ fn inspection_refuses_a_character_device() {
             );
         }
     }
-    let count = server.count();
+    let count = server.wait_held(0);
     assert_eq!((count.high, count.returned), (0, 0));
-    assert_eq!(server.drain(), server.all());
+    assert_eq!(server.drain(0), server.all());
 }
 
 /// The counting server of these tests, on both transports: a slot taken is
@@ -644,10 +644,9 @@ fn slot_server_counts_on_both_transports() {
         for slot in slots {
             client.write_all(&[slot]).unwrap();
         }
-        server.wait_held(0);
-        let count = server.count();
+        let count = server.wait_held(0);
         assert_eq!((count.high, count.unknown), (256, 0), "{form:?}");
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
         server.end();
         if form == Form::Terminal {
             assert_eq!(client.read(&mut slots).map_err(|e| e.raw_os_error()).unwrap_or(0), 0);

@@ -131,7 +131,8 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
         let flags = format!("ni{} -- CXX_FLAGS=-DINJECTED", server.makeflags());
         vars.insert("MAKEFLAGS".into(), flags.into());
         child("proj-ok", &vars);
-        assert_eq!(server.count().held, 0, "make returned the {} slot", form.name());
+        // make has returned the slot.
+        server.wait_held(0);
     }
 }
 

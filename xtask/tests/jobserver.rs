@@ -294,9 +294,9 @@ fn character_device_is_refused_untouched() {
         assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
         assert_eq!(err, format!("xtask jobserver: {want}\n"));
     }
-    let count = server.count();
+    let count = server.wait_held(0);
     assert_eq!((count.high, count.returned), (0, 0));
-    assert_eq!(server.drain(), server.all());
+    assert_eq!(server.drain(0), server.all());
 }
 
 /// `spec/exec.md` §3 "Strict": a command that runs jobs ends before any work

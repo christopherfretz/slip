@@ -29,7 +29,7 @@ fn slot_is_back_after(tag: &str, body: impl Fn(Pool, &mut SlotServer)) {
         let implicit = pool.acquire();
         assert_eq!(implicit.kind(), Kind::Implicit);
         body(pool, &mut server);
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
         drop(implicit);
     }
 }
@@ -84,7 +84,7 @@ fn pool_end_does_not_wait_for_a_slot() {
         drop(pool);
         assert!(start.elapsed() < SETTLE_BOUND, "{form:?}");
         drop(held);
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
     }
 }
 
@@ -144,7 +144,7 @@ fn byte_that_cannot_be_had_is_not_spun_on() {
             }
             assert!(!shared.lock().reading, "{form:?}");
         }
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
     }
 }
 

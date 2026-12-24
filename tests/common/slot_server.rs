@@ -39,7 +39,7 @@ impl Form {
 /// value, and the values include those a terminal outside raw mode would act
 /// on.
 const PROGRAM: &str = r#"
-import fcntl, os, select, struct, sys, termios
+import fcntl, os, select, struct, sys, termios, time
 
 form, tokens, path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 slots = bytes(range(tokens))
@@ -69,7 +69,12 @@ def held():
     return tokens - struct.unpack("i", fcntl.ioctl(end, termios.FIONREAD, b"\0" * 4))[0]
 
 os.write(into, slots)
-out = list(slots)
+# A terminal gets them a moment later. Before they are there no slot is held.
+patience = time.monotonic() + 60
+while held() != 0:
+    if time.monotonic() > patience:
+        sys.exit(f"{held()} of {tokens} slots did not reach the pool")
+    time.sleep(0.001)
 high = returned = unknown = 0
 
 def step():
@@ -118,7 +123,8 @@ if master is None and end is not None:
 /// What the server has counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count {
-    /// Slots the clients hold now.
+    /// Slots the clients hold now. On a terminal, one that is on its way back
+    /// counts as held.
     pub held: usize,
     /// The most slots seen held at once (looked at every 2 ms and at every
     /// return, so a lower bound).
@@ -131,8 +137,11 @@ pub struct Count {
     pub unknown: usize,
 }
 
-/// How long the server may take to answer (a loaded machine).
+/// How long the slots may take to settle (a loaded machine).
 const PATIENCE: Duration = Duration::from_mins(1);
+
+/// How long a count has to stay the same to be the settled one.
+const SETTLED: Duration = Duration::from_millis(10);
 
 pub struct SlotServer {
     server: Child,
@@ -188,28 +197,45 @@ impl SlotServer {
         line.trim_end().to_owned()
     }
 
-    pub fn count(&mut self) -> Count {
+    /// The count at this moment. It may still change after the clients have
+    /// done everything they do, so a test asks [`SlotServer::wait_held`].
+    fn count(&mut self) -> Count {
         let line = self.ask("count");
-        let n: Vec<usize> = line.split(' ').map(|n| n.parse().unwrap()).collect();
+        let n: Vec<usize> = line
+            .split(' ')
+            // `held` is below zero when a slot was given back twice.
+            .map(|n| n.parse().unwrap_or_else(|_| panic!("more slots than handed out: {line}")))
+            .collect();
         Count { held: n[0], high: n[1], returned: n[2], unknown: n[3] }
     }
 
-    /// Waits until the clients hold `held` slots.
-    pub fn wait_held(&mut self, held: usize) {
+    /// Waits until the clients hold `held` slots and that has settled, and
+    /// returns the count. Panics when it does not come to that: a slot that
+    /// is lost never comes back.
+    ///
+    /// The one way to look at the server's counts. The kernel hands a byte
+    /// that is written to a terminal over to the other side a moment later,
+    /// so a slot is still on its way when its client has already ended.
+    pub fn wait_held(&mut self, held: usize) -> Count {
         let start = Instant::now();
+        let mut since = None;
         loop {
             let count = self.count();
-            if count.held == held {
-                return;
+            if count.held != held {
+                since = None;
+            } else if since.get_or_insert_with(Instant::now).elapsed() >= SETTLED {
+                return count;
             }
             assert!(start.elapsed() < PATIENCE, "waiting for {held} slots held: {count:?}");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
-    /// Takes every slot that is there out of the pool, and returns them in
-    /// ascending order.
-    pub fn drain(&mut self) -> Vec<u8> {
+    /// Waits as [`SlotServer::wait_held`] does until the clients hold `held`
+    /// slots, takes the others out of the pool, and returns them in ascending
+    /// order.
+    pub fn drain(&mut self, held: usize) -> Vec<u8> {
+        self.wait_held(held);
         let hex = self.ask("drain");
         let mut slots: Vec<u8> = (0..hex.len() / 2)
             .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())

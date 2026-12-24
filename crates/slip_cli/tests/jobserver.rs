@@ -260,14 +260,13 @@ fn every_slot_is_back_after_each_of_many_runs() {
                         }
                         assert_eq!(warnings(&stderr), [""; 0]);
                     }
-                    let count = server.count();
-                    assert_eq!((count.held, count.unknown), (0, 0), "{form:?}, round {round}");
+                    assert_eq!(server.wait_held(0).unknown, 0, "{form:?}, round {round}");
                     for project in &projects {
                         std::fs::remove_dir_all(&project.dir).unwrap();
                     }
                 }
-                assert!(server.count().high > 0, "the slots were never used");
-                assert_eq!(server.drain(), server.all(), "{form:?}");
+                assert!(server.wait_held(0).high > 0, "the slots were never used");
+                assert_eq!(server.drain(0), server.all(), "{form:?}");
             });
         }
     });
@@ -289,9 +288,9 @@ fn jobs_at_once_are_the_slots_and_one() {
             let (status, stderr) = slip.end();
             assert!(status.success(), "{stderr}");
             assert_eq!(project.jobs(), (at_once as u64, 6), "{form:?} -j {jobs}");
-            assert_eq!(server.count().held, 0, "{form:?}");
+            server.wait_held(0);
         }
-        assert_eq!(server.drain(), server.all(), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
     }
 }
 
@@ -313,8 +312,7 @@ fn slots_held_by_a_slip_that_is_ended() {
             assert!(kill.unwrap().success());
             let (status, stderr) = slip.end();
             assert!(!status.success(), "{stderr}");
-            assert_eq!(server.count().held, missing, "{form:?} SIG{signal}");
-            assert_eq!(server.drain().len(), 5 - missing, "{form:?} SIG{signal}");
+            assert_eq!(server.drain(missing).len(), 5 - missing, "{form:?} SIG{signal}");
             // Without `slip` they end once their jobs do.
             wait_until("the workers to end", || {
                 project.try_release();
@@ -467,7 +465,7 @@ fn terminal_does_not_become_the_controlling_one() {
     project.release_all();
     let (status, stderr) = slip.end();
     assert!(status.success(), "{stderr}");
-    assert_eq!(server.drain(), server.all());
+    assert_eq!(server.drain(0), server.all());
 }
 
 /// §3 "Limits": the server's terminal is the controlling terminal of the
@@ -508,7 +506,7 @@ finally:
     assert_eq!(code, Some(0), "{said}{stderr}");
     assert_eq!(said, "stopped by SIGTTIN\nexit 0\n", "{stderr}");
     project.assert_parsed(2, "after it was continued");
-    assert_eq!(server.drain(), server.all());
+    assert_eq!(server.drain(0), server.all());
 }
 
 /// §3 "Threads of the process's own": `migrate run -j 8` beside a server of 2
@@ -589,10 +587,10 @@ fn reduce_threads_of_a_migration_hold_slots() {
                     for record in project.records() {
                         assert!(record.run.workers_max <= 3, "{mode}: {:?}", record.run);
                     }
-                    assert_eq!(server.count().held, 0, "{mode} -j {jobs:?}");
+                    server.wait_held(0);
                     patches.push(std::fs::read(project.dir.join("final.patch")).unwrap());
                 }
-                assert_eq!(server.drain(), server.all(), "{mode}");
+                assert_eq!(server.drain(0), server.all(), "{mode}");
                 assert!(patches[0].starts_with(b"--- "), "{mode}: nothing moved");
                 assert!(patches[0] == patches[1], "{mode}: the patch depends on `-j`");
             });
