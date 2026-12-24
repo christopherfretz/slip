@@ -16,7 +16,7 @@ Then, in every shell: `. tools/env.sh`. Two variables say where things go, to be
 | `SLIP_WORK` | a large disk: toolchain, target directories, worktrees, results (several hundred GB for many packages; watch `df -i` too) | `$TM_BUILD_DIR`, else `/build` |
 | `SLIP_CORPUS_DIR` | the corpora | `$SLIP_WORK/corpus` |
 
-`env.sh` also holds the number of compile slots, test slots and test threads.
+`env.sh` also sets the number of compile slots and test slots, from the job tokens and the memory of the machine (or of its pool).
 
 ## 1. Set-up and wrappers (`setup/`)
 
