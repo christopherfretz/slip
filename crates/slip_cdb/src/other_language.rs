@@ -65,7 +65,7 @@ pub(crate) fn of(entry: &Entry) -> Option<&'static str> {
                 preprocessed |= fortran(name, extension)?;
                 named |= same_file(directory, input, &entry.file);
             }
-            Item::OptionValue(..) | Item::Removed => {}
+            Item::OptionValue(..) | Item::Removed | Item::Output(_) => {}
         }
     }
     named.then_some(if preprocessed { FORTRAN_PREPROCESSED } else { FORTRAN })

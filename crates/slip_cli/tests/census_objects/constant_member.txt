@@ -1,0 +1,6 @@
+$ nm --defined-only constant_member.o
+0000000000000000 T _Z1uv
+0000000000000000 u _ZN1XIiE1mE
+$ nm --defined-only constant_member.o | c++filt
+0000000000000000 T u()
+0000000000000000 u X<int>::m

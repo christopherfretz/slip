@@ -83,8 +83,10 @@ impl Dir {
 
 // What each operand names: a file the unit read, one it did not, none, a
 // macro, `#include_next`, groups in groups, and an `#embed` of each through
-// its own search directories. A taken directive has no row. Nor has a malformed operand in any of its forms: Kiln records
-// it as one, apart from a macro, and no build finds a file for it.
+// its own search directories. A taken directive has no row. Nor has an operand
+// that Kiln records as malformed: none of those here names a file.
+// A header name that a macro closes is malformed for Kiln too, and does name one:
+// `known_wrong_a_header_name_that_a_macro_closes_is_not_judged_open_world`.
 #[test]
 fn a_skipped_include_names_the_file_the_front_end_finds() {
     let d = Dir::new(

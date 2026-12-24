@@ -15,6 +15,7 @@
 pub(crate) mod case_scratch;
 
 pub mod args;
+pub(crate) mod census;
 pub mod commands;
 pub mod declare;
 pub(crate) mod enumerate;

@@ -279,6 +279,7 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            start_up_census: None,
         }))
     );
     assert_eq!(
@@ -303,8 +304,13 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            start_up_census: None,
         }))
     );
+}
+
+#[test]
+fn s8_4_worker_findings_and_locate() {
     assert_eq!(
         parse(&["__worker", "--findings", "3", "--locate=0", "--worker-jobs", "2"]),
         Ok(Invocation::Worker(WorkerArgs {
@@ -327,6 +333,7 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            start_up_census: None,
         }))
     );
     assert_eq!(
@@ -351,6 +358,7 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            start_up_census: None,
         }))
     );
 }
@@ -1237,6 +1245,28 @@ fn wp493_units_diff_is_bound_to_a_stored_run() {
     usage_error(&["units", "--plan", "x.plan", "--fields", "--diff", &id, "--round", "7"]);
     usage_error(&["units", "--plan", &id, "--fields", "--diff", &id]);
     usage_error(&["units", "--plan", &id, "--diff", &id, "--round", "7"]);
+}
+
+/// `spec/landed/exec/WP-651.md` §1.
+#[test]
+fn census_takes_a_database_and_a_directory() {
+    let run = |args: &[&str]| parse(args);
+    let Ok(Invocation::Census(a)) =
+        run(&["census", "start-up", "--db", "c.json", "--out", "o", "-j3", "--limit", "7"])
+    else {
+        panic!()
+    };
+    assert_eq!((a.dbs.len(), a.out, a.run.jobs, a.run.limit), (1, "o".into(), Some(3), Some(7)));
+    for wrong in [
+        &["census"][..],
+        &["census", "other", "--db", "c.json", "--out", "o"],
+        &["census", "start-up", "--out", "o"],
+        &["census", "start-up", "--db", "c.json"],
+        &["census", "start-up", "--db", "c.json", "--out", "o", "--store", "s"],
+        &["census", "start-up", "--plan", "p", "--out", "o"],
+    ] {
+        assert!(run(wrong).is_err(), "{wrong:?}");
+    }
 }
 
 /// The judged control implies the site ladders and has a budget of its own.

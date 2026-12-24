@@ -67,6 +67,8 @@ usage: slip plan [--open-world] --db [<name>=]<compile_commands.json>...  [--sto
                   [--unlisted-readonly]
                   [--policy <file>] [--format text|json] [--relative-to <dir>]
                   [the store, selection, memory, timeout and worker options of parse]
+       slip census start-up --db [<name>=]<compile_commands.json>... --out <dir>
+                  [the selection, memory, timeout and worker options of parse]
        slip dump  <file>
        slip resource --write <dir>
        slip toolchain [--json]
@@ -141,6 +143,8 @@ pub enum Invocation {
     Check(CheckArgs),
     /// `slip apply` (§8.14).
     Apply(ApplyArgs),
+    /// `slip census start-up` (`spec/landed/exec/WP-651.md`).
+    Census(CensusArgs),
     /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
     MigrateSurvey(MigrateSurveyArgs),
     /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
@@ -191,6 +195,17 @@ pub struct ParseArgs {
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    pub run: RunArgs,
+}
+
+/// `slip census start-up` (`spec/landed/exec/WP-651.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CensusArgs {
+    /// `--db …`, with the rules of [`PlanArgs::dbs`].
+    pub dbs: Vec<Db>,
+    /// `--out`: the one directory the command writes in.
+    pub out: PathBuf,
+    /// Its store is in [`CensusArgs::out`].
     pub run: RunArgs,
 }
 
@@ -573,6 +588,9 @@ pub struct WorkerArgs {
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
     pub migrate_pre: bool,
+    /// `--start-up-census`: every map job writes what its unit starts to
+    /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
+    pub start_up_census: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -641,6 +659,7 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         Some("reduce") => parse_reduce(rest),
         Some("check") => parse_check(rest),
         Some("apply") => parse_apply(rest),
+        Some("census") => parse_census(rest),
         Some("migrate") => parse_migrate(rest),
         Some("dump") => parse_dump(rest),
         Some("resource") => parse_resource(rest),
@@ -1042,6 +1061,23 @@ fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
     needs_owned_for(&owned, &readonly, &rebuilt)?;
     Ok(Invocation::Parse(ParseArgs { source, owned, readonly, rebuilt, run: values.run()? }))
+}
+
+fn parse_census(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let Some((what, rest)) = args.split_first().filter(|(what, _)| *what == "start-up") else {
+        return usage("`census` counts one thing: `start-up`");
+    };
+    let command = format!("census {}", what.to_string_lossy());
+    let values = options_only(rest, &with_run_options(&["--db", "--out"]), &["--db", "--only"])?;
+    let dbs = values.dbs()?;
+    if dbs.is_empty() {
+        return usage(format!("`{command}` needs `--db`"));
+    }
+    if values.one("--store").is_some() {
+        return usage(format!("`{command}` takes no `--store`: its store is in `--out`"));
+    }
+    let out = values.required_path(&command, "--out")?;
+    Ok(Invocation::Census(CensusArgs { dbs, out, run: values.run()? }))
 }
 
 fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
@@ -1808,6 +1844,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
+            "--start-up-census",
         ],
         &[
             "--survey-cover-records",
@@ -1893,6 +1930,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         verify_ladders: values.flag("--verify-ladders"),
+        start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }
