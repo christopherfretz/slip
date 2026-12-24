@@ -417,8 +417,9 @@ state = "planned"
 # B2 on a larger target: only LLVM's IR library migrates. Today it gets no plan
 # (`fold_error`): 64 of its 75 units fail, because a class of the library
 # befriends a class template that a dependency declares. WP-718 lifts that. With
-# it, and with the harness's `--placement-assumptions`, 2 openings that hold a
-# mover and a stayer cannot be split (docs/wp/WP-724.md).
+# it, and with the harness's `--placement-assumptions`, 1 opening that holds a
+# mover and a stayer cannot be split, `llvm/IR/Metadata.h`; WP-740 freed the
+# other, `llvm/IR/Operator.h` (docs/wp/WP-724.md).
 [ir.dependency-stays]
 base = "lib-ir-slice"
 readonly = [
