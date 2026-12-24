@@ -600,12 +600,10 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     for e in &encoded {
         s.raw(e);
     }
-    if !local {
-        let key =
-            |e: &Vec<u8>| Some((e.as_slice().try_into().ok()?, asserted.binary_search(e).is_ok()));
-        let keys = encoded.iter().map(|e| key(e).map(|(k, a)| (Digest(k), a)));
-        w.relax_members(s, start, keys.collect::<Option<_>>().unwrap_or_default());
-    }
+    let key =
+        |e: &Vec<u8>| Some((e.as_slice().try_into().ok()?, asserted.binary_search(e).is_ok()));
+    let keys = encoded.iter().map(|e| key(e).map(|(k, a)| (Digest(k), a)));
+    w.relax_members(s, start, keys.collect::<Option<_>>().unwrap_or_default());
 }
 
 /// Whether member `e` of a class made by instantiation is a member
