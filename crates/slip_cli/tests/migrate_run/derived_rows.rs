@@ -944,3 +944,18 @@ fn an_operand_found_by_argument_dependent_lookup_rejects() {
         if p.name.contains("_same_") { moved(p) } else { kept(p) }
     });
 }
+
+/// Census: always fails, each line of the panic is the result of a program.
+#[test]
+#[ignore = "prints a census"]
+fn zz_wp611_gate() {
+    check("zz", include_str!("derived_rows/zz_wp611.txt"), |_| true);
+}
+
+/// Census of a directive beside a bound in more places, and of defaulted
+/// comparisons of local classes in instantiations.
+#[test]
+#[ignore = "prints a census"]
+fn zz_wp611_directives() {
+    check("zz-r2", include_str!("derived_rows/zz_wp611r2.txt"), |_| true);
+}

@@ -1660,3 +1660,9 @@ fn unnumbered() -> Vec<Unnumbered> {
     ]);
     out
 }
+
+#[path = "zz_wp611_places.rs"]
+mod zz_wp611_places;
+
+#[path = "zz_wp611_sided.rs"]
+mod zz_wp611_sided;
