@@ -19,6 +19,10 @@ pub struct World {
     pub left_out: Option<(Vec<u8>, String)>,
     /// The commands the run did not select.
     pub not_selected: Option<NotSelected>,
+    /// The owned files that no command of the run reads and `--unobserved`
+    /// names: how many, and the first. The world stays as it is, and what they
+    /// instantiate can change.
+    pub not_covered: Option<(u64, Vec<u8>)>,
     /// The commands of a language that a change of C++ code does not reach.
     pub other_language: Option<OtherLanguage>,
 }
@@ -101,7 +105,13 @@ impl World {
             (x.file.clone(), format!("{}{colon}{}", x.reason.name(), x.detail))
         });
         let other_language = OtherLanguage::of(plan);
-        World { declared: plan.closed_world, left_out, not_selected, other_language }
+        World {
+            declared: plan.closed_world,
+            left_out,
+            not_selected,
+            not_covered: None,
+            other_language,
+        }
     }
 
     /// The run answers for every build there is.
@@ -124,11 +134,18 @@ impl World {
     }
 
     /// The world: why a declared closed world does not hold is named, never
-    /// silent.
+    /// silent, and so is what the run was told to leave out.
     pub fn line(&self) -> String {
         let mut line = format!("world: {}", self.name());
         for why in self.lacks() {
             let _ = write!(line, "; {why}");
+        }
+        if let Some((count, first)) = &self.not_covered {
+            let _ = write!(
+                line,
+                "; {count} owned file(s) named by --unobserved not covered, can change, the first {}",
+                path(first)
+            );
         }
         line
     }
@@ -154,7 +171,8 @@ impl World {
     }
 
     /// The members of a JSON report: `world`, beside it what the declared
-    /// closed world lacks, and the commands of another language.
+    /// closed world lacks, the owned files that it does not cover, and the
+    /// commands of another language.
     pub fn members(&self) -> Vec<(&'static str, Value)> {
         let mut out = vec![("world", Value::Str(self.name().to_owned()))];
         if let Some(n) = self.not_selected.as_ref().filter(|_| self.declared) {
@@ -165,6 +183,10 @@ impl World {
         if let Some((file, why)) = self.left_out.as_ref().filter(|_| self.declared) {
             let row = obj(vec![("file", bytes(file)), ("why", Value::Str(why.clone()))]);
             out.push(("world_left_out", row));
+        }
+        if let Some((count, first)) = &self.not_covered {
+            let row = obj(vec![("count", uv(*count)), ("first", bytes(first))]);
+            out.push(("world_not_covered", row));
         }
         if let Some(other) = &self.other_language {
             out.push(("other_languages", Value::Array(vec![other.json()])));

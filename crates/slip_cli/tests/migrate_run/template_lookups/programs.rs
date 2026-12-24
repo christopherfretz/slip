@@ -708,6 +708,36 @@ fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limi
     }
 }
 
+/// KNOWN LIMIT: the unit is an owned file that `--unobserved` names. It changes
+/// (11 to 5) as any unit outside the run. The world stays closed, and the run
+/// says beside it that the file is not covered.
+#[test]
+fn wp730_an_owned_unit_named_unobserved_changes_and_is_said_not_to_be_covered_known_limit() {
+    let absent = Program { absent: &["w.cpp"], ..apart("w.cpp", SHOWS_FAR) };
+    let named = Program { options: vec!["--unobserved", "$SRC/w.cpp"], ..absent };
+    for standard in STANDARDS {
+        let ran = named.ran("named-unobserved", standard, &[]);
+        assert_eq!(ran.stop(), "refusal_free");
+        assert_eq!(ran.before, vec![11; ran.before.len()]);
+        assert_eq!(ran.after, Some(vec![5; ran.before.len()]), "{}", ran.patch);
+        assert_eq!(get_str(&ran.summary, "world"), Some("closed"));
+        let said = ran.summary.get("world_not_covered").unwrap();
+        assert_eq!(get_u64(said, "count"), Some(1));
+        let first = get_str(said, "first").unwrap();
+        assert!(first.ends_with("/w.cpp"), "{first}");
+        let line = ran.stdout.lines().find(|l| l.starts_with("world: ")).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "world: closed; 1 owned file(s) named by --unobserved not covered, can change, the first {first}"
+            )
+        );
+        let ran = named.ran("named-unobserved", standard, &["--open-world"]);
+        ran.withholds("rejected");
+        assert!(ran.stdout.contains("world: open; 1 owned file(s) named by"), "{}", ran.stdout);
+    }
+}
+
 /// The same unit is an owned file, or does not parse before the change: the
 /// run does not start.
 #[test]

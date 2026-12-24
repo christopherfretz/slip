@@ -376,7 +376,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
-    let world = World::of(&plan, selected.iter().map(|o| o.id));
+    let mut world = World::of(&plan, selected.iter().map(|o| o.id));
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -482,6 +482,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         return Ok(status::USAGE);
     }
+
+    world.not_covered = (closure.unobserved_files.first())
+        .map(|f| (closure.unobserved_files.len() as u64, f.as_os_str().as_bytes().to_vec()));
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();

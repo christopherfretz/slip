@@ -121,7 +121,8 @@ With the outside unit in the run, the first form is a finding of that
 unit and the edit is refused. A unit in an owned directory that the run
 does not read stops `migrate run` (`closure_gap`), unless it has no
 command in the compilation database and `--unobserved` names it. Such a
-unit is outside the run, and can change in the same way.
+unit is outside the run, and can change in the same way. The run says so
+beside the world (`migrate.md` §1.1).
 
 ## 2. Declared changes
 
@@ -6817,6 +6818,13 @@ declared world does not hold, the members say why:
 ```
 "world_not_selected": { "count": <n>, "of": <n observers of the plan>, "first": <main file> }
 "world_left_out": { "file": <path>, "why": <reason> }      the first one, in the order of the plan
+```
+
+The summary of `migrate run` adds the owned files that `--unobserved` names,
+in either world (`migrate.md` §1.1):
+
+```
+"world_not_covered": { "count": <n>, "first": <file> }
 ```
 
 A plan with commands of another language (`migrate.md` §1.1) adds, in either

@@ -69,6 +69,17 @@ world: open; the command of <file> left out (<reason>)
 
 The third and the fourth can stand in one line, in that order.
 
+An owned file that no command compiles and that `--unobserved` names (§9) does
+not open the world: the user says that it is outside the run. The answer does
+not cover it, and a template that it instantiates can change there with no
+other sign. `migrate run` says so at the end of the line, in either world, and
+in the summary as `world_not_covered` (`count`, `first`). `unobserved_files`
+has all of them:
+
+```
+world: closed; <n> owned file(s) named by --unobserved not covered, can change, the first <file>
+```
+
 A run that selects part of the database judges nothing in the judged modes
 (`--site-ladders`, `--judged-control`), in either world: it publishes nothing
 and stops with `verify_rejected` or `incomplete_verification`
