@@ -5640,8 +5640,25 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
     `two::v` the type `int[3]`, and GCC and Clang `int[]` ([dcl.array]). An
     edit that writes the bound in the second declaration is therefore
     accepted, although `decltype(two::v)` changes (Kiln WP-5811;
-    `wp622_a_bound_added_in_another_namespace_is_accepted`). In the other
-    order the front end agrees with them.
+    `wp622_known_wrong_images_are_accepted`). In the other order the front
+    end agrees with them.
+  - A namespace that the rules make destination and source at once. Examples:
+    `relocate legacy => :: acme` beside `relocate acme => :: modern`; or
+    `relocate legacy::v2 => :: legacy` alone, where `legacy::v2::v2` exists. If
+    a read-only file declares the entity in it, that home of the post-image
+    stands for two of the pre-image: itself, and the one whose members the
+    rules send to it. An image where the owned definition joins the read-only
+    declaration and an owned declaration leaves it is therefore accepted,
+    although `w(7)` stops being a constant for GCC or becomes one (WP-742;
+    `wp622_known_wrong_images_are_accepted`). Only a declaration written by
+    hand has such rules: a migration has one rule, between two namespaces of
+    one parent (`to_parent` and `to_tail`, `spec/migrate.md` §4.6).
+  - A misplaced declaration in a file whose group equals the pre-image's by
+    its alternate sum only (§4.1): a using-directive or alias at namespace
+    scope names the moved namespace, and a dependency declares something in
+    the destination. The group has no unit list then, so the observer fails
+    and the verdict is `incomplete` (exit 4) where a `changed` finding is due
+    (WP-742; `wp622_limit_a_finding_is_due_where_a_group_has_no_unit_list`).
 - **Names Kiln did not record, under `verified-by-outcome`** (WP-342, §4
   step 5). The tier proves behaviour within the observer, not names: a
   lookup inside a substitution that Kiln counts in an account

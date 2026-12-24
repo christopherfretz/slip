@@ -1,6 +1,7 @@
 === dfu-global
 value 7
 publishes
+was_wrong judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -13,6 +14,7 @@ int main() { return legacy::g(); }
 === dfu-inner
 value 7
 publishes
+was_wrong judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -25,6 +27,7 @@ int main() { return legacy::d::g(); }
 === dfu-tmpl
 value 7
 publishes
+was_wrong judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -37,6 +40,7 @@ int main() { return legacy::g(1); }
 === dfu-ownhdr
 value 7
 publishes
+never judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -49,6 +53,7 @@ int main() { return legacy::g(); }
 === dfu-pick
 value 7
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 extern "C" constexpr int c(int = 7);
@@ -61,6 +66,7 @@ int main() { return legacy::g(); }
 === dfu-order
 value 7
 publishes
+was_wrong judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C" int c(int = 5); }
@@ -85,6 +91,7 @@ int main() { return legacy::g(); }
 === dfu-readmover
 value 75
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -133,6 +140,7 @@ int main() { return legacy::g(1); }
 === dfu-ownhdr-eq
 value 7
 publishes
+never judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -207,6 +215,7 @@ int main() { return legacy::g(); }
 === dfu-names-hides
 value 6
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -222,6 +231,7 @@ int main() { return legacy::g(); }
 === dfu-names-moved
 value 5
 publishes ladders
+never judged ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -236,6 +246,7 @@ int main() { return legacy::in::g(); }
 === dfu-line
 value 3
 publishes
+was_wrong judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = __builtin_LINE());

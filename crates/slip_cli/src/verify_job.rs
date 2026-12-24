@@ -115,6 +115,9 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 /// of `pre_g` that has their sum: equal sums are equal lists. Only a group
 /// that §4.6 adds to `G` is without one there (`Detail::Differing`).
 fn equal_groups(post: &Digests, pre_g: &[&Group]) -> Vec<Group> {
+    // A group whose alternate sum alone is in the pre-image has another sum and
+    // gets no list: the job fails where a finding is due, a KNOWN LIMIT (WP-742;
+    // `wp622_limit_a_finding_is_due_where_a_group_has_no_unit_list`).
     let sum = |g: &Group| (g.count, g.indeterminate, g.digest);
     let listed = |g: &Group| {
         let same = |p: &&&Group| (p.class, &p.file) == (g.class, &g.file) && sum(p) == sum(g);

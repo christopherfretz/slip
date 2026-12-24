@@ -1996,3 +1996,45 @@ fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
     assert_derived_refused(&t, &s, "finding derived_changed");
     nested::direct_pack_twins("c++17", lib);
 }
+
+/// `spec/verify.md` §4.6: Rule S does not take the finding of an entity with
+/// C language linkage whose namespaces changed. The edit set swaps the
+/// arguments in the body of `lib::k`, a declared site. With one more edit it
+/// also moves the second declaration of `k` from namespace `one` to `two`,
+/// which no declared site covers.
+#[test]
+fn wp622_a_declared_site_does_not_cover_a_moved_declaration() {
+    let run = |name: &str, moved: bool| {
+        let t = Tree::new(name);
+        let lib = "#pragma once\n\
+                   namespace one { int y(); }\n\
+                   namespace two { int z(); }\n\
+                   namespace lib {\n\
+                   int foo(int a, int b);\n\
+                   int bar(int a, int b);\n\
+                   extern \"C\" inline int k(int a, int b) { return foo(a, b); }\n\
+                   }\n\
+                   namespace one { extern \"C\" int k(int a, int b); }\n";
+        t.write("src/lib.h", lib);
+        t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::k(1, 2); }\n");
+        t.db(&[("src/a.cpp", "-std=c++20")]);
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+        // `site_run` has written the image.
+        t.write("src/lib.h", lib);
+        let mut set = s.set;
+        if moved {
+            let lo = lib.rfind("one {").unwrap() as u64;
+            let mut edit = set.edits[0].clone();
+            (edit.lo, edit.hi) = (lo, lo + 3);
+            edit.pieces = vec![slip_model::edits::Piece::Literal(b"two".to_vec())];
+            set.edits.push(edit);
+            set.edits.sort_by_key(|e| (e.file, e.lo, e.hi));
+        }
+        check_with_set(&t, &set)
+    };
+    let site = run("wp622-site", false);
+    assert!(site.has_line("state verified_by_outcome"), "{}", site.stdout);
+    let moved = run("wp622-site-moved", true);
+    assert!(moved.has_line("state not_verified"), "{}{}", moved.stdout, moved.stderr);
+}

@@ -2,6 +2,7 @@
 value 41
 gcc 42
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C" constexpr int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
@@ -21,7 +22,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === rd-plain
 value 43
 publishes ordinary
-loss judged: the definition would join a declaration in the destination
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
@@ -39,7 +40,7 @@ namespace legacy { int o() { return acme::look(3); } }
 === rd-plain-both
 value 44
 publishes ordinary
-loss judged: the definition would join a declaration in the destination
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
@@ -58,6 +59,7 @@ namespace legacy { int o() { return acme::look(3) + hv(1); } }
 value 43
 gcc none
 publishes ordinary
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C" inline int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
@@ -76,6 +78,7 @@ namespace legacy { int o() { return acme::look(3); } }
 value 41
 gcc 42
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 namespace acme { extern "C"  int hv(int); template<class T> constexpr int look(T t) { return hv(t); } }
@@ -94,6 +97,7 @@ namespace legacy { int o() { return &acme::hv == &legacy::hv ? 1 : 2; } }
 value 41
 gcc 42
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -113,7 +117,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === jo-plain
 value 43
 publishes ordinary
-loss judged: the definition would join a declaration in the destination
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -131,7 +135,7 @@ namespace legacy { int o() { return acme::look(3); } }
 === jo-plain-both
 value 44
 publishes ordinary
-loss judged: the definition would join a declaration in the destination
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -150,6 +154,7 @@ namespace legacy { int o() { return acme::look(3) + hv(1); } }
 value 43
 gcc none
 publishes ordinary
+loss judged ladders: the definition would join a declaration in the destination
 --- dep/dep.h
 #pragma once
 --- own.h
@@ -168,6 +173,7 @@ namespace legacy { int o() { return acme::look(3); } }
 value 41
 gcc 42
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 --- own.h

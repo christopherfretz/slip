@@ -1,6 +1,7 @@
 === zz571
 value 1
 publishes ordinary
+was_wrong judged ladders
 --- m.cpp
 #define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> constexpr int hv(T) { return 9; } template<class T> constexpr int look(T t) { return hv(t); } }
@@ -12,6 +13,7 @@ int main() { return pick<legacy::N>(0); }
 === mac-array
 value 3
 publishes ordinary
+was_wrong judged ladders
 --- m.cpp
 #define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> constexpr int hv(T) { return 9; } template<class T> constexpr int look(T t) { return hv(t); } }
@@ -22,6 +24,7 @@ int main() { return int(sizeof a / sizeof(int)); }
 === mac-inline
 value 3
 publishes ordinary
+was_wrong judged ladders
 --- m.cpp
 #define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> constexpr int hv(T) { return 9; } template<class T> constexpr int look(T t) { return hv(t); } }
@@ -31,7 +34,7 @@ int main() { return legacy::look(legacy::N{3}); }
 === mac-plain
 value 3
 publishes ordinary
-loss judged: one macro opens the namespace of the declaration by name and of the definition by an argument
+loss judged ladders: one macro opens the namespace of the declaration by name and of the definition by an argument
 --- m.cpp
 #define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> constexpr int hv(T) { return 9; } template<class T> constexpr int look(T t) { return hv(t); } }
@@ -71,6 +74,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === own-held-decl
 value 41
 publishes ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -101,6 +105,7 @@ namespace legacy { extern "C" constexpr int hv(int a, int) { return a; } }
 === own-held-def
 value 41
 publishes ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -131,6 +136,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a + DEPK() - 3; }
 === own-policy
 value 41
 publishes ladders ordinary
+never judged
 stay legacy::hv
 --- dep/dep.h
 #pragma once
@@ -162,6 +168,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === own-look-policy
 value 41
 publishes ladders ordinary
+never judged
 stay legacy::look
 --- dep/dep.h
 #pragma once
@@ -193,6 +200,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === own-decl-macro
 value 41
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -255,6 +263,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === rev-constexpr
 value 41
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
@@ -275,6 +284,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === rev-inline
 value 43
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" inline int hv(int a) { return a; } }

@@ -1,0 +1,41 @@
+=== a line for a namespace that a using-directive names, a declaration goes elsewhere
+want incomplete
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+namespace acme { struct Dep {}; }
+--- pre
+#include "dep/d.h"
+extern "C" int w(int a) { return a; }
+namespace beta { struct B {}; }
+namespace legacy { struct M {}; extern "C" int w(int); }
+using namespace legacy;
+int main() { return ::w(3); }
+--- post
+#include "dep/d.h"
+extern "C" int w(int a) { return a; }
+namespace beta { struct B {}; extern "C" int w(int); }
+namespace acme { struct M {}; }
+using namespace acme;
+int main() { return ::w(3); }
+=== the same without a dependency in the destination
+want changed w(int)
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+--- pre
+#include "dep/d.h"
+extern "C" int w(int a) { return a; }
+namespace beta { struct B {}; }
+namespace legacy { struct M {}; extern "C" int w(int); }
+using namespace legacy;
+int main() { return ::w(3); }
+--- post
+#include "dep/d.h"
+extern "C" int w(int a) { return a; }
+namespace beta { struct B {}; extern "C" int w(int); }
+namespace acme { struct M {}; }
+using namespace acme;
+int main() { return ::w(3); }

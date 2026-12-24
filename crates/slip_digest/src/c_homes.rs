@@ -53,6 +53,8 @@ pub(crate) fn collect(
     out.dedup_by(|next, kept| {
         let same = next.key == kept.key;
         if same {
+            // Which homes are whose decides nothing: the image is refused for
+            // the shared key's indeterminate unit.
             kept.homes.append(&mut next.homes);
         }
         same
@@ -75,6 +77,10 @@ fn homes(w: &mut Walk<'_>, e: DeclId) -> Vec<Home> {
         let mapped =
             !w.rules.is_empty() && namespace.is_some_and(|ns| w.c_linkage_ns_view(d, ns).0);
         match homes.iter_mut().find(|h| h.namespace == namespace) {
+            // One mapped declaration maps the home. KNOWN WRONG (WP-742) where
+            // the rules make one namespace destination and source at once: a
+            // read-only declaration in it hides that an owned one went on
+            // (`wp622_known_wrong_images_are_accepted`).
             Some(h) => h.mapped |= mapped,
             None => homes.push(Home { namespace, mapped, defines: definition == Some(namespace) }),
         }
@@ -105,6 +111,8 @@ fn placed(
     let own = key(w, ns, false);
     let mapped = if h.mapped { key(w, ns, true) } else { None };
     let mut stands_for = Vec::new();
+    // `!h.mapped`: no rule applies to a declaration in an owned header that
+    // only a read-only file includes, so it stays in an emptied namespace.
     if kept || !h.mapped || !member || !left(w, ns, emptied) {
         stands_for.extend(own.map(Some));
     }
@@ -127,6 +135,8 @@ fn emptied(w: &Walk<'_>) -> BTreeSet<Digest> {
 fn left(w: &mut Walk<'_>, ns: DeclId, emptied: &BTreeSet<Digest>) -> bool {
     let mut level = Some(ns);
     while let Some(at) = level {
+        // No key: `ns`'s own has the cause too, so `placed` has no `own` to
+        // add and the answer decides nothing.
         if key(w, at, false).is_none_or(|k| emptied.contains(&k)) {
             return true;
         }
@@ -138,6 +148,8 @@ fn left(w: &mut Walk<'_>, ns: DeclId, emptied: &BTreeSet<Digest>) -> bool {
 /// Namespace `ns`'s determinate key, mapped by the rules or not.
 fn key(w: &mut Walk<'_>, ns: DeclId, mapped: bool) -> Option<Digest> {
     match w.key_in(ns, Some(mapped)) {
+        // A key with a cause names no home: the namespace's own unit is
+        // indeterminate for that cause, so no image is accepted by it.
         KeyRes::Key { id, cause: None, .. } => Some(id),
         KeyRes::Key { .. } | KeyRes::None(_) => None,
     }
