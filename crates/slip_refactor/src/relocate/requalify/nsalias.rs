@@ -16,8 +16,17 @@ use slip_model::transform::FileClass;
 use crate::relocate::survey_directives::alias_span_offsets;
 use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 
-/// Each alias at the movers' view, with the moving units that hold it there.
-pub(super) type MovedAliases = HashMap<DeclId, Vec<(Digest, String)>>;
+/// An alias at the movers' view.
+#[derive(Clone, Debug)]
+pub(in crate::relocate) struct MovedAlias {
+    /// The namespace its target is respelled toward.
+    pub(super) view: DeclId,
+    /// The moving units that hold it there.
+    pub(super) subjects: Vec<(Digest, String)>,
+}
+
+/// Each alias at the movers' view.
+pub(in crate::relocate) type MovedAliases = HashMap<DeclId, MovedAlias>;
 
 /// The aliases of `unit` at the movers' view.
 ///
@@ -60,7 +69,8 @@ pub(super) fn moved_aliases<L: BasisPartLoader>(
         ast.write_decl_name(d, false, &mut name);
         let (lo, _) = alias_span_offsets(ast, sm, d, name.len() as u64);
         if let Some(subjects) = by_file[&path].as_ref().and_then(|moves| moves.at(lo)) {
-            out.insert(d, subjects.to_vec());
+            let view = ast.primary_context(nominee);
+            out.insert(d, MovedAlias { view, subjects: subjects.to_vec() });
         }
     }
     Ok(out)

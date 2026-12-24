@@ -695,7 +695,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// The units that hold the alias whose target is `id` at the movers' view.
     pub(super) fn alias_subjects(&self, id: WrittenRefId) -> Option<&[(Digest, String)]> {
         let d = holder::namespace_alias_of(self.ast, id)?;
-        self.aliases.get(&d).map(Vec::as_slice)
+        self.aliases.get(&d).map(|alias| alias.subjects.as_slice())
     }
 
     /// Whether the target of `d`, a using-directive or an alias, names a turned alias
@@ -1834,12 +1834,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // The target's own walk is its name's (U1 demotion reads that name's share).
         let via: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = denoted(walk(&components, start, Side::S, false));
-        if self.aliases.contains_key(&d) {
+        if let Some(alias) = self.aliases.get(&d) {
             // U3: the image's target names the movers' view, as written where its
             // own walk already ends there (relative in moved text, or through
             // another such alias), else respelled whole.
             if walked != Ok(Side::M) {
-                cx.respell.insert(d, Ok((Side::M, ast.primary_context(ast.resolve_alias(d)))));
+                cx.respell.insert(d, Ok((Side::M, alias.view)));
                 cx.turned.insert(d);
             } else if self.through_turned_alias(d, cx) {
                 cx.turned.insert(d);
