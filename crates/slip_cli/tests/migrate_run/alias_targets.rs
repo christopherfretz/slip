@@ -412,6 +412,39 @@ int main() { return app::t(); }
     whole("captured", JUDGED, captured, main, &[line]);
 }
 
+/// The judge holds `f` back, because a macro that cannot be edited calls another function
+/// from the destination. When nothing moves out of the target, the namespace has no opening
+/// in the image, and the alias keeps its old target.
+#[test]
+fn an_alias_whose_target_is_held_back_keeps_it() {
+    let dep = "#pragma once
+inline int hit(long) { return 7; }
+namespace acme { inline int hit(int) { return 50; } }
+#define HIT hit(1)
+";
+    let rest = "inline int g() { return 0; }";
+    for (tag, target, more, use_) in [
+        ("whole", "namespace L = legacy::in;", "", "L::f() + legacy::o()"),
+        ("chain", "namespace K = legacy;\nnamespace L = K::in;", "", "L::f() + K::o()"),
+        ("part", "namespace L = legacy::in;", rest, "L::f() + L::g() + legacy::o()"),
+    ] {
+        let header = format!(
+            "#pragma once\n#include \"dep/d.h\"\nnamespace legacy {{ inline int o() {{ return 0; }} \
+             namespace in {{ {more} inline int f() {{ return HIT; }} }} }}\n"
+        );
+        let main = format!("#include \"h.h\"\n{target}\nint main() {{ return {use_}; }}\n");
+        let files = [("dep/d.h", dep), ("h.h", &*header)];
+        for standard in STANDARDS {
+            let tag = format!("alias-held-{tag}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &files, "", LADDERS, None);
+            assert_eq!(run.code, 7, "{tag}");
+            assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
+            assert!(!run.patch.contains("+namespace L"), "{tag}: {}", run.patch);
+            assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
+        }
+    }
+}
+
 /// A macro in the moved opening leaves the target without a certified spelling, and a
 /// dependent call there names what stays, a second name without one. Each is tried by the
 /// judge, and one does not wait for the other. The program returns 7 with each compiler.
