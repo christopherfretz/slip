@@ -348,6 +348,7 @@ pub(super) struct Trace {
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.
     unwritten: Vec<Value>,
+    unwritten_off: bool,
     /// Why each of them stays, and what each unit that stays with them is tied to.
     pub causes: BTreeMap<Digest, String>,
     pub follows: BTreeMap<Digest, Option<Digest>>,
@@ -1265,7 +1266,13 @@ impl Projection {
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
-            ("unwritten_openings", Value::Array(self.trace.unwritten.clone())),
+            (
+                "unwritten_openings",
+                match self.trace.unwritten_off {
+                    true => Value::Null,
+                    false => Value::Array(self.trace.unwritten.clone()),
+                },
+            ),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),

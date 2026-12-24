@@ -266,7 +266,7 @@ fn wp584_a_split_between_two_readers_is_not_published() {
     let main = format!("{OPEN}{both}");
     let run = migrate_within(2, "wp584-two-readers", &main, &[("b.cpp", USER)], "", JUDGED, None);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(super::wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
+    assert_eq!(wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
     let written: Vec<_> = run.patch.lines().filter(|l| l.starts_with("+")).skip(1).collect();
     assert_eq!(written, ["+#define OPEN namespace acme"]);
 

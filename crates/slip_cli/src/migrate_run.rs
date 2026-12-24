@@ -2399,6 +2399,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.site_ladders && a.passes > 1 {
+        let _ = writeln!(out, "{}", sweep::unwritten::OFF);
+    }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::unwritten::text(out, ladders);
         sweep::control::text(out, ladders);

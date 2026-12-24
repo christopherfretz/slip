@@ -864,11 +864,11 @@ fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) 
             panic!("{tag}: {:?}", run.summary);
         };
         assert!(rows.is_empty(), "{tag}: {rows:?}");
-        let ladders = super::wp463_ladders::report(&run.summary);
-        let [step] = super::wp463_ladders::rows(ladders, "unwritten_openings") else {
+        let ladders = wp463_ladders::report(&run.summary);
+        let [step] = wp463_ladders::rows(ladders, "unwritten_openings") else {
             panic!("{tag}: {ladders:?}")
         };
-        let units = super::wp463_ladders::rows(step, "units");
+        let units = wp463_ladders::rows(step, "units");
         assert!(units.iter().any(|u| get_str(u, "name") == Some(name)), "{tag}: {step:?}");
     }
 }

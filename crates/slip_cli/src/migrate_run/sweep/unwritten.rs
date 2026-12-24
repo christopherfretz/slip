@@ -58,7 +58,9 @@ impl Projection {
         driver: &Driver,
     ) -> Result<bool> {
         // A later pass starts from this one's image and may write the opening.
+        // The report and the text say that the rule is off.
         if basis.args.passes > 1 {
+            self.trace.unwritten_off = true;
             return Ok(false);
         }
         let Ok((_, set, _)) = self.edits(basis, Some(first_id))? else { return Ok(false) };
@@ -110,6 +112,10 @@ impl Projection {
         Ok(kept)
     }
 }
+
+/// What a run with more than one pass prints, since the rule is off in it.
+pub(in super::super) const OFF: &str =
+    "openings that are not written keep no mover back: --passes is above 1";
 
 /// One line for each opening that was not written, with what stays for it.
 pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {

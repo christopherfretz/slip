@@ -459,6 +459,59 @@ fn only_the_opening_that_cannot_be_cut_keeps_its_movers() {
     kept("two", &files, &[], &[CUT], rest, ("refusal_free", rest));
 }
 
+/// STATED LIMIT. One macro invocation writes both openings of `f`, and only
+/// the one that its argument names can be written. The table of the openings
+/// has one row for the two, so no plan is made for it. The judgment finds the
+/// split, and `f` stays after it.
+#[test]
+fn limit_two_openings_in_one_invocation_are_left_to_the_judgment() {
+    let main = "#define OPEN namespace legacy
+#define BOTH(M) OPEN { int f(); } namespace M { int f() { return 3; } }
+BOTH(legacy)
+namespace legacy { inline int other() { return 0; } }
+int main() { return legacy::f() + legacy::other(); }\n";
+    let files: Files = vec![("m.cpp", main.into())];
+    let gcc = gcc("a program whose macro writes two openings");
+    for standard in STANDARDS {
+        for mode in [ENGINE, LADDERS] {
+            let run = run("one-invocation", &files, standard, mode, gcc.as_ref());
+            assert_eq!(run.kept(), [""; 0], "{standard} {mode:?}");
+            assert_eq!(run.stop(), "refusal_free", "{standard} {mode:?}");
+            assert_eq!(run.published(&files), ["m.cpp"], "{standard} {mode:?}");
+            let image = fs::read_to_string(run.root.join("image/m.cpp")).unwrap();
+            assert!(image.contains("BOTH(legacy)\nnamespace acme { inline int other"), "{image}");
+        }
+        let plain = run("one-invocation", &files, standard, ORDINARY, gcc.as_ref());
+        assert_eq!((plain.stop(), &plain.published(&files)[..]), ("refusal_free", &["m.cpp"][..]));
+    }
+}
+
+/// With more than one pass the rule is off, and the run says so. The image is
+/// judged with `Mask` divided, and the run ends as it would without the rule:
+/// nothing is published. One pass publishes the program.
+#[test]
+fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
+    let files = used(&[FN, MASK].concat(), true);
+    let line = "openings that are not written keep no mover back: --passes is above 1\n";
+    let gcc = gcc("the value of an image after one pass");
+    for standard in STANDARDS {
+        for (mode, stop) in [(ENGINE, "rejected"), (LADDERS, "base_verified")] {
+            let two = [mode, &["--passes", "2"]].concat();
+            let two = run("passes", &files, standard, &two, None);
+            assert_eq!(two.out.matches(line).count(), 1, "{standard}: {}", two.out);
+            let report = wp463_ladders::report(&two.summary);
+            assert_eq!(report.get("unwritten_openings"), Some(&Value::Null), "{standard}");
+            assert_eq!(two.stop(), stop, "{standard}");
+            assert_eq!(two.published(&files), [""; 0], "{standard} {mode:?}");
+            let one = [mode, &["--passes", "1"]].concat();
+            let one = run("pass", &files, standard, &one, gcc.as_ref());
+            assert!(!one.out.contains(line), "{standard}: {}", one.out);
+            assert_eq!(one.kept(), [CUT], "{standard}");
+            assert_eq!(one.published(&files), ["b.h", "kind.h", "m.cpp"], "{standard}");
+        }
+    }
+}
+
 /// A macro's argument names a class that stays: at namespace scope, where it
 /// needs a qualifier after the move, and in a member of a class derived from
 /// it, where it needs none. One text could serve both, `::legacy::Value`, and

@@ -23,7 +23,12 @@ pub(super) fn control(summary: &Value) -> &Value {
 /// plan. No image was judged before.
 fn unwritten(summary: &Value) -> Vec<Vec<&str>> {
     let steps = rows(report(summary), "unwritten_openings").iter();
-    let names = |step| rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+    let names = |step| {
+        let mut names: Vec<_> =
+            rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+        names.sort_unstable();
+        names
+    };
     steps.map(names).collect()
 }
 
@@ -576,7 +581,7 @@ int main() {{ return legacy::u(); }}\n"
         })
         .collect();
     // The opening of `f` is written and that of its declaration is not, so `f`
-    // stays before any judgment.
+    // stays before any judgment. So do `FE` and `make` below, and `g` after one.
     programs.push((
         "opening",
         "#define BODY(N) namespace legacy { } int N::f() { return 4 + MORE; }
@@ -613,19 +618,23 @@ int main() { return legacy::g(); }\n";
             assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
             assert_eq!(right.code, value, "{name}");
             let stayed = stays(&right.summary);
-            let [(kept, why, mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
-            assert_eq!(BTreeSet::from_iter(kept), BTreeSet::from_iter(&units), "{name}");
+            let kept: Vec<_> = stayed.iter().map(|stay| &stay.0[..]).collect();
+            let all = kept.iter().copied().flatten();
+            assert_eq!(BTreeSet::from_iter(all), BTreeSet::from_iter(&units), "{name}");
+            let why: Vec<_> = stayed.iter().map(|stay| (stay.1, &stay.2[..])).collect();
+            let (opening, judged) = (("opening", &[][..]), ("diagnostic", &["m.cpp"][..]));
             let expected = match name {
-                "opening" => ("opening", vec![]),
-                _ => ("diagnostic", vec!["m.cpp"]),
+                "opening" => vec![opening],
+                "kept-lambda" | "kept-function" => vec![opening, judged],
+                _ => vec![judged],
             };
-            assert_eq!((*why, mains), (expected.0, &expected.1), "{name}");
+            assert_eq!(why, expected, "{name}");
             assert_eq!(right.side("movers").len(), movers, "{name}");
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
             let file = ["legacy::pick(int)", "legacy::unrelated()"];
-            is_refused(&wrong, name, &[&kept[..]], "finding", &file);
+            is_refused(&wrong, name, &kept, "finding", &file);
         }
     }
 }
