@@ -1,7 +1,9 @@
 //! Probe: a body of a variable that runs before `main`, instantiated in one
 //! image alone, where only a body in no unit names it: a lambda in a constant
 //! bound, whose value stays the same.
-use super::{PRIMARY, accepted, agree, initialised, moved};
+use super::{
+    INIT, MOVED, MOVED_RULE, PRIMARY, STANDARD, accepted, agree, compared, initialised, moved, written,
+};
 
 const HEAD: &str = "int out = 1;\n\
     template<int n> struct R { static int x; };\n\
@@ -96,10 +98,23 @@ fn zz_wp611_init_in_class_defined_outside() {
         let form = if i < 2 { format!("{PRIMARY}\n{form}") } else { form.to_owned() };
         let text = format!("{}\n{}\n", form.replace('$', "0"), form.replace('$', "1"));
         let text = text + &agree(&[variable.replace('$', "0")]);
+        if i < 2 {
+            // clang++ 19 does not take the definition outside: verify alone.
+            for (tag, function, after) in [("RIGHT", "k", INIT), ("WRONG", "f", INIT), ("WRONG", "k", "9")] {
+                let [pre, post] = [("old", INIT), ("target", after)].map(|(name, init)| {
+                    let head = MOVED.replace("NAME", name).replace("FUNCTION", function);
+                    format!("{head}{}\nint main() {{ return g(); }}\n", text.replace("INIT", init))
+                });
+                let tag2 = format!("zz-in-class-{i}-{function}-{}", after.len());
+                let r = compared(STANDARD, &tag2, MOVED_RULE, &written(&tag2, &pre, &post));
+                println!("{tag} {i} {} {:?} {:?}", r.verdict, r.findings, r.causes);
+            }
+            continue;
+        }
         let (right, wrong) = initialised(&format!("zz-in-class-{i}"), &text);
-        println!("RIGHT {i} {right:?}");
+        println!("RIGHT {i} {} {:?} {:?}", right.verdict, right.findings, right.causes);
         for w in &wrong {
-            println!("WRONG {i} {w:?}");
+            println!("WRONG {i} {} {:?}", w.verdict, w.findings);
         }
     }
 }
