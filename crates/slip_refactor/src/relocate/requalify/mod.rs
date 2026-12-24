@@ -46,6 +46,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
+pub(super) use rows::{befriends_function, friends_without_path};
 pub use udir::{PAIR_ORDER, VISIBILITY_NOTE, VisibilityArm, guarded_nomination};
 pub use world::{HViolation, RefusedRoot, Side, World};
 

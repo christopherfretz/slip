@@ -38,7 +38,7 @@
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
@@ -362,7 +362,7 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung.into(), side, view, None)?;
+    let out = pieces_of(ask, keys, first_form(ask, rung), side, view, None)?;
     checked(ask, out.candidate).map(|candidate| candidate.spelling)
 }
 
@@ -982,6 +982,7 @@ fn pieces_of(
                     return in_place_or_image_error(anchor, image.reason());
                 }
                 (Err(reason), _) => return Err(reason.reason().into()),
+                (Ok(()), None) if befriends_function(ask) => None,
                 (Ok(()), expected) if form == Form::FullUnrooted => {
                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
                 }
@@ -1138,6 +1139,31 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
         });
     }
     false
+}
+
+/// Whether the site is the declarator-id of a friend function or function
+/// template: `friend T g(int);`. A type specifier before it takes a leading
+/// `::` as its own (`friend T ::n::g(int);` names `T::n`).
+fn befriends_function(ask: &Ask<'_>) -> bool {
+    let ast = ask.unit.ast();
+    let target = ast
+        .written_refs
+        .declared(ask.terminal)
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+        .map(|d| ast.decls.friend_target(d));
+    matches!(target, Some(FriendTarget::Decl(d)) if {
+        let kind = ast.decls.get(d).kind();
+        kind.is_function() || kind == DeclKind::FunctionTemplate
+    })
+}
+
+/// The form of P0's `rung`: a friend function's full path has no leading `::`
+/// ([`befriends_function`]).
+fn first_form(ask: &Ask<'_>, rung: Rung) -> Form {
+    match rung {
+        Rung::Full if befriends_function(ask) => Form::FullUnrooted,
+        rung => rung.into(),
+    }
 }
 
 /// Whether the name at `id` is the class-head-name or enum-head-name of a

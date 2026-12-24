@@ -696,7 +696,9 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   instance rows carry the bindings, and the fold unions their edges across
   observers. An unresolved friend with neither a dependent `FriendForm`
   nor a dependent friend type refuses with `unit_unknown`.
-  A qualified friend is an ordinary reference.
+  A qualified friend is an ordinary reference. So is an unqualified one
+  whose entity a read-only file declares, if its name can take a path
+  (WP-718, `spec/landed/migrate/WP-718.md`).
   A hidden declaration written by the class still contributes its member
   span there. A friend definition whose recorded extent lies inside its
   lexical class's body shares that class's disposition through a physical
@@ -860,7 +862,10 @@ of these ways, or the extract fails closed:
 The check runs after the members of every opening are collected: every
 declaration row of `decl_extents` under `from` in an owned file that is its
 own namespace-scope unit and has a unit key must have that key among the
-TU's recorded members or `outside`. It catches, for example, an owned header
+TU's recorded members or `outside`. A friend declaration of an entity
+that a read-only file declares is excepted: the entity stays, and the friend
+is a part of its class (WP-718). The other owned declarations of the entity
+are checked, whether they come before the friend or after it. It catches, for example, an owned header
 included inside a read-only file's `namespace legacy { #include "y.h" }`:
 `y.h`'s units are under `from`, written in an owned file, and inside no
 opening of an owned file. The fold's mover check (§4.3) stays as the second

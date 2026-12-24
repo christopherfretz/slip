@@ -16,11 +16,12 @@ use std::collections::HashMap;
 
 use slip_digest::query::Keys;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, DeclNode, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     REF_GROUP, RefRole, TokenLessSelection, WrittenRef, WrittenRefId, WrittenRefs,
 };
+use slip_kiln::kiln::source::Loc;
 use slip_kiln::written::DetailedRef;
 
 use super::{namespace_scope_unit, past_requires_body};
@@ -444,6 +445,30 @@ pub(super) fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
             || matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
             || n.misc().friend() != FriendKind::None
     })
+}
+
+/// The location of the friend declaration whose text holds declaration `d`, `d`
+/// itself included. The friend and the function it declares have the same one.
+pub(super) fn friend_around(ast: &Ast, cache: &mut HolderCache, d: DeclId) -> Option<Loc> {
+    std::iter::successors(Some(d), |&x| closure_text_ctx(ast, cache, x))
+        .take(64)
+        .filter(|&x| ast.closure_owner(x).is_none())
+        .map(|x| ast.decls.get(x))
+        .take_while(|n| {
+            !matches!(
+                n.kind(),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+                    | DeclKind::Namespace
+                    | DeclKind::TranslationUnit
+            )
+        })
+        .find(|n| {
+            matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
+                || n.misc().friend() != FriendKind::None
+        })
+        .map(DeclNode::loc)
 }
 
 #[cfg(test)]

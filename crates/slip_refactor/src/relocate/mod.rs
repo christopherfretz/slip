@@ -776,6 +776,17 @@ impl<'a> NsCache<'a> {
         self.info_of_ns(ast, ns).under_from
     }
 
+    /// Whether `ns` is a namespace around both `rule.from` and `rule.to`, or an inline
+    /// or unnamed one in such a namespace: what it holds is found from either side.
+    pub(super) fn around_rule(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        let named = std::iter::successors(Some(ns), |&c| ast.decls.get(c).ctx())
+            .find(|&c| !ast.is_inline_namespace(c) && !ast.is_anonymous_namespace(c));
+        let path = named.map(|c| self.path_with_anon(ast, c)).unwrap_or_default();
+        [&self.rule.from, &self.rule.to]
+            .iter()
+            .all(|side| path.len() < side.len() && side.starts_with(&path))
+    }
+
     /// FR11: whether namespace `ns` is strictly inside `rule.from` (its path is longer
     /// than `from` and starts with it).
     pub(super) fn strictly_under_from(&mut self, ast: &Ast, ns: DeclId) -> bool {
@@ -1052,6 +1063,7 @@ impl FriendTies {
 }
 
 /// Collects the ties from Kiln's resolved friends in this observer.
+#[allow(clippy::too_many_lines, reason = "the reasons that end a friend's tie, in order")]
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -1061,6 +1073,8 @@ pub(super) fn friend_ties(
     let ast = unit.ast();
     let mut out = FriendTies::default();
     let mut holders = holder::HolderCache::default();
+    let mut friend_names = None;
+    let mut without_path = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
@@ -1073,10 +1087,22 @@ pub(super) fn friend_ties(
         }
 
         let binding = ast.friend_binding(d);
-        if binding.rule == FriendBindingRule::Qualified {
+        let written_target = ast.decls.friend_target(d);
+        let qualified = binding.rule == FriendBindingRule::Qualified;
+        // An ordinary reference: its name has a path, or gets the one to a unit that
+        // stays. Every other name in a function's declarator then needs its path too.
+        if (qualified
+            || befriends_dependency(unit, file_cache, d)
+                && qualifiable_friend(unit, &mut friend_names, d, written_target))
+            && !(requalify::befriends_function(ast, d)
+                && without_path
+                    .get_or_insert_with(|| {
+                        requalify::friends_without_path(unit, ns_cache, file_cache)
+                    })
+                    .contains(&node.loc()))
+        {
             continue;
         }
-        let written_target = ast.decls.friend_target(d);
         let written_member = written_friend_member(unit, d, class, written_target);
         if let Some((member, definition)) = written_member {
             let member = ast.described_template(member).unwrap_or(member);
@@ -1100,7 +1126,7 @@ pub(super) fn friend_ties(
             FriendEntity::NamedPerSpecialization(_) | FriendEntity::Type => None,
         });
         let Some(bound) = bound else {
-            if binding.status() == FriendBindingStatus::DeferredToInstantiation {
+            if qualified || binding.status() == FriendBindingStatus::DeferredToInstantiation {
                 continue;
             }
             let form = ast.decls.friend_form_row(d);
@@ -1152,6 +1178,84 @@ pub(super) fn friend_ties(
         }
     }
     Ok(out)
+}
+
+/// Whether friend declaration `d` names an entity that a read-only file also
+/// declares ([`declared_in_dependency`]).
+fn befriends_dependency(unit: &Unit<'_>, file_cache: &mut FileCache<'_>, d: DeclId) -> bool {
+    let ast = unit.ast();
+    let entity = match ast.friend_entity(d) {
+        FriendEntity::Redeclares(entity) => Some(entity),
+        FriendEntity::Type => ast.friend_binding(d).bound,
+        FriendEntity::NewFriendOnly(_) | FriendEntity::NamedPerSpecialization(_) => None,
+    };
+    entity.is_some_and(|e| declared_in_dependency(ast, unit.sm(), file_cache, e))
+}
+
+/// Whether a read-only file declares `d`'s entity where a lookup in its
+/// namespace finds it: not as a friend and not at block scope. Such an entity
+/// stays in every observer (S1), and a path finds it.
+fn declared_in_dependency(
+    ast: &Ast,
+    sm: &SourceManager,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+) -> bool {
+    ast.redecls_of(ast.entity_key(d)).any(|r| {
+        let row = ast.decls.get(r);
+        row.misc().friend() == FriendKind::None
+            && !is_block_scope_namespace_member(ast, r)
+            && file_cache
+                .expansion_file(sm, row.loc())
+                .is_some_and(|(_, class)| class == FileClass::ReadOnly)
+    })
+}
+
+/// Whether the name of friend declaration `d` can take the path of the
+/// namespace that declares its entity. A definition cannot ([class.friend]/6),
+/// an operator name is not respelled, a name made by a macro belongs to every
+/// expansion, and an inline namespace the text does not name is not spelled.
+/// A C function that another scope declares too has a second name there. A
+/// function that is first declared at block scope gets no verdict from the
+/// judge, so an image that respells it is refused with every reader of it.
+/// `names` is the unit's written friend names, collected at the first question.
+/// An instantiated friend has the location of the written one.
+fn qualifiable_friend(
+    unit: &Unit<'_>,
+    names: &mut Option<HashMap<Loc, (DeclId, Loc)>>,
+    d: DeclId,
+    target: FriendTarget,
+) -> bool {
+    let ast = unit.ast();
+    if let FriendTarget::Decl(target) = target {
+        let decl = ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
+        if written_friend_definition(ast, unit.sm(), decl).is_some() {
+            return false;
+        }
+    }
+    let names = names.get_or_insert_with(|| {
+        let refs = &ast.written_refs;
+        refs.iter()
+            .filter_map(|(id, row)| Some((refs.declared(id)?, (row.entity?, row.range.lo))))
+            .filter(|&(d, _)| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|(d, name)| (ast.decls.get(d).loc(), name))
+            .collect()
+    });
+    let Some(&(entity, name)) = names.get(&ast.decls.get(d).loc()) else { return false };
+    if is_block_scope_namespace_member(ast, ast.entity_key(entity)) {
+        return false;
+    }
+    let home = ast.enclosing_namespace(entity);
+    let elsewhere = ast.redecls_of(ast.entity_key(entity)).any(|r| {
+        ast.decls.get(r).misc().friend() == FriendKind::None && ast.enclosing_namespace(r) != home
+    });
+    if elsewhere {
+        return false;
+    }
+    let node = ast.decls.get(entity);
+    let in_inline = std::iter::successors(node.ctx(), |&c| ast.decls.get(c).ctx())
+        .any(|c| ast.decls.namespace(c).is_some_and(NamespaceData::is_inline));
+    node.name().as_ident().is_some() && name.is_file() && !in_inline
 }
 
 /// A friend written at the class's member span, plus its definition location

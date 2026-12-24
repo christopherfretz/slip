@@ -3446,6 +3446,17 @@ mod lost_calls;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
+#[path = "migrate_run/dependency_friends.rs"]
+mod dependency_friends;
+
+#[path = "migrate_run/dependency_friend_names.rs"]
+mod dependency_friend_names;
+#[path = "migrate_run/dependency_friend_programs.rs"]
+mod dependency_friend_programs;
+
+#[path = "migrate_run/dependency_c_callers.rs"]
+mod dependency_c_callers;
+
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
     let last = rounds_of(summary).last()?;
