@@ -6,11 +6,14 @@
 //! directive retarget claims by `(file, lo, hi)` and fails the unit's map when
 //! a twice-included `using namespace` directive hits the same span twice
 //! (pinned below; no wrong image is produced). Right programs otherwise publish
-//! safely or refuse with a stated cause, every wrong twin whose value or
-//! operand change sits only in the second inclusion is rejected naming only
-//! the second inclusion's entity, and two declarations written at one source
-//! place receive distinct entity and substitution keys.
-use std::collections::BTreeSet;
+//! safely or refuse with a stated cause, every wrong twin in the core eight
+//! shapes whose value change sits only in the second inclusion is rejected
+//! naming only the second inclusion's entity, all 26 same-scope and dependent
+//! shapes are rejected with their pinned finding rows and run ends, the
+//! `array-bound` operand-only twin pins the written-reference ledger as its
+//! sole witness alongside three extra operand-only shapes, and two declarations
+//! written at one source place receive distinct entity and substitution keys.
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
@@ -101,6 +104,18 @@ struct SameScopeShape {
     swap: &'static [(&'static str, &'static str)],
     pre: i32,
     post: i32,
+    /// True when GCC 13 rejects the pre or post source (e.g., two equal
+    /// `Hold<f(T{})>` template-id types where GCC reports `'f' was not
+    /// declared in this scope`, even without a header).
+    gcc_rejects_pre: bool,
+    gcc_rejects_post: bool,
+    /// Pinned `(kind, entity_name)` finding row emitted by `slip verify` for
+    /// the wrong twin (second-inclusion entity, or `main()` for body shapes).
+    expected_finding: (&'static str, &'static str),
+    engine_stop: &'static str,
+    engine_publishes: bool,
+    ladders_stop: &'static str,
+    ladders_publishes: bool,
 }
 
 /// Right programs published by both the judged engine and site ladders.
@@ -841,8 +856,8 @@ int *p = f(Y(), &i);
         )],
         main: "h.cpp",
         expected_subst_units: 4,
-        second_finding_substr: "C2",
-        first_finding_substr: "C1",
+        second_finding_substr: "requires C2<T> auto f",
+        first_finding_substr: "requires C1<T> auto f",
     },
     TwoDeclCase {
         name: "same-basename-headers-in-two-directories",
@@ -908,8 +923,8 @@ template <class T> concept C2 = C1<T> && !T::w;
         ],
         main: "s.cpp",
         expected_subst_units: 6,
-        second_finding_substr: "C2",
-        first_finding_substr: "C1",
+        second_finding_substr: "template <C2> int * begin",
+        first_finding_substr: "template <C1> int * begin",
     },
 ];
 
@@ -958,6 +973,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "main()"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "body-swap",
@@ -971,6 +993,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         ],
         pre: 34,
         post: 43,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "main()"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "body-second-becomes-first",
@@ -980,6 +1009,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("V acme::b\n", "V acme::a\n")],
         pre: 34,
         post: 33,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "main()"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "body-local-class",
@@ -989,6 +1025,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "main()"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "body-lambda",
@@ -998,6 +1041,16 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: (
+            "derived_changed",
+            "main()::local(1)::operator()<long>(long) const::<definition>",
+        ),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "overload-between-same-scope",
@@ -1007,6 +1060,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "call(long)"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "default-argument",
@@ -1016,6 +1076,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "two(int)"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "base-class-name",
@@ -1029,6 +1096,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "w::Two"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dependent-call-in-argument-list",
@@ -1038,6 +1112,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: false,
+        expected_finding: ("derived_changed", "Two<long>::v::<value>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "alias-template",
@@ -1051,6 +1132,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("derived_changed", "bindings in alias w::Two<long>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "using-declaration-one-scope",
@@ -1060,6 +1148,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS other\n", "NS trap\n")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("added", "user::<using trap::g>"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "using-directive-one-scope",
@@ -1069,6 +1164,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS other\n", "NS trap\n")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("added", "user::<using_directive trap>"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "unnamed-struct",
@@ -1078,6 +1180,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("V acme::b\n", "V acme::c\n")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "(anonymous struct for two)::v"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "explicit-specialization",
@@ -1087,6 +1196,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "S<long>::v"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "namespace-scope-swap",
@@ -1100,6 +1216,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         ],
         pre: 34,
         post: 43,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("changed", "two()"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "anonymous-namespace-lambda-variable",
@@ -1109,6 +1232,16 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: (
+            "derived_changed",
+            "(anonymous namespace)::two::local(0)::operator()<long>(long) const::<definition>",
+        ),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "adjacent-nested-directives",
@@ -1118,6 +1251,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS q\n", "NS t\n")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("added", "user::<using_directive acme::t>"),
+        engine_stop: "pass_abandoned",
+        engine_publishes: false,
+        ladders_stop: "verify_rejected",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "adjacent-directives-second-hidden",
@@ -1127,6 +1267,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS acme\n", "NS trap\n")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("added", "<using_directive trap>"),
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
     },
     SameScopeShape {
         name: "dep-member",
@@ -1136,6 +1283,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "Two<long>::v::<value>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-alias",
@@ -1145,6 +1299,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "bindings in alias Two<long>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-base",
@@ -1154,6 +1315,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "bindings in the base-clause of Two<long>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-return",
@@ -1163,6 +1331,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-variable",
@@ -1172,6 +1347,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "Two<long>::<value>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-default",
@@ -1181,6 +1363,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "bindings in default argument 2 of Two for <long>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-local",
@@ -1190,6 +1379,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: true,
+        gcc_rejects_post: true,
+        expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
     SameScopeShape {
         name: "dep-direct",
@@ -1199,6 +1395,13 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
+        gcc_rejects_pre: false,
+        gcc_rejects_post: false,
+        expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
     },
 ];
 
@@ -1245,14 +1448,16 @@ fn migrate_at_forty(
     Run { root, summary, patch, code: before }
 }
 
-/// Checks that the front end records two distinct inclusion locations (`Loc`
-/// and `#include` directive offset) AT THE EXACT BYTE OFFSET OF `name_at_issue`
-/// in `twice.inc`, with differing semantic readings (`entity`, `found`,
-/// `found_at_definition`, or lookup kind `how`).
+/// Checks that the front end records two distinct `#include` sites AT THE EXACT
+/// BYTE OFFSET OF `name_at_issue` in `twice.inc`, and that the ordered lists of
+/// `(row.entity, found_at_definition decls)` for the two inclusions differ.
 ///
-/// Checking only the exact byte offset of the name at issue prevents an
-/// unrelated local parameter (`x`, `T`) or redeclared class (`Derived`) from
-/// masking two textual copies that resolve the migrated name to the same entity.
+/// Comparing the per-inclusion ordered entity lists (omitting `row.found`,
+/// which holds a distinct `UsingShadow` per inclusion even when both inclusions
+/// denote the same underlying entity, and comparing ordered lists rather than
+/// any cross-inclusion pair of rows at a macro expansion) rejects textual copies
+/// while accepting every program whose two inclusions truly denote different
+/// entities at `name_at_issue`.
 fn check_frontend_two_differing_readings_at_offset(
     tag: &str,
     standard: &str,
@@ -1272,7 +1477,7 @@ fn check_frontend_two_differing_readings_at_offset(
     let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: standard };
     let extra = Extra { args: &[], target: None, ..Default::default() };
     let (result, errors) = parse_with_tables(&snippet, &extra, |p| {
-        let mut at_target = Vec::new();
+        let mut by_inclusion: BTreeMap<u32, Vec<_>> = BTreeMap::new();
         let mut all_offsets: BTreeSet<u32> = BTreeSet::new();
         for (id, row) in p.ast.written_refs.iter() {
             let loc = p.sm.expansion_loc(row.range.lo);
@@ -1287,21 +1492,16 @@ fn check_frontend_two_differing_readings_at_offset(
             }
             let inc = p.sm.include_loc(loc);
             let Some((_, inc_off)) = p.sm.offset_of(inc) else { continue };
-            let def_set = p
+            let defs = p
                 .ast
                 .written_refs
                 .found_at_definition(id)
-                .map(|fs| fs.decls.iter().map(|d| d.decl).collect::<Vec<_>>())
-                .unwrap_or_default();
-            let reading = (row.entity, row.found, def_set, row.how);
-            at_target.push((loc, inc_off, reading));
+                .map(|fs| fs.decls.iter().map(|d| d.decl).collect::<Vec<_>>());
+            by_inclusion.entry(inc_off).or_default().push((row.entity, defs));
         }
-        for (i, (loc1, inc1, r1)) in at_target.iter().enumerate() {
-            for (loc2, inc2, r2) in &at_target[i + 1..] {
-                if loc1 != loc2 && inc1 != inc2 && r1 != r2 {
-                    return (Ok(()), p.errors);
-                }
-            }
+        let sides: Vec<_> = by_inclusion.into_values().collect();
+        if sides.len() == 2 && sides[0] != sides[1] {
+            return (Ok(()), p.errors);
         }
         let offsets: Vec<(u32, &str)> = all_offsets
             .into_iter()
@@ -1312,8 +1512,8 @@ fn check_frontend_two_differing_readings_at_offset(
             .collect();
         (
             Err(format!(
-                "{tag} ({standard}): expected two differing readings at `{name_at_issue}` (offset {target_off}); saw {} rows at {target_off}, all offsets in twice.inc: {offsets:?}",
-                at_target.len()
+                "{tag} ({standard}): expected two differing per-inclusion entity lists at `{name_at_issue}` (offset {target_off}); saw {} inclusion(s) at {target_off}, all offsets in twice.inc: {offsets:?}",
+                sides.len()
             )),
             p.errors,
         )
@@ -1499,8 +1699,9 @@ fn verify_finding_rows(stdout: &str) -> Vec<(String, String)> {
 }
 
 /// Control: when both inclusions name the SAME `legacy` entity at the name at
-/// issue, the front-end proof must fail rather than passing on unrelated local
-/// parameter or class declarations.
+/// issue (whether directly, through a `using`-declaration shadow, or through
+/// a multi-token macro expansion), the front-end proof must fail rather than
+/// passing on unrelated local declarations or per-inclusion shadow decls.
 #[test]
 fn a_header_included_twice_proof_rejects_textual_copies() {
     let main = "\
@@ -1544,6 +1745,58 @@ int main() {}
         assert!(
             res.is_err(),
             "{name}: front-end proof must reject textual copies resolving `{name_at_issue}` to the same entity"
+        );
+    }
+
+    // Macro-spelled and using-declaration-shadowed copies built directly from
+    // the table cases must also be rejected.
+    let pub_case = |n: &str| PUBLISHED_CASES.iter().find(|c| c.name == n).unwrap();
+    let ref_case = |n: &str| ENGINE_REFUSED_CASES.iter().find(|c| c.name == n).unwrap();
+    let twin_case = |n: &str| WRONG_TWIN_CASES.iter().find(|c| c.name == n).unwrap();
+
+    let c_targ = pub_case("template-arg-list");
+    let m_targ = c_targ.main.replace("legacy::W2", "legacy::W1");
+    assert_ne!(m_targ, c_targ.main);
+
+    let c_ttarg = twin_case("template-arg-list");
+    let m_ttarg = c_ttarg.pre_main.replace(
+        "template <class X> struct Wrap { static constexpr int v = 4; };",
+        "using legacy::Wrap;",
+    );
+    assert_ne!(m_ttarg, c_ttarg.pre_main);
+
+    let c_using = ref_case("using-declaration");
+    let m_using = c_using.main.replace("target = other", "target = legacy");
+    assert_ne!(m_using, c_using.main);
+
+    let c_base = pub_case("base-class");
+    let m_base = c_base.main.replace("struct Base { int v = 4; };", "using legacy::Base;");
+    assert_ne!(m_base, c_base.main);
+
+    let c_alias = pub_case("alias-template");
+    let m_alias = c_alias.main.replace(
+        "template <class T> struct Wrap { static constexpr int v = 4; };",
+        "using legacy::Wrap;",
+    );
+    assert_ne!(m_alias, c_alias.main);
+
+    for (name, header, copy_main, at) in [
+        ("copy-template-arg-list", c_targ.header, m_targ.as_str(), c_targ.name_at_issue),
+        (
+            "copy-twin-template-arg-list",
+            c_ttarg.pre_header,
+            m_ttarg.as_str(),
+            c_ttarg.name_at_issue,
+        ),
+        ("copy-using-declaration", c_using.header, m_using.as_str(), c_using.name_at_issue),
+        ("copy-base-class", c_base.header, m_base.as_str(), c_base.name_at_issue),
+        ("copy-alias-template", c_alias.header, m_alias.as_str(), c_alias.name_at_issue),
+    ] {
+        let res =
+            check_frontend_two_differing_readings_at_offset(name, "c++17", header, copy_main, at);
+        assert!(
+            res.is_err(),
+            "{name}: front-end proof must reject macro-spelled or using-shadowed textual copy at `{at}`"
         );
     }
 }
@@ -1877,9 +2130,12 @@ fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
 /// Operand-only written-reference twins: every value, type, and exit code stays
 /// identical (7 before and 7 after on Clang & GCC), and ONLY the second
 /// inclusion's written name inside `decltype(...)` or `sizeof(...)` denotes
-/// another function (`other::g` -> `trap::g`). The written-reference ledger is
-/// the sole witness; dropping or replacing the second inclusion's row lets
-/// `slip verify` accept the twin.
+/// another function (`other::g` -> `trap::g`). `array-bound` is the
+/// written-reference ledger's sole-witness program (the one shape accepted by
+/// `slip verify` when the second inclusion's row is dropped or replaced by the
+/// first's in `crates/slip_digest/src/operands/ledger.rs::build()`); `decltype`,
+/// `alias-argument`, and `base-argument` are extra operand-only shapes that are
+/// also witnessed by other digest rows.
 #[test]
 fn a_header_included_twice_rejects_operand_only_written_ref_twins() {
     let pre_main = "\
@@ -1959,8 +2215,9 @@ int main() { return legacy::g(0) + other::g(0); }
 
 /// Compiles and runs `dir/m.cpp` with Clang (always required to succeed and
 /// exit with `expected`) and GCC (`g++-13` or `g++`), where `gcc_rejects`
-/// allows a shape that GCC rejects due to unguarded-header template-lookup
-/// ordering (and asserts GCC actually rejects it so a later change is noticed).
+/// requires GCC to reject the program (due to GCC reporting `'f' was not
+/// declared in this scope` for two equal `Hold<f(T{})>` template-id types even
+/// without an included header) so a future GCC change is noticed.
 fn assert_same_scope_exits(
     tag: &str,
     standard: &str,
@@ -2008,22 +2265,22 @@ fn assert_same_scope_exits(
             .arg(&gprog)
             .output()
             .unwrap();
-        if out.status.success() {
-            assert_eq!(
-                proc::program(&gprog).status().unwrap().code(),
-                Some(expected),
-                "{tag} ({standard}) gcc exit"
-            );
-        }
+        assert!(
+            !out.status.success(),
+            "{tag} ({standard}): expected g++ to reject this shape, but it compiled cleanly"
+        );
     } else {
         assert_gcc_exits(tag, standard, dir, expected);
     }
 }
 
 /// Same-scope, single-entity, and dependent-expression shapes included twice:
-/// every hand-made wrong twin changes exit code (`pre` -> `post`) on Clang and
-/// GCC and is rejected by `slip verify`, and neither the judged engine
-/// (`--judge-rounds 40`) nor site ladders publishes a value-changing image.
+/// every hand-made wrong twin changes exit code (`pre` -> `post`) on Clang (and
+/// on GCC for every shape except the `Hold<f(T{})>` cases where GCC rejects two
+/// equal `Hold<f(T{})>` types with `'f' was not declared in this scope`, which
+/// is asserted explicitly), is rejected by `slip verify` with its pinned
+/// finding row, and ends in the judged engine (`--judge-rounds 40`) and site
+/// ladders with its pinned stop reason and publish state while preserving `pre`.
 #[test]
 fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
     for case in SAME_SCOPE_AND_DEP_SHAPES {
@@ -2044,17 +2301,19 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 fs::write(dir.join("twice.inc"), h).unwrap();
                 fs::write(dir.join("m.cpp"), m).unwrap();
             }
-            // GCC merges source locations across inclusions of `twice.inc` for
-            // unqualified dependent calls declared between the two inclusions.
-            let gcc_rejects =
-                case.name == "dependent-call-in-argument-list" || case.name.starts_with("dep-");
-            assert_same_scope_exits(&format!("{tag}-pre"), standard, &pre, case.pre, gcc_rejects);
+            assert_same_scope_exits(
+                &format!("{tag}-pre"),
+                standard,
+                &pre,
+                case.pre,
+                case.gcc_rejects_pre,
+            );
             assert_same_scope_exits(
                 &format!("{tag}-post"),
                 standard,
                 &post,
                 case.post,
-                gcc_rejects,
+                case.gcc_rejects_post,
             );
 
             let (rc, out, err) = run_hand_verify(
@@ -2070,8 +2329,17 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 out.contains("outcome_verdict not_verified"),
                 "{tag}: expected not_verified:\n{out}"
             );
+            let findings = verify_finding_rows(&out);
+            let (want_kind, want_name) = case.expected_finding;
+            assert!(
+                findings.iter().any(|(k, n)| k == want_kind && n == want_name),
+                "{tag}: expected finding ({want_kind:?}, {want_name:?}) in {findings:?}\n{out}"
+            );
 
-            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
+            for (mode, options, want_stop, want_pub) in [
+                ("engine", ENGINE, case.engine_stop, case.engine_publishes),
+                ("ladders", LADDERS_LIMITED, case.ladders_stop, case.ladders_publishes),
+            ] {
                 let mtag = format!("twice-shape-{}-{mode}-{standard}", case.name);
                 let run = migrate_at_forty(
                     standard,
@@ -2081,7 +2349,9 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                     options,
                 );
                 assert_eq!(run.code, case.pre, "{mtag}");
-                if !gcc_rejects {
+                assert_eq!(run.stop(), want_stop, "{mtag}: {:?}", run.summary);
+                assert_eq!(!run.patch.is_empty(), want_pub, "{mtag}: patch={}", run.patch);
+                if !case.gcc_rejects_pre {
                     assert_published_image_exits(&mtag, standard, &run, case.pre);
                 }
             }
