@@ -83,3 +83,68 @@ fn wp713_a_short_answer_of_the_demangler_is_an_error() {
     let read = |_: &[&str]| Ok(Vec::new());
     assert!(Demangled::of("_Zx:\n", read).is_err());
 }
+
+/// g++ writes the flags of a section the first time only. The same constant
+/// comes first in one text and later in another, as it does when the string
+/// beside it goes to another pool.
+#[test]
+fn wp713_a_section_has_the_flags_of_its_first_mention() {
+    let code =
+        "\t.text\n\t.globl\tf\nf:\n\tleaq\t.LA(%rip), %rdi\n\tleaq\t.LB(%rip), %rsi\n\tret\n";
+    let text = |a: &str, b: &str, last: &str| {
+        format!("{a}\n.LA:\n\t.string\t\"one\"\n{b}\n.LB:\n\t.string\t\"two\"\n{last}\n{code}")
+    };
+    let full = "\t.section\t.rodata.str1.1,\"aMS\",@progbits,1";
+    let short = "\t.section\t.rodata.str1.1";
+    let other = "\t.section\t.rodata.str1.8,\"aMS\",@progbits,1";
+    let plain = text(full, "", "");
+    for (a, b) in [(full, short), (other, full), (full, other)] {
+        assert!(same(&plain, &text(a, b, "")), "{a} {b}");
+    }
+    // The other of the two comes first.
+    let swapped = |a: &str, b: &str| {
+        format!("{a}\n.LB:\n\t.string\t\"two\"\n{b}\n.LA:\n\t.string\t\"one\"\n{code}")
+    };
+    assert!(same(&plain, &swapped(full, short)));
+    let back = format!("{full}\n{other}");
+    assert!(same(&plain, &text(&back, short, "")));
+    // Back by `.previous`, and in and out of a stack.
+    assert!(same(&plain, &text(full, &format!("{other}\n\t.previous"), "")));
+    let pushed = full.replace(".section", ".pushsection");
+    let [push, pop] = [short.replace(".section", ".pushsection"), "\t.popsection".to_owned()];
+    assert!(same(&plain, &text(&pushed, &format!("{pop}\n{push}"), &pop)));
+
+    // Other flags are another section, at the first mention and at a later.
+    for flags in ["\"aM\",@progbits,1", "\"aMSw\",@progbits,1", "\"aMS\",@nobits,1"] {
+        let odd = format!("{short},{flags}");
+        for (a, b) in [(&*odd, ""), (&odd, short), (full, &odd), (&odd, full)] {
+            assert!(!same(&plain, &text(a, b, "")), "{a} {b}");
+        }
+    }
+    // One that is never written in full stays as it is written.
+    assert!(same(&text(short, "", ""), &text(short, short, "")));
+    assert!(!same(&plain, &text(short, "", "")));
+    // Sections of a group have their flags each time, and lend them to none.
+    let group = |name: &str| format!("\t.section\t.rodata.g,\"aMSG\",@progbits,1,{name},comdat");
+    let [one, two, bare] = [group("one"), group("two"), "\t.section\t.rodata.g".to_owned()];
+    assert!(same(&text(&one, "", ""), &text(&one, &one, "")));
+    for (a, b) in [(&two, ""), (&one, &*two), (&one, &bare)] {
+        assert!(!same(&text(&one, "", ""), &text(a, b, "")), "{a} {b}");
+    }
+}
+
+/// What a section can hold is known behind its short form too: two objects
+/// that can be written to are not one.
+#[test]
+fn wp713_an_object_behind_a_short_section_can_be_written() {
+    let text = |second: &str| {
+        format!(
+            "\t.section\t.data.mine,\"aw\"\n\t.globl\tn\nn:\n\t.long\t2\n\t.text\n\t.globl\tf\nf:\n\
+             \tleaq\t.La(%rip), %rax\n\tleaq\t{second}(%rip), %rdx\n\tret\n\
+             \t.section\t.data.mine\n.La:\n\t.long\t1\n.Lb:\n\t.long\t1\n"
+        )
+    };
+    let locals = |text: &str| read(text).entities["f"][0].locals.clone();
+    assert_eq!(locals(&text(".Lb")), [".La", ".Lb"]);
+    assert_eq!(locals(&text(".La")), [".La", ".La"]);
+}

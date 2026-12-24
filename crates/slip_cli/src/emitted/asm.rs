@@ -180,6 +180,7 @@ const LOCAL: &str = "(local)";
 
 #[derive(Debug)]
 struct Block<'a> {
+    /// What stands behind `.section`, or `.text` and the like as a whole.
     section: &'a str,
     /// `None`: lines before any label of their section.
     label: Option<&'a str>,
@@ -243,8 +244,25 @@ fn joined(lines: Vec<String>) -> Vec<String> {
 }
 
 fn is_code(section: &str) -> bool {
-    let name = section.strip_prefix(".section").map_or(section, str::trim_start);
-    name.trim_start_matches('"').starts_with(".text")
+    section.trim_start_matches('"').starts_with(".text")
+}
+
+/// The name of a section and its flags with all that follows them, of what
+/// stands behind `.section`.
+fn named_section(section: &str) -> (&str, Option<&str>) {
+    let (name, rest) = match section.split_once(',') {
+        Some((name, rest)) => (name, Some(rest.trim_start()).filter(|r| r.starts_with('"'))),
+        None => (section, None),
+    };
+    (name.trim().trim_matches('"'), rest)
+}
+
+/// Whether there may be other sections of the same name: those of a group,
+/// and those that are kept or ordered by another. A compiler writes them in
+/// full each time.
+fn one_of_several(flags: &str) -> bool {
+    let mut words = flags.split(',').map(str::trim);
+    words.next().is_some_and(|f| f.contains(['G', '?', 'R', 'o'])) || words.any(|w| w == "unique")
 }
 
 fn is_start_up(section: &str) -> bool {
@@ -283,6 +301,8 @@ struct Reader<'a> {
     current: Option<usize>,
     /// The last block of each section.
     last_of: HashMap<&'a str, usize>,
+    /// Each section as it was first written with its flags, by its name.
+    in_full: HashMap<&'a str, &'a str>,
     section: &'a str,
     before: &'a str,
     stack: Vec<&'a str>,
@@ -330,6 +350,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The section that `written` names. g++ gives its flags only the first
+    /// time and the name alone when it comes back, as the assembler takes
+    /// it. Which of the two an entity gets depends on what stands before it.
+    fn named(&mut self, written: &'a str) -> &'a str {
+        match named_section(written) {
+            (name, Some(flags)) if !one_of_several(flags) => {
+                self.in_full.entry(name).or_insert(written);
+                written
+            }
+            (name, None) if !written.contains(',') => {
+                self.in_full.get(name).copied().unwrap_or(written)
+            }
+            _ => written,
+        }
+    }
+
     fn enter(&mut self, line: &'a str, directive: &str) {
         if directive == ".pushsection" {
             self.stack.push(self.section);
@@ -340,6 +376,7 @@ impl<'a> Reader<'a> {
         let next = match directive {
             ".popsection" => self.stack.pop().unwrap_or(line),
             ".previous" => self.before,
+            ".section" | ".pushsection" => self.named(line[directive.len()..].trim_start()),
             _ => line,
         };
         self.before = std::mem::replace(&mut self.section, next);
@@ -636,8 +673,7 @@ impl Writer<'_> {
 /// the length of a string: `.rodata.str1.8,"aMS",@progbits,1`.
 fn pooled(section: String) -> String {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
-    let name = section.strip_prefix(".section ").map(|s| s.trim_start_matches('"'));
-    if !name.is_some_and(|s| s.starts_with(".rodata.")) {
+    if !section.trim_start_matches('"').starts_with(".rodata.") {
         return section;
     }
     for (at, _) in section.match_indices("str") {
@@ -669,16 +705,11 @@ fn is_place(block: &Block<'_>) -> bool {
 }
 
 fn can_be_written(section: &str) -> bool {
-    let mut words = section.split([' ', '\t', ',', '"']).filter(|w| !w.is_empty());
-    match words.next() {
-        Some(".data" | ".bss") => true,
-        Some(".section") => {
-            // What `.data.rel.ro` holds is written by the loader only.
-            words.next().is_some_and(|name| !name.starts_with(".data.rel.ro"))
-                && words.next().is_some_and(|flags| flags.contains('w'))
-        }
-        _ => false,
-    }
+    let (name, flags) = named_section(section);
+    let flags = flags.and_then(|f| f.split('"').nth(1)).unwrap_or("");
+    // What `.data.rel.ro` holds is written by the loader only.
+    matches!(directive(name), ".data" | ".bss")
+        || !name.starts_with(".data.rel.ro") && flags.contains('w')
 }
 
 /// The object that `.comm` or `.lcomm` makes, as a block of its own, if its
@@ -700,6 +731,7 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         attributes: BTreeMap::new(),
         current: None,
         last_of: HashMap::new(),
+        in_full: HashMap::new(),
         section: "",
         before: "",
         stack: Vec::new(),
