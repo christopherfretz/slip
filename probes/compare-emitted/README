@@ -65,8 +65,11 @@ Measured with THIS version, g++-13 with libstdc++ 13 unless said otherwise:
 - LLVM's Support, ADT, Demangle and Config moved to a new root that was EMPTY, patch planned at C++17: 157 of 157 units `equal` in each of six
   runs: C++17 and gnu++23, each with the commands' own flags (-O3 -DNDEBUG) and at -O0; g++-14 at C++17; clang++-19 with libstdc++ 13 at C++17.
   4 assembly files are not compared. clang++-19 at gnu++23: 144 `equal`, 13 where the SOURCE does not compile.
-  With assertions on (-UNDEBUG) two units read `differs` at -O3 and `equal` at -O0 and -O2: g++-13 makes a choice there that depends on the name
-  of the namespace (two bodies of one function, picked by the new name). So `differs` at -O3 can also mean a right image; look at -O0 too.
+  With assertions on (-UNDEBUG) two units read `differs` at -O3 and `equal` at -O0 and -O2, by the limit that follows.
+  LIMIT: g++ can choose registers or the order of instructions by the NAME of a namespace, and a right image then reads `differs`. Measured by
+  renaming only the namespace in the 148 C++ units, four new names, g++-13: 0 of 592 comparisons at the commands' own flags, 1 at -O2 -DNDEBUG,
+  6 at -O3 with assertions, 0 at -O2 with assertions; 3 of 148 units in all (two chose other registers, one another order of instructions). Not
+  measured with clang, g++ 14 or g++ 16. Another name for the destination, or -O0, shows whether it is this.
   A unit whose code stands under #ifndef NDEBUG reads `undecided` if the summary was made with -DNDEBUG: use one set of flags for both.
 - Assembly of three of those units changed in ONE place by a script (g++-13): 235 calls, numbers and labels, all `differs`. A line of data or
   a directive removed, 120: `equal` only for what the list above names as not compared (padding inside code, the alignment of a string constant); clang++-19: 215
