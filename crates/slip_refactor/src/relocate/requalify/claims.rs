@@ -644,7 +644,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     && row.site.is_some()
                     && row.site != row.landing
                     && !t0_readings.contains_key(&row.id)
-                    && let Some(view) = classifier.found_view(row.id, &mut world)
+                    && let Some(view) = classifier
+                        .found_view(row.id, &mut world)
+                        .or_else(|| classifier.global_view(row.id, &mut world))
                 {
                     judge_views.insert(row.id, view);
                 }
@@ -927,6 +929,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                             Some(target),
                                             Some(expected),
                                         );
+                                        if std::env::var_os("U_TRACE").is_some() {
+                                            eprintln!("UX site {site:?} view {target:?} {}", spellings.iter().map(|(r, s)| match s {
+                                                Ok(s) => format!("{r:?}=ok"  ) + &format!(" {:?}", match &s.spelling { spell::Spelled::Replace(p) => p.bytes().map(|b| String::from_utf8_lossy(&b).into_owned()), _ => None }),
+                                                Err(e) => format!("{r:?}=ERR {e:?}"),
+                                            }).collect::<Vec<_>>().join(" | "));
+                                        }
                                         Offer::from_edit(spellings, expected)
                                     });
                                     Offer::keep(

@@ -2451,6 +2451,32 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
+    /// Throwaway: the unit as the view of names it holds itself.
+    pub(in crate::relocate) fn global_view(
+        &self,
+        id: WrittenRefId,
+        world: &mut World<'_>,
+    ) -> Option<(Side, DeclId)> {
+        std::env::var_os("U_GLOBAL")?;
+        let found = self.found(id, self.ast.written_refs.get(id))?;
+        let mut side = None;
+        for &d in &found {
+            let mut ctx = self.ast.decls.get(d).ctx()?;
+            while self.ast.is_transparent(ctx) {
+                ctx = self.ast.decls.get(ctx).ctx()?;
+            }
+            if self.ast.decls.get(ctx).kind() != DeclKind::TranslationUnit {
+                return None;
+            }
+            let s = world.found_side(d)?;
+            if side.is_some_and(|t| t != s) {
+                return None;
+            }
+            side = Some(s);
+        }
+        Some((side?, self.ast.tu))
+    }
+
     /// Whether a written name is rooted by its spelling (§11.3, the macro-body
     /// pins of 195-Ka §4): its leader is `::`, or names a namespace whose path is
     /// a prefix of `--from` (`::…`, `legacy::…`, `outer::legacy::…`).

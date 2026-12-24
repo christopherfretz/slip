@@ -247,7 +247,7 @@ impl Sweep {
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
-        offers.propose(&mut self.proposals);
+        offers.propose(&mut self.proposals, &self.survey.captured());
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
             self.proposals.add(write);
