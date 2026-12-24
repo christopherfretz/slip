@@ -591,8 +591,7 @@ pub(super) fn refused_spellings(
     why: PostReason,
 ) -> Option<super::judge::Offer> {
     let refs = &ask.unit.ast().written_refs;
-    if ask.tier != Tier::File
-        || ask.head
+    if ask.head
         || [ask.anchor, ask.terminal]
             .iter()
             .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)

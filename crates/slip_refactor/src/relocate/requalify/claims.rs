@@ -229,6 +229,21 @@ struct RowChain {
     links: Vec<Link>,
 }
 
+/// A name that a macro argument or a macro body writes takes what the definition
+/// context proposes ([`Row::definition_only`]) as its own proposal, so that all
+/// landings of its text still give one spelling or none (`spec/migrate.md` §11.8).
+/// Only the judged engine does so: the proposal proves nothing about a
+/// specialization, so an image has to be judged, and `--site-ladders` alone already
+/// publishes such a program by serving the old name, which a proposal of one reader
+/// would take away. A name in the file itself keeps its refusal and gets an offer.
+fn propose_from_the_definition(rows: &mut [Row]) {
+    for row in rows.iter_mut().filter(|row| row.landing.is_some()) {
+        if let Some(proposal) = row.definition_only {
+            row.proposal = proposal;
+        }
+    }
+}
+
 /// The name a chain is listed under: the declaration the written name binds,
 /// else its found one.
 fn chain_name(ast: &Ast, r: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> String {
@@ -521,7 +536,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         row_chains.clear();
         let (
             classifier,
-            RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, fallen_unseen, .. },
+            RowsOut {
+                mut rows, dtor_conflicts, kept_rooted, foreign_targets, fallen_unseen, ..
+            },
             image,
             udir_counters,
         ) = udir::classify(
@@ -533,6 +550,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             &unpaired,
             &holders,
         )?;
+        if builder.judged {
+            propose_from_the_definition(&mut rows);
+        }
         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
         // added directives), so Kiln never reads placement options on this session.
         // Fail closed (same as missing `pp_record`) if the namespace layout was declined.

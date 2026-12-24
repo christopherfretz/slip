@@ -267,9 +267,10 @@ pub struct Row {
     pub past_bringer: bool,
     /// On an `unseen` row of cause `route_missing`: what P0 would propose if the
     /// name found in every specialization what it finds in its definition context
-    /// ([`Classifier::definition_only`]). A proposal and nothing else: only the
-    /// offers of a judged site read it. The claim stays the refusal, and no
-    /// certificate, keep or pin may rest on it.
+    /// ([`Classifier::definition_only`]). A proposal and nothing else: only a run
+    /// whose images are judged reads it, for the offers of a name in the file and,
+    /// in the engine, as the proposal of a name that a macro writes. No certificate, keep or pin may
+    /// rest on it.
     pub(super) definition_only: Option<Proposal>,
 }
 
