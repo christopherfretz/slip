@@ -28,6 +28,11 @@ name = "slip"
 path = "src/main.rs"
 
 [[test]]
+name = "zz_final_gate_loss"
+path = "tests/zz_final_gate_loss.rs"
+harness = false
+
+[[test]]
 name = "wp477_worker_loss"
 path = "tests/wp477_worker_loss.rs"
 harness = false
