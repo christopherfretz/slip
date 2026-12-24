@@ -984,6 +984,20 @@ fn wp710_both_passes_list_the_shifted_opener_in_the_closed_world() {
     shifted_opener("wp710-pass-opener", &[]);
 }
 
+/// A run that lists no unverified reader must not have lost one: `slip verify`
+/// accepts the published image in all three, c.cpp among them.
+fn every_reader_verifies(root: &Path, result: &Value) {
+    let mains = rows(result, "units").iter().map(|u| get_str(u, "main_path").unwrap());
+    let mut mains: Vec<_> = mains.map(|main| main.rsplit('/').next().unwrap()).collect();
+    mains.sort_unstable();
+    assert_eq!(mains, ["b.cpp", "c.cpp", "m.cpp"]);
+    assert_eq!(get_field(unit(result, "/c.cpp"), "frozen"), Some(&Value::Bool(false)));
+    let (code, report) = wp512_created::verify_report(root, result, "declared");
+    assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{report:?}");
+    let observers = report.get("observers").unwrap();
+    assert_eq!(get_u64(observers, "verified"), Some(3), "{observers:?}");
+}
+
 fn shifted_opener(tag: &str, world: &[&str]) {
     // The two shared.h edits need different passes. At the same time
     // m.cpp shortens the namespace by two bytes before the group that
@@ -1079,17 +1093,7 @@ namespace legacy { inline int hook(){return 2;} }
         assert!(rows(summary, "refutations").is_empty());
     }
     if world.is_empty() {
-        // An empty list must not come from a missing reader: `slip verify`
-        // accepts the published image in all three, c.cpp among them.
-        let mains = rows(&result, "units").iter().map(|u| get_str(u, "main_path").unwrap());
-        let mut mains: Vec<_> = mains.map(|main| main.rsplit('/').next().unwrap()).collect();
-        mains.sort_unstable();
-        assert_eq!(mains, ["b.cpp", "c.cpp", "m.cpp"]);
-        assert_eq!(get_field(unit(&result, "/c.cpp"), "frozen"), Some(&Value::Bool(false)));
-        let (code, report) = wp512_created::verify_report(&root, &result, "declared");
-        assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{report:?}");
-        let observers = report.get("observers").unwrap();
-        assert_eq!(get_u64(observers, "verified"), Some(3), "{observers:?}");
+        every_reader_verifies(&root, &result);
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+#define FUN ::acme::f"));
