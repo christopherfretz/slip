@@ -42,6 +42,9 @@ pub struct JudgeSite {
     /// P0's first physical rung, even if that rung has no usable candidate.
     pub start: JudgeRung,
     pub candidates: Vec<JudgeCandidate>,
+    /// The written name is no choice: without its edit the movers it names stay
+    /// ([`super::rows::Row::friend_path`]).
+    pub edit_only: bool,
 }
 
 /// The rooted spelling of a site whose claim renames the written qualifier.

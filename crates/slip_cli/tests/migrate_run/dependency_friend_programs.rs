@@ -14,16 +14,25 @@ pub(super) enum End {
     Moves(&'static str),
     /// The class stays and the other file is published.
     Stays,
+    /// The class stays with this text and its base in the same file moves.
+    StaysAlone(&'static str),
     /// Nothing is published, and the run ends for this reason.
     Nothing(&'static str),
 }
-pub(super) use End::{Moves, Nothing, Stays};
+pub(super) use End::{Moves, Nothing, Stays, StaysAlone};
 
 pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// Runs one program in each mode. `ends` are those of `--judged-control`, of
 /// `--site-ladders` and of the ordinary run.
-fn check(standard: &str, tag: &str, dep: &str, main: &str, files: Files<'_>, ends: [End; 3]) {
+pub(super) fn check(
+    standard: &str,
+    tag: &str,
+    dep: &str,
+    main: &str,
+    files: Files<'_>,
+    ends: [End; 3],
+) {
     check_main(standard, tag, dep, &format!("#include \"dep/dep.h\"\n{main}"), files, ends);
 }
 
@@ -41,7 +50,7 @@ pub(super) fn check_main(
         let exit = i32::from(matches!(end, Nothing("fold_error")));
         let run = migrate_expecting(standard, tag, dep, main, files, (options, exit));
         match end {
-            Moves(friend) => {
+            Moves(friend) | StaysAlone(friend) => {
                 assert_writes(&run, tag, &[OTHER_IMAGE]);
                 let written = |l: &str| l.starts_with('+') && l.contains(friend);
                 assert!(run.patch.lines().any(written), "{tag} {options:?}: {}", run.patch);
@@ -443,6 +452,96 @@ namespace acme { namespace legacy { template <class T> ::legacy::R g(const T &) 
         let main = format!("{C_CLASS}{definition}\nint main() {{ return ::legacy::cf(1); }}\n");
         for standard in STANDARDS {
             check(standard, tag, &dep, &main, &[], ends);
+        }
+    }
+}
+
+/// Known limit: `friend R ::legacy::g();` names `R::legacy`, so the path with a
+/// leading `::` is no help where only that path finds the function: behind a
+/// nearer `acme::legacy::g`, and beside a member `legacy` of the class or its
+/// base. Before the friend's path the class stayed there and the other file was
+/// published. With the result behind the name, or as a pointer, the class moves.
+#[test]
+fn known_limit_a_friend_that_returns_a_class_has_no_rooted_path() {
+    let result = "namespace legacy { struct R { int v; }; R g(); }\n";
+    let near = &*format!(
+        "{result}namespace acme {{ namespace legacy {{ inline ::legacy::R g() {{ return {{9}}; }} }} }}\n"
+    );
+    let pointer = "namespace legacy { struct R { int v; }; R *g(); }
+namespace acme { namespace legacy { ::legacy::R *g(); } }
+";
+    let plain = "class A { friend R g(); int v = 7; };";
+    let member = "class A { struct legacy { }; friend R g(); int v = 7; };";
+    let base = "struct B { struct legacy { }; }; class A : B { friend R g(); int v = 7; };";
+    let trailing = "class A { friend auto g() -> R; int v = 7; };";
+    let result_star = "class A { friend R *g(); int v = 7; };";
+    let returns = "::legacy::R legacy::g() { return {7}; }";
+    let reads = "::legacy::R legacy::g() { return {A{}.v}; }";
+    let star_body = "::legacy::R *legacy::g() { static R r{7}; return &r; }";
+    let nearer = [Nothing("rejected"), Stays, Stays];
+    let hidden = [Nothing("rejected"), Nothing("unattributed_ownership"), Stays];
+    let alone = StaysAlone("class A : ::acme::B { friend R g();");
+    for (tag, dep, class, definition, read, ends) in [
+        ("class-near", near, plain, returns, ".v", nearer),
+        ("class-near-read", near, plain, reads, ".v", nearer),
+        ("class-member", result, member, returns, ".v", hidden),
+        ("class-member-read", result, member, reads, ".v", nearer),
+        ("class-base", result, base, returns, ".v", [hidden[0], hidden[1], alone]),
+        (
+            "class-trailing",
+            near,
+            trailing,
+            returns,
+            ".v",
+            [Moves("auto ::legacy::g()"), Stays, Stays],
+        ),
+        (
+            "class-pointer",
+            pointer,
+            result_star,
+            star_body,
+            "->v",
+            [Moves("*::legacy::g()"), Stays, Stays],
+        ),
+    ] {
+        let main = format!(
+            "namespace legacy {{ {class} }}\n{definition}\n\
+             int main() {{ return sizeof(legacy::A) ? ::legacy::g(){read} : 0; }}\n"
+        );
+        for standard in STANDARDS {
+            check(standard, tag, dep, &main, &[], ends);
+        }
+    }
+}
+
+/// Known limit: a member type `legacy` with a `g` of its own acts as a nearer
+/// name. If the owned definition reads the member, `--judged-control` publishes
+/// nothing. The other modes keep the class. If `legacy` is a member of the base,
+/// they moved the base alone before the friend's path, and now they do so only
+/// if the definition does not read the member.
+#[test]
+fn known_limit_a_friend_beside_a_member_type_with_its_own_function() {
+    let own =
+        "class A { struct legacy { static int g() { return 9; } }; friend int g(); int v = 7; };";
+    let base = "struct B { struct legacy { static int g() { return 9; } }; };
+class A : B { friend int g(); int v = 7; };";
+    let returns = "int legacy::g() { return 7; }";
+    let reads = "int legacy::g() { return A{}.v; }";
+    let moves = Moves("friend int ::legacy::g();");
+    let alone = StaysAlone("class A : ::acme::B { friend int g();");
+    for (tag, class, definition, ends) in [
+        ("own", own, returns, [moves, Stays, Stays]),
+        ("own-read", own, reads, [Nothing("rejected"), Stays, Stays]),
+        ("base", base, returns, [moves, alone, alone]),
+        ("base-read", base, reads, [Nothing("rejected"), Stays, Stays]),
+    ] {
+        let tag = format!("type-{tag}");
+        let main = format!(
+            "namespace legacy {{ {class} }}\n{definition}\n\
+             int main() {{ return sizeof(legacy::A) ? ::legacy::g() : 0; }}\n"
+        );
+        for standard in STANDARDS {
+            check(standard, &tag, "namespace legacy { int g(); }\n", &main, &[], ends);
         }
     }
 }

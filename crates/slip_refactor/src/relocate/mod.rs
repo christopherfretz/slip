@@ -776,6 +776,17 @@ impl<'a> NsCache<'a> {
         self.info_of_ns(ast, ns).under_from
     }
 
+    /// Whether `ns` is a namespace around both `rule.from` and `rule.to`, or an inline
+    /// or unnamed one in such a namespace: what it holds is found from either side.
+    pub(super) fn around_rule(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        let named = std::iter::successors(Some(ns), |&c| ast.decls.get(c).ctx())
+            .find(|&c| !ast.is_inline_namespace(c) && !ast.is_anonymous_namespace(c));
+        let path = named.map(|c| self.path_with_anon(ast, c)).unwrap_or_default();
+        [&self.rule.from, &self.rule.to]
+            .iter()
+            .all(|side| path.len() < side.len() && side.starts_with(&path))
+    }
+
     /// FR11: whether namespace `ns` is strictly inside `rule.from` (its path is longer
     /// than `from` and starts with it).
     pub(super) fn strictly_under_from(&mut self, ast: &Ast, ns: DeclId) -> bool {
@@ -1055,6 +1066,7 @@ impl FriendTies {
 }
 
 /// Collects the ties from Kiln's resolved friends in this observer.
+#[allow(clippy::too_many_lines, reason = "the reasons that end a friend's tie, in order")]
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -1065,6 +1077,7 @@ pub(super) fn friend_ties(
     let mut out = FriendTies::default();
     let mut holders = holder::HolderCache::default();
     let mut friend_names = None;
+    let mut without_path = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
@@ -1077,12 +1090,25 @@ pub(super) fn friend_ties(
         }
 
         let binding = ast.friend_binding(d);
-        if binding.rule == FriendBindingRule::Qualified {
+        let written_target = ast.decls.friend_target(d);
+        let qualified = binding.rule == FriendBindingRule::Qualified;
+        // Every other name in a function's declarator needs its path too.
+        let mut paths_for_all = || {
+            !requalify::befriends_function(ast, d)
+                || !without_path
+                    .get_or_insert_with(|| {
+                        requalify::friends_without_path(unit, ns_cache, file_cache)
+                    })
+                    .contains(&node.loc())
+        };
+        // An ordinary reference: its name has a path already.
+        if qualified && paths_for_all() {
             continue;
         }
-        let written_target = ast.decls.friend_target(d);
-        let takes_path =
-            finds_friend(ast, d) && qualifiable_friend(unit, &mut friend_names, d, written_target);
+        let takes_path = !qualified
+            && finds_friend(ast, d)
+            && qualifiable_friend(unit, &mut friend_names, d, written_target)
+            && paths_for_all();
         // The friend in the pattern of a class template looks like a first declaration
         // written there, whatever its name finds.
         let written_member =
@@ -1109,7 +1135,7 @@ pub(super) fn friend_ties(
             FriendEntity::NamedPerSpecialization(_) | FriendEntity::Type => None,
         });
         let Some(bound) = bound else {
-            if binding.status() == FriendBindingStatus::DeferredToInstantiation {
+            if qualified || binding.status() == FriendBindingStatus::DeferredToInstantiation {
                 continue;
             }
             let form = ast.decls.friend_form_row(d);

@@ -67,6 +67,11 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
             };
         }
     }
+    let edit_only = sites.iter().enumerate().filter(|(_, site)| site.edit_only);
+    e.count(edit_only.clone().count());
+    for (i, _) in edit_only {
+        e.uv(i as u64);
+    }
     e.count(next.len());
     for rung in next {
         e.bytes(&rung.file.path)
@@ -113,6 +118,7 @@ fn decode(
     bytes: &[u8],
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
     next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    edit_only: &mut BTreeSet<Site>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
@@ -167,6 +173,11 @@ fn decode(
         offers.push(Offer { site, original, start, candidates });
     }
     for _ in 0..d.count().map_err(wire_error)? {
+        let i = usize::try_from(d.uv().map_err(wire_error)?).ok();
+        let offer = i.and_then(|i| offers.get(i)).ok_or("no judge offer for an edit-only site")?;
+        edit_only.insert(offer.site.clone());
+    }
+    for _ in 0..d.count().map_err(wire_error)? {
         let site = read_site(&mut d)?;
         let text = d.bytes().map_err(wire_error)?;
         if text.is_empty() {
@@ -214,6 +225,8 @@ pub(super) struct Offers {
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
     /// Spellings to try after a site's claim, with no binding to check.
     next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    /// Sites whose written name is no choice: the edit stands, or its movers stay.
+    edit_only: BTreeSet<Site>,
 }
 
 impl Offers {
@@ -249,7 +262,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw, &mut self.pasted, &mut self.next)? {
+        for offer in decode(raw, &mut self.pasted, &mut self.next, &mut self.edit_only)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -651,13 +664,16 @@ impl Offers {
                         Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
                     })
                     .collect();
+                // A unit of one never steps back to the written name alone:
+                // a refutation pins its movers.
+                let unit = self.edit_only.get(site).map(Site::physical).into_iter().collect();
                 // Entity keys of written roles are not necessarily unit
                 // keys. Only the shard supplies the latter.
                 proposals.add(Proposal {
                     site: site.physical(),
                     rungs,
                     subjects: Vec::new(),
-                    unit: Vec::new(),
+                    unit,
                 });
             }
         }
@@ -1466,6 +1482,7 @@ pub(super) mod tests {
                             check: JudgeCertificate::Plan,
                         })
                         .collect(),
+                    edit_only: false,
                 }],
                 &[],
             );
