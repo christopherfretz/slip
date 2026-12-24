@@ -348,28 +348,33 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
     }
 }
 
-/// `#embed` reads a file too. `h.h` has an entity that would move, and `named.cpp`
-/// embeds it by its name and `linked.cpp` through a link. The run does not edit a
-/// file that a reader embeds, so the image is right: each reader returns 1
-/// while the text `leg` is in its file. It is not published, because a reader
-/// with an `#embed` ends without a verdict over an overlay, whatever it embeds,
-/// and the rule does not accept it. Clang has the directive in C++ as an
-/// extension, and GCC 14 does not have it.
+/// A reader with an undecided line that counts how often the text `leg` is in
+/// `embedded`, the lines around an `#embed`. Clang has the directive in C++ as
+/// an extension, and GCC 14 does not have it.
+fn embeds(name: &str, embedded: &str) -> String {
+    format!(
+        "{UNDECIDED}const char text[] = {{\n{embedded}\n}};\nint f_{name}() {{\n\
+         int n = 0;\nfor (unsigned i = 2; i < sizeof(text); ++i)\n\
+         n += text[i - 2] == 'l' && text[i - 1] == 'e' && text[i] == 'g';\nreturn n; }}\n"
+    )
+}
+
+/// `#embed` reads a file too, and the plan does not edit `h.h`, which
+/// `named.cpp` embeds by its name and `linked.cpp` through a link. No edit
+/// reaches the first three readers. `skipped.cpp` names the edited `m.cpp`
+/// in a group that is skipped, and has none of its bytes.
 #[test]
-fn wp623_a_reader_that_embeds_a_file_is_not_accepted() {
-    let unit = |name: &str, file: &str| {
-        format!(
-            "{UNDECIDED}const char text[] = {{\n#embed \"{file}\"\n}};\nint f_{name}() {{\n\
-             for (unsigned i = 2; i < sizeof(text); ++i)\n\
-             if (text[i - 2] == 'l' && text[i - 1] == 'e' && text[i] == 'g') return 1;\n\
-             return 0; }}\n"
-        )
-    };
-    let [named, linked, other] =
-        [("named", "h.h"), ("linked", "link.h"), ("other", "dep/kept.h")].map(|(n, f)| unit(n, f));
+fn wp623_a_reader_that_embeds_an_unedited_file_is_unchanged() {
+    let [named, linked, other] = [
+        ("named", "#embed \"h.h\""),
+        ("linked", "#embed \"link.h\""),
+        ("other", "#embed \"dep/kept.h\""),
+    ]
+    .map(|(name, embedded)| embeds(name, embedded));
+    let skipped = embeds("skipped", "#if 0\n#embed \"m.cpp\"\n#endif\n0");
     let main = format!(
-        "{MOVED}int f_named(), f_linked(), f_other();\n\
-         int main() {{ return legacy::zero() + f_named() + f_linked() + f_other(); }}\n"
+        "{MOVED}int f_named(), f_linked(), f_other(), f_skipped();\nint main() {{\n\
+         return legacy::zero() + f_named() + f_linked() + f_other() + f_skipped(); }}\n"
     );
     let files = [
         ("m.cpp", &main[..]),
@@ -378,19 +383,54 @@ fn wp623_a_reader_that_embeds_a_file_is_not_accepted() {
         ("named.cpp", &named),
         ("linked.cpp", &linked),
         ("other.cpp", &other),
+        ("skipped.cpp", &skipped),
     ];
     let program = Program { files: &files, links: &[("link.h", "h.h")], ..Program::default() };
     for standard in ALL {
         let run = judge_program("embed", standard, program, &[]);
+        run.published();
+        let (unchanged, mut names) = run.unchanged();
+        names.sort_unstable();
+        let readers = ["linked.cpp", "named.cpp", "other.cpp", "skipped.cpp"];
+        assert_eq!((unchanged, &names[..]), (4, &readers[..]), "{standard}");
+        run.values((3, 3), false);
+    }
+}
+
+/// The wrong twin: the embedded `m.cpp` has edits of its own, and the text in
+/// each reader changes with it.
+#[test]
+fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
+    let [named, linked, searched] = [
+        ("named", "#embed \"m.cpp\""),
+        ("linked", "#embed \"link.h\""),
+        ("searched", "#embed <m.cpp>"),
+    ]
+    .map(|(name, embedded)| embeds(name, embedded));
+    let main = format!(
+        "{MOVED}int f_named(), f_linked(), f_searched();\n\
+         int main() {{ return legacy::zero() + f_named() + f_linked() + f_searched(); }}\n"
+    );
+    let files = [
+        ("m.cpp", &main[..]),
+        ("h.h", MOVED_H),
+        ("named.cpp", &named),
+        ("linked.cpp", &linked),
+        ("searched.cpp", &searched),
+    ];
+    let program = Program {
+        files: &files,
+        links: &[("link.h", "m.cpp")],
+        flags: &[("searched.cpp", &["--embed-dir={dir}"])],
+        ..Program::default()
+    };
+    for standard in ALL {
+        let run = judge_program("embed-edited", standard, program, &[]);
         let mut rejected = run.rejected();
         rejected.sort_unstable();
-        assert_eq!(rejected, ["linked.cpp", "named.cpp", "other.cpp"], "{standard}");
-        for reader in rows(run.control().get("unpublished").unwrap(), "readers") {
-            let reasons = rows(reader, "rows").iter().map(|r| get_str(r, "reason"));
-            assert_eq!(reasons.collect::<Vec<_>>(), [Some("no_verdict")], "{reader:?}");
-        }
+        assert_eq!(rejected, ["linked.cpp", "named.cpp", "searched.cpp"], "{standard}");
         assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
-        run.values((3, 3), false);
+        run.values((6, 3), false);
     }
 }
 
