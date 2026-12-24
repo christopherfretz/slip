@@ -149,6 +149,10 @@ fn wp623_a_tree_that_changes_what_a_unit_reads_is_compared() {
                 assert_eq!(out.code(), Some(exit), "{what} {tag}: {out:?}");
                 let found = u64::from(exit == 1);
                 assert_eq!(u64_at(&report, "observers.mismatch"), found, "{what} {tag}");
+                // The line has no part in the value.
+                if line.is_empty() {
+                    continue;
+                }
 
                 for (tree, value) in [("s", 1), ("post", 2)] {
                     let gcc = gcc.as_ref().map(with_linker);

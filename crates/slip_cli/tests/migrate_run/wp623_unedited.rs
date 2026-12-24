@@ -702,10 +702,7 @@ fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
             let run = Judged { root, summary, standard, program };
             assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
             let said = format!("{:?}", run.control());
-            assert!(
-                said.contains(&format!("the overlay replaces or removes '{edited}'")),
-                "{said}"
-            );
+            assert!(said.contains(&format!("/{edited}', an input of the module file")), "{said}");
         }
     }
 }
