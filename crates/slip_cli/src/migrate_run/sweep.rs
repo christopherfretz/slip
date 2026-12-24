@@ -16,7 +16,7 @@ use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
 use slip_reduce::fold::{FoldOutput, Physical};
-use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
+use slip_reduce::ladder::{Base, Ladder, Ladders, Proposals, Range, Rung, Site};
 use slip_refactor::relocate::harness::{ROOTED_ARGUMENT_NOTE, STRINGIZED_SPLIT_NOTE};
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
@@ -344,6 +344,9 @@ pub(super) struct Trace {
     counts: Counts,
     refutations: Vec<super::issues::Issue>,
     replans: Vec<Value>,
+    /// The sites that had a rooted text in an earlier map. A replan holds the
+    /// entity that needed the text, and the new map has no offer there.
+    rooted_arguments: BTreeSet<Site>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
     blame: Vec<Value>,
@@ -827,7 +830,7 @@ impl Projection {
         if self.stringized.contains(at) {
             classes.push("stringized");
         }
-        if l.rungs().len() > 1 && self.rooted_arguments.contains(at) {
+        if self.has_rooted(at, l) || self.trace.rooted_arguments.contains(at) {
             classes.push("rooted_argument");
         }
         if self.ladders.dropped.contains_key(at) {
@@ -840,6 +843,12 @@ impl Projection {
             classes.push(if l.rungs().len() == 1 { "unedited" } else { "proposed" });
         }
         classes
+    }
+
+    /// Whether this map offers a rooted text at `at`: an argument that some
+    /// reader stringizes or pastes has none.
+    fn has_rooted(&self, at: &Site, ladder: &Ladder) -> bool {
+        ladder.rungs().len() > 1 && self.rooted_arguments.contains(at)
     }
 
     fn class_json(&self, at: &Site) -> Value {
@@ -954,6 +963,9 @@ impl Projection {
             ("counts", map_to_json(&counts)),
             ("pins", Value::Array(self.pins.iter().map(|k| Value::Str(k.to_string())).collect())),
         ]));
+        let offered = self.ladders.sites.iter().filter(|(at, l)| self.has_rooted(at, l));
+        let offered: Vec<_> = offered.map(|(at, _)| at.clone()).collect();
+        self.trace.rooted_arguments.extend(offered);
     }
 
     fn undo_pinned<'a>(
@@ -1139,17 +1151,11 @@ impl Projection {
     }
 
     fn rooted_argument_counts(&self) -> Value {
-        let offered: Vec<_> = self
-            .ladders
-            .sites
-            .iter()
-            .filter(|(at, l)| l.rungs().len() > 1 && self.rooted_arguments.contains(at))
-            .collect();
-        let written = offered.iter().filter(|(_, l)| l.number() != 0).count();
-        json_obj(vec![
-            ("offered", json_u64(offered.len() as u64)),
-            ("written", json_u64(written as u64)),
-        ])
+        let now = || self.ladders.sites.iter().filter(|(at, l)| self.has_rooted(at, l));
+        let written = now().filter(|(_, l)| l.number() != 0).count();
+        let earlier = &self.trace.rooted_arguments;
+        let offered = earlier.len() + now().filter(|(at, _)| !earlier.contains(at)).count();
+        json_obj(vec![("offered", json_u64(offered as u64)), ("written", json_u64(written as u64))])
     }
 
     fn report(&self, passes: u64, terminal: Option<u64>, held: &BTreeMap<Digest, Hold>) -> Value {

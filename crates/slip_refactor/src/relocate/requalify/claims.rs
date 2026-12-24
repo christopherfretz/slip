@@ -1570,6 +1570,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         note_cause("t1", "uses_disagree", &mut t1_counters, &mut c.notes);
                     }
                 }
+                // Rooted texts exist only for T1 sites; the tier check restates it.
                 if c.at.tier == tiers::T1
                     && matches!(&c.stance, Stance::Refuse { reason, .. } if *reason == Reason::UsesDisagree.into())
                     && let Some(anchor) = one_text(landings, site_reads.get(site))

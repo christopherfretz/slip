@@ -95,7 +95,7 @@ pub(super) fn image(run: &Run, files: &Files) -> Files {
 }
 
 /// What the program of `files` returns, built by `compiler`.
-fn returns(mut compiler: Command, root: &Path, standard: &str, files: &Files) -> i32 {
+pub(super) fn returns(mut compiler: Command, root: &Path, standard: &str, files: &Files) -> i32 {
     let (dir, program) = (root.join("built"), root.join("built-program"));
     fs::create_dir_all(dir.join("dep")).unwrap();
     for (name, text) in files {
@@ -147,13 +147,17 @@ fn assert_writes(run: &Run, tag: &str, lines: &[&str]) {
     }
 }
 
-/// Neither mode publishes anything, and each is asked at `standards`.
-fn assert_refused(tag: &str, files: &Files, standards: &[&str]) -> Vec<Run> {
+/// Neither mode publishes anything, at any standard, and `offered` arguments
+/// got an offer in each. The runs are those with `--judged-control`.
+fn assert_refused(tag: &str, files: &Files, offered: u64) -> Vec<Run> {
     let mut engine = Vec::new();
-    for standard in standards {
+    for standard in STANDARDS {
         for (options, stop) in [(ENGINE, "rejected"), (LADDERS, "base_verified")] {
             let run = migrate(standard, tag, files, options);
             assert_eq!((run.stop(), &*run.patch), (stop, ""), "{tag}: {:?}", run.summary);
+            assert_eq!(rooted(&run), (offered, 0), "{tag} {standard} {options:?}");
+            let named = sites(&run, "rooted_argument");
+            assert_eq!(named.len() as u64, offered, "{tag} {standard} {options:?}: {named:?}");
             if options == ENGINE {
                 engine.push(run);
             }
@@ -162,8 +166,9 @@ fn assert_refused(tag: &str, files: &Files, standards: &[&str]) -> Vec<Run> {
     engine
 }
 
-/// The report names the site and counts it. The ordinary run has no judge to
-/// ask, and holds the move as before.
+/// The report names the site and counts it. The ordinary run never tries the
+/// offer, since its judge takes no site whose uses disagree, and holds the move
+/// as before.
 #[test]
 fn an_argument_read_in_two_scopes_gets_the_rooted_text() {
     let files = program("", "true");
@@ -305,8 +310,7 @@ fn a_stringized_argument_is_not_offered_the_rooted_text() {
     let beside = other("V *C::get() { V *p = this; return p; }");
     let alone = other("int unused();");
     for (tag, files) in [("same", same), ("beside", beside), ("alone", alone)] {
-        for run in assert_refused(&format!("string-{tag}"), &files, &STANDARDS) {
-            assert_eq!(rooted(&run), (0, 0), "{tag}");
+        for run in assert_refused(&format!("string-{tag}"), &files, 0) {
             let sites = sites(&run, "stringized");
             let [(classes, 0)] = &sites[..] else { panic!("{tag}: {sites:?}") };
             assert!(classes.contains(&"uses_disagree"), "{tag}: {classes:?}");
@@ -329,9 +333,7 @@ fn a_pasted_argument_is_not_offered_the_rooted_text() {
     other.push(("n.cpp", second.into()));
     for (tag, files) in [("same", same), ("other", other)] {
         let files = with(files, "dep/dep.h", "class Value;", declared);
-        for run in assert_refused(&format!("paste-{tag}"), &files, &STANDARDS) {
-            assert_eq!(rooted(&run), (0, 0), "{tag}");
-        }
+        assert_refused(&format!("paste-{tag}"), &files, 0);
     }
 }
 
@@ -362,7 +364,7 @@ fn an_argument_that_names_two_entities_is_not_published() {
     ];
     for (tag, twin, value) in twins {
         let files = program(twin, &format!("legacy::Twin().g() == {value}"));
-        for run in assert_refused(&format!("twin-{tag}"), &files, &STANDARDS) {
+        for run in assert_refused(&format!("twin-{tag}"), &files, 1) {
             // It was offered, and the comparison refused it.
             let reason = format!("{:?}", get_field(report(&run.summary), "judged_control"));
             assert!(reason.contains("Changed"), "{tag}: {reason}");
@@ -373,6 +375,54 @@ fn an_argument_that_names_two_entities_is_not_published() {
             assert_eq!(by_gcc(&root, standard, &wrong), 9, "{tag}");
             assert_eq!(returns(oracle::oracle().link(), &root, standard, &wrong), 9, "{tag}");
         }
+    }
+}
+
+/// Another reader stringizes the argument, and a third one gives the site the
+/// text that all its own uses take. The site has a candidate, and not the
+/// rooted one.
+#[test]
+fn a_declined_offer_is_not_reported_where_another_reader_gives_a_text() {
+    let gets = format!(
+        "#if defined LOUD
+#define GET(C, V) int unused(); inline int text() {{ return sizeof(#V); }}
+#elif defined OTHER
+#define GET(C, V) V *other(C *c) {{ return c; }}
+#else
+{GET}
+#endif"
+    );
+    let files = with(program("", "second() == 6 && third() == 3"), "a.h", GET, &gets);
+    let mut files = with(files, "m.cpp", "int main", "int second();\nint third();\nint main");
+    let second = "#define LOUD\n#include \"u.h\"\nint second() { return legacy::text(); }\n";
+    let third = "#define OTHER\n#include \"u.h\"
+int third() { legacy::User u; return legacy::other(&u)->v; }\n";
+    files.push(("n.cpp", second.into()));
+    files.push(("k.cpp", third.into()));
+    for run in assert_refused("declined", &files, 0) {
+        let sites = sites(&run, "stringized");
+        assert_eq!(sites, [(vec!["uses_disagree", "contested", "stringized"], 1)]);
+    }
+}
+
+/// Two arguments are offered the rooted text, and one use of the second names
+/// another class. The reader is refused with both, and both are counted.
+#[test]
+fn two_offers_of_which_one_is_refused_are_both_counted() {
+    let twin = "class Twin { struct Value { char c[7]; }; public: int g() { return sizeof(V); } };";
+    let more = format!("\n#define TWIN(C, V) V *C::get() {{ V *p = this; return p; }} {twin}");
+    let test = "legacy::Twin().g() == 7 && legacy::Second().get()->v == 3";
+    let files = with(
+        program(&more, test),
+        "u.h",
+        "inline GET(User, Value)\n",
+        "class Second : public Value { public: Value *get(); };
+inline GET(User, Value)
+inline TWIN(Second, Value)
+",
+    );
+    for run in assert_refused("two-offers", &files, 2) {
+        assert_eq!(sites(&run, "rooted_argument").len(), 2);
     }
 }
 
@@ -407,7 +457,7 @@ fn a_use_that_takes_no_path_holds_the_argument() {
         ("destructor", "inline int f() { V *q = new V(); q->~V(); return 5; }", "legacy::f() == 5"),
     ];
     for (tag, more, test) in places {
-        assert_refused(&format!("place-{tag}"), &program(more, test), &["c++23"]);
+        assert_refused(&format!("place-{tag}"), &program(more, test), 0);
     }
 }
 
@@ -447,8 +497,7 @@ int main() {{ return legacy::a() == 2 && legacy::b() == {value} ? 7 : 9; }}\n"
         ]
     };
     let own = files("int pick(int, int = 5);", 6);
-    for run in assert_refused("block-default", &own, &STANDARDS) {
-        assert_eq!(rooted(&run), (1, 0));
+    for run in assert_refused("block-default", &own, 1) {
         let reason = format!("{:?}", get_field(report(&run.summary), "judged_control"));
         assert!(reason.contains("Changed"), "{reason}");
     }
