@@ -1128,9 +1128,10 @@ mod tests {
     }
 
     /// WP-751: a reader that answered and whose evidence is gone is lost. One
-    /// whose file does not decode is not, nor one with nothing to say.
+    /// whose file does not decode is not, nor one with nothing to say. WP-762:
+    /// nor one that was started again and completed.
     #[test]
-    fn wp751_lost_is_a_second_start_or_no_file_and_not_an_unusable_one() {
+    fn wp751_lost_is_no_file_or_a_last_start_cut_short_and_not_an_unusable_file() {
         use crate::verify_diagnostics::{
             Diagnostic, Kind, Placement, Site, UnitEvidence, read, read_ladder, read_placement,
             write, write_ladder, write_placement,
@@ -1156,6 +1157,7 @@ mod tests {
             let crashed = slip_model::Job { end: End::Crashed, ..job(observer, None) };
             vec![crashed, slip_model::Job { attempt: 2, ..job(observer, None) }]
         };
+        let cut_short = || twice().into_iter().rev().collect();
 
         // The ordinary comparison: the file is named by the shard alone.
         assert!(lost(once(), &diagnosed, false), "no file");
@@ -1163,7 +1165,8 @@ mod tests {
         write(dir, plan, &diagnosed, &[]).unwrap();
         assert_eq!(read(dir, plan, id, &diagnosed), None);
         assert!(!lost(once(), &diagnosed, false), "a diagnosis without a place");
-        assert!(lost(twice(), &diagnosed, false), "a second start");
+        assert!(!lost(twice(), &diagnosed, false), "a second start");
+        assert!(lost(cut_short(), &diagnosed, false), "it did not complete");
         std::fs::write(dir.join(id.to_string()), b"cut").unwrap();
         assert!(!lost(once(), &diagnosed, false), "an unusable file");
 
@@ -1178,7 +1181,8 @@ mod tests {
         assert!(write_ladder(dir, plan, &diagnosed, &unit).is_err());
         assert_eq!(read_ladder(dir, plan, id, &diagnosed), None);
         assert!(!lost(once(), &diagnosed, true), "an unusable file");
-        assert!(lost(twice(), &diagnosed, true), "a second start");
+        assert!(!lost(twice(), &diagnosed, true), "a second start");
+        assert!(lost(cut_short(), &diagnosed, true), "it did not complete");
         let rejected = Outcome { status: Status::Rejected, ..diagnosed.outcome.clone() };
         let rejected = Shard { outcome: rejected, ..diagnosed.clone() };
         assert!(lost(once(), &rejected, true) && !lost(once(), &rejected, false));
@@ -1210,17 +1214,18 @@ mod tests {
         accepted.verdict = Some(verdict);
         let id = content_id(&accepted.to_bytes()).unwrap();
         assert!(lost(once(), &accepted, true), "no file");
-        assert!(!lost(twice(), &accepted, false), "the ordinary gate asks nothing of it");
+        assert!(!lost(cut_short(), &accepted, false), "the ordinary gate asks nothing of it");
         write_placement(dir, plan, &accepted, &Placement::default()).unwrap();
         assert!(!lost(once(), &accepted, true), "no row");
-        assert!(lost(twice(), &accepted, true), "a second start");
+        assert!(!lost(twice(), &accepted, true), "a second start");
+        assert!(lost(cut_short(), &accepted, true), "it did not complete");
         std::fs::write(dir.join(format!("{id}.placement")), b"cut").unwrap();
         assert!(read_placement(dir, plan, id).is_none());
         assert!(!lost(once(), &accepted, true), "an unusable file");
 
         // A reader that never answered left nothing to lose.
         let failed = Shard::from_bytes(&shard(observer, "gone")).unwrap();
-        assert!(!lost(twice(), &failed, true) && !lost(twice(), &failed, false));
+        assert!(!lost(cut_short(), &failed, true) && !lost(cut_short(), &failed, false));
     }
 
     /// WP-762: a second start that cannot write leaves no file of the first.

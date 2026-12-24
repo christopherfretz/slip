@@ -15,6 +15,8 @@ use app::{
     worker,
 };
 
+#[path = "../../../tests/common/lost_programs.rs"]
+mod lost_programs;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -26,6 +28,7 @@ use std::path::Path;
 use std::process::{ExitCode, Stdio};
 use std::{env, fs};
 
+use lost_programs::{GATE, JUDGE, MACRO};
 use slip_model::json::{self, Value};
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -34,130 +37,24 @@ const LADDERS: [&str; 5] = ["--site-ladders", "--judge-rounds", "10", "--passes"
 const ONE_PASS: [&str; 5] = ["--site-ladders", "--judge-rounds", "10", "--passes", "1"];
 const ORDINARY: [&str; 2] = ["--judge-rounds", "10"];
 
-/// Both readers refuse the first image, and each cures the shared macro.
-const MACRO: [(&str, &str); 4] = [
-    (
-        "m.cpp",
-        "#include \"defs.h\"
-namespace legacy { inline int* h(){ return nullptr; } }
-namespace legacy { template<class T> int* k(T){ return nullptr; } }
-namespace sub { namespace acme { struct Z; int k(Z); int k(Z, Z); }
-#include \"shared.h\"
-}
-int other(); int main(){ return sub::use() * 10 + 1 + other(); }\n",
-    ),
-    (
-        "b.cpp",
-        "#include \"defs.h\"
-namespace legacy { inline int* h(){ return nullptr; } }
-namespace legacy { template<class T> int* k(T){ return nullptr; } }
-namespace sub { namespace acme { int h(); int k(int); }
-#include \"shared.h\"
-}
-int other(){ return 1 + sub::use(); }\n",
-    ),
-    (
-        "defs.h",
-        "namespace legacy { struct Arg { int v; }; \
-         template<class T> int f(T*, Arg* a = nullptr){ return a ? a->v : 5; } }\n",
-    ),
-    (
-        "shared.h",
-        "#define FUN(n) ::legacy::n
-static int use(){ auto a = FUN(f)(legacy::h()); return FUN(f)(legacy::k(a)); }\n",
-    ),
-];
-
-/// The first image names a type and a second `pick`. The judge has to see
-/// where, or the plan keeps both names.
-const JUDGE: [(&str, &str); 2] = [
-    (
-        "m.cpp",
-        "namespace legacy::detail {
-template<class T> int pick(T t) { return int(t); }
-int pick(int t) { return t; }
-}
-namespace first {
-struct acme {};
-template<class T> int call(T t) { return legacy::detail::pick(t); }
-}
-namespace second {
-namespace acme::detail { inline int pick(int t) { return t + 1; } }
-template<class T> int call(T t) { return legacy::detail::pick(t); }
-}
-int main() { return first::call(21) + second::call(21) - 42; }\n",
-    ),
-    (
-        "other.cpp",
-        "namespace legacy::support {
-inline int g() { return 1; }
-}
-template<class T> constexpr bool empty_v() { return __is_empty(T); }
-template<class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
-template<class H, bool = is_empty<H>::value> struct Head { H head; };
-struct X { int n; };
-int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }\n",
-    ),
-];
-
-/// The program of `wp250_unparsable_reader_is_frozen_and_the_rest_publishes`.
-/// The gate is the first to see that `main.cpp` does not parse in the image:
-/// no edit can reach the name in the read-only `use.h`.
-const GATE: [(&str, &str); 6] = [
-    (
-        "dep/ro.h",
-        "#pragma once
-namespace legacy {
-template <class T> struct Expected { T value; };
-namespace remarks { struct P { int v; }; Expected<P> make(); }
-}\n",
-    ),
-    ("dep/use.h", "#pragma once\ninline int use_it() { return remarks::moved_remark(); }\n"),
-    (
-        "api.h",
-        "#pragma once
-namespace legacy { namespace remarks { inline int moved_remark() { return 4; } } }\n",
-    ),
-    (
-        "tools.h",
-        "#pragma once\nnamespace legacy { namespace tools { inline int tool() { return 2; } } }\n",
-    ),
-    (
-        "main.cpp",
-        "#include \"dep/ro.h\"
-#include \"api.h\"
-using namespace legacy;
-using namespace legacy::remarks;
-#include \"dep/use.h\"
-Expected<P> remarks::make() { return Expected<P>{P{3}}; }
-int main() { return (::legacy::remarks::make().value.v == 3 && use_it() == 4) ? 0 : 1; }\n",
-    ),
-    (
-        "other.cpp",
-        "#include \"api.h\"
-#include \"tools.h\"
-int z() { return legacy::tools::tool() + legacy::remarks::moved_remark(); }\n",
-    ),
-];
-
 const CASES: [(&str, fn()); 7] = [
     ("wp751_a_late_answer_leaves_the_run_as_it_was", late),
-    ("wp751_engine_names_the_evidence_it_lost", || {
+    ("wp762_engine_with_an_answer_given_up_is_as_it_was", || {
         // The first image's reader, refused, and the last gate's, accepted.
-        lost(&ENGINE, &MACRO, &[(1, false), (5, true)]);
+        given_up(&ENGINE, &MACRO, &[1, 5]);
     }),
-    ("wp751_ladders_of_one_pass_name_the_evidence_they_lost", || {
-        lost(&ONE_PASS, &MACRO, &[(2, false), (11, true)]);
+    ("wp762_ladders_of_one_pass_with_an_answer_given_up_are_as_they_were", || {
+        given_up(&ONE_PASS, &MACRO, &[2, 11]);
     }),
-    ("wp751_ladders_name_the_evidence_they_lost", || {
+    ("wp762_ladders_with_an_answer_given_up_are_as_they_were", || {
         // The gate of the first pass, and that of the whole run.
-        lost(&LADDERS, &MACRO, &[(2, false), (11, true), (15, true)]);
+        given_up(&LADDERS, &MACRO, &[2, 11, 15]);
     }),
-    ("wp751_ordinary_judge_names_the_evidence_it_lost", || {
-        lost(&ORDINARY, &JUDGE, &[(1, false)]);
+    ("wp762_ordinary_judge_with_an_answer_given_up_is_as_it_was", || {
+        given_up(&ORDINARY, &JUDGE, &[1]);
     }),
-    ("wp751_ordinary_gate_names_the_evidence_it_lost", || {
-        lost(&ORDINARY, &GATE, &[(1, false)]);
+    ("wp762_ordinary_gate_with_an_answer_given_up_is_as_it_was", || {
+        given_up(&ORDINARY, &GATE, &[1]);
     }),
     ("wp751_evidence_that_a_worker_could_not_write_is_lost", unwritten),
 ];
@@ -335,37 +232,36 @@ fn late() {
         let good = migrate(options, &MACRO, "c++20", (0, "0"), None);
         let slow = migrate(options, &MACRO, "c++20", (nth, "1.5"), None);
         assert!(slow.root.join("answer").exists(), "no answer was late");
-        assert_eq!((good.code, slow.code), (Some(0), Some(0)), "{}", slow.err);
         assert_eq!(good.starts, slow.starts, "a reader was started twice");
-        assert_eq!(good.patch, slow.patch);
-        assert_eq!(good.summary.get("stop_reason"), slow.summary.get("stop_reason"));
-        assert_eq!(good.summary.get("stayer_census"), slow.summary.get("stayer_census"));
-        assert!(good.summary.get("stayer_census").unwrap().get("movers").is_some());
-        assert!(slow.summary.get("evidence_lost").is_none());
-        assert_eq!(good.out, slow.out);
+        same(&good, &slow, &slow.err);
     }
 }
 
 /// The coordinator gives up each reader of `positions` once, and starts it
-/// again. The run says that its figures are not known. The flag tells that
-/// the image had its answer already, so the patch is that of a good run.
-fn lost(options: &[&str], files: &[(&str, &str)], positions: &[(usize, bool)]) {
+/// again. The run uses the evidence of the second start.
+fn given_up(options: &[&str], files: &[(&str, &str)], positions: &[usize]) {
     for standard in STANDARDS {
         let good = migrate(options, files, standard, (0, "0"), None);
-        assert_eq!(good.code, Some(0), "{}", good.err);
-        assert!(good.summary.get("evidence_lost").is_none());
-        assert!(good.patch.contains("acme"), "{}", good.patch);
-        for &(nth, same) in positions {
-            let bad = migrate(options, files, standard, (nth, "8"), Some("1000"));
-            let what = format!("{options:?} {standard} worker {nth}: {}{}", bad.out, bad.err);
-            assert!(bad.root.join("answer").exists(), "{what}");
-            assert_eq!(bad.code, Some(70), "{what}");
-            incomplete(&bad, &what);
-            if same {
-                assert_eq!(bad.patch, good.patch, "{what}");
-            }
+        for &nth in positions {
+            let again = migrate(options, files, standard, (nth, "8"), Some("1000"));
+            let what = format!("{options:?} {standard} worker {nth}: {}{}", again.out, again.err);
+            assert!(again.root.join("answer").exists(), "{what}");
+            assert_eq!(good.starts + 1, again.starts, "{what}");
+            same(&good, &again, &what);
         }
     }
+}
+
+fn same(good: &Run, run: &Run, what: &str) {
+    assert_eq!((good.code, run.code), (Some(0), Some(0)), "{what}");
+    assert!(good.patch.contains("acme"), "{}", good.patch);
+    assert_eq!(good.patch, run.patch, "{what}");
+    assert!(good.summary.get("stayer_census").unwrap().get("movers").is_some());
+    for figure in ["stop_reason", "stayer_census", "sides", "adl_reach_lost"] {
+        assert_eq!(good.summary.get(figure), run.summary.get(figure), "{figure}: {what}");
+    }
+    assert!(run.summary.get("evidence_lost").is_none(), "{what}");
+    assert_eq!(good.out, run.out, "{what}");
 }
 
 /// The reader's first and only start answered.
@@ -373,7 +269,10 @@ fn unwritten() {
     for (options, files, nth, same) in [
         (&ENGINE[..], &MACRO[..], 1, false),
         (&ENGINE, &MACRO, 5, true),
+        (&ONE_PASS, &MACRO, 11, true),
+        (&LADDERS, &MACRO, 15, true),
         (&ORDINARY, &JUDGE, 1, false),
+        (&ORDINARY, &GATE, 1, false),
     ] {
         let good = migrate(options, files, "c++20", (0, "0"), None);
         let bad = migrate(options, files, "c++20", (nth, GONE), None);
