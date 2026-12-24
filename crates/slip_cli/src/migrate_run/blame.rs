@@ -11,8 +11,7 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact,
-    RootEntitiesFact, local_unit_key,
+    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -96,8 +95,8 @@ impl Survey {
         Ok(())
     }
 
-    /// The smallest moving declarations of `path` around an offset before
-    /// the edits. A unit that is local to the file moves under a key of its own.
+    /// The smallest declarations of `path` around an offset before the edits,
+    /// if they move.
     pub fn enclosing(
         &self,
         path: &[u8],
@@ -109,7 +108,7 @@ impl Survey {
         let least = members().map(|m| m.hi - m.lo).min();
         members()
             .filter(|m| Some(m.hi - m.lo) == least)
-            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
+            .map(|m| m.key)
             .filter(|key| movers.contains(key))
             .collect()
     }
@@ -121,9 +120,7 @@ impl Survey {
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
         let members = self.members.get(path).into_iter().flatten();
-        members
-            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
-            .filter(|key| movers.contains(key))
+        members.map(|m| m.key).filter(|key| movers.contains(key))
     }
 
     /// The units that a finding of a reader names or lies in. A finding that
@@ -474,9 +471,9 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
-    /// The units around the earliest error of a reader that has any. An error
-    /// can cause the ones after it, so they name nothing.
-    fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> BTreeSet<Digest> {
+    /// The units around each error of a reader that has any, in the order of
+    /// the file. An error can cause those after it.
+    fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> Vec<BTreeSet<Digest>> {
         let mut found = BTreeMap::new();
         for d in &unit.diagnostics {
             let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
@@ -495,7 +492,7 @@ impl<'a> Index<'a> {
             });
             found.extend(hit);
         }
-        found.into_values().next().unwrap_or_default()
+        found.into_values().collect()
     }
 
     /// The sidecar's operands and invocation are post-image coordinates.
@@ -693,7 +690,10 @@ pub(super) struct Round {
     pub units: BTreeMap<Digest, &'static str>,
     /// The moving declarations around what no row could attribute to a unit.
     /// Only the judged control reads them, and only if `units` names none.
+    /// Of the errors of a reader it has the first.
     pub around: BTreeMap<Digest, &'static str>,
+    /// Those around every error of a reader, by reader.
+    pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     /// The sites of each reader's diagnostics and findings, by their
@@ -796,7 +796,10 @@ impl Round {
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
-            self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
+            if let Some(first) = near.first() {
+                self.around.extend(first.iter().map(|&key| (key, "diagnostic")));
+                self.errors.insert(id, near.into_iter().flatten().collect());
+            }
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));
@@ -971,6 +974,88 @@ mod tests {
             assert_eq!(before(&image, PATH, post), pre, "{post}");
         }
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
+    }
+
+    const OUTER: Digest = Digest([4; 32]);
+    const INNER: Digest = Digest([5; 32]);
+
+    /// `OUTER` is all of `a b c d`, and `INNER` is the `b` in it.
+    fn nested(survey: &mut Survey) -> BTreeSet<Digest> {
+        let members = [(0, 7, OUTER), (2, 3, INNER)];
+        let members = members.map(|(lo, hi, key)| MemberUnit { lo, hi, key });
+        survey.members.insert(PATH.to_vec(), BTreeSet::from(members));
+        BTreeSet::from([OUTER, INNER])
+    }
+
+    /// Of the declarations around a place the smallest is named, and only if
+    /// it moves.
+    #[test]
+    fn wp636_the_smallest_declaration_around_a_place_is_named() {
+        let (mut survey, ..) = fixture();
+        let movers = nested(&mut survey);
+        let at = |offset, movers: &_| Vec::from_iter(survey.enclosing(PATH, offset, movers));
+        assert_eq!([0, 1, 2, 3, 6].map(|i| at(i, &movers)[0]), [OUTER, OUTER, INNER, OUTER, OUTER]);
+        assert!([0, 2, 6].iter().all(|&i| at(i, &movers).len() == 1));
+        assert!(at(7, &movers).is_empty());
+        assert!(at(2, &BTreeSet::from([OUTER])).is_empty());
+    }
+
+    /// A finding names its unit, or what is around its place before the edits
+    /// and around its place after them.
+    #[test]
+    fn wp636_a_finding_names_what_is_around_both_its_places() {
+        let (mut survey, image, ..) = fixture();
+        let movers = nested(&mut survey);
+        // The `b` is at 2 before the edits and at 5 after them.
+        let near = |kind, key, places: [Option<u64>; 2]| {
+            let [pre, post] = places.map(|offset| Mark {
+                file: PATH.to_vec(),
+                source: offset.map(|offset| SourcePoint {
+                    buffer: content(PRE),
+                    offset,
+                    spelled: None,
+                    directive: None,
+                }),
+                ..Mark::default()
+            });
+            let found = Finding {
+                kind,
+                key,
+                file: vec![],
+                pre: None,
+                post: None,
+                name: String::new(),
+                location: Some(Where { pre, post }),
+            };
+            Vec::from_iter(survey.finding_units(&found, &image, &movers))
+        };
+        let changed = FindingKind::Changed;
+        assert_eq!(near(changed, None, [Some(2), None]), [INNER]);
+        assert_eq!(near(changed, None, [None, Some(5)]), [INNER]);
+        assert_eq!(near(changed, None, [Some(0), Some(5)]), [OUTER, INNER]);
+        assert_eq!(near(changed, None, [Some(2), Some(1)]), [OUTER, INNER]);
+        assert_eq!(near(changed, Some(OUTER), [Some(2), Some(5)]), [OUTER]);
+        assert!(near(changed, None, [None, None]).is_empty());
+        assert!(near(FindingKind::Indeterminate, None, [Some(2), Some(5)]).is_empty());
+    }
+
+    /// What is around the errors, in the order of the file and not of the
+    /// messages. A file that is not the one in the image names nothing: its
+    /// offsets are those of another text.
+    #[test]
+    fn wp636_an_error_names_what_is_around_it_in_the_judged_text() {
+        let (mut survey, image, ladders, _) = fixture();
+        let movers = nested(&mut survey);
+        let around = |diagnostics| {
+            let index = Index::new(&survey, &image, &ladders, &movers);
+            let found = index.around(&UnitEvidence { diagnostics, ..UnitEvidence::default() });
+            found.into_iter().map(Vec::from_iter).collect::<Vec<_>>()
+        };
+        let [b, d] = [5, 10].map(|lo| diag(&[(Kind::Caret, lo)]));
+        assert_eq!(around(vec![d.clone(), b.clone()]), [[INNER], [OUTER]]);
+        let mut stale = b;
+        stale.sites[0].file.content = content_digest(PRE);
+        assert_eq!(around(vec![stale, d]), [[OUTER]]);
     }
 
     fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {

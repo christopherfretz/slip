@@ -133,8 +133,10 @@ fn wp636_waits_for_wp623_a_reflecting_unit_keeps_the_others_from_publishing() {
 
 /// The unit includes `<meta>`. One construct of the library that has no digest
 /// leaves every function of the unit without one, those of the project too.
-/// `SLIP_GCC16_ROOT` is the root of an unpacked GCC 16.1. Without it the test
-/// is skipped.
+///
+/// A MANUAL CHECK: no hosted job has that library, so there this test passes
+/// without a look at anything. `SLIP_GCC16_ROOT` is the root of an unpacked
+/// GCC 16.1 for x86-64 Linux.
 #[test]
 fn wp636_waits_for_wp623_a_unit_with_meta_keeps_the_others_from_publishing() {
     let Some(gcc) = std::env::var_os("SLIP_GCC16_ROOT").map(PathBuf::from) else {

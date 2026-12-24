@@ -3,7 +3,9 @@
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
-use super::wp636_stays::{Then, causes, first_answer, parts, same_value};
+use super::wp636_stays::{
+    Then, answered, causes, first_answer, parts, rejection, same_value, stays,
+};
 use super::*;
 
 /// How the first search ends. `migrate` links and runs the program before the
@@ -12,10 +14,12 @@ enum End {
     Published,
     /// Nothing is published, and only verify's answer stands in the way.
     Unverified,
+    /// The same, and the readers have exactly these rows.
+    UnverifiedFor(&'static [&'static str]),
     /// Nothing is published, and a reader's row has this reason.
     Row(&'static str),
 }
-use End::{Published, Row, Unverified};
+use End::{Published, Row, Unverified, UnverifiedFor};
 
 struct Case {
     name: &'static str,
@@ -65,7 +69,10 @@ fn ends(tag: &str, run: &Run, stop: &str, end: &End) {
         .collect();
     let expected = if let Row(reason) = end { reason } else { "unverified" };
     assert!(reasons.contains(&expected), "{tag}: {reasons:?}");
-    assert_eq!(alone, matches!(end, Unverified), "{tag}: {reasons:?}");
+    assert_eq!(alone, matches!(end, Unverified | UnverifiedFor(_)), "{tag}: {reasons:?}");
+    if let UnverifiedFor(rows) = end {
+        assert_eq!(rejection(c.get("unpublished").unwrap()), *rows, "{tag}");
+    }
 }
 
 const LOOKUP: &[Case] = &[
@@ -363,10 +370,10 @@ namespace legacy { struct A { int n; }; }
 namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, a); }) return 9; else return 4; } }"), ("k.cpp", "namespace legacy { int z() { return 0; } }
 int k() { return legacy::z(); }")],
         policy: "stay legacy::swp",
-        first: Unverified,
+        first: UnverifiedFor(&["m.cpp: unverified: DerivedChanged x2"]),
         then: Then {
-            stop: "rejected",
-            stays: &[],
+            stop: "refusal_free",
+            stays: &["unverified: DerivedChanged: all that m.cpp reads: legacy::A"],
             value: 9,
         },
     },
@@ -480,8 +487,12 @@ namespace legacy { extern "C" int cf(int x, int y) { return x + y; } int z() { r
             ),
         ],
         policy: "",
-        first: Unverified,
-        then: Then { stop: "rejected", stays: &[], value: 4 },
+        first: UnverifiedFor(&["m.cpp: unverified: DerivedChanged"]),
+        then: Then {
+            stop: "refusal_free",
+            stays: &["unverified: DerivedChanged: all that m.cpp reads: legacy::cf(int, int)"],
+            value: 4,
+        },
     },
     Case {
         name: "overload-stays",
@@ -1067,10 +1078,14 @@ template<class T> int look(T t) { return hv(t); }
 namespace legacy { struct N { int n; }; int hv(N); }"), ("k.cpp", r#"#include "h.h"
 int k() { return look(legacy::N{0}); }"#)],
         policy: "",
-        first: Unverified,
+        first: UnverifiedFor(&[
+            "k.cpp: unverified: DerivedChanged",
+            "m.cpp: unverified: DerivedChanged",
+        ]),
         then: Then {
-            stop: "rejected",
-            stays: &[],
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all that k.cpp reads; \
+                 unverified: DerivedChanged: all that m.cpp reads: legacy::N"],
             value: 0,
         },
     },
@@ -1183,14 +1198,15 @@ fn wp584_limit_right_images_that_verify_does_not_accept_are_not_published() {
 }
 
 /// How a run over [`DIRECTIVES`] ends.
-#[derive(PartialEq, Debug)]
 enum Directive {
     Moves,
-    Rejected,
+    /// The first image is rejected for these rows. Then this stays, and nothing
+    /// is published.
+    Stays(&'static [&'static str], &'static str),
     /// The edits of the first image have no image, and the summary says why.
     NoImage,
 }
-use Directive::{Moves, NoImage, Rejected};
+use Directive::{Moves, NoImage, Stays};
 
 type Files = &'static [(&'static str, &'static str)];
 const FLAT: Files = &[
@@ -1266,73 +1282,73 @@ const DIRECTIVES: &[(&str, Files, &str, Files, Directive)] = &[
     ("global", FLAT, "using namespace llvm;
 using namespace sys;
 int g() { return f(); }
-int main() { return g(); }", &[], Rejected),
+int main() { return g(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+53..56 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("qualuse", FLAT, "using namespace llvm;
 using namespace sys;
 int g() { return sys::f(); }
-int main() { return g(); }", &[], Rejected),
+int main() { return g(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'sys'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+53..56 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("withext", FLAT, "namespace llvm { int h() { return 0; } }
 using namespace llvm;
 using namespace sys;
 int g() { return f() + h(); }
-int main() { return g(); }", &[], Rejected),
-    ("func", FLAT, "int main() { using namespace llvm; using namespace sys; return f(); }", &[], Rejected),
+int main() { return g(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+94..97 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
+    ("func", FLAT, "int main() { using namespace llvm; using namespace sys; return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+66..69 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("func2", FLAT, "using namespace llvm;
-int main() { using namespace sys; return f(); }", &[], Rejected),
+int main() { using namespace sys; return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+66..69 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("alias", FLAT, "namespace L = llvm;
 using namespace L;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+70..73 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("alias2", FLAT, "namespace S = llvm::sys;
 using namespace llvm;
 using namespace S;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("anon", FLAT, "namespace {
 using namespace llvm;
 using namespace sys;
 int t() { return f(); }
 }
-int main() { return t(); }", &[], Rejected),
+int main() { return t(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+65..68 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("via-o", FLAT, "namespace o { using namespace llvm; }
 using namespace o;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+88..91 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("via-two", FLAT, "namespace o { using namespace llvm; }
 using namespace o;
 using namespace llvm;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+110..113 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("macro-first", FLAT, "#define U using namespace llvm;
 U
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+65..68 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("macro-second", FLAT, "#define U using namespace sys;
 using namespace llvm;
 U
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("hdr-split", FLAT, r#"using namespace llvm;
 #include "u.h"
-int main() { return f(); }"#, &[("u.h", "using namespace sys;")], Rejected),
+int main() { return f(); }"#, &[("u.h", "using namespace sys;")], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(3)+16..19 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("tw-msys-other", FLAT, "int f(int);
 namespace o { namespace msys { inline int f(long) { return 1; } } }
 using namespace llvm;
 using namespace sys;
 using namespace o;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: no matching function for call to 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+133..136 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("tw-msys-before", FLAT, "namespace o { namespace msys { inline int f() { return 1; } } }
 using namespace o;
 using namespace llvm;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+136..139 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("tw-global-msys", FLAT, "namespace msys { inline int f() { return 1; } }
 using namespace llvm;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+101..104 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("tw-fallback-ns", FLAT, "namespace o { template<class... T> int f(T...) { return 1; } }
 using namespace o;
 using namespace llvm;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+135..138 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("qualified", FLAT, "using namespace llvm::sys;
 int g() { return f(); }
 int main() { return g(); }", &[], Moves),
@@ -1351,12 +1367,12 @@ using namespace sys;
 using namespace fs;
 int main() { return f() + e(); }", &[("a.h", "#pragma once
 namespace llvm { namespace sys { int f(); namespace fs { int e(); } } }"), ("d.cpp", r#"#include "a.h"
-namespace llvm { namespace sys { int f() { return 3; } namespace fs { int e() { return 4; } } } }"#)], Rejected),
+namespace llvm { namespace sys { int f() { return 3; } namespace fs { int e() { return 4; } } } }"#)], Stays(&["m.cpp: diagnostic: expected namespace name x2", "m.cpp: diagnostic: use of undeclared identifier 'e'", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+53..56 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f(); llvm::sys::fs::e()")),
     ("via-moved", BACK, "using namespace llvm::sys::z;
 using namespace sys;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: no member named 'sys' in namespace 'llvm'", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+61..64 meets a claim of the plan (fail closed)"], "diagnostic: no member named 'sys' in namespace 'llvm': all that m.cpp reads: llvm::sys::f()")),
     ("via-moved-func", BACK, "using namespace llvm::sys::z;
-int main() { using namespace sys; return f(); }", &[], Rejected),
+int main() { using namespace sys; return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: no member named 'sys' in namespace 'llvm'", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+74..77 meets a claim of the plan (fail closed)"], "diagnostic: no member named 'sys' in namespace 'llvm': all that m.cpp reads: llvm::sys::f()")),
     ("in-moved", &[], "int main() { return llvm::sys::e(); }", &[("a.h", "#pragma once
 namespace llvm { namespace sys { int f(); int e(); } }"), ("d.cpp", r#"#include "a.h"
 using namespace llvm;
@@ -1425,18 +1441,11 @@ using namespace sys::fs;
 int main() { return f(); }", &[], NoImage),
     ("step-dir-fn", DEEP, "using namespace llvm::sys::z;
 int main() { using namespace sys::fs; return f(); }", &[], NoImage),
-    ("step-alias", DEEP, "using namespace llvm::sys::z;
-namespace S = sys::fs;
-int main() { return S::f(); }", &[], Rejected),
     ("step-call", DEEP, "using namespace llvm::sys::z;
 int main() { return sys::fs::f(); }", &[], Moves),
     ("step-decl", DEEP, "using namespace llvm::sys::z;
 using sys::fs::f;
 int main() { return f(); }", &[], Moves),
-    ("step-two", DEEP, "using namespace llvm::sys::z;
-using namespace sys;
-using namespace fs;
-int main() { return f(); }", &[], Rejected),
     ("step-mix", DEEP, "using namespace llvm::sys::z;
 using namespace sys::fs;
 int g() { return sys::fs::f(); }
@@ -1458,41 +1467,112 @@ int k() { return llvm::kk() - 7; }"#)], NoImage),
 
 /// The target of a `using namespace` is found through another directive, in
 /// each way a program can write that. What cannot be written is skipped and
-/// listed. No reader is frozen for it, and no run fails.
-fn directives(wanted: &Directive) {
-    for (name, shared, body, own, end) in DIRECTIVES.iter().filter(|row| row.4 == *wanted) {
-        let (files, main) = ([*shared, *own].concat(), format!("#include \"a.h\"\n{body}\n"));
-        let options = ["--judged-control", "--from", "llvm::sys", "--to", "llvm::msys"];
-        let tag = format!("wp584-directive-{name}");
-        let run = migrate(&tag, &main, &files, "", &options, None);
-        assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
-        assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
+/// listed. No reader is frozen for it, only what stays is pinned, and no run
+/// fails.
+fn directives(wanted: fn(&Directive) -> bool) {
+    for (name, shared, body, own, end) in DIRECTIVES.iter().filter(|row| wanted(&row.4)) {
+        let files = [*shared, *own].concat();
+        let run = directive(name, &files, body);
         let c = report(&run.summary).get("judged_control").unwrap();
+        let why = c.get("why").and_then(Value::as_str);
         let stop = match end {
             Moves => "refusal_free",
-            Rejected => "rejected",
+            Stays(first, kept) => {
+                answered(&run.root, &run.summary, first, "base_verified", &[kept]);
+                "base_verified"
+            }
             NoImage => "pass_abandoned",
         };
-        assert_eq!(run.stop(), stop, "{tag}: {c:?}");
-        assert_eq!(run.patch.is_empty(), *end != Moves, "{tag}: {}", run.patch);
-        let why = c.get("why").and_then(Value::as_str);
-        assert_eq!(why.is_some_and(|why| !why.is_empty()), *end == NoImage, "{tag}: {c:?}");
+        assert_eq!(run.stop(), stop, "{name}: {c:?}");
+        assert_eq!(run.patch.is_empty(), !matches!(end, Moves), "{name}: {}", run.patch);
+        let abandoned = why.is_some_and(|why| !why.is_empty());
+        assert_eq!(abandoned, matches!(end, NoImage), "{name}: {c:?}");
     }
+}
+
+fn directive(name: &str, files: &[(&str, &str)], body: &str) -> Run {
+    let main = format!("#include \"a.h\"\n{body}\n");
+    let options = ["--judged-control", "--from", "llvm::sys", "--to", "llvm::msys"];
+    let run = migrate(&format!("wp584-directive-{name}"), &main, files, "", &options, None);
+    assert!(rows(&run.summary, "frozen_observers").is_empty(), "{name}");
+    let pins = stays(&run.summary).iter().map(|stay| stay.0.len() as u64).sum();
+    assert_eq!(get_u64(&run.summary, "pins_added"), Some(pins), "{name}");
+    run
 }
 
 #[test]
 fn wp584_a_directive_that_can_follow_its_target_is_published() {
-    directives(&Moves);
+    directives(|end| matches!(end, Moves));
 }
 
+/// What the directive looks for stays, with all that the reader reads.
 #[test]
 fn wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader() {
-    directives(&Rejected);
+    directives(|end| matches!(end, Stays(..)));
+}
+
+/// STATED LIMIT, not wanted behaviour (WP-693). Nothing can stay for the
+/// opening that has the directive: no unit is in it. It moves, and with it the
+/// way to the alias's target.
+#[test]
+fn wp584_limit_an_alias_behind_a_directive_in_a_moving_opening_is_rejected() {
+    let body = "using namespace llvm::sys::z;
+namespace S = sys::fs;
+int main() { return S::f(); }";
+    let run = directive("step-alias", DEEP, body);
+    let first = [
+        "m.cpp: diagnostic: use of undeclared identifier 'S'",
+        "m.cpp: diagnostic: use of undeclared identifier 'sys'",
+    ];
+    let stays = "diagnostic: use of undeclared identifier 'sys': \
+                 all that m.cpp reads: llvm::sys::fs::f()";
+    answered(&run.root, &run.summary, &first, "rejected", &[stays]);
+    let c = report(&run.summary).get("judged_control").unwrap();
+    assert_eq!(rejection(c.get("unpublished").unwrap()), first);
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 7);
+}
+
+/// Every unit stays, and still the run writes: the opening of the directive
+/// has no unit that could stay, so it moves as the plan says, and the
+/// directives of `m.cpp` have to follow it. The edit is right and of no use.
+#[test]
+fn wp584_an_edit_without_a_mover_is_published() {
+    let body = "using namespace llvm::sys::z;
+using namespace sys;
+using namespace fs;
+int main() { return f(); }";
+    let run = directive("step-two", DEEP, body);
+    let first = [
+        "m.cpp: diagnostic: expected namespace name x2",
+        "m.cpp: diagnostic: no member named 'sys' in namespace 'llvm'",
+        "m.cpp: diagnostic: use of undeclared identifier 'f'",
+        "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+61..64 \
+         meets a claim of the plan (fail closed)",
+    ];
+    let stays = "diagnostic: no member named 'sys' in namespace 'llvm': \
+                 all that m.cpp reads: llvm::sys::fs::f()";
+    answered(&run.root, &run.summary, &first, "refusal_free", &[stays]);
+    assert!(run.side("movers").is_empty(), "{:?}", run.summary);
+    let edits = run.patch.lines().filter(|l| l.starts_with(['+', '-']));
+    let edits: Vec<_> = edits.filter(|l| !l.starts_with("+++") && !l.starts_with("---")).collect();
+    assert_eq!(
+        edits,
+        [
+            "-namespace llvm { namespace sys { namespace z { using namespace o; } } }",
+            "+namespace llvm { namespace msys { namespace z { using namespace o; } } }",
+            "-using namespace sys;",
+            "-using namespace fs;",
+            "+using namespace ::llvm::sys; using namespace ::llvm::msys;",
+            "+using namespace ::llvm::sys::fs;",
+        ]
+    );
+    same_value("c++23", &run.root, &run.summary, 7);
 }
 
 /// Already the first image cannot be built. That is an answer about these
 /// edits and no failure of the run.
 #[test]
 fn wp584_a_first_image_that_cannot_be_built_ends_the_run_with_the_reason() {
-    directives(&NoImage);
+    directives(|end| matches!(end, NoImage));
 }

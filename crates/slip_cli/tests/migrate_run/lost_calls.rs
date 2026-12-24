@@ -18,6 +18,7 @@ use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
+use super::wp636_stays::causes;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -460,12 +461,13 @@ int main() { return n; }
     start_up_order("rejected-candidate", dep, main, 50);
 }
 
-/// KNOWN WRONG, not a wanted result. `touch` as in the test above, but `K<int>`
-/// defines the friend `flag`. The image can evaluate `flag` where `pf` asks
-/// for that, and `pf` is another function. No code runs at the start, so only
-/// the comparison of what an instantiation adds (WP-631, Part A) can find it.
+/// `touch` as in the test above, but `K<int>` defines the friend `flag`. The
+/// image could evaluate `flag` where `pf` asks for that, and return 50. No code
+/// runs at the start. Every mode published that image until the record of the
+/// friends that an instantiation defines (WP-631). Now none publishes anything,
+/// and with the engine the class stays for it.
 #[test]
-fn known_wrong_a_rejected_candidate_that_defines_a_friend_changes_the_value() {
+fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
     let dep = "#pragma once
 struct Tag {};
 constexpr int flag(Tag);
@@ -482,7 +484,23 @@ int (*const pf)() = __builtin_constant_p(flag(Tag{})) ? fifty : seven;
 int z = sizeof(K<int>);
 int main() { return pf(); }
 ";
-    wrong_value("rejected-candidate-friend", dep, main, 50);
+    for standard in ["c++20", "c++23"] {
+        // The engine is first, so that its own row fails if it publishes.
+        for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+            let at = format!("rejected-candidate-friend-{standard}{}", mode.concat());
+            let root = test_root(&at);
+            let extra = [("dep/dep.h", dep)];
+            let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!(patch.is_empty(), "{at}: {patch}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
+            assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
+            if mode == ["--judged-control"] {
+                let stay = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
+                assert_eq!(causes(&root, &summary), [stay], "{at}");
+            }
+        }
+    }
 }
 
 /// After the move, the call of `hit` has to look into `K<int>`, and that

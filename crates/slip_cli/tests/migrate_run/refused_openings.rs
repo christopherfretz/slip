@@ -260,6 +260,11 @@ pub(super) fn kept(
             let report = wp463_ladders::report(&run.summary);
             if let Some(control) = report.get("judged_control") {
                 assert_eq!(get_u64(control, "judgments"), Some(1), "{tag} {standard}");
+                // Nothing was rejected, also if nothing is left to write.
+                let end = if changed.is_empty() { "nothing to publish" } else { "published" };
+                let line = format!("judged control: {end}, 1 judgment(s)\n");
+                assert!(run.out.contains(&line), "{tag} {standard}: {}", run.out);
+                assert!(!run.out.contains("first rejected"), "{tag} {standard}: {}", run.out);
             }
         }
         let plain = run(tag, files, standard, &[ORDINARY, extra].concat(), gcc.as_ref());
@@ -537,13 +542,13 @@ fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
     let line = "openings that are not written keep no mover back: --passes is above 1\n";
     let gcc = gcc("the value of an image after one pass");
     for standard in STANDARDS {
-        for (mode, stop) in [(ENGINE, "rejected"), (LADDERS, "base_verified")] {
+        for mode in [ENGINE, LADDERS] {
             let two = [mode, &["--passes", "2"]].concat();
             let two = run("passes", &files, standard, &two, None);
             assert_eq!(two.out.matches(line).count(), 1, "{standard}: {}", two.out);
             let report = wp463_ladders::report(&two.summary);
             assert_eq!(report.get("unwritten_openings"), Some(&Value::Null), "{standard}");
-            assert_eq!(two.stop(), stop, "{standard}");
+            assert_eq!(two.stop(), "base_verified", "{standard} {mode:?}");
             assert_eq!(two.published(&files), [""; 0], "{standard} {mode:?}");
             let one = [mode, &["--passes", "1"]].concat();
             let one = run("pass", &files, standard, &one, gcc.as_ref());

@@ -117,6 +117,7 @@ fn run_fixture(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     fs::write(root.join("stdout"), out).unwrap();
+    fs::write(root.join("exit"), code.to_string()).unwrap();
     json::parse(&fs::read(summary).unwrap()).unwrap()
 }
 

@@ -2404,7 +2404,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::unwritten::text(out, ladders);
-        sweep::control::text(out, ladders);
+        sweep::control::text(out, ladders, changed_files.is_empty());
     }
     if a.site_ladders
         && unpublished.is_none()

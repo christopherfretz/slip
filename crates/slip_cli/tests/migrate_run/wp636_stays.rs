@@ -4,12 +4,12 @@
 //! and both must return the same value.
 use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, migrate_within};
+use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::write_image;
 use super::wp610_equal_texts::pinned;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -80,14 +80,14 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             let units: Vec<_> = names.iter().map(|(name, why)| format!("{why}: {name}")).collect();
             return units.join("; ");
         }
-        let files: Vec<_> = files
+        let mut files: Vec<_> = files
             .iter()
             .map(|file| {
                 let of = |key| get_str(file, key).unwrap();
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
-                    "unverifiable" => ["that ", " reads"],
+                    "unverifiable" | "inputs" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
                 let [before, after] = all;
@@ -98,6 +98,9 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
             })
             .collect();
+        // The summary has them by the id of the reader, which has the path of
+        // the scratch in it.
+        files.sort_unstable();
         let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
         format!("{}: {}", files.join("; "), names.join("; "))
     };
@@ -108,19 +111,65 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
     unwritten.chain(rows(control(summary), "stays").iter().map(cause)).collect()
 }
 
-/// Why each reader was rejected: its file, and the reason, the kind and the
-/// message of every row.
-pub(super) fn rejection(unpublished: &Value) -> BTreeSet<[String; 4]> {
-    let mut all = BTreeSet::new();
+/// Why each reader was rejected, word for word, in sorted lines: its file, the
+/// reason and the message of each row, or the kind of a finding. ` x2` says
+/// that two rows have the same line. The unit of a `split` is left out: its key
+/// has the path of the scratch in it.
+pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
+    let mut lines = BTreeMap::<_, usize>::new();
     for reader in rows(unpublished, "readers") {
         let main = get_str(reader, "main").unwrap().rsplit_once('/').unwrap().1;
         for row in rows(reader, "rows") {
-            let evidence = |key| get_field(row, "evidence").and_then(|e| get_str(e, key));
-            let texts = [Some(main), get_str(row, "reason"), evidence("kind"), evidence("message")];
-            all.insert(texts.map(|text| text.unwrap_or_default().to_owned()));
+            let evidence = get_field(row, "evidence");
+            let key = |key| evidence.and_then(|e| get_str(e, key));
+            let why = key("message").or(key("kind")).or(evidence.and_then(Value::as_str));
+            let reason = get_str(row, "reason");
+            let texts = [Some(main), reason, why.filter(|_| reason != Some("split"))];
+            let line = texts.into_iter().flatten().collect::<Vec<_>>().join(": ");
+            *lines.entry(line).or_default() += 1;
         }
     }
-    all
+    let lines = lines.into_iter();
+    lines.map(|(line, n)| if n > 1 { format!("{line} x{n}") } else { line }).collect()
+}
+
+/// The rejection that the first stay of a run answers.
+fn first_rejection(summary: &Value) -> Vec<String> {
+    rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())
+}
+
+/// A run that went on after a rejection: `first` has the rows of that one, and
+/// `stop` and `stays` are as in [`Then`].
+pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str, stays: &[&str]) {
+    let kept = causes(root, summary);
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
+    assert_eq!(kept, stays);
+    assert_eq!(first_rejection(summary), first, "{kept:?}");
+    ended(root, summary);
+}
+
+/// The process ends with 0, whatever is published: only `stop_reason` says it.
+/// A run in which every mover stays has a complete plan, since staying is what
+/// it says of each unit. Its image is the original, so nothing is written, and
+/// the printed text names the reader that the stays are for.
+fn ended(root: &Path, summary: &Value) {
+    let read = |name| fs::read_to_string(root.join(name)).unwrap_or_default();
+    assert_eq!(read("exit"), "0");
+    if get_str(summary, "stop_reason") != Some("base_verified") {
+        return;
+    }
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert!(read("final.patch").is_empty() && rows(summary, "changed_files").is_empty());
+    let census = get_field(summary, "stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(0), "{census:?}");
+    let judgments = get_u64(control(summary), "judgments").unwrap();
+    let why = rows(control(summary), "stays")[0].get("unpublished").unwrap();
+    let main = rows(why, "readers").iter().map(|r| get_str(r, "main").unwrap()).min().unwrap();
+    let text = read("stdout");
+    let said = format!(
+        "judged control: nothing to publish, {judgments} judgment(s)\nfirst rejected {main}: "
+    );
+    assert!(text.contains(&said) && !text.contains("published"), "{text}");
 }
 
 /// `run` takes a budget and a mark for its files, and `parts` gives the root
@@ -135,18 +184,39 @@ pub(super) fn first_answer<R>(
 ) -> R {
     let all = run(40, "stays");
     let (root, summary) = parts(&all);
-    let stays = causes(root, summary);
-    assert_eq!(get_str(summary, "stop_reason"), Some(then.stop), "{stays:?}");
-    assert_eq!(stays, then.stays);
+    let first = first_rejection(summary);
+    assert!(!first.is_empty());
+    let first: Vec<_> = first.iter().map(String::as_str).collect();
+    answered(root, summary, &first, then.stop, then.stays);
     same_value(standard, root, summary, then.value);
-    let first = run(first_search(summary), "first");
-    let (_, last) = parts(&first);
+    bounded(summary, parts, run)
+}
+
+/// [`first_answer`] of a run whose first rejection has the rows `first`.
+pub(super) fn first_answer_of<R>(
+    standard: &str,
+    first: &[&str],
+    then: &Then,
+    parts: fn(&R) -> (&Path, &Value),
+    run: impl Fn(u64, &str) -> R,
+) -> R {
+    let bounded = first_answer(standard, then, parts, run);
+    assert_eq!(rejection(control(parts(&bounded).1).get("unpublished").unwrap()), first);
+    bounded
+}
+
+/// The run `all` again, with the budget that its first search had.
+pub(super) fn bounded<R>(
+    all: &Value,
+    parts: fn(&R) -> (&Path, &Value),
+    run: impl Fn(u64, &str) -> R,
+) -> R {
+    let bounded = run(first_search(all), "first");
+    let (_, last) = parts(&bounded);
     assert_eq!(get_str(last, "stop_reason"), Some("budget_exhausted"));
     let rejected = rejection(control(last).get("unpublished").unwrap());
-    let stay = &rows(control(summary), "stays")[0];
-    assert!(!rejected.is_empty());
-    assert_eq!(rejected, rejection(stay.get("unpublished").unwrap()));
-    first
+    assert_eq!(rejected, first_rejection(all));
+    bounded
 }
 
 /// For [`first_answer`].
@@ -724,8 +794,9 @@ int main() { return legacy::F{}.a; }
 /// that header. The plan writes both names there and has no second choice,
 /// and the old one does not exist yet. An opening of the old namespace before
 /// the directive would be right. In the second program the stay is a policy's.
+/// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
-fn wp636_a_stay_behind_a_planned_directive_pair_is_not_published() {
+fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
     let headers = [
         ("h.h", "#pragma once\nnamespace legacy { struct Bits { int v = 3; }; }\n"),
         (
@@ -742,23 +813,31 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
     let q = "#pragma once\nnamespace legacy { struct Q { int n = 4; }; }\n";
     let checks = "#pragma once\nnamespace legacy { extern int checks; }\n";
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
-    for (name, main, late, dep, stay, kept) in [
-        ("judged", judged, q, dep, "", &["legacy::Q"][..]),
-        ("policy", policy, checks, "#pragma once\n", "stay legacy::checks\n", &[]),
+    let bits = "diagnostic: expected namespace name: all that m.cpp reads: legacy::Bits";
+    let lost = "m.cpp: diagnostic: expected namespace name";
+    let taken = "m.cpp: diagnostic: redefinition of 'Q'";
+    for (name, main, late, dep, stay, first, kept) in [
+        ("judged", judged, q, dep, "", taken, &["diagnostic: legacy::Q", bits][..]),
+        ("policy", policy, checks, "#pragma once\n", "stay legacy::checks\n", lost, &[bits]),
     ] {
         let extra = [headers[0], headers[1], ("late.h", late), ("dep/dep.h", dep)];
         for standard in STANDARDS {
             let run = run(&format!("pair-{name}"), standard, main, &extra, stay);
-            assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
-            assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+            answered(&run.root, &run.summary, &[first], "base_verified", kept);
             assert_eq!(run.code, 7, "{name}");
-            let units: Vec<_> = stays(&run.summary).into_iter().flat_map(|s| s.0).collect();
-            assert_eq!(units, kept, "{name}");
+            let why = rows(control(&run.summary), "stays").last().unwrap().get("unpublished");
+            assert_eq!(rejection(why.unwrap()), [lost], "{name}");
+            // With `Bits` staying no name is written, so the choice is read from
+            // a run that ends before it stays.
+            let spent = rows(control(&run.summary), "stays").iter();
+            let spent: u64 = spent.map(|stay| get_u64(stay, "judgments").unwrap()).sum();
+            let flags = [&*format!("-std={standard}")];
+            let tag = format!("wp636-pair-{name}-spent-{standard}");
+            let budget = spent.to_string();
+            let run = migrate_limited(&budget, &flags, &tag, main, &extra, stay, JUDGED);
+            assert_eq!(run.stop(), "budget_exhausted", "{name}");
             let why = control(&run.summary).get("unpublished").unwrap();
-            let [reader] = rows(why, "readers") else { panic!("{name}: {why:?}") };
-            let [row] = rows(reader, "rows") else { panic!("{name}: {reader:?}") };
-            let message = get_str(row.get("evidence").unwrap(), "message");
-            assert_eq!(message, Some("expected namespace name"), "{name}");
+            assert_eq!(rejection(why), [lost], "{name}");
             let sites = rows(report(&run.summary), "sites").iter();
             let at = |s: &&Value| {
                 get_str(s, "path").unwrap().ends_with("/t.h") && get_u64(s, "lo") == Some(directive)
@@ -802,7 +881,7 @@ int main() { return legacy::unrelated(); }\n";
             assertion,
             vec![("dep/dep.h", dep), ("own.h", own), ("b.cpp", &*beside)],
             format!(
-                "{why}: all of m.cpp; {why}: all of b.cpp: \
+                "{why}: all of b.cpp; {why}: all of m.cpp: \
 legacy::elsewhere(); legacy::unrelated()"
             ),
         ),
@@ -813,7 +892,8 @@ legacy::elsewhere(); legacy::unrelated()"
             assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
             assert_eq!(causes(&run.root, &run.summary), [&**stayed], "{name}");
             let last = rejection(control(&run.summary).get("unpublished").unwrap());
-            let undeclared = last.iter().any(|row| row[3] == "use of undeclared identifier 'B'");
+            let undeclared =
+                last.iter().any(|row| row.contains(": use of undeclared identifier 'B'"));
             assert!(undeclared, "{name}: {last:?}");
             same_value(standard, &run.root, &run.summary, 0);
         }

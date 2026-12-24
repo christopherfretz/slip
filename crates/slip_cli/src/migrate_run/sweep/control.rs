@@ -264,7 +264,6 @@ pub(super) fn run(
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
-        && judges < basis.args.judge_rounds
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
@@ -354,15 +353,34 @@ fn left_out<'a>(
     ]
 }
 
-/// Name the readers that kept the image from being published.
-pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
+/// Name the readers that kept the image from being published. An accepted
+/// image without an edit (`unchanged`) is no publication. If it has none
+/// because of what stays, the first reader that was rejected is named. First
+/// is by path: the summary orders readers by an id that differs with the
+/// directory of the tree.
+pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bool) {
     let Some(control) = ladders.get("judged_control") else { return };
     let field = |v: &Value, key| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     let rows = |v: &Value, key| {
         v.get(key).and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default()
     };
     let judgments = control.get("judgments").and_then(Value::as_u64).unwrap_or_default();
-    let _ = writeln!(out, "judged control: {}, {judgments} judgment(s)", field(control, "stop"));
+    let nothing = unchanged && field(control, "stop") == "published";
+    let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
+    let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
+    if nothing
+        && let Some(stay) = rows(control, "stays").first()
+        && let Some(why) = stay.get("unpublished")
+        && let Some(reader) =
+            rows(why, "readers").into_iter().min_by_key(|reader| field(reader, "main"))
+    {
+        let main = field(&reader, "main");
+        // Only a whole file has its cause in words.
+        let file = rows(stay, "files").into_iter().find(|file| field(file, "main") == main);
+        let row = rows(&reader, "rows").first().map(|row| field(row, "reason"));
+        let why = file.map(|file| field(&file, "why")).or(row).unwrap_or_default();
+        let _ = writeln!(out, "first rejected {main}: {why}");
+    }
     if control.get("why").is_some() {
         let _ = writeln!(out, "no image: {}", field(control, "why"));
     }
@@ -372,8 +390,8 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
         if files.is_empty() { (rows(stay, "units"), files) } else { (Vec::new(), files) }
     };
     let whole = |file: &Value| match &*field(file, "reason") {
-        "unverifiable" => format!("all that {} reads", field(file, "main")),
-        _ => format!("all of {}", field(file, "main")),
+        "file" => format!("all of {}", field(file, "main")),
+        _ => format!("all that {} reads", field(file, "main")),
     };
     let mut files = Vec::new();
     for stay in rows(control, "stays") {
@@ -384,7 +402,7 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
         files.extend(more);
     }
     let held = |file: &Value| file.get("held").and_then(Value::as_u64).unwrap_or_default();
-    files.sort_by_key(|file| std::cmp::Reverse(held(file)));
+    files.sort_by_key(|file| (std::cmp::Reverse(held(file)), field(file, "main")));
     for file in files {
         let _ = writeln!(
             out,
