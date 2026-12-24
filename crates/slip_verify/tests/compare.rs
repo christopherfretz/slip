@@ -2387,7 +2387,7 @@ fn s4_6_an_entity_that_no_line_speaks_of_may_move() {
         assert!(!agrees(pre, &[(&[to], true), (&[Some(3)], false)], false));
     }
     assert!(!agrees(&single, &[(&[two], false)], false));
-    let unkeyed = CHome { namespace: Some(slip_model::Digest([0; 32])), defines: true };
+    let unkeyed = CHome { namespace: Some(Digest([0; 32])), defines: true };
     let unkeyed = [CEntity { key: key(1), homes: vec![unkeyed] }];
     assert!(!agrees(&unkeyed, &[(&[two], true)], false));
     let pair = [before(&[(one, true), (two, false)])];
