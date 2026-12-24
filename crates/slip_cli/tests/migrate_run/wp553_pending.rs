@@ -1,5 +1,7 @@
 //! WP-553. A skipped include survives withdrawal of the nomination reader.
 //! Keep the original contest, its independent mover and the shared retry.
+//! Every run here counts with builds that the database does not show: in the
+//! closed world this cause leaves no row to carry (WP-710).
 use super::*;
 
 const SKIPPED: &str = "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n";
@@ -32,8 +34,8 @@ pub(super) fn listed(summary: &Value, readers: &[&str]) {
 }
 
 #[test]
-fn wp553_ordinary_gate_lists_the_group_without_clearing_a_nomination() {
-    let (patch, summary) = run(
+fn wp553_ordinary_gate_lists_the_group_without_clearing_a_nomination_open_world() {
+    let (patch, summary) = run_with(
         "wp553-ordinary",
         &[
             ("dep/keep.h", DEP),
@@ -44,6 +46,7 @@ fn wp553_ordinary_gate_lists_the_group_without_clearing_a_nomination() {
             ("b.cpp", B),
         ],
         &["a.cpp", "b.cpp"],
+        &["--open-world"],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(patch.contains(MOVED), "{patch}");
@@ -73,7 +76,11 @@ fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
             ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
             ("q.cpp", if shared { &q } else { Q }),
         ],
-        if shared { &["--max-rounds", "4", "--max-pins", "2"] } else { &["--max-rounds", "20"] },
+        if shared {
+            &["--open-world", "--max-rounds", "4", "--max-pins", "2"]
+        } else {
+            &["--open-world", "--max-rounds", "20"]
+        },
     );
     let rounds = rounds_of(&summary);
     let gates: Vec<_> = rounds.iter().filter_map(|r| r.get("publication")).collect();
@@ -119,27 +126,27 @@ fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
 }
 
 #[test]
-fn wp553_withdrawn_reader_keeps_its_tier_and_lists_the_group() {
+fn wp553_withdrawn_reader_keeps_its_tier_and_lists_the_group_open_world() {
     strict("wp553-withdrawn", "0", false, 1);
 }
 
 #[test]
-fn wp553_withdrawn_reader_keeps_both_applied_openers_and_its_tier() {
+fn wp553_withdrawn_reader_keeps_both_applied_openers_and_its_tier_open_world() {
     strict("wp553-withdrawn-two", "0", false, 2);
 }
 
 #[test]
-fn wp553_withdrawn_reader_after_a_judged_choice() {
+fn wp553_withdrawn_reader_after_a_judged_choice_open_world() {
     strict("wp553-judged", "4", false, 1);
 }
 
 #[test]
-fn wp553_shared_writer_retry_lists_only_the_final_group() {
+fn wp553_shared_writer_retry_lists_only_the_final_group_open_world() {
     strict("wp553-shared", "0", true, 1);
 }
 
 #[test]
-fn wp553_ladder_lists_each_opener_and_keeps_a_deferred_reader_unverified() {
+fn wp553_ladder_lists_each_opener_and_keeps_a_deferred_reader_unverified_open_world() {
     let root = test_root("wp553-ladder");
     let summary = wp438_judge::run_with_options(
         &root,
@@ -150,7 +157,7 @@ fn wp553_ladder_lists_each_opener_and_keeps_a_deferred_reader_unverified() {
             ("a.cpp", "#define OWN_FLAG 1\n#include \"dep/observe.h\"\nint observe();\n"),
             ("dep/observe.h", &SKIPPED.repeat(2)),
         ],
-        &["--site-ladders"],
+        &["--open-world", "--site-ladders"],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
@@ -174,7 +181,7 @@ fn listed_twice(summary: &Value) {
 // The same opener reads two different definitions. One reader sees a
 // rewrite to its definition in a third file. The other's definition stays.
 #[test]
-fn wp553_one_header_two_readers_only_the_changed_definition_refutes() {
+fn wp553_one_header_two_readers_only_the_changed_definition_refutes_open_world() {
     let root = test_root("wp553-per-reader");
     let summary = wp438_judge::run_with_options(
         &root,
@@ -187,7 +194,7 @@ fn wp553_one_header_two_readers_only_the_changed_definition_refutes() {
             ("hook.h", "#define OWN_FLAG legacy::target()\n"),
             ("dep/observe.h", SKIPPED),
         ],
-        &[],
+        &["--open-world"],
     );
     let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
     assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
@@ -229,7 +236,7 @@ fn strict_pair(tag: &str, applied: bool) {
             ("hook.h", "#define OWN_FLAG legacy::target()\n"),
             ("dep/observe.h", SKIPPED),
         ],
-        &["--max-rounds", "20"],
+        &["--open-world", "--max-rounds", "20"],
     );
     let [issue] = rows(&summary, "refutations") else { panic!() };
     assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
@@ -263,11 +270,11 @@ fn strict_pair(tag: &str, applied: bool) {
 }
 
 #[test]
-fn wp553_withdrawal_keeps_two_readers_of_one_opener_distinct() {
+fn wp553_withdrawal_keeps_two_readers_of_one_opener_distinct_open_world() {
     strict_pair("wp553-shared-applied", true);
 }
 
 #[test]
-fn wp553_restoring_a_nomination_reader_never_upgrades_its_deferred_neighbor() {
+fn wp553_restoring_a_nomination_reader_never_upgrades_its_deferred_neighbor_open_world() {
     strict_pair("wp553-shared-deferred", false);
 }

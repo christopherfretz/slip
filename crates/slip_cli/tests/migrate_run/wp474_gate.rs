@@ -49,6 +49,10 @@ const IMPL: &str =
 const U: &str = "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n";
 
 fn run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
+    run_with(tag, files, tus, &[])
+}
+
+fn run_with(tag: &str, files: &[(&str, &str)], tus: &[&str], options: &[&str]) -> (String, Value) {
     let root = test_root(tag);
     let src = root.join("src");
     let dep = src.join("dep");
@@ -58,6 +62,7 @@ fn run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
     }
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(os(options));
     for (flag, path) in [
         ("--db", cdb.clone()),
         ("--owned", src.clone()),

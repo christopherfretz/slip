@@ -12,6 +12,8 @@
 //! with clang and, where one is installed, g++.
 use super::*;
 
+#[path = "skipped_includes/groups.rs"]
+mod groups;
 #[path = "skipped_includes/other_language.rs"]
 mod other_language;
 
@@ -722,10 +724,13 @@ fn a_harmless_skipped_include_of_a_macro_is_published_and_listed() {
             did.has_value(what, (8, 8));
             let row = did.only(what, ("dep/dep.h", 4), "DEP_STD", "");
             assert_eq!(get_str(row, "answer"), Some("closed world"), "{what}");
-            // The library's build takes the include. A read-only file that
-            // reads a macro operand leaves its reader unverified by itself
-            // (`spec/verify.md` §2.1 (g)), and the row is carried.
-            assert_eq!(did.unverified(), Some(u64::from(listed)), "{what}: {}", did.text);
+            // The library's build takes the include. A macro operand in a
+            // read-only file is an opener too (`spec/verify.md` §2.1 (g)), so
+            // the closed world lists it beside the row.
+            let openers = did.summary.get("skipped_includes").and_then(|s| s.get("groups"));
+            let openers = openers.and_then(Value::as_array).unwrap();
+            assert_eq!(openers.len(), usize::from(listed), "{what}: {}", did.text);
+            assert_eq!(did.unverified(), Some(0), "{what}: {}", did.text);
         });
     }
 }
@@ -931,53 +936,33 @@ fn both_listed(skipped: &str) -> Program<'static> {
 #[test]
 fn a_right_change_is_published_for_both_configurations_in_the_run() {
     let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
-    let runs: [(&str, &[&str], u64); 3] =
-        [(more, OPEN, 0), (more, &[], 0), (MORE_OF_MACRO, &[], 1)];
-    for (skipped, options, unverified) in runs {
+    let runs: [(&str, &[&str]); 3] = [(more, OPEN), (more, &[]), (MORE_OF_MACRO, &[])];
+    for (skipped, options) in runs {
         both_listed(skipped).every("held-right", options, |what, did| {
-            if unverified > 0 && judged(what) {
-                did.is_withheld(what, None);
-                return;
-            }
-            did.has_value(what, (3, 3));
-            assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
+            did.is_published(what, (3, 3));
             assert!(did.other_before.iter().all(|&v| v == 4), "{what}");
             assert_eq!(did.other_after.as_ref(), Some(&did.other_before), "{what}");
         });
     }
 }
 
-// The same readers with site ladders, where a run publishes only an image of
-// which verify accepts every reader (`spec/landed/migrate/WP-477.md`). The
-// library's own source reads no name that moves, so it is accepted. The second
-// command of `code/m.cpp` reads one: the change is right and withheld, and the
-// summary names the reader.
+// Readers that take the include of a macro, with site ladders, where a run
+// publishes only an image of which verify accepts every reader
+// (`spec/landed/migrate/WP-477.md`): the closed world accepts them.
 #[test]
-fn known_cost_with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_withholds() {
+fn with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_is_accepted() {
     let ladders = ["--site-ladders", "--judge-rounds", "20"];
-    let runs = [
-        ("not-listed", harmless_macro(&[], false), Some(0)),
-        ("library", harmless_macro(&[], true), Some(1)),
-        ("command", both_listed(MORE_OF_MACRO), None),
+    let programs = [
+        ("not-listed", harmless_macro(&[], false), 8),
+        ("library", harmless_macro(&[], true), 8),
+        ("command", both_listed(MORE_OF_MACRO), 3),
     ];
-    for (name, program, published) in runs {
+    for (name, program, value) in programs {
         for std in STANDARDS {
             let did = program.migrate(name, std, &ladders);
             let what = format!("{name} {std}");
-            if let Some(unverified) = published {
-                did.has_value(&what, (8, 8));
-                assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
-                assert!(did.summary.get("not_accepted").is_none(), "{what}: {}", did.text);
-                continue;
-            }
-            assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
-            let stop = get_str(&did.summary, "stop_reason");
-            assert_eq!(stop, Some("reader_not_accepted"), "{what}: {}", did.text);
-            let list = did.summary.get("not_accepted").unwrap();
-            let readers = list.get("readers").and_then(Value::as_array).unwrap();
-            let [reader] = readers else { panic!("{what}: {list:?}") };
-            let main = get_str(reader, "main").unwrap();
-            assert!(main.ends_with("/code/m.cpp"), "{what}: {reader:?}");
+            did.is_published(&what, (value, value));
+            assert!(did.summary.get("not_accepted").is_none(), "{what}: {}", did.text);
         }
     }
 }

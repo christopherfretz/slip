@@ -40,7 +40,7 @@ use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
-use slip_model::ownership::{SkippedInclude, SkippedIncludes};
+use slip_model::ownership::{SkippedGroup, SkippedInclude, SkippedIncludes};
 use slip_model::transform::{FileClass, Ownership};
 
 use crate::Cause;
@@ -472,7 +472,7 @@ const SKIPPED_GROUP_IN_TAINTED: Cause =
 /// Interim fail-closed guard (WP-180 fix round 2, WA1–WA3): a skipped
 /// conditional group in a read-only file or in an instance on a read-only
 /// include chain read a macro definition located in a non-read-only file.
-const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
+pub const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
     Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
 
 /// Limit (iii) (`spec/verify.md` §2.1; WP-242): a skipped `#include` in a
@@ -1714,6 +1714,10 @@ impl Walk<'_> {
         }
         let hit = can_refuse
             && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
+        if hit && self.closed_world() {
+            self.let_group_through(hash);
+            return;
+        }
         if hit {
             first.get_or_insert(hash);
             if !self.rules.is_empty() {
@@ -1886,10 +1890,7 @@ impl Walk<'_> {
                     None => continue,
                 },
             };
-            let (file, line, column) = self.sm.line_col(x.hash).map_or_else(
-                || (Vec::new(), 0, 0),
-                |p| ((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
-            );
+            let (file, line, column) = self.place(x.hash);
             let row = SkippedInclude {
                 file,
                 line,
@@ -1965,8 +1966,13 @@ impl Walk<'_> {
             Some(r) => r,
             None => walk.insert(self.run_macro_walk(inc, row_sites, tainted)),
         };
+        let closed_world = self.closed_world();
         for (idx, roots) in &res.inclusions {
             if let Some(row) = inc.rows.get(*idx as usize) {
+                if closed_world {
+                    self.let_group_through(row.hash);
+                    continue;
+                }
                 self.record_pending_group(
                     row.hash,
                     SKIPPED_GROUP_READS_OWNED_MACRO,
@@ -1974,6 +1980,9 @@ impl Walk<'_> {
                     Some(roots),
                 );
             }
+        }
+        if closed_world {
+            return None;
         }
         let row = res.computed_include.or(res.disturbed_guard).or(res.once_skip)?;
         inc.rows.get(row as usize).map(|r| r.hash)
@@ -2147,6 +2156,35 @@ impl Walk<'_> {
     fn pending_group_at(&mut self, loc: Loc) -> Option<&mut PendingEvidence> {
         let place = self.pending_place(loc);
         self.owned_state.pending_groups.get_mut(&place)
+    }
+
+    /// The run's closed world holds: it reads every build there is, so what a
+    /// group one of them skips would say in another is in the run too, and
+    /// `ownership/skipped-group-reads-owned-macro` makes nothing
+    /// indeterminate (`spec/verify.md` §2.1 rule (2)).
+    fn closed_world(&self) -> bool {
+        self.read_only.skipped.is_some_and(|policy| policy.closed_world)
+    }
+
+    /// Lists an opener the closed world lets through.
+    fn let_group_through(&mut self, loc: Loc) {
+        if self.rules.is_empty() {
+            return;
+        }
+        let (file, line, column) = self.place(loc);
+        let groups = &mut self.owned_state.skipped_includes.groups;
+        let group = SkippedGroup { file, line, column };
+        if let Err(at) = groups.binary_search(&group) {
+            groups.insert(at, group);
+        }
+    }
+
+    /// Subject path, line and column of `loc`; empty and 0 when unknown.
+    fn place(&self, loc: Loc) -> (Vec<u8>, u64, u64) {
+        self.sm.line_col(loc).map_or_else(
+            || (Vec::new(), 0, 0),
+            |p| ((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
+        )
     }
 
     /// Accumulate the evidence for a site independently of the aggregate

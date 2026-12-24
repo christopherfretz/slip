@@ -92,10 +92,10 @@ plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
 The premise changes verify's comparison, its outcome tier and its answer to a
-skipped inclusion. Raw facts, the fold, the stay set and the edits use the
+skipped inclusion or group. Raw facts, the fold, the stay set and the edits use the
 same rules. What the closed world lets through is still listed.
 
-**Limits.** Each of these is a build that the database does not show, and it
+**Limits.** Each of these two is a build that the database does not show, and it
 changes under both settings: the change is published in the closed world and
 with `--open-world`, by the ordinary mode and by the judging engine, at C++17
 and later. No check sees it.
@@ -110,6 +110,14 @@ and later. No check sees it.
 Both are tested
 (`wp526_a_unit_outside_the_set_can_change_known_limit`; `spec/verify.md`
 §1.1).
+
+A third one changes in the closed world only. A read-only header skips a group
+because of a macro of the run, and a build that the database does not show
+enters it, say with another `-D`. If the text it brings in uses the macro, a
+rewrite of the macro's definition reaches that build: 17 becomes 1. The group is
+listed (`spec/verify.md` §2.1 rule (2)). With the build in the database, or with
+`--open-world`, the definition is kept
+(`wp710_the_build_that_enters_a_skipped_group_is_read_or_outside_the_answer`).
 
 One answer is stricter in the closed world than it need be. A changed template
 that no unit of the run instantiates has no comparison behind it, so

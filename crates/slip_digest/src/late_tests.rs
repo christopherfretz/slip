@@ -260,6 +260,59 @@ mod tests {
         });
     }
 
+    /// Where the closed world holds, the openers an owned macro decides make
+    /// nothing indeterminate and are listed, whether a rule matches or not;
+    /// the cause of a tainted file stays, at the same opener too.
+    #[test]
+    fn a_closed_world_lets_the_owned_macro_cause_through_and_no_other() {
+        let x = "#pragma once\n#if FLAG\n#include \"missing.h\"\n#endif\n";
+        let dep = concat!(
+            "#include \"x.h\"\n",
+            "#if FLAG\n#include \"missing.h\"\n#endif\n",
+            "#include EXTRA\n",
+        );
+        let main = concat!(
+            "#define FLAG 0\n#define EXTRA \"dep/extra.h\"\n",
+            "#include \"x.h\"\n#include \"dep/dep.h\"\nint use_it();\n",
+        );
+        let files = [("dep/extra.h", ""), ("dep/dep.h", dep), ("x.h", x), ("main.cpp", main)];
+        let tainted = crate::Cause::Unsupported("ownership/skipped-group-in-tainted-file");
+        let owned_named = |_: &str| None;
+        let place = |file: &str, line, column| (file.as_bytes().to_vec(), line, column);
+        for closed_world in [false, true] {
+            let policy = crate::SkippedIncludePolicy { closed_world, owned_named: &owned_named };
+            fixture_with(&files, &[], |input, ro| {
+                let table = table("nowhere");
+                let mut options = options(&table, ro);
+                options.read_only = options.read_only.with_skipped_includes(&policy);
+                let output = crate::digest(input, &options);
+                let pending = output.ownership_pending.unwrap();
+                let listed: Vec<_> = output.skipped_includes.groups;
+                let listed: Vec<_> =
+                    listed.into_iter().map(|g| (g.file, g.line, g.column)).collect();
+                let openers: Vec<_> = pending
+                    .groups
+                    .iter()
+                    .map(|g| g.opener.clone().map(|(file, line, column, _)| (file, line, column)))
+                    .map(Option::unwrap)
+                    .collect();
+                let read_only = [place("dep/dep.h", 2, 1), place("dep/dep.h", 5, 1)];
+                let in_x = place("x.h", 2, 1);
+                assert!(pending.causes.contains(&tainted));
+                assert!(openers.contains(&in_x), "{openers:?}");
+                if closed_world {
+                    assert_eq!(pending.causes, [tainted]);
+                    assert_eq!(openers, [in_x]);
+                    assert_eq!(listed[..2], read_only);
+                } else {
+                    assert_eq!(pending.causes, [tainted, crate::SKIPPED_GROUP_READS_OWNED_MACRO]);
+                    assert!(read_only.iter().all(|p| openers.contains(p)), "{openers:?}");
+                    assert!(listed.is_empty(), "{listed:?}");
+                }
+            });
+        }
+    }
+
     #[test]
     fn pending_negative_read_has_no_owned_definition() {
         let dep = "#ifdef ABSENT\n#include \"missing.h\"\n#endif\n";

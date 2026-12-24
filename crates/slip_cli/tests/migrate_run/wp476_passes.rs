@@ -958,12 +958,21 @@ fn wp476_bank_keeps_an_unpinned_hold_and_credits_only_spare() {
 }
 
 #[test]
-fn wp553_second_pass_and_flat_gate_project_the_same_shifted_opener() {
+fn wp553_second_pass_and_flat_gate_project_the_same_shifted_opener_open_world() {
+    shifted_opener("wp553-pass-opener", &["--open-world"]);
+}
+
+#[test]
+fn wp710_both_passes_list_the_shifted_opener_in_the_closed_world() {
+    shifted_opener("wp710-pass-opener", &[]);
+}
+
+fn shifted_opener(tag: &str, world: &[&str]) {
     // The two shared.h edits need different passes. At the same time
     // m.cpp shortens the namespace by two bytes before the group that
     // c.cpp skips through the read-only chain. Its opener is already
     // shifted for pass 2, but the flat gate projects it from T(0).
-    let root = test_root("wp553-pass-opener");
+    let root = test_root(tag);
     let hook = "#ifdef WRITE_HOOK
 namespace legacy { inline int hook(){return 2;} }
 #endif
@@ -992,7 +1001,7 @@ namespace legacy { inline int hook(){return 2;} }
                 ("dep/d.h", "#include \"../hook.h\"\n"),
                 ("dep/nested.h", "// dependency\n"),
             ],
-            &[options, &["--no-old-spelling-aliases"]].concat(),
+            &[options, world, &["--no-old-spelling-aliases"]].concat(),
         )
     };
     let one = run(&["--site-ladders"]);
@@ -1015,6 +1024,10 @@ namespace legacy { inline int hook(){return 2;} }
     assert!(get_u64(gate, "verify_round") > get_u64(b, "judge_round"));
     assert!(rows(gate, "rejected").is_empty() && rows(&result, "replays").is_empty());
     for summary in [&one, &result] {
+        if world.is_empty() {
+            group_let_through(summary, "/hook.h", 4, 1);
+            continue;
+        }
         let [carried] = rows(summary, "carried_pending") else { panic!("{summary:?}") };
         assert_eq!(carried.get("observer"), unit(summary, "/c.cpp").get("observer"));
         let place = carried.get("place").unwrap();
@@ -1026,7 +1039,7 @@ namespace legacy { inline int hook(){return 2;} }
     assert!(patch.contains("+#define FUN ::acme::f"));
     assert!(patch.contains("+namespace acme { inline int hook()"));
     wp343_compile_image(
-        "wp553-pass-opener",
+        tag,
         &root.join("src"),
         &root.join("vfs.json"),
         &["m.cpp", "b.cpp", "c.cpp"],

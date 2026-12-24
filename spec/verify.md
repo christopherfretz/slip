@@ -638,6 +638,16 @@ is a **dependency entity** if
   locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
   The digests are unchanged (the empty table's, `tests/inert`); only
   the run's verdict reads the section.
+  **Where the closed world holds** (`migrate.md` §1.1), rule (2)
+  (`ownership/skipped-group-reads-owned-macro`) makes nothing
+  indeterminate and section 44 does not name it (WP-710). The rule asks what
+  another preprocessing of the read-only text would read. In the closed world
+  every build is an observer of the run, so what such a build reads is in that
+  observer's own digests, before the change and after it; and a group that the
+  change itself turns on or off differs between the two images of the observer
+  that reads it, where it is compared like any other text. Each opener is
+  listed (§9.4). Rule (1) and every other cause stay as they are, also at the
+  same opener.
   At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
   narrows both checks: for a read-only file (`is_ro_file`), rule (2)
   (`ownership/skipped-group-reads-owned-macro`) refuses only skipped
@@ -5069,7 +5079,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files` | the skipped inclusions of read-only files that name an owned or rebuilt file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`). Counters of the report, not of a shard; each only when not 0 |
+| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files`, `.skipped_groups` | the skipped inclusions of read-only files that name an owned or rebuilt file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`); and the openers of rule (2) that the closed world lets through, summed over the observers (§2.1, WP-710). Counters of the report, not of a shard; each only when not 0 |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
@@ -6317,7 +6327,8 @@ determinate, the walk applies two fail-closed checks (including
    group has a condition — or an earlier branch of the same conditional
    — that read an owned or influenced macro, `<order>` is marked
    indeterminate with cause `ownership/skipped-group-reads-owned-macro`
-   and the opener's `file:line`. Owned, influenced, `cleared_by_owned`
+   and the opener's `file:line`, unless the closed world holds (§2.1,
+   WP-710). Owned, influenced, `cleared_by_owned`
    and a faithful `pop_macro` are §2.1 rule (2) (a)–(e): one walk of the
    translation unit in preprocessing order with one conditional stack,
    in which a read-only `#define`, `#undef`, `push_macro`, `pop_macro` or
@@ -7136,6 +7147,7 @@ follows `"agreement"` when a fold result is attached:
     "verify.ownership.peak.part_bytes": <bytes>,
     "verify.ownership.peak.parts_used": <n>,
     "verify.ownership.peak.spill_bytes": <bytes>,
+    "verify.ownership.skipped_groups": <n>,    /* omitted when 0; WP-710, rule (2) in the closed world */
     "verify.ownership.skipped_include_macros": <n>,    /* omitted when 0, as the next three; WP-242, limit (iii) */
     "verify.ownership.skipped_include_refused_observers": <n>,
     "verify.ownership.skipped_include_unread_files": <n>,

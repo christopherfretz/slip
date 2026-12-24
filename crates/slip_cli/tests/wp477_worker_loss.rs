@@ -144,6 +144,8 @@ fn check(mode: &str, flags: &[&str]) {
         .env("WP477_LOSS", mode)
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(flags)
+        // The closed world has no row for the skipped group (WP-710).
+        .args(mode.starts_with("pending_").then_some("--open-world"))
         .arg("--db")
         .arg(src.join("compile_commands.json"))
         .arg("--owned")

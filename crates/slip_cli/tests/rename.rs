@@ -2492,6 +2492,26 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause_open_world() {
     assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint renamed(int x) { return x + 1; }\n");
 }
 
+/// The same tree in the closed world (WP-710, `spec/verify.md` §2.1 rule (2)):
+/// the group and the include in it are listed, and neither is a limit.
+#[test]
+fn wp710_a_group_that_an_owned_macro_skips_is_no_limit_in_the_closed_world() {
+    let t = wp180_rename_f_tree("wp710-skipped-group", "", true);
+    let plan = t.plan_with("store", &[]);
+    let out = rename(&t, &plan, &["--readonly", "src/dep"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    let tier = out.stdout.lines().find(|l| l.starts_with("tier ")).unwrap();
+    assert!(!tier.contains("limits"), "{tier}");
+    assert!(!out.stdout.contains("ownership/"), "{}", out.stdout);
+    let group = "src/dep/dep.h:1:1 turns on an owned macro in 1 observer(s) (first ";
+    let include = "skipped include \"../h.h\" at ";
+    for (said, answer) in [(group, "src/b.cpp): closed world"), (include, ": closed world")] {
+        let line = out.stdout.lines().find(|l| l.contains(said));
+        assert!(line.is_some_and(|l| l.ends_with(answer)), "{said}: {}", out.stdout);
+    }
+}
+
 /// WP-290 (`spec/verify.md` §9.3): the dependency header of the stated
 /// limit, end to end. Read-only `dep/dep.h` calls owned `owned::f` under
 /// `#ifdef DEP_WITH_OUR_API`, which `b.cpp` does not enter: the group's

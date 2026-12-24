@@ -1,5 +1,6 @@
 //! WP-553. A reader withdrawn during rollback keeps its original tier
-//! and the final gate lists the unchanged group on the actual image.
+//! and the final gate lists the unchanged group on the actual image. In the
+//! closed world there is no such row (WP-710), so every run is an open one.
 use super::*;
 
 pub(super) const SKIPPED: &str = "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n";
@@ -28,7 +29,7 @@ fn unchanged_group(root: &Path, summary: &Value) {
 }
 
 #[test]
-fn wp492_withdrawn_reader_carries_the_unchanged_group() {
+fn wp492_withdrawn_reader_carries_the_unchanged_group_open_world() {
     for judge in ["0", "4"] {
         let root = test_root(&format!("wp492-pending-{judge}"));
         let summary = strict_run(
@@ -38,7 +39,7 @@ fn wp492_withdrawn_reader_carries_the_unchanged_group() {
             wp438_judge::SOURCE,
             (DEP, "using namespace yaml;\n"),
             Q,
-            &["--max-rounds", "20"],
+            &["--open-world", "--max-rounds", "20"],
         );
         check_withdrawal(&summary, judge);
         unchanged_group(&root, &summary);
@@ -46,7 +47,7 @@ fn wp492_withdrawn_reader_carries_the_unchanged_group() {
 }
 
 #[test]
-fn wp492_shared_writer_retry_carries_the_unchanged_group() {
+fn wp492_shared_writer_retry_carries_the_unchanged_group_open_world() {
     let root = test_root("wp492-pending-shared");
     let summary = strict_run(
         &root,
@@ -55,7 +56,7 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
         "namespace legacy { int spare(); }\n",
         (DEP, "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n"),
         &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
-        &["--max-rounds", "4", "--max-pins", "2"],
+        &["--open-world", "--max-rounds", "4", "--max-pins", "2"],
     );
     check_shared_retry(&summary);
     check_shared_pin(&summary);
@@ -78,10 +79,9 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
     unchanged_group(&root, &summary);
 }
 
-#[test]
-fn wp492_ordinary_gate_lists_the_carried_row() {
-    let (patch, summary) = run(
-        "wp492-pending-ordinary",
+fn ordinary(tag: &str, options: &[&str]) -> (String, Value) {
+    run_with(
+        tag,
         &[
             ("dep/keep.h", DEP),
             ("own.h", OWN_YAML),
@@ -91,10 +91,26 @@ fn wp492_ordinary_gate_lists_the_carried_row() {
             ("b.cpp", B),
         ],
         &["a.cpp", "b.cpp"],
-    );
+        options,
+    )
+}
+
+#[test]
+fn wp492_ordinary_gate_lists_the_carried_row_open_world() {
+    let (patch, summary) = ordinary("wp492-pending-ordinary", &["--open-world"]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(summary.get("refutations").unwrap().as_array().unwrap().is_empty());
     wp553_pending::listed(&summary, &["/a.cpp"]);
     nomination_only(&summary);
+    assert!(patch.contains(MOVED), "{patch}");
+}
+
+/// In the closed world the same change is published, the group is listed and
+/// no row is carried.
+#[test]
+fn wp710_ordinary_gate_lets_the_group_through() {
+    let (patch, summary) = ordinary("wp710-pending-ordinary", &[]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    group_let_through(&summary, "/dep/observe.h", 1, 1);
     assert!(patch.contains(MOVED), "{patch}");
 }
