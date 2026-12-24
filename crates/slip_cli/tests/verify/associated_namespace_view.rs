@@ -966,3 +966,129 @@ fn a_store_of_the_older_scheme_is_refused() {
         assert_eq!(out.stderr.contains("unknown digest scheme"), scheme != SCHEME, "{out:?}");
     }
 }
+
+/// WRONG IMAGES that this change starts to accept. Main (22aec6aaec) refuses
+/// each: its attempt differs by the own view of the read-only `acme`. No
+/// program may be verified, by outcome or strictly.
+#[test]
+fn zz_wrong_images_that_main_refuses() {
+    let e = "namespace legacy { struct E { int v; }; }\n";
+    let later = |name: &str, dep: &str, use_: &str| {
+        let any = "struct Any { template <class T> constexpr Any(const T &) { } };\n";
+        moved(
+            name,
+            format!(
+                "#ifndef SECOND\n{PRELUDE}{any}{CHECK}{dep}#else\nnamespace acme {{ int hit(Any); }}\n#endif\n"
+            ),
+            format!(
+                "{e}int run() {{ return {use_}; }}\n#define SECOND\n#include \"dep/{name}.h\"\n\
+                 int main() {{ return run(); }}\n"
+            ),
+            Wrong(9),
+        )
+    };
+    let failed = |name: &str, what: &str| {
+        let check = CHECK.replace("hit(T())", what);
+        let before = checked(e, "legacy::E");
+        moved(name, format!("{PRELUDE}int sink(...);\n{SEEN}{check}"), before, Wrong(50))
+    };
+    // 2^18 paths of using-directives: Kiln gives the row no route and clears
+    // ROUTES_COMPLETE.
+    let mut dia = String::from("namespace z { struct Q { }; int hit(Q); }\n");
+    dia += "namespace a18 { using namespace z; } namespace b18 { using namespace z; }\n";
+    for i in (0..18).rev() {
+        let next = format!("{{ using namespace a{0}; using namespace b{0}; }}", i + 1);
+        dia += &format!("namespace a{i} {next} namespace b{i} {next}\n");
+    }
+    dia += "using namespace a0; using namespace b0;\n";
+    let weak = "extern \"C\" [[gnu::weak]] int probe();
+template <class T> struct W { friend int probe() { return 1; } };
+namespace acme { int hit(const W<int> &); }\n";
+    let programs = [
+        // GCC 13 and 14 go from 7 to 9, Clang 19 stays at 7: GCC instantiates
+        // the constexpr function at the end of the unit, where `acme::hit` is
+        // declared.
+        later(
+            "later_function",
+            "template <class T> constexpr int f(T) { return X<T>::v; }\n",
+            "f(legacy::E{})",
+        ),
+        later(
+            "later_member",
+            "template <class T> struct S { constexpr int f() const { return X<T>::v; } };\n",
+            "S<legacy::E>{}.f()",
+        ),
+        // GCC 13 and 14 go from 7 to 50, Clang 19 stays at 7: GCC looks `hit`
+        // up although `miss` found nothing.
+        failed("failed_plus", "miss(T()) + hit(T())"),
+        failed("failed_equal", "(T() == T()) + hit(T())"),
+        // Clang 19, GCC 13 and GCC 14 go from 7 to 50.
+        moved(
+            "incomplete_routes",
+            format!("{PRELUDE}{dia}{weak}{CHECK}"),
+            format!(
+                "{e}constexpr int x = X<legacy::E>::v;\n\
+                 int main() {{ int (*volatile p)() = probe; return p ? 50 : 7; }}\n"
+            ),
+            Wrong(50),
+        ),
+    ];
+    let mut accepted = Vec::new();
+    for standard in ["c++17", "c++20", "c++23"] {
+        let f = Fixture::new(&format!("zz-associated-wrong-{standard}"));
+        for (p, said) in programs.iter().zip(verdicts(&f, &programs, standard, "")) {
+            if said == "verified" || said == "by outcome" {
+                accepted.push(format!("{standard} {}: {said}", p.name));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+/// WRONG IMAGES, main refuses each. The function is in the namespace that the
+/// class leaves, and a dependency declares it there. GCC 13 and 14 find it
+/// before the move and not after it: the value goes from 50 to 7 for the
+/// operands and from 9 to 7 for the later declarations. Clang's stays 7.
+#[test]
+fn zz_wrong_images_with_a_function_in_the_source_namespace() {
+    let e = "namespace legacy { struct E { int v; }; }\n";
+    let seen = "namespace legacy { int hit(const K<int> &); }\nnamespace acme { }\n";
+    let using = "namespace more { int hit(const K<int> &); }
+namespace legacy { using more::hit; }\nnamespace acme { }\n";
+    let failed = |name: &str, dep: &str, what: &str| {
+        let check = CHECK.replace("hit(T())", what);
+        let dep = format!("{PRELUDE}{dep}{check}");
+        moved(name, dep, checked(e, "legacy::E"), Wrong(7))
+    };
+    let later = |name: &str, what: &str, function: &str| {
+        let check = CHECK.replace("hit(T())", what);
+        let dep = format!(
+            "#ifndef SECOND\n{PRELUDE}namespace acme {{ }}
+struct Any {{ template <class T> constexpr Any(const T &) {{ }} }};
+{check}template <class T> constexpr int f(T) {{ return X<T>::v; }}
+#else\nnamespace legacy {{ {function} }}\n#endif\n"
+        );
+        let source = format!(
+            "{e}int run() {{ return f(legacy::E{{}}); }}\n#define SECOND
+#include \"dep/{name}.h\"\nint main() {{ return run(); }}\n"
+        );
+        moved(name, dep, source, Wrong(7))
+    };
+    let programs = [
+        failed("source_sum", seen, "miss(T()) + hit(T())"),
+        failed("source_comparison", seen, "(T() == T()) + hit(T())"),
+        failed("source_using", using, "miss(T()) + hit(T())"),
+        later("source_later", "hit(T())", "int hit(Any);"),
+        later("source_later_comparison", "T() == T()", "bool operator==(Any, Any);"),
+    ];
+    let mut accepted = Vec::new();
+    for standard in ["c++17", "c++20", "c++23"] {
+        let f = Fixture::new(&format!("zz-associated-source-{standard}"));
+        for (p, said) in programs.iter().zip(verdicts(&f, &programs, standard, "")) {
+            if said == "verified" || said == "by outcome" {
+                accepted.push(format!("{standard} {}: {said}", p.name));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}

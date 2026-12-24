@@ -30,6 +30,8 @@ mod wp483_environment;
 mod associated_namespace_refused;
 #[path = "verify/associated_namespace_view.rs"]
 mod associated_namespace_view;
+#[path = "verify/zz_other_namespace.rs"]
+mod zz_other_namespace;
 #[path = "verify/visit_built_root.rs"]
 mod visit_built_root;
 #[path = "verify/wp268_attributes.rs"]
