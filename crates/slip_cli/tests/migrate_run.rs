@@ -123,6 +123,21 @@ fn clang_runs_standard(standard: &str, main: &Path, program: &Path, vfs: Option<
     proc::program(program).status().unwrap().code().unwrap()
 }
 
+/// The exit values of the program of `files` in `root`'s `src`, before the move
+/// and in the image of `vfs`.
+fn both_exits(root: &Path, vfs: &Path, files: [&str; 2]) -> [i32; 2] {
+    let files = files.map(str::to_owned);
+    [None, Some(vfs)]
+        .map(|vfs| wp396_only::program_exit(&root.join("src"), &files, &root.join("exits"), vfs))
+}
+
+/// A reader that starts with this reads [`SKIPS`] as the read-only file
+/// `dep/skips.h` and skips its include. Its owned lists are incomplete, so the
+/// run cannot say which namespaces it opened before the move, and a reader that
+/// opens the destination is rejected.
+const INCOMPLETE_LISTS: &str = "#define OWN 1\n#include \"dep/skips.h\"\n";
+const SKIPS: &str = "#ifndef OWN\n#include \"missing.h\"\n#endif\n";
+
 /// Both entry points use the actual final fold's stayers. In particular,
 /// a specialization or hidden friend must be in the fold rather than just
 /// happening to survive because another declaration was already kept.

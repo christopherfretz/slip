@@ -1,6 +1,6 @@
 //! WP-276: a reader whose own requalification fails at a position live in it
 //! never lets the other commands' edit of that position publish. Two
-//! commands read one shared header; command B alone declares the new root
+//! commands read one shared header; command B alone opens the new root
 //! (`namespace acme {}`), so Kiln refuses B's split session
 //! (`QualifierUnstable`, the fresh-name check) while command A's admits.
 //! Each test pins what B claims at the shared site and what the run does
@@ -11,7 +11,7 @@ use super::*;
 /// One `slip migrate run` (`legacy` to `acme`, `dep/` read-only) with the
 /// refusal-chain census on.
 struct Probe {
-    _root: case_scratch::Scratch,
+    root: case_scratch::Scratch,
     src: PathBuf,
     out: PathBuf,
     summary: Value,
@@ -55,7 +55,7 @@ impl Probe {
             String::from_utf8_lossy(&done.stderr)
         );
         let summary = json::parse(&fs::read(out.join("summary.json")).unwrap()).unwrap();
-        Self { _root: root, src, out, summary }
+        Self { root, src, out, summary }
     }
 
     fn store(&self, name: &str) -> String {
@@ -108,9 +108,14 @@ fn at(text: &str, needle: &str) -> usize {
 /// refuses `declarator_placement_unknown` (no `split_session` link) where A
 /// replaces it. Pinned: the site is refused and its holder pinned; the next
 /// round's image is rejected for reader B by the verify gate
-/// (`verify_rejected`), B is frozen, and the final patch is empty. Why it
+/// (`verify_rejected`), B is frozen, and the final patch is empty. The gate
+/// rejects B because it opens `acme` and has [`INCOMPLETE_LISTS`]. Why it
 /// matters: A's replacement alone would publish an edit B's session never
 /// certified. The control (B without `namespace acme {}`) publishes it.
+///
+/// With nothing but the opening, B was rejected too until WP-660. It is
+/// accepted now, and the edit that B did not certify is still not published:
+/// the using-declarator and the operator it names stay as they are.
 #[test]
 fn using_only_reader_refusal_is_pinned_then_gate_rejected() {
     const H: &str = "#pragma once
@@ -125,6 +130,7 @@ namespace app { using legacy::mv::operator+; }
 int main() { V a{1}, b{2}; return app::operator+(a, b) - 3 + legacy::st::s() - 2; }
 ";
     const B: &str = "#include \"h.h\"\nnamespace acme {}\nint g() { V a{1}; return a.x; }\n";
+    const TUS: [&str; 2] = ["a.cpp", "b.cpp"];
     const B_PLAIN: &str = "#include \"h.h\"\nint g() { V a{1}; return a.x; }\n";
     let policy = "stay legacy::st::s()\n";
     let site = at(H, "legacy::mv::operator+");
@@ -132,32 +138,46 @@ int main() { V a{1}, b{2}; return app::operator+(a, b) - 3 + legacy::st::s() - 2
     let control = Probe::run(
         "using-only-control",
         &[("h.h", H), ("a.cpp", A), ("b.cpp", B_PLAIN)],
-        &["a.cpp", "b.cpp"],
+        &TUS,
         policy,
     );
     assert_eq!(get_str(&control.summary, "stop_reason"), Some("refusal_free"));
     assert!(control.patch().contains("using ::acme::mv::operator+;"), "{}", control.patch());
 
-    let probe = Probe::run(
-        "using-only",
-        &[("h.h", H), ("a.cpp", A), ("b.cpp", B)],
-        &["a.cpp", "b.cpp"],
-        policy,
-    );
-    let chain = probe.chain(1, "h.h", site).expect("B's refusal chain");
-    assert_eq!(chain[5], "obs=1", "{chain:?}");
-    assert_eq!(chain[8], "signature=declarator=refused:declarator_placement_unknown", "{chain:?}");
-    assert!(!chain.iter().any(|c| c.contains("split_session")), "{chain:?}");
-    assert_eq!(
-        probe.site(1, "h.h", site),
-        Some(("site_refused".into(), "declarator_placement_unknown".into(), "obs=1".into()))
-    );
+    let refused_and_pinned = |probe: &Probe| {
+        let chain = probe.chain(1, "h.h", site).expect("B's refusal chain");
+        assert_eq!(chain[5], "obs=1", "{chain:?}");
+        assert_eq!(
+            chain[8], "signature=declarator=refused:declarator_placement_unknown",
+            "{chain:?}"
+        );
+        assert!(!chain.iter().any(|c| c.contains("split_session")), "{chain:?}");
+        assert_eq!(
+            probe.site(1, "h.h", site),
+            Some(("site_refused".into(), "declarator_placement_unknown".into(), "obs=1".into()))
+        );
+    };
+    let incomplete = format!("{INCOMPLETE_LISTS}{B}");
+    let files = [("dep/skips.h", SKIPS), ("h.h", H), ("a.cpp", A), ("b.cpp", &incomplete)];
+    let probe = Probe::run("using-only", &files, &TUS, policy);
+    refused_and_pinned(&probe);
     // Round 2 plans with the holder pinned; the gate rejects B's image of it
     // (B's own `acme` changes) and freezes B; nothing publishes.
     let b = probe.unit("b.cpp");
     assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(true)), "{b:?}");
     assert!(probe.store("frozen-explain.3").contains("cause=\"verify_rejected\""));
     assert!(probe.patch().is_empty(), "{}", probe.patch());
+
+    let files = [("h.h", H), ("a.cpp", A), ("b.cpp", B)];
+    let probe = Probe::run("using-only-opening", &files, &TUS, policy);
+    refused_and_pinned(&probe);
+    assert_eq!(get_str(&probe.summary, "stop_reason"), Some("refusal_free"));
+    let b = probe.unit("b.cpp");
+    assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(false)), "{b:?}");
+    let patch = probe.patch();
+    assert!(patch.contains("+using namespace legacy::mv; using namespace ::acme::mv;"), "{patch}");
+    assert!(patch.contains("\n namespace app { using legacy::mv::operator+; }"), "{patch}");
+    assert_eq!(both_exits(&probe.root, &probe.out.join("vfs.json"), TUS), [0, 0]);
 }
 
 /// A wrapped header whose staying declarator `cl::stayer` is respelled

@@ -24,7 +24,7 @@ fn sources(dir: &Path) -> Vec<String> {
 
 /// Builds every source of `src` (pre-image, or the post-image through
 /// `vfs`) into one program and runs it.
-fn program_exit(src: &Path, files: &[String], out: &Path, vfs: Option<&Path>) -> i32 {
+pub(super) fn program_exit(src: &Path, files: &[String], out: &Path, vfs: Option<&Path>) -> i32 {
     let mut clang = oracle::oracle().link();
     clang.arg("-std=c++20");
     if let Some(vfs) = vfs {

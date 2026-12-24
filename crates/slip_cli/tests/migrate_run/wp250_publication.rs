@@ -277,35 +277,19 @@ int other() { return legacy::remarks::moved_remark(); }
 /// WP-292: a reader the gate froze is withheld from reduce, so the judge
 /// offers a site it shares without it. `pick.h`'s dependent call is the
 /// WP-438 judged offer, read by `m.cpp` and by `reader.cpp`. `reader.cpp`
-/// declares `namespace acme {}` itself, so the judged image changes its own
-/// `acme` (as in WP-276): the gate rejects it with no edit under an error
-/// point, freezes it, and defers the judged site. The next round judges the
-/// site again with `m.cpp` alone. Offered by the frozen reader too, the
-/// site's alternative named a shard reduce does not read, and the run
-/// stopped with exit 3: "a judge alternative has no checked map shard".
+/// opens `acme` itself, so the judged image changes its own `acme`, and its
+/// owned lists are incomplete ([`INCOMPLETE_LISTS`]): the gate rejects it with
+/// no edit under an error point, freezes it, and defers the judged site. The
+/// next round judges the site again with `m.cpp` alone. Offered by the frozen
+/// reader too, the site's alternative named a shard reduce does not read, and
+/// the run stopped with exit 3: "a judge alternative has no checked map shard".
 /// Withheld, the frozen reader still vetoes: verify reads it, it saw the
 /// site's spelling with no reading of its own, so the site is unobserved and
 /// pinned, and nothing publishes.
 #[test]
 fn wp250_a_frozen_reader_is_withheld_from_a_shared_judged_site() {
-    let pick = "#pragma once
-namespace legacy {
-template<class T> int pick(T t) { return int(t); }
-inline int pick(int t) { return t; }
-}
-template<class T> int call(T t) { return legacy::pick(t); }
-";
-    let source = "#include \"pick.h\"\nint main() { return call(42) - 42; }\n";
-    let reader = "#include \"pick.h\"\nnamespace acme {}\nint reader() { return 0; }\n";
     let root = test_root("wp250-frozen-shared");
-    let summary = wp438_judge::run_with_options(
-        &root,
-        "4",
-        source,
-        "",
-        &[("pick.h", pick), ("reader.cpp", reader)],
-        &[],
-    );
+    let summary = shared_judged_site(&root, INCOMPLETE_LISTS);
     let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
     let count = |round: &Value, name: &str| get_u64(round, name).unwrap_or(0);
     // Round 1 judges the shared site, and the gate freezes `reader.cpp`.
@@ -339,4 +323,38 @@ template<class T> int call(T t) { return legacy::pick(t); }
     assert!(rejected_mains(last).iter().any(|m| m.ends_with("reader.cpp")));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.is_empty(), "{patch}");
+}
+
+/// The same with nothing but the empty opening. The gate rejected this reader
+/// too until WP-660. It is accepted now, and the judged call is written.
+#[test]
+fn wp250_a_reader_that_only_opens_the_destination_shares_the_judged_site() {
+    let root = test_root("wp250-opening-shared");
+    let summary = shared_judged_site(&root, "");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(rounds_of(&summary).len(), 1, "{summary:?}");
+    assert_eq!(get_field(&summary, "frozen_observers"), Some(&Value::Array(Vec::new())));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"),
+        "{patch}"
+    );
+    assert_eq!(both_exits(&root, &root.join("vfs.json"), ["m.cpp", "reader.cpp"]), [0, 0]);
+}
+
+/// A run of `pick.h`, `m.cpp` and a `reader.cpp` that starts with `before` and
+/// opens `acme`.
+fn shared_judged_site(root: &Path, before: &str) -> Value {
+    let pick = "#pragma once
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+inline int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+    let source = "#include \"pick.h\"\nint main() { return call(42) - 42; }\n";
+    let reader =
+        format!("{before}#include \"pick.h\"\nnamespace acme {{}}\nint reader() {{ return 0; }}\n");
+    let files = [("pick.h", pick), ("dep/skips.h", SKIPS), ("reader.cpp", &reader)];
+    wp438_judge::run_with_options(root, "4", source, "", &files, &[])
 }
