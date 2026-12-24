@@ -116,7 +116,7 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 
 pub(super) struct Ran {
     root: case_scratch::Scratch,
-    summary: Value,
+    pub(super) summary: Value,
     pub(super) out: String,
 }
 
@@ -150,7 +150,7 @@ impl Ran {
     /// Each plan that was made again for an opening that is not written, as
     /// `file: units (reason)`, with `named` if the refusal names the unit and
     /// not all of its opening stays, and `+ units` for those tied to them.
-    fn kept(&self) -> Vec<String> {
+    pub(super) fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
         let ladders = rows(&self.summary, "rounds")[0].get("site_ladders").unwrap();
         let short = |v: &Value| get_str(v, "name").unwrap().replace("legacy::", "");

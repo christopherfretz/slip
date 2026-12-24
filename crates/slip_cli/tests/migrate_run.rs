@@ -3245,6 +3245,8 @@ mod block_scope_names;
 mod refused_openings;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
+#[path = "migrate_run/zz_refused_opening_reports.rs"]
+mod zz_refused_opening_reports;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
