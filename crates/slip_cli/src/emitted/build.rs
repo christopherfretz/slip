@@ -7,15 +7,16 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use slip_exec::process::{Child, GroupSampler, Io, Killed, Limits, SAMPLE_INTERVAL};
+use slip_exec::process::{self, Child, GroupSampler, Io, Killed, Limits, SAMPLE_INTERVAL};
 use slip_model::hash::{Hasher, content_digest};
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Command, Digest};
+use slip_spelling::real_path;
 
 use super::tree::{Line, Tree};
 
@@ -44,10 +45,10 @@ impl Compiler {
     pub fn ask(program: PathBuf) -> Result<Self, String> {
         let shown = program.display().to_string();
         let content = fs::read(&program).map_err(|e| format!("{shown}: {e}"))?;
-        let mut process = Process::new(&program);
+        let mut process = process::command(&program);
         process.arg("--version");
         environment(&mut process, &[]);
-        let limits = Limits { timeout: Some(Duration::from_secs(60)), ..Limits::default() };
+        let limits = Limits { timeout: Some(Duration::from_mins(1)), ..Limits::default() };
         let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::null() };
         let mut child = Child::spawn_command(&mut process, io, &limits)
             .map_err(|e| format!("cannot run {shown}: {e}"))?;
@@ -80,7 +81,7 @@ impl Compiler {
 }
 
 /// Gives `process` the environment of a command and nothing else of ours.
-fn environment(process: &mut Process, own: &[slip_model::EnvVar]) {
+fn environment(process: &mut std::process::Command, own: &[slip_model::EnvVar]) {
     process.env_clear();
     process.env("SOURCE_DATE_EPOCH", "0");
     for var in own {
@@ -183,12 +184,17 @@ impl Builder {
         }
         let line = image.map_or(line.clone(), |i| i.tree.line(&line));
         let mut side = self.compile(line, command, compiler)?;
-        let mut read = BTreeMap::new();
+        let mut digests = BTreeMap::new();
         for path in std::mem::take(&mut side.read).into_keys() {
-            let opened = fs::canonicalize(&path)
-                .map_err(|e| format!("{} cannot be read again: {e}", path.display()))?;
-            let of_image = image.as_ref().and_then(|i| i.tree.source_path(&opened));
-            let real = of_image.clone().unwrap_or(opened);
+            // canonicalize: a file of Slip's own tree is known by it; `real_path` spells any other
+            let opened = fs::canonicalize(&path).ok();
+            let in_tree = image.as_ref().zip(opened);
+            let of_image = in_tree.and_then(|(i, opened)| i.tree.source_path(&opened));
+            let real = match of_image.clone() {
+                Some(path) => path,
+                None => real_path(&path)
+                    .map_err(|e| format!("{} cannot be read again: {e}", path.display()))?,
+            };
             if of_image.is_none() && image.as_ref().is_some_and(|i| i.changed.contains_key(&real)) {
                 return Err(format!(
                     "the compiler read {} of the source for the image",
@@ -197,9 +203,9 @@ impl Builder {
             }
             let digest =
                 now(&real).ok_or_else(|| format!("{} cannot be read again", real.display()))?;
-            read.insert(real, digest);
+            digests.insert(real, digest);
         }
-        side.read = read;
+        side.read = digests;
         self.keep(&entry, &key, &side, image.is_some());
         Ok(side)
     }
@@ -216,7 +222,7 @@ impl Builder {
         let files = Files([text.clone(), depends.clone(), errors.clone()]);
         let words = |path: &Path| path.as_os_str().as_bytes().to_vec();
         line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(&depends), b"-o".to_vec(), words(&text)]);
-        let mut process = Process::new(&compiler.program);
+        let mut process = process::command(&compiler.program);
         process.args(line.argv.iter().skip(1).map(|w| OsStr::from_bytes(w)));
         process.current_dir(&line.directory);
         environment(&mut process, &command.env);
@@ -270,9 +276,9 @@ impl Builder {
         images.push((entry.to_owned(), bytes.len() as u64));
         let mut total: u64 = images.iter().map(|(_, size)| size).sum();
         while total > KEPT_IMAGES && images.len() > 1 {
-            let (oldest, size) = images.remove(0);
+            let (oldest, freed) = images.remove(0);
             let _ = fs::remove_file(oldest);
-            total -= size;
+            total -= freed;
         }
     }
 }

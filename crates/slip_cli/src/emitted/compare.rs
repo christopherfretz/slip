@@ -174,7 +174,9 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
     let (a, b): (Vec<String>, Vec<String>) = (lines(a), lines(b));
     let missing = |a: &[String], b: &[String]| -> Vec<String> {
         let mut left: BTreeMap<&str, i64> = BTreeMap::new();
-        b.iter().for_each(|l| *left.entry(l).or_default() += 1);
+        for line in b {
+            *left.entry(line).or_default() += 1;
+        }
         let gone = a.iter().filter(|l| {
             let n = left.entry(l).or_default();
             *n -= 1;

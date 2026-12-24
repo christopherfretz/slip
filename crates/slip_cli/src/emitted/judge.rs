@@ -7,15 +7,16 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use slip_exec::jobserver::Pool;
-use slip_exec::process::{Child, GroupSampler, Io, Limits, SAMPLE_INTERVAL};
+use slip_exec::process::{self, Child, GroupSampler, Io, Limits, SAMPLE_INTERVAL};
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
 use slip_model::{Digest, Observer};
+use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, find_program, library};
 use super::compare::{Changed, Comparison, Verdict, compare};
@@ -317,7 +318,7 @@ impl Judge {
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
-        let own = front_end.headers.map(|h| fs::canonicalize(&h).unwrap_or_else(|_| h.into()));
+        let own = front_end.headers.map(|h| real_path(h.as_ref()).unwrap_or_else(|_| h.into()));
         for read in [&read, &of_image].into_iter().flatten() {
             if own.as_ref() != Some(read) {
                 let own = own.as_ref().map_or("none".into(), |own| own.display().to_string());
@@ -340,7 +341,7 @@ impl Judge {
 /// What `filter` makes of each of `names`.
 pub(super) fn demangle(filter: &Path, names: &[&str]) -> Result<Vec<String>, String> {
     let failed = |e: io::Error| format!("cannot run {}: {e}", filter.display());
-    let mut process = Process::new(filter);
+    let mut process = process::command(filter);
     process.env("LC_ALL", "C");
     let io = Io { stdin: Stdio::piped(), stdout: Stdio::piped(), stderr: Stdio::null() };
     let mut child = Child::spawn_command(&mut process, io, &Limits::default()).map_err(failed)?;

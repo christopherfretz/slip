@@ -922,6 +922,13 @@ pub fn retry_etxtbsy<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> 
     }
 }
 
+/// A command that runs `program`, for [`Child::spawn_command`]. A library that
+/// starts a program of the user's takes it from here, so that this crate stays
+/// the only one that makes processes.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    Command::new(program)
+}
+
 /// [`Command::spawn`] wrapped in [`retry_etxtbsy`].
 pub fn spawn_retry_etxtbsy(cmd: &mut Command) -> io::Result<std::process::Child> {
     retry_etxtbsy(|| cmd.spawn())

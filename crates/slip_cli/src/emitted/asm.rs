@@ -320,7 +320,7 @@ impl<'a> Reader<'a> {
             || label.starts_with(".LC")
             || label.starts_with("__")
             || !is_made(label)
-            || !here.is_some_and(|i| self.blocks[i].label.is_some());
+            || here.is_none_or(|i| self.blocks[i].label.is_none());
         if begins {
             let padding = std::mem::take(&mut self.padding);
             let lines = padding.into_iter().map(str::to_owned).collect();
@@ -471,9 +471,8 @@ impl Writer<'_> {
     fn text(&self, block: usize) -> Option<Vec<String>> {
         let b = &self.blocks[block];
         let rest = || b.lines.iter().filter(|l| !ALIGNMENT.iter().any(|a| l.starts_with(a)));
-        let constant = b.label.is_some_and(|l| is_made(l))
-            && rest().next().is_some()
-            && rest().all(|l| is_string(l));
+        let constant =
+            b.label.is_some_and(is_made) && rest().next().is_some() && rest().all(|l| is_string(l));
         constant.then(|| rest().cloned().collect())
     }
 

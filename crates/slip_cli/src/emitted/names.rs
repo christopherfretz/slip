@@ -258,7 +258,7 @@ fn last_word(path: &str) -> &str {
 
 /// A path as a mangled name writes it: each part after its length.
 fn code(path: &str) -> String {
-    path.split("::").map(|part| format!("{}{part}", part.len())).collect()
+    path.split("::").flat_map(|part| [part.len().to_string(), part.to_owned()]).collect()
 }
 
 /// The number `s` begins with, and how many digits it has.
@@ -299,11 +299,10 @@ impl Moved {
             }
             names.entry(e.path.to_owned()).or_default().add(moved);
             let last = e.path.rsplit("::").next().unwrap_or(e.path);
-            if let Some(at) = e.display.rfind(&format!("{last}(")) {
-                let list = &e.display[at + last.len()..];
-                if let Some(list) = parameters(list) {
-                    overloads.entry((e.path.to_owned(), list)).or_default().add(moved);
-                }
+            if let Some(at) = e.display.rfind(&format!("{last}("))
+                && let Some(params) = parameters(&e.display[at + last.len()..])
+            {
+                overloads.entry((e.path.to_owned(), params)).or_default().add(moved);
             }
         }
         for (name, sides) in &names {
@@ -448,11 +447,10 @@ impl Moved {
             return symbol.to_owned();
         }
         let depth = |path: &str| path.split("::").count();
-        if said == BTreeSet::from([Some(true)])
-            && !others.contains(&code(self.to.rsplit("::").next().unwrap_or(&self.to)))
-            && !(short && depth(&self.from) != depth(&self.to))
-            && !names(|s| s.stayed)
-        {
+        let doubtful = others.contains(&code(self.to.rsplit("::").next().unwrap_or(&self.to)))
+            || (short && depth(&self.from) != depth(&self.to))
+            || names(|s| s.stayed);
+        if said == BTreeSet::from([Some(true)]) && !doubtful {
             return symbol.replace(&from, &to);
         }
         unknown.insert(symbol.to_owned());

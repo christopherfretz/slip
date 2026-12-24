@@ -2284,7 +2284,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             &built,
                             patch_path,
                             a.relative_to.as_deref(),
-                            &exceptions.iter().map(|l| format!("{l}\n")).collect::<String>(),
+                            &exceptions.iter().flat_map(|l| [l.as_str(), "\n"]).collect::<String>(),
                         )
                         .map_err(crate::transform::failure)?
                     {
