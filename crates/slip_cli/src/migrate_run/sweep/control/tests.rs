@@ -442,6 +442,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         failures: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
+        errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),

@@ -252,9 +252,12 @@ pub(super) fn run(
         Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    // A search that ended for another reason has no answer to go on from.
     if let Ok(result) = &searched
-        && judges < basis.args.judge_rounds
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver)
+        && result.forward_stop == "nothing_to_propose"
+        && let Some(c) = &result.control
+        && let last = (&c.judgment.evidence, result.judgments)
+        && let Some(round) = p.stay(last, &c.rejected(), &movers, context.table, basis, driver)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }

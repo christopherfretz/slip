@@ -18,8 +18,9 @@ pub(super) struct Measured {
     pub failures: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
-    /// Those around what a rejection names, and why.
+    /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
+    pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
@@ -247,14 +248,8 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        let near = &mut judged.blame.around;
-        let mut past_cure = BTreeMap::new();
-        for id in judged.verdict.rejected.keys() {
-            let why = unverifiable(&self.basis.findings(round, *id)?);
-            past_cure.extend(why.map(|why| (*id, why)));
-        }
-        let found = (near, &mut past_cure);
-        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, found)?;
+        let unverifiable =
+            self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -287,7 +282,7 @@ impl Engine<'_, '_> {
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
-            unverifiable: past_cure,
+            unverifiable,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -430,18 +425,16 @@ impl Engine<'_, '_> {
 
     /// Reject the readers that every rule above lets pass and verify does
     /// not accept: `Judged::publishes` says no because of them. The ordinary
-    /// gate counts them as `unverified`. No row of theirs has a site.
+    /// gate counts them as `unverified`. No row of theirs has a site. Give
+    /// those that no edit can cure.
     fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-        (around, past_cure): (
-            &mut BTreeMap<Digest, &'static str>,
-            &mut BTreeMap<Digest, Unverifiable>,
-        ),
-    ) -> Result<()> {
+    ) -> Result<BTreeMap<Digest, Unverifiable>> {
+        let mut past_cure = BTreeMap::new();
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
@@ -450,10 +443,6 @@ impl Engine<'_, '_> {
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
             past_cure.extend(unverifiable(&found).map(|why| (id, why)));
-            for f in &found {
-                let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
-                around.extend(near.into_iter().map(|key| (key, "unverified")));
-            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
@@ -471,7 +460,7 @@ impl Engine<'_, '_> {
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok(())
+        Ok(past_cure)
     }
 
     /// The sites that still have a choice to offer a split entity.

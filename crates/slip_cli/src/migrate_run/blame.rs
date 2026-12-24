@@ -12,7 +12,7 @@ use slip_exec::store::Store;
 use slip_model::json::Value;
 use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact,
-    RootEntitiesFact, local_unit_key,
+    RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -97,7 +97,7 @@ impl Survey {
     }
 
     /// The smallest moving declarations of `path` around an offset before
-    /// the edits. A unit that is local to the file moves under a key of its own.
+    /// the edits.
     pub fn enclosing(
         &self,
         path: &[u8],
@@ -109,7 +109,7 @@ impl Survey {
         let least = members().map(|m| m.hi - m.lo).min();
         members()
             .filter(|m| Some(m.hi - m.lo) == least)
-            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
+            .map(|m| m.key)
             .filter(|key| movers.contains(key))
             .collect()
     }
@@ -121,9 +121,7 @@ impl Survey {
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
         let members = self.members.get(path).into_iter().flatten();
-        members
-            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
-            .filter(|key| movers.contains(key))
+        members.map(|m| m.key).filter(|key| movers.contains(key))
     }
 
     /// The units that a finding of a reader names or lies in. A finding that
