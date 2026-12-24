@@ -8,6 +8,8 @@ use super::*;
 
 #[path = "definitions_without_a_row.rs"]
 mod definitions_without_a_row;
+#[path = "reflected_template_argument.rs"]
+mod reflected_template_argument;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const MODES: [(&str, &[&str]); 2] =
@@ -430,16 +432,14 @@ const INFO: &str = "#include \"dep/d.h\"\n\
     namespace std { namespace meta { using info = decltype(^^int); } }\n";
 /// Programs in which a reflection is only a template argument, and which ask
 /// what specialisation it makes: by its static, or by its address. The
-/// destination has an entity of the same name. Whether the gate rejects it
-/// with site ladders.
-const REFLECTED: [(&str, &str, &str, bool); 2] = [
+/// destination has an entity of the same name.
+const REFLECTED: [(&str, &str, &str); 2] = [
     (
         "static",
         "void on_open();",
         "template <std::meta::info E> int hits = 0;\n\
          inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
          namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
-        false,
     ),
     (
         "address",
@@ -447,53 +447,36 @@ const REFLECTED: [(&str, &str, &str, bool); 2] = [
         "template <std::meta::info E> int id = 0;\n\
          int *outer() { return &id<^^Dep>; }\n\
          namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
-        true,
     ),
 ];
 
-/// Known wrong, a stated limit (`spec/migrate.md` §8, WP-691): the digest has
-/// a reflection neither by entity nor by name, so nothing that is recorded
-/// differs. The ordinary mode publishes both images, which return 50 for 7;
-/// only GCC 16 can run them. Site ladders publish neither, and it is verify
-/// not accepting the reader that holds the first one back, no row.
+/// The digest of a template argument says what is reflected (WP-772), so the
+/// function that moves has a `changed` row, and no mode publishes the image,
+/// which returns 50 for 7 with GCC 16. Before that the ordinary mode published
+/// both. No row is undecided. The ladders plan the stay themselves, so their
+/// gate has no reader to reject.
 #[test]
-fn known_wrong_a_reflection_that_is_only_a_template_argument_is_published() {
+fn a_reflection_says_which_specialisation_a_program_uses() {
     const NOT_RUN: i32 = -1;
-    for (name, declared, program, rejected) in REFLECTED {
+    for (name, declared, program) in REFLECTED {
         let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
         let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
         let moved = main.replace("legacy", "acme");
-        let run = |root: &Path, image: Option<&Path>| {
-            let main = if image.is_some() { &moved } else { &main };
-            gnu_exit("g++-16", root, &["-std=c++26", "-freflection"], &dep, main).unwrap_or(NOT_RUN)
-        };
-        for (mode, options) in MODES {
+        let root = test_root(&format!("wp609-reflected-{name}"));
+        let options = ["-std=c++26", "-freflection"];
+        for (text, value) in [(&main, 7), (&moved, 50)] {
+            let exit = gnu_exit("g++-16", &root, &options, &dep, text);
+            assert!([None, Some(value)].contains(&exit), "{text}: {exit:?}");
+        }
+        for (mode, options) in [JUDGED, MODES[1], MODES[0]] {
             let tag = format!("reflected-{name}-{mode}");
-            let end = migrate_and(&tag, "c++26", options, "", &dep, &main, run);
+            let end = migrate_and(&tag, "c++26", options, "", &dep, &main, |_, _| NOT_RUN);
             let at = format!("{tag}: {}\n{}", end.out, end.patch);
-            let exits = |after: Option<i32>| [(7, after), (NOT_RUN, after.map(|_| NOT_RUN))];
-            if !options.is_empty() {
-                assert!(exits(None).contains(&end.exits), "{at}");
-                if rejected {
-                    assert_eq!(end.frozen, ["verify_rejected"], "{at}");
-                } else {
-                    end.is_held(&at);
-                }
-                continue;
-            }
-            assert!(exits(Some(50)).contains(&end.exits), "{at}");
-            // The image is `moved`, whose value this is.
-            let added = end.patch.lines().filter_map(|l| l.strip_prefix('+'));
-            let added: Vec<_> = added.filter(|l| !l.starts_with("++")).collect();
-            let expected: Vec<_> = moved.lines().filter(|l| l.contains("acme")).collect();
-            assert_eq!(added, expected, "{at}");
-            let (findings, causes) = named(&end.gate, "published_not_verified");
-            assert_eq!(findings, counts(&[("derived_indeterminate", 5), ("indeterminate", 2)]));
-            let reflection = [
-                ("unsupported ExprKind/CXXReflectExpr", 1),
-                ("unsupported ValueKind/Reflection", 6),
-            ];
-            assert_eq!(causes, counts(&reflection), "{at}");
+            assert_eq!((end.exits.1, end.patch.as_str()), (None, ""), "{at}");
+            let changed = |rows: &Counts| rows.iter().any(|(kind, _)| kind == "changed");
+            let rejects = end.rejected.iter().any(changed);
+            assert_eq!(rejects, mode != "ladders", "{at}: {:?}", end.rejected);
+            assert!(end.causes.iter().all(Vec::is_empty), "{at}: {:?}", end.causes);
         }
     }
 }

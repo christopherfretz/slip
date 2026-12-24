@@ -1,0 +1,92 @@
+//! A reflection of a declaration that is no type, in a constant (WP-772,
+//! `spec/digest-kinds.md` §10.8).
+//!
+//! In the wrong image the namespace is renamed and the name in the `^^` is
+//! not qualified, so it names another entity, 50 for 7. In the right one it is
+//! `^^::name`. g++ 16.1 gives the values, with `-std=c++26 -freflection`;
+//! where `g++-16` is not installed the images are not run, which the test
+//! prints, and verify's answer is checked all the same.
+use std::fmt::Write as _;
+use std::fs;
+
+use super::{case_scratch::Scratch, common, path_str, proc, run};
+
+/// Each kind: the name its function has after `of_`, its declaration, and what the `^^` names.
+const KINDS: [(&str, &str, &str); 13] = [
+    ("function", "void function(int);", "function"),
+    ("variable", "extern int variable;", "variable"),
+    ("namespace", "namespace inner { struct In; }", "inner"),
+    ("namespace_alias", "namespace aliased { struct In; } namespace other = aliased;", "other"),
+    ("data_member", "struct A { int k, data; };", "A::data"),
+    ("static_member", "struct B { static int fixed; };", "B::fixed"),
+    ("member_function", "struct C { void method(); };", "C::method"),
+    ("enumerator", "enum class E { zero, one };", "E::one"),
+    ("class_template", "template <class T> struct Class;", "Class"),
+    ("function_template", "template <class T> void call(T);", "call"),
+    ("concept", "template <class T> concept Any = true;", "Any"),
+    ("function_specialisation", "template <class T> void made(T);", "made<int>"),
+    ("variable_specialisation", "template <class T> extern int object;", "object<int>"),
+];
+
+/// The program with the moved functions in `space`; `^^` is followed by
+/// `scope` in them. The names are in `dep/d.h`, which nothing edits.
+fn program(space: &str, scope: &str) -> String {
+    let mut text = "#include \"dep/d.h\"\ntemplate <auto R> constexpr int Q = 0;\n".to_owned();
+    let mut sum = String::new();
+    for (kind, _, name) in KINDS {
+        write!(
+            text,
+            "template <> constexpr int Q<^^::{name}> = 7;\n\
+             template <> constexpr int Q<^^acme::{name}> = 50;\n\
+             namespace {space} {{ int of_{kind}() {{ return Q<^^{scope}{name}>; }} }}\n"
+        )
+        .unwrap();
+        write!(sum, " + {space}::of_{kind}()").unwrap();
+    }
+    write!(text, "int main() {{ return (0{sum}) / {}; }}\n", KINDS.len()).unwrap();
+    text
+}
+
+#[test]
+fn a_reflected_declaration_is_compared_by_the_entity() {
+    let declared = KINDS.map(|(_, declared, _)| declared).join("\n");
+    let names = format!("{declared}\nnamespace acme {{\n{declared}\n}}\n");
+    for (image, scope, value) in [("wrong", "", 50), ("right", "::", 7)] {
+        let work = Scratch::from_root(common::work_root, &format!("reflections-{image}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let texts = [("pre", program("legacy", ""), 7), ("post", program("acme", scope), value)];
+        for (side, text, value) in texts {
+            let source = work.join(side).join("a.cpp");
+            fs::create_dir_all(work.join(side).join("dep")).unwrap();
+            fs::write(work.join(side).join("dep/d.h"), &names).unwrap();
+            fs::write(&source, text).unwrap();
+            if !proc::tool("g++-16").arg("--version").output().is_ok_and(|o| o.status.success()) {
+                eprintln!("no g++-16: its half is SKIPPED");
+                continue;
+            }
+            let executable = work.join(format!("{side}.out"));
+            let mut gcc = proc::tool("g++-16");
+            gcc.args(["-std=c++26", "-freflection", "-w", "-o"]).arg(&executable).arg(&source);
+            let built = gcc.output().unwrap();
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let exit = proc::program(&executable).status().unwrap().code();
+            assert_eq!(exit, Some(value), "{image}: the {side}-image");
+        }
+        fs::write(work.join("rule"), "relocate legacy => :: acme\n").unwrap();
+        fs::write(work.join("std"), "c++26").unwrap();
+        let r = run(path_str(&work), &work.join("verify"));
+        assert!(r.refused.is_empty() && r.declare_error.is_none(), "{image}: {r:?}");
+        if value == 7 {
+            assert!(r.accepted(), "{image}: {r:?}");
+            continue;
+        }
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
+        for (kind, ..) in KINDS {
+            let row = ("changed".to_owned(), format!("legacy::of_{kind}()"));
+            assert!(r.findings.contains(&row), "no row {row:?}: {r:?}");
+        }
+        assert!(r.causes.is_empty(), "{r:?}");
+    }
+}

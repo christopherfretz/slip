@@ -436,6 +436,9 @@ const PAIR_CEILINGS: &[(&str, usize)] = &[
     // share their pattern's Kiln local index (`backref-*-inside`,
     // `expansion-*`; 259 of 105 553 at WP-354).
     ("Unaccounted(\"key/local-shared\")", 3),
+    // WP-772: `indeterminate/_/local-alias-reflected`, a template argument that
+    // reflects a block-scope alias, which has no key (2 of 106 320).
+    ("Unaccounted(\"key/local\")", 1),
     ("UndeclaredLocal", 5),
     ("Unsupported(\"local/closure-owner\")", 5),
     ("Unsupported(\"local/lambda-in-type\")", 1),

@@ -3017,16 +3017,35 @@ part that is not recorded does not hide the rest
 (`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
 
 **Limit: what the recorded parts cannot show.** Without site ladders the image
-is published although the program means something else in three cases, each
+is published although the program means something else in two cases, each
 pinned in `wp609_gate` as known wrong:
 
 - a unit of both images is indeterminate in one of them only. The other has no
   recorded part to compare with, so the whole unit can have changed (WP-667);
 - the changed name is inside the part that is not recorded, as the element type
-  of an array of variable length (WP-644 records it);
-- a reflection (`^^e`) is used only as a template argument. It is recorded
-  neither by entity nor by name, and the program can depend on which
-  specialisation it makes (its static, its address, its type) (WP-691).
+  of an array of variable length (WP-644 records it).
+
+A reflection of a type or of an entity (`^^e`) as a template argument is
+recorded (`digest-kinds.md` §10.8, WP-772), so a program that depends on which
+specialisation it makes is refused in every mode
+(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`).
+
+**Limits: reflections.** Each is pinned in
+`wp609_gate::reflected_template_argument`:
+
+- a function, a variable, a namespace or a template without arguments that has
+  a qualifier in a `^^` (`^^legacy::f`), in a file the run may edit, ends the
+  run: the front end records a reference for the qualifier and none for the
+  name after it. A qualified type has the row, as has the unqualified name of
+  a function, a variable or a template;
+- the moved namespace itself (`^^legacy`) has no row either, so the planned
+  image keeps the name and does not parse;
+- a specialisation of a variable template in the moved namespace
+  (`^^object<int>`) is not moved, since the planned image does not parse;
+- a type whose qualifier finds a namespace of the destination after the move
+  (`dep::Class` where `acme::dep` has a `Class` too) is refused by the engine,
+  with a reflection and without: it does not offer the spelling `::dep::Class`
+  for a name that has a qualifier already.
 
 The summary never leaves such a reader out. `publication.unverified` counts
 them, also in a round whose image is not published. In the last round

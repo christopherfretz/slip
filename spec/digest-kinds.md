@@ -1337,7 +1337,7 @@ reflection facts (`:792-837`).
 | `IntegerPackExpr` | `:733-736` | `tag K`, `child?` | `IntegerPackExpr` |
 | `RequiresExpr` | `:737-768` | `tag K`, `count` of the parameters and `type?` of each, `count` of the requirements, each: simple `uv 1`, `child`; type `uv 2`, `type`; compound `uv 3`, `uv` 1 when it is `noexcept` else 0, `child`, `child?` of the type-constraint; nested `uv 4`, `child`. A reference to a parameter is its `decl parm`. Without Kiln's `RequiresInfo`, in full | `RequiresExpr`, `RequiresExpr-compound` |
 | `ConceptSpecializationExpr` | `:769-781` | `tag K`, then the concept: absent `uv 0`; a concept template parameter `uv 1`, its `decl`; another `uv 2`, `ref` of its first declaration; then `opt` and §4.6 `enum ArgView*` of the arguments | `ConceptSpecializationExpr`, `ConceptSpecializationExpr-ttp` |
-| `CXXReflectExpr` | `:792-828` | in full (no profile form yet) | none: reflection is off in the pinned samples' language mode |
+| `CXXReflectExpr` | `:792-828` | in full | none: reflection is off in the pinned samples' language mode |
 | `CXXSpliceExpr` | `:829-837` | in full (no profile form yet) | none: as `CXXReflectExpr` |
 | `UserDefinedLiteral` | `:838` | in full (Kiln: unique) | none: Kiln builds a user-defined literal as a `CallExpr` (`kiln_sema` `literal_op.rs:332-339`) |
 | `ImaginaryLiteral` | `:839` | in full (Kiln: unique) | `ImaginaryLiteral` |
@@ -4019,7 +4019,7 @@ Rules the rows refer to:
 | `ShuffleVectorExpr` | flag | in | tag 859 |  |
 | `ConvertVectorExpr` | flag | in | tag 860 |  |
 | `ExtVectorElementExpr` | flag | in | tag 861 |  |
-| `CXXReflectExpr` | flag | unsupported | - | reflection (§12) |
+| `CXXReflectExpr` | flag | in | tag 862 |  |
 | `CXXSpliceExpr` | flag | unsupported | - | reflection (§12) |
 | `RecoveryExpr` | flag | unsupported | - | an error-recovery expression: digest §10 |
 | `CXXExpansionSelectExpr` | flag | in | tag 865 |  |
@@ -4264,9 +4264,11 @@ Rules the rows refer to:
 | `ExtVectorElementExpr.bits-arrow` | flag | in | bit | bit 4 |
 | `ExtVectorElementExpr.a` | child | in | child |  |
 | `ExtVectorElementExpr.b` | name | in | sym | the accessor, a raw `Symbol` |
-| `CXXReflectExpr.aux` | value | unsupported | - | reflection (§12) |
-| `CXXReflectExpr.a` | value | unsupported | - | reflection (§12) |
-| `CXXReflectExpr.b` | value | unsupported | - | reflection (§12) |
+| `CXXReflectExpr.aux` | bookkeeping | out | - | the kind of the operand: `b` has it, and without `b` the operand is a type (`a-type`) or unsupported |
+| `CXXReflectExpr.a-type` | type | in | enum Reflectee | while the operand is a dependent type (§10.8) |
+| `CXXReflectExpr.a-name` | name | unsupported | - | a dependent qualified name (`^^T::x`); reflection (§12) |
+| `CXXReflectExpr.a-alias-template` | type | unsupported | - | an alias template with dependent arguments (`^^Al<T>`): the type digest is that of the aliased type, and no query gives the arguments; reflection (§12) |
+| `CXXReflectExpr.b` | value | in | enum Reflectee | the reflection, when the operand is not dependent |
 | `CXXSpliceExpr.aux` | written | unsupported | - | reflection (§12) |
 | `CXXSpliceExpr.a` | child | unsupported | - | reflection (§12) |
 | `CXXSpliceExpr.b` | child | unsupported | - | reflection (§12) |
@@ -5024,7 +5026,7 @@ and a value can only name values interned before it, so this ends.
 | `Null` | value | in | tag 1284 |  |
 | `Pointer` | value | in | tag 1285 |  |
 | `MemberPtr` | value | in | tag 1286 |  |
-| `Reflection` | value | unsupported | - | reflection (§12) |
+| `Reflection` | value | in | tag 1287 |  |
 | `Aggregate` | value | in | tag 1288 |  |
 
 ### `kiln_ast::consts::value::ConstValue`
@@ -5072,9 +5074,9 @@ and a value can only name values interned before it, so this ends.
 | `MemberPtr.derived` | flag | in | bool |  |
 | `MemberPtr.path` | entity | in | ref* | the classes traversed, outermost first |
 | `Reflection` | bookkeeping | out | - | not a tag: the `ValueKind` of the same name gives the tag |
-| `Reflection.ty` | type | unsupported | - | reflection (§12) |
-| `Reflection.id` | value | unsupported | - | reflection (§12) |
-| `Reflection.alignment` | value | unsupported | - | alignment from a reflected typedef; reflection (§12) |
+| `Reflection.ty` | type | out | - | always `std::meta::info`, which the tag says |
+| `Reflection.id` | value | in | enum Reflectee |  |
+| `Reflection.alignment` | value | in | uv | the alignment of a reflected typedef |
 
 ### `kiln_ast::consts::value::FloatKind`
 
@@ -6825,9 +6827,25 @@ imports.
 
 ### 10.8 Reflection
 
-No part of reflection is digested by the first implementation (§12). The
-tables are reached only through `ReflectionId`, which only `unsupported`
-rows hold.
+A reflection of a type or of a declaration is written by what it designates,
+which is the answer of Kiln's `Ast::reflected_entity`, never by its index in
+`ReflectionTable`. The same rows serve a constant (§8.1 `Reflection.id`), so
+the specialization a reflection is an argument of, and a `CXXReflectExpr`
+(§7.4). Every other reflection is unsupported (§12).
+
+**`Type.0`** is the type digest (§4.1), the names of the local types and
+block-scope aliases in the type ([digest](digest.md) §4.3 "Names a program
+reads"), and the alias the operand names, which a type digest leaves out while `^^A` and `^^T` are two reflections
+although `A` is `T` ([expr.reflect]): `uv` 0 for no alias; 1 and the alias's
+`Ref`; 2, the alias template as a `TemplateName` and its converted arguments.
+While the operand is a dependent type: 3 and a `Ref`, of the alias that Kiln's
+`Ast::type_entity` gives, or none.
+
+**`Decl.0`, `Namespace.0`, `NamespaceAlias.0`, `Template.0`** are the `Ref` of
+the entity, then `bool`: whether it is a local entity, and if it is, the names
+of the named local types around it and its own. A specialization of a function
+or of a variable template is its own declaration, and its key says which
+template it is of.
 
 ### `kiln_ast::reflect::Reflectee`
 
@@ -6836,16 +6854,16 @@ rows hold.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `Null` | value | unsupported | - | reflection (§12) |
-| `Type` | value | unsupported | - | reflection (§12) |
-| `Type.0` | type | unsupported | - | reflection (§12) |
-| `Decl` | value | unsupported | - | reflection (§12) |
-| `Decl.0` | entity | unsupported | - | reflection (§12) |
-| `Namespace` | value | unsupported | - | reflection (§12) |
-| `Namespace.0` | entity | unsupported | - | reflection (§12) |
-| `NamespaceAlias` | value | unsupported | - | reflection (§12) |
-| `NamespaceAlias.0` | entity | unsupported | - | reflection (§12) |
-| `Template` | value | unsupported | - | reflection (§12) |
-| `Template.0` | entity | unsupported | - | reflection (§12) |
+| `Type` | value | in | tag 2 |  |
+| `Type.0` | type | in | type | and the alias (above) |
+| `Decl` | value | in | tag 3 |  |
+| `Decl.0` | entity | in | ref |  |
+| `Namespace` | value | in | tag 4 |  |
+| `Namespace.0` | entity | in | ref |  |
+| `NamespaceAlias` | value | in | tag 5 |  |
+| `NamespaceAlias.0` | entity | in | ref |  |
+| `Template` | value | in | tag 6 |  |
+| `Template.0` | entity | in | ref |  |
 | `Value` | value | unsupported | - | reflection (§12) |
 | `Value.0` | value | unsupported | - | reflection (§12) |
 | `Object` | value | unsupported | - | reflection (§12) |
@@ -8183,7 +8201,7 @@ reaches is reported even when only one parse instantiates it.
 | What | Rows | Why |
 |---|---|---|
 | Error recovery | `TypeView` `Invalid`; `BuiltinType` `Error`; `TypeFlags` `0-contains-error`; `TypeNode` `flags-contains-error`; `DeclFlags` `0-invalid`; `ExprKind` `RecoveryExpr`; `ExprDeps` `0-error` | the translation unit did not compile; what Kiln built for the erroneous part is not a program (digest §10) |
-| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXReflectExpr`, `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`; `ColdExprData` `splice_args`; `ValueKind` `Reflection`; `Reflectee`; `DmsDesc` | a reflection names an entity by an interning index, and the metafunctions read names, positions and declaration order, which the digest leaves out on purpose: what a reflection evaluates to is not bounded by the digests of the units it names. It needs a design of its own |
+| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`, `CXXReflectExpr.a-name`, `CXXReflectExpr.a-alias-template`; `ColdExprData` `splice_args`; `Reflectee` but its rows `Type`, `Decl`, `Namespace`, `NamespaceAlias` and `Template`; `DmsDesc` | a splice turns a reflection back into a name. What is still unsupported of a reflection has no entity or type to write: a value, an object, a base, a data member description, an annotation, a parameter, the null reflection; and, while an operand depends on a template parameter, a name in the parameter and the arguments of an alias template. A reflection of a type or an entity is written (§10.8, WP-772). A metafunction can read names, positions and declaration order, which no unit holds; what it gives is a constant of the program that asks, and the unit that uses the constant writes its value |
 | Variable length arrays | `TypeView` `VariableArray` | the bound is an expression evaluated at run time inside one function, and a type digest has no unit to number its locals in |
 | Functions without a prototype | `FuncInfo` `0-no-proto` | C only |
 | Defaults too large to follow | none: the cause `default/reach-limit` | a use of a default whose own expression has more than 65,536 nodes, or past 65,536 nested defaults: what it passes on is not followed (digest §9 "Defaults at a use"), so the unit holding the use is indeterminate rather than silent |

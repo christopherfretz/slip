@@ -1281,7 +1281,7 @@ digest.causes.pending.<area>         the same, for pending
 digest.causes.<cause>                the same, for a cause without a text
 ```
 
-`<word>` is the cause's text (`ExprKind/CXXReflectExpr`, `walk/depth`)
+`<word>` is the cause's text (`ExprKind/CXXSpliceExpr`, `walk/depth`)
 with ASCII upper-case letters made lower-case, `/` made `.`, every other
 byte outside `[a-z0-9_]` made `_`, and an empty word between two `.`, or
 at either end, made `_`: `digest.cause.unsupported.exprkind.cxxreflectexpr`,
