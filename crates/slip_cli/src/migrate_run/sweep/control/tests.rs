@@ -645,3 +645,27 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
 }
+
+/// The readers are in the summary by their ids. In the text they are by path:
+/// the first that was rejected, and the files that hold back the same.
+#[test]
+fn wp636_the_text_has_the_rejected_readers_by_path() {
+    let ladders = br#"{"judged_control": {"stop": "published", "judgments": 1, "stays": [{
+        "units": [],
+        "files": [{"main": "b.cpp", "reason": "inputs", "why": "of b", "held": 1},
+                  {"main": "a.cpp", "reason": "inputs", "why": "of a", "held": 1},
+                  {"main": "c.cpp", "reason": "file", "why": "of c", "held": 2}],
+        "unpublished": {"readers": [{"main": "b.cpp"}, {"main": "a.cpp"}, {"main": "c.cpp"}]}}]}}"#;
+    let ladders = slip_model::json::parse(ladders).unwrap();
+    let printed = |unchanged| {
+        let mut out = Vec::new();
+        text(&mut out, &ladders, unchanged);
+        String::from_utf8(out).unwrap()
+    };
+    let stays = "stays all of c.cpp: 2 mover(s) held back, of c\n\
+                 stays all that a.cpp reads: 1 mover(s) held back, of a\n\
+                 stays all that b.cpp reads: 1 mover(s) held back, of b\n";
+    let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
+    assert_eq!(printed(true), format!("{nothing}{stays}"));
+    assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
+}
