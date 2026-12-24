@@ -2277,7 +2277,7 @@ The observer is **verified** when there is no finding.
      - `removed` and `added` each equal the number of cleared pairs.
      - `indeterminate` equals the matched pending defaults.
      - `changed` plus `derived_changed` equals `verify.sites.accepted`
-       (zero if absent).
+       (zero if absent) plus the number of cleared aliases (below).
      - `derived_only_pre` and `derived_only_post` are zero.
      - `derived_indeterminate` is the rest. With the matched defaults, the
        accepted sites and twice the number of pairs it must equal the
@@ -2314,8 +2314,8 @@ The observer is **verified** when there is no finding.
      Require one added key per removal and equal occurrence counts in
      every subject file. Positions are report data only. A different
      nominee, moved enclosing namespace, second candidate, missing
-     occurrence or unresolved identity fails. A `changed` finding,
-     namespace alias or unpaired directive has no exception. Block-scope
+     occurrence or unresolved identity fails. A `changed` directive or an
+     unpaired one has no exception. Block-scope
      directives are part of their function's digest: one whose namespace has
      another key makes the function `changed`, or its nominee unit
      (`digest-kinds.md` §11.12) where the function is indeterminate, and
@@ -2323,6 +2323,20 @@ The observer is **verified** when there is no finding.
      that is indeterminate; a change there has no such finding (§8). The old
      namespace and the one it moves to have one key, so a directive at the
      other of the two is no finding (§8).
+
+     A namespace-scope alias is matched in place. Its key is its own scope
+     and name, so a target that is no longer whole (§2.1) gives one
+     `changed` finding, under either side of the split. R1 accepts it when
+     every occurrence of the key in the post-image, with its target read
+     whole under the target's own key (the rule applied back to it), has
+     exactly the digest that every occurrence in the pre-image has, and both
+     images have the same number of occurrences in every subject file. An
+     alias of any other namespace has another digest and stays a finding.
+     No witness is asked for: an alias takes part in a lookup only where a
+     name is written through it, and what that name finds is compared in the
+     unit that writes it. Section 49 lists the alias as a pair with
+     `removed` equal to `added`, with its sites, and its one finding counts
+     as `changed` in the accounting above, beside `verify.sites.accepted`.
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -2473,7 +2487,8 @@ The observer is **verified** when there is no finding.
 
    Each accepted pair contributes two keys under
    `nomination/clear`, kind `using_directive`, and no template. The
-   section carries both keys and every post-image site.
+   section carries both keys and every post-image site. An accepted
+   alias contributes its one key, with kind `namespace_alias`.
 
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
@@ -5129,7 +5144,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
 | `verify.findings.recorded_part_differs` | of the `indeterminate` and `derived_indeterminate` findings, listed or not, those whose recorded part differs, or of which one image alone has an emitted unit (§4 step 3, WP-609): the publication gate rejects their reader; only when not 0 |
-| `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only definite findings (`migrate.md` §8) these are; only when not 0 |
+| `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255, and the `changed` aliases R1 accepts, one each: the publication gate does not reject a reader whose only definite findings (`migrate.md` §8) these are; only when not 0 |
 | `verify.findings.nomination_excluded.moved_parent` | findings in otherwise matching pairs whose enclosing namespace itself moved (WP-492), only when nonzero |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |

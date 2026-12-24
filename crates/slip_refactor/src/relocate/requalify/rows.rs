@@ -51,12 +51,14 @@ use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
+use slip_model::Digest;
 use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
 use super::super::holder;
 use super::super::{FileCache, NsCache, namespace_scope_unit_by};
+use super::nsalias::MovedAliases;
 use super::world::{Side, World};
 
 /// A written name's file and byte range.
@@ -436,6 +438,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// plan's bringer holders ([`super::bringer_holders`]): their names are
     /// walked with every bringer held, as under WP-398.
     bringer_holders: HashSet<DeclId>,
+    /// U3: the aliases that name the movers' view in the image, each with the units
+    /// that hold it there. Every other alias is as written.
+    aliases: MovedAliases,
     /// Per-TU cache for canonical holder resolution (`relocate::holder`).
     holders: std::cell::RefCell<holder::HolderCache>,
 }
@@ -663,6 +668,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         pair_paths: Vec<Vec<Vec<u8>>>,
         fallback: HashSet<DeclId>,
         bringer_holders: HashSet<DeclId>,
+        aliases: MovedAliases,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
@@ -681,8 +687,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
             pair_paths,
             fallback,
             bringer_holders,
+            aliases,
             holders: std::cell::RefCell::new(holder::HolderCache::default()),
         }
+    }
+
+    /// The units that hold the alias whose target is `id` at the movers' view.
+    pub(super) fn alias_subjects(&self, id: WrittenRefId) -> Option<&[(Digest, String)]> {
+        let d = holder::namespace_alias_of(self.ast, id)?;
+        self.aliases.get(&d).map(Vec::as_slice)
     }
 
     /// The unit whose text writes reference `id` ([`holder::writer_unit_of`]).
@@ -1523,7 +1536,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     }
                 }
                 Ok(t) => {
-                    if unqualified && side == Side::M && t.side() == Side::S {
+                    // Also a directive placed `S` through an alias at the movers' view.
+                    if unqualified
+                        && matches!((side, t.side()), (Side::M, Side::S) | (Side::S, Side::M))
+                    {
                         route.push(Event::Shift);
                     }
                     route.push(Event::Enter(t));
@@ -1803,6 +1819,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // The target's own walk is its name's (U1 demotion reads that name's share).
         let via: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = denoted(walk(&components, start, Side::S, false));
+        if self.aliases.contains_key(&d) {
+            // U3: the image's target names the movers' view, as written where its
+            // own walk already ends there (relative in moved text, or through
+            // another such alias), else respelled whole.
+            if walked != Ok(Side::M) {
+                cx.respell.insert(d, Ok((Side::M, ast.primary_context(ast.resolve_alias(d)))));
+            }
+            return Ok(Side::M);
+        }
         if !via.is_empty()
             && matches!(walked, Err(_) | Ok(Side::S))
             && let Some(view) = self.kept_rooted_view(d, cx)
@@ -2026,8 +2051,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     /// [`Self::nominee_respell`]'s answer, as P0's outcome, for a name with no
     /// anchor that is a written using-directive's target (Kiln's
-    /// `using-directive` row the directive holds): `spell` toward the nominee, or
-    /// `unseen` with its cause.
+    /// `using-directive` row the directive holds), or the target of an alias at the
+    /// movers' view: `spell` toward the nominee, or `unseen` with its cause.
     fn target_respell(
         &self,
         anchor: Option<usize>,
@@ -2038,7 +2063,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if anchor.is_some() {
             return None;
         }
-        let d = holder::using_directive_of(self.ast, terminal)?;
+        let alias =
+            holder::namespace_alias_of(self.ast, terminal).filter(|d| self.aliases.contains_key(d));
+        let d = alias.or_else(|| holder::using_directive_of(self.ast, terminal))?;
         if self.targets.get(&d) != Some(&terminal) {
             return None;
         }
@@ -2065,7 +2092,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // is not walked here: `denotes` leaves its route's declarations to the
         // first name that walks through the directive.
         let block = self.block_directive(d);
-        if !block && (self.udirs.contains_key(&d) || applied.is_empty()) {
+        if !block && alias.is_none() && (self.udirs.contains_key(&d) || applied.is_empty()) {
             return None;
         }
         // `denotes` walks the target once and records the answer; that walk's

@@ -1390,16 +1390,7 @@ fn directive_occurrence(
         return None;
     }
     w.directive_scope(d)?;
-    let pos = w.sm.line_col(w.sm.expansion_loc(w.ast.decls.get(d).loc()))?;
-    let file = (w.subject_path)(pos.file);
-    if file.is_empty() || pos.line == 0 || pos.col == 0 {
-        return None;
-    }
-    let site = slip_model::verdict::DirectiveSite {
-        file,
-        line: u64::from(pos.line),
-        column: u64::from(pos.col),
-    };
+    let site = nomination_site(w, d)?;
     let (whole, moved_parent) = if w.ns_refs.part.contains_key(&d) {
         let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
         // A rule can map a *different* namespace to the old key. Only
@@ -1418,6 +1409,60 @@ fn directive_occurrence(
         (u.key, false)
     };
     Some(crate::DirectiveOccurrence { whole, moved_parent, site })
+}
+
+fn nomination_site(w: &Walk<'_>, d: DeclId) -> Option<slip_model::verdict::DirectiveSite> {
+    let pos = w.sm.line_col(w.sm.expansion_loc(w.ast.decls.get(d).loc()))?;
+    let file = (w.subject_path)(pos.file);
+    if file.is_empty() || pos.line == 0 || pos.col == 0 {
+        return None;
+    }
+    Some(slip_model::verdict::DirectiveSite {
+        file,
+        line: u64::from(pos.line),
+        column: u64::from(pos.col),
+    })
+}
+
+/// `Output::aliases`: every occurrence of a written namespace-scope alias,
+/// with the digest its unit has when its target is read whole under the
+/// target's own key, so with the rule applied back to it.
+pub(crate) fn aliases(
+    w: &mut Walk<'_>,
+    written: &[crate::units::Written],
+) -> BTreeMap<Digest, Option<Vec<crate::AliasOccurrence>>> {
+    let mut out = BTreeMap::new();
+    for u in written.iter().filter(|u| u.kind == KeyKind::NamespaceAlias) {
+        let list = out.entry(u.key).or_insert_with(|| Some(Vec::new()));
+        if let Some(items) = list {
+            if let Some(occurrence) = alias_occurrence(w, u) {
+                items.push(occurrence);
+            } else {
+                *list = None;
+            }
+        }
+    }
+    out
+}
+
+fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate::AliasOccurrence> {
+    let d = u.entity?;
+    if u.cause().is_some()
+        || u.class != GroupClass::Declared
+        || w.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+    {
+        return None;
+    }
+    w.directive_scope(d)?;
+    let site = nomination_site(w, d)?;
+    let whole = if w.ns_refs.part.contains_key(&d) {
+        let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
+        let KeyRes::Key { id, cause: None, .. } = w.key(ns) else { return None };
+        whole_unit(w, u, d, u.read?, id)?.1
+    } else {
+        u.digest
+    };
+    Some(crate::AliasOccurrence { whole, site })
 }
 
 /// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace

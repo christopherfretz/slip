@@ -419,6 +419,14 @@ pub struct DirectiveOccurrence {
     pub site: slip_model::verdict::DirectiveSite,
 }
 
+/// One occurrence of a namespace-scope alias. The whole digest is for
+/// matching only, like [`DirectiveOccurrence::whole`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AliasOccurrence {
+    pub whole: Digest,
+    pub site: slip_model::verdict::DirectiveSite,
+}
+
 /// What a walk produces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
@@ -456,6 +464,8 @@ pub struct Output {
     /// WP-492: every written directive by key, including repeats. A missing
     /// identity or site on any occurrence excludes the entire key.
     pub directives: std::collections::BTreeMap<Digest, Option<Vec<DirectiveOccurrence>>>,
+    /// Every written namespace-scope alias by key, like `directives`.
+    pub aliases: std::collections::BTreeMap<Digest, Option<Vec<AliasOccurrence>>>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,

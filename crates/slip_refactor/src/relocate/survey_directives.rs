@@ -1189,7 +1189,13 @@ fn classify_directive_scope(
     DirectiveScope::Namespace(Vec::new())
 }
 
-fn alias_span_offsets(ast: &Ast, sm: &SourceManager, d: DeclId, name_len: u64) -> (u64, u64) {
+/// The place of alias `d` as its kind-24 row records it (`lo`, `hi`).
+pub(super) fn alias_span_offsets(
+    ast: &Ast,
+    sm: &SourceManager,
+    d: DeclId,
+    name_len: u64,
+) -> (u64, u64) {
     if let Some(ext) = ast.decl_extents.get(d) {
         let lo_loc =
             if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };

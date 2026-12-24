@@ -10,6 +10,7 @@ mod bodies;
 pub mod claims;
 mod judge;
 mod landings;
+mod nsalias;
 pub mod propose;
 pub mod recheck;
 pub mod rejected;
