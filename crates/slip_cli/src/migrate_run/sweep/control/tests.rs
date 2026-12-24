@@ -488,7 +488,6 @@ const UNIT: Digest = Digest([2; 32]);
 fn next_plan(
     p: &mut Projection,
     result: &protocol::Outcome<(), Measured>,
-    left: u64,
 ) -> (bool, Option<BTreeSet<Digest>>) {
     let asked = std::cell::RefCell::new(None);
     let again = with_basis("wp636-next-plan", |basis| {
@@ -498,7 +497,7 @@ fn next_plan(
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, left).is_some()
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
     });
     (again, asked.into_inner())
 }
@@ -522,7 +521,7 @@ fn wp636_only_a_search_without_a_step_left_makes_a_unit_stay() {
         let m = Measured { around, ..measured(&p, &[], &[]) };
         let asked = again.then(|| BTreeSet::from([UNIT]));
         let result = ended(m, stop, forward_stop);
-        assert_eq!(next_plan(&mut p, &result, 39), (again, asked), "{stop:?} {forward_stop}");
+        assert_eq!(next_plan(&mut p, &result), (again, asked), "{stop:?} {forward_stop}");
     }
 }
 
@@ -540,7 +539,7 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     p.pins.insert(tried);
     let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
     let kept = BTreeSet::from([UNIT, pinned]);
-    assert_eq!(next_plan(&mut p, &result, 39), (true, Some(kept.clone())));
+    assert_eq!(next_plan(&mut p, &result), (true, Some(kept.clone())));
     assert_eq!((&p.pins, &p.ladders), (&kept, &control));
 }
 

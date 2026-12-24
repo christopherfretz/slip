@@ -139,16 +139,16 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
 /// `count` functions, of which each stay makes the next one lose a name that
 /// only a read-only macro writes. No two errors exist at once.
 fn chain(count: usize) -> [String; 2] {
-    let mut dep = ONLY.to_owned();
-    let mut main =
-        "#include \"dep/dep.h\"\nnamespace legacy {\nint f0() { return K(); }\n".to_owned();
-    for i in 1..count {
-        dep += &format!("#define C{0}() f{0}()\n", i - 1);
-        main += &format!("int f{i}() {{ return C{}(); }}\n", i - 1);
-    }
     let last = count - 1;
-    main += &format!("}}\nint n();\nint main() {{ return legacy::f{last}() + n(); }}\n");
-    [dep, main]
+    let uses: Vec<_> = (0..last).map(|i| format!("#define C{i}() f{i}()\n")).collect();
+    let each: Vec<_> =
+        (0..last).map(|i| format!("int f{}() {{ return C{i}(); }}\n", i + 1)).collect();
+    let (uses, each) = (uses.concat(), each.concat());
+    let main = format!(
+        "#include \"dep/dep.h\"\nnamespace legacy {{\nint f0() {{ return K(); }}\n{each}}}\n\
+         int n();\nint main() {{ return legacy::f{last}() + n(); }}\n"
+    );
+    [format!("{ONLY}{uses}"), main]
 }
 
 /// Each function of a chain costs a search. If the chain is longer than the
@@ -177,7 +177,8 @@ fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
             assert_eq!(*cause, format!("diagnostic: legacy::f{i}()"));
         }
         let whole = causes[alone..].iter().map(|cause| cause.contains("all that m.cpp reads: "));
-        assert_eq!(Vec::from_iter(whole), vec![true; searches - 1 - alone], "{causes:?}");
+        let whole: Vec<_> = whole.collect();
+        assert_eq!(whole, vec![true; searches - 1 - alone], "{causes:?}");
         assert_eq!(run.side("movers").len(), 2, "{tag} {budget}");
     }
 }

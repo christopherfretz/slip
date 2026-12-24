@@ -23,10 +23,9 @@ impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
-    /// `left` is what the searches so far left of the budget. If no more is
-    /// left than what was held back, then all that the rejected readers read
-    /// stays: a chain of stays does not take from the run what it does not
-    /// touch.
+    /// The searches so far took `judges` of the budget. If no more is left than
+    /// what was held back, then all that the rejected readers read stays: a
+    /// chain of stays does not take from the run what it does not touch.
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
@@ -34,8 +33,9 @@ impl Projection {
         table: &Physical,
         basis: &Basis<'_>,
         driver: &Driver,
-        left: u64,
+        judges: u64,
     ) -> Option<u64> {
+        let left = basis.args.judge_rounds.saturating_sub(judges);
         let last = left > 0 && self.held_back(left) == 0;
         let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected)
@@ -113,10 +113,16 @@ impl Projection {
         [("stays".into(), stays)].into_iter().chain(refused)
     }
 
+    /// What the next search has of the `rounds` of the run.
+    pub(super) fn budget(&self, rounds: u64) -> u64 {
+        let left = rounds.saturating_sub(self.trace.judges);
+        if self.trace.stays.is_empty() { left } else { left - self.held_back(left) }
+    }
+
     /// What a search after a stay leaves of the `left` judgments, for a plan
     /// with a last stay: as many as the search before the latest stay took. If
     /// not as many are left beside them, nothing is held back.
-    pub(super) fn held_back(&self, left: u64) -> u64 {
+    fn held_back(&self, left: u64) -> u64 {
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
         let took = before.and_then(Value::as_u64).unwrap_or(1);
         if left >= 2 * took { took } else { 0 }
