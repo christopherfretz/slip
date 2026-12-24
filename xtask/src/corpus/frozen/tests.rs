@@ -1,5 +1,14 @@
 use slip_model::overlay::OverlayFile;
 
+#[path = "../../../../tests/common/executable.rs"]
+mod executable;
+#[allow(dead_code, reason = "only proc::tool is used by executable publication")]
+#[path = "../../../../tests/common/oracle.rs"]
+mod oracle;
+#[allow(dead_code, reason = "only proc::tool is used by executable publication")]
+#[path = "../../../../tests/common/proc.rs"]
+mod proc;
+
 use super::*;
 use crate::case_scratch::Scratch;
 use crate::corpus::build_env::Jobserver;
@@ -223,11 +232,11 @@ fn assert_part(error: &str, part: &str) {
     assert!(error.contains(part), "no `{part}` in: {error}");
 }
 
-/// Writes the shell script `path`.
+/// Writes the shell script `path` through the atomic executable-fixture
+/// publisher so concurrent forking tests cannot hold a writable descriptor on
+/// the script (`ETXTBSY`).
 fn script(path: &Path, text: &str) {
-    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(path, mode).unwrap();
+    executable::write_executable(path, format!("#!/bin/sh\n{text}\n")).unwrap();
 }
 
 const IMAGE: &str = "#define MADE 2\n// one\n#define VALUE 2\n// two\n#define FIXED 1\n";

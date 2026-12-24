@@ -31,7 +31,7 @@ pub use compose::LineCounts;
 #[doc(hidden)]
 #[doc(hidden)]
 pub use compose::{DirectiveScanWork, take_directive_scan_work};
-pub use patch::{CONTEXT, MYERS_CELLS, MYERS_WORK, patch};
+pub use patch::{CONTEXT, MYERS_CELLS, MYERS_WORK, line_spans, patch};
 pub use splice::splice;
 pub use write::{
     Blobs, JOURNAL_PATH, JournalStore, Recovered, Refused, Stat, Tree, WriteError, check_owned,

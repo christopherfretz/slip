@@ -71,8 +71,7 @@ impl Projection {
             let stop = Some("incomplete_verification");
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
-        let mut base_readers = report.migration_base_readers();
-        withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, overlay);
+        let base_readers = report.migration_base_readers();
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
             let stop = Some("pass_abandoned");
             return Judged { verdict, blame, stop, ..Judged::default() };

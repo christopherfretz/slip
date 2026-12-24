@@ -131,6 +131,102 @@ pub fn scan(bytes: &[u8], name: &[u8]) -> Vec<Hit> {
     out
 }
 
+/// A directive of a file as its raw tokens write it, or a `_Pragma` outside
+/// one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Directive {
+    /// The byte offset of its `#` (or of `_Pragma`).
+    pub lo: usize,
+    /// Its bytes, from there to the end of its last token.
+    pub text: Vec<u8>,
+    /// `#include` of a header name and no more.
+    pub literal_include: bool,
+    /// The name of a `#define` that spells no `_Pragma`.
+    pub defines: Option<Box<str>>,
+}
+
+impl Directive {
+    /// Whether the two say the same, the text of a `#define` after its name
+    /// apart.
+    #[must_use]
+    pub fn like(&self, other: &Directive) -> bool {
+        self.text == other.text || self.defines.is_some() && self.defines == other.defines
+    }
+}
+
+/// The directives of `bytes` in their order, with those in groups that a
+/// condition skips: every `#` that Kiln's lexer gives as the first token of a
+/// line, up to the last token of that line. `None`: the file is too large for
+/// Kiln's source manager.
+#[must_use]
+pub fn directives(bytes: &[u8], trigraphs: bool) -> Option<Vec<Directive>> {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("<scan>", text_of(bytes)).ok()?;
+    let interner = Interner::new();
+    let words = Words::new(&interner);
+    let [include, define, pragma] = ["include", "define", "_Pragma"].map(|w| interner.intern(w));
+    let mut opts = LexOptions::new(Std::Cxx26);
+    opts.trigraphs = trigraphs;
+    let base = sm.loc(file, 0);
+    let mut lx = Lexer::new(&sm, &interner, file, base, opts);
+    let mut header = HeaderState::default();
+    let mut out: Vec<Directive> = Vec::new();
+    // The kinds of the open directive's tokens, and its last byte.
+    let mut open: Option<(usize, usize, Vec<TokKind>)> = None;
+    let mut close = |open: &mut Option<(usize, usize, Vec<TokKind>)>| {
+        let Some((lo, hi, kinds)) = open.take() else { return };
+        let word = |i: usize, word: Symbol| kinds.get(i) == Some(&TokKind::Identifier(word));
+        let defines = match kinds.get(2) {
+            Some(&TokKind::Identifier(name))
+                if word(1, define) && !kinds.contains(&TokKind::Identifier(pragma)) =>
+            {
+                Some(interner.as_str(name).into())
+            }
+            _ => None,
+        };
+        let literal_include = word(1, include) && matches!(kinds[2..], [TokKind::HeaderName]);
+        out.push(Directive { lo, text: bytes[lo..hi].to_vec(), literal_include, defines });
+    };
+    loop {
+        if header.next_is_header_name() {
+            lx.set_mode(LexMode::HeaderName);
+            lx.set_in_directive(true);
+        }
+        let t = lx.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        if t.kind == TokKind::Eod {
+            lx.set_mode(LexMode::Normal);
+            header.line_ended();
+            continue;
+        }
+        lx.set_in_directive(false);
+        let Some(lo) = sm.same_entry_distance(base, t.span.lo) else { continue };
+        let Some(hi) = sm.same_entry_distance(base, t.span.hi) else { continue };
+        let (lo, hi) = (lo as usize, hi as usize);
+        header.see(&t, &words);
+        let first = t.has(TokFlags::START_OF_LINE);
+        // A `_Pragma` ends with its fourth token.
+        let whole = |kinds: &[TokKind]| kinds[0] == TokKind::Identifier(pragma) && kinds.len() == 4;
+        if open.as_ref().is_some_and(|(_, _, kinds)| {
+            whole(kinds) || first && kinds[0] != TokKind::Identifier(pragma)
+        }) {
+            close(&mut open);
+        }
+        if let Some((_, end, kinds)) = &mut open {
+            *end = hi;
+            kinds.push(t.kind);
+        } else if first && t.kind == TokKind::Punct(Punct::Hash)
+            || t.kind == TokKind::Identifier(pragma)
+        {
+            open = Some((lo, hi, vec![t.kind]));
+        }
+    }
+    close(&mut open);
+    Some(out)
+}
+
 /// The symbols the header-name rule looks at, in the scan's interner.
 struct Words {
     directives: [Symbol; 4],

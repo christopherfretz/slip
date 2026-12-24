@@ -14,3 +14,5 @@ pub use work_root::work_root;
 pub mod oracle;
 #[path = "../../../../tests/common/proc.rs"]
 pub mod proc;
+#[path = "../../../../tests/common/slot_server.rs"]
+pub mod slot_server;

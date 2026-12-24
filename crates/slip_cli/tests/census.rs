@@ -902,12 +902,16 @@ fn it_reads_as_many_units_at_once_as_the_options_and_the_job_server_allow() {
     // No token in the pipe: only the one that every process has.
     let server = format!("-j --jobserver-auth=fifo:{}", fifo.display());
     for (flags, at_once, warned) in
-        [("", 3, false), (server.as_str(), 1, false), ("-j --jobserver-auth=3,4", 3, true)]
+        [("", 3, false), (server.as_str(), 1, false), ("-j --jobserver-auth=3,4", 1, true)]
     {
         let (status, text) = tree.run_under(&[("MAKEFLAGS", flags)], &["-j", "3"]);
         assert_eq!(status, 0, "{text}");
         assert!(text.contains(&format!("at most {at_once} at once")), "{flags}: {text}");
-        assert_eq!(text.contains("not `--jobserver-auth=3,4`"), warned, "{flags}: {text}");
+        assert_eq!(
+            text.contains("cannot use the jobserver `--jobserver-auth=3,4`"),
+            warned,
+            "{flags}: {text}"
+        );
         fs::remove_dir_all(tree.out()).unwrap();
     }
 }

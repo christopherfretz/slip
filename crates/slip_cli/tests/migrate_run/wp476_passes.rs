@@ -984,12 +984,27 @@ fn wp710_both_passes_list_the_shifted_opener_in_the_closed_world() {
     shifted_opener("wp710-pass-opener", &[]);
 }
 
+/// A run that lists no unverified reader must not have lost one: `slip verify`
+/// accepts the published image in all three, c.cpp among them.
+fn every_reader_verifies(root: &Path, result: &Value) {
+    let mains = rows(result, "units").iter().map(|u| get_str(u, "main_path").unwrap());
+    let mut mains: Vec<_> = mains.map(|main| main.rsplit('/').next().unwrap()).collect();
+    mains.sort_unstable();
+    assert_eq!(mains, ["b.cpp", "c.cpp", "m.cpp"]);
+    assert_eq!(get_field(unit(result, "/c.cpp"), "frozen"), Some(&Value::Bool(false)));
+    let (code, report) = wp512_created::verify_report(root, result, "declared");
+    assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{report:?}");
+    let observers = report.get("observers").unwrap();
+    assert_eq!(get_u64(observers, "verified"), Some(3), "{observers:?}");
+}
+
 fn shifted_opener(tag: &str, world: &[&str]) {
     // The two shared.h edits need different passes. At the same time
     // m.cpp shortens the namespace by two bytes before the group that
     // c.cpp skips through the read-only chain. Its opener is already
     // shifted for pass 2, but the flat gate projects it from T(0).
     let root = test_root(tag);
+    let declared = root.join("declared");
     let hook = "#ifdef WRITE_HOOK
 namespace legacy { inline int hook(){return 2;} }
 #endif
@@ -1018,7 +1033,12 @@ namespace legacy { inline int hook(){return 2;} }
                 ("dep/d.h", "#include \"../hook.h\"\n"),
                 ("dep/nested.h", "// dependency\n"),
             ],
-            &[options, world, &["--no-old-spelling-aliases"]].concat(),
+            &[
+                options,
+                world,
+                &["--no-old-spelling-aliases", "--declared", declared.to_str().unwrap()],
+            ]
+            .concat(),
         )
     };
     let one = run(&["--site-ladders"]);
@@ -1034,8 +1054,28 @@ namespace legacy { inline int hook(){return 2;} }
 
     // Pass 1 is based on T(0). Both readings give identical judgments.
     let original = &rows(&one, "rounds")[0];
-    for key in ["publication", "site_ladders"] {
-        assert_eq!(first.get(key), original.get(key), "{key}");
+    assert_eq!(first.get("site_ladders"), original.get("site_ladders"));
+    // Only a run's last round has published something, so the readers named
+    // as published differ and are compared apart (WP-609).
+    let published = "published_not_verified";
+    let judged = |round: &Value| {
+        let Some(Value::Object(gate)) = round.get("publication") else { panic!("{round:?}") };
+        gate.iter().filter(|(key, _)| key != published).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(judged(first), judged(original));
+    // The skipped group is pending for c.cpp in the open world only. The closed
+    // world lets the group through and verifies c.cpp.
+    let last: &[&str] = if world.is_empty() { &[] } else { &["/c.cpp"] };
+    for (round, names) in [(original, last), (first, &[]), (second, last)] {
+        let gate = round.get("publication").unwrap();
+        if world.is_empty() {
+            assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
+        }
+        let readers = rows(gate, published);
+        assert_eq!(readers.len(), names.len(), "{readers:?}");
+        for (reader, name) in readers.iter().zip(names) {
+            assert!(get_str(reader, "main").unwrap().ends_with(name), "{reader:?}");
+        }
     }
     let gate = second.get("publication").unwrap();
     assert!(get_u64(gate, "verify_round") > get_u64(b, "judge_round"));
@@ -1051,6 +1091,9 @@ namespace legacy { inline int hook(){return 2;} }
         assert!(get_str(place, "file").unwrap().ends_with("/hook.h"));
         assert_eq!(get_u64(place, "line"), Some(4));
         assert!(rows(summary, "refutations").is_empty());
+    }
+    if world.is_empty() {
+        every_reader_verifies(&root, &result);
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+#define FUN ::acme::f"));

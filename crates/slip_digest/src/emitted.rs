@@ -23,6 +23,12 @@
 //!   conditions, although its initialisation is lazy.
 //! - A function is marked when it has the attribute `constructor`,
 //!   `destructor` or `used` (`Ast::inherited_attr`).
+//! - A definition a program can miss although nothing names its key anew
+//!   is marked too (WP-609): one with an assembler label (another
+//!   declaration may have the same), and that of a function which only the
+//!   instantiation of a class defines, by a friend declaration, while a
+//!   declaration outside every such class names it ([`befriended`]). So
+//!   is every unit of a collision (`units::collide`).
 //!
 //! The mark is set on the resolved unit `definition` of an entity of the
 //! definition class (`digest-kinds.md` §11.9), which exists when Kiln
@@ -41,7 +47,7 @@ use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, ExprId, QualType};
 
 use crate::demand::Property;
-use crate::units::Written;
+use crate::units::{Written, instantiated_outside_class, outside_only};
 use crate::walk::Walk;
 
 /// Steps through arrays and references [`destructed`] takes at most.
@@ -99,12 +105,12 @@ fn emits(w: &mut Walk<'_>, e: DeclId, rep: DeclId, def: DeclId, var: bool) -> bo
     let ast = w.ast;
     let has =
         |k: AttrKind| ast.inherited_attr(rep, k).is_some() || ast.inherited_attr(def, k).is_some();
-    if has(AttrKind::USED) {
+    if has(AttrKind::USED) || has(AttrKind::ASM_LABEL) || (!var && befriended(w, e, def)) {
         return true;
     }
-    // A function definition with `constructor`, `destructor` or `used`
-    // in its body or initialiser, at any depth (a local class's member
-    // function, a lambda's call operator): emitted with it.
+    // A function definition that is [`attributed`] in its body or
+    // initialiser, at any depth (a local class's member function, a
+    // lambda's call operator): emitted with it.
     let hit: Vec<DeclId> = {
         let hosts = hosts(w);
         [e, rep, def].into_iter().filter(|d| hosts.contains(d)).collect()
@@ -121,6 +127,32 @@ fn emits(w: &mut Walk<'_>, e: DeclId, rep: DeclId, def: DeclId, var: bool) -> bo
         return true;
     }
     !constant_initialised(w, e, rep, ty)
+}
+
+/// Whether function `e`, defined by `def`, or the function template it is a
+/// specialisation of, is defined by a friend declaration that instantiating
+/// a class made, and is also declared outside every such class: a call that
+/// is the same in both images then has a definition in one only.
+///
+/// Kiln instantiates a specialisation of such a template from the friend as
+/// the class template writes it, so there the instantiated class is seen in
+/// the template's own declarations.
+fn befriended(w: &Walk<'_>, e: DeclId, def: DeclId) -> bool {
+    let ast = w.ast;
+    if instantiated_outside_class(w, def) {
+        return !outside_only(w, e);
+    }
+    let Some((_, spec)) = ast.spec_info(e) else { return false };
+    let from = ast.instantiated_from(w.representative(e)).and_then(|p| ast.definition(p));
+    let friend = from.is_some_and(|d| {
+        let lexical = ast.decls.lexical_ctx(d);
+        lexical != ast.decls.get(d).ctx()
+            && lexical.is_some_and(|class| ast.decls.record(class).is_some())
+    });
+    let template = w.entity(spec.template);
+    friend
+        && w.chain(template).iter().any(|&d| instantiated_outside_class(w, d))
+        && !outside_only(w, template)
 }
 
 /// Whether variable `e` is known to be constant-initialised
@@ -317,19 +349,30 @@ fn designates(w: &Walk<'_>, mut e: ExprId) -> bool {
 
 /// Function `f` has the attribute `constructor`, `destructor` or `used`
 /// (`Ast::inherited_attr`).
-fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
-    let ast = w.ast;
-    let attr = |k: AttrKind| ast.inherited_attr(f, k).is_some();
+fn runs_or_used(w: &Walk<'_>, f: DeclId) -> bool {
+    let attr = |k: AttrKind| w.ast.inherited_attr(f, k).is_some();
     attr(AttrKind::CONSTRUCTOR) || attr(AttrKind::DESTRUCTOR) || attr(AttrKind::USED)
+}
+
+/// Function `f` has one of those attributes, or an assembler label (WP-609:
+/// a declaration of another name may have the same). For a block-scope
+/// declaration a label counts only where `f` has a definition here: else it
+/// names a function that is elsewhere. One of the attributes counts without
+/// it: the definition can inherit it although the front end does not join the
+/// two, as where a friend declaration comes between them. That refuses a move
+/// too many where no definition inherits it: the function is defined in
+/// another file or nowhere.
+fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
+    runs_or_used(w, f) || w.ast.inherited_attr(f, AttrKind::ASM_LABEL).is_some()
 }
 
 /// Rule 1 of the mark (`spec/digest.md` §11, "The mark"): the walk is
 /// about to write in place, into the stream of the unit being written,
 /// the definition of `f`, a member of a local type (a local class's
-/// member function at any depth, a closure's call operator). When `f` has
-/// `constructor`, `destructor` or `used`, it is recorded in the unit's
-/// state ([`crate::walk::UnitState::emits`]), which a key, a content
-/// digest, a candidate stream and a nested unit put aside with the rest
+/// member function at any depth, a closure's call operator). When `f` is
+/// [`attributed`], it is recorded in the unit's state
+/// ([`crate::walk::UnitState::emits`]), which a key, a content digest, a
+/// candidate stream and a nested unit put aside with the rest
 /// (`Walk::take_unit`). Nothing is recorded while numbering an owner,
 /// inside a key, a type digest or a profile, or in a stream whose local
 /// state is put aside (`local::detached`): these are no unit's own
@@ -358,11 +401,11 @@ pub(crate) fn written(w: &mut Walk<'_>, e: DeclId, emits: Vec<DeclId>) -> bool {
 }
 
 /// `digest.emitted.unplaced` (`spec/digest.md` §12): the local functions
-/// that are not templated, have a definition and have `constructor`,
-/// `destructor` or `used`, that neither way placed: rule 1 did not meet
-/// them in a unit's own stream, and no declaration around them is one the
-/// second way marked an entity for. Zero over every fixture; a shape that
-/// makes it non-zero is a mark too few the walk can see.
+/// that are not templated, have a definition and are [`attributed`], that
+/// neither way placed: rule 1 did not meet them in a unit's own stream, and
+/// no declaration around them is one the second way marked an entity for.
+/// Zero over every fixture; a shape that makes it non-zero is a mark too few
+/// the walk can see.
 pub(crate) fn unplaced(w: &mut Walk<'_>) -> u64 {
     let ast = w.ast;
     let mut n = 0;
@@ -408,14 +451,18 @@ fn climb(w: &Walk<'_>, d: DeclId, mut at: impl FnMut(DeclId) -> bool) {
 }
 
 /// The second way of the mark: the declarations around a local function
-/// with the attribute `constructor`, `destructor` or `used` ([`climb`]).
+/// that is [`attributed`] ([`climb`]).
 /// Built once per walk.
 fn hosts<'w>(w: &'w mut Walk<'_>) -> &'w HashSet<DeclId> {
     if w.emitted_hosts.is_none() {
         let ast = w.ast;
         let mut set = HashSet::new();
         for d in ast.decls.ids() {
-            if ast.decls.function(d).is_none() || !w.is_local(d) || !attributed(w, d) {
+            if ast.decls.function(d).is_none()
+                || !w.is_local(d)
+                || !attributed(w, d)
+                || (!runs_or_used(w, d) && crate::units::defining_decl(w, d).is_none())
+            {
                 continue;
             }
             // A declaration met again ends the climb: what is above it is

@@ -99,3 +99,8 @@ but `verified` writes nothing unless an `--allow-…` option says what may
 be accepted, and the lines after `state` say why. The same run as
 separate stages is `slip map`, `slip reduce`, `slip check` and `slip
 apply` (`spec/edits.md` §10).
+
+`world: closed` says which builds the answer is for. Slip answers for the
+builds your compilation database shows. A build it does not show (another
+`-D`, another include order) is outside the answer unless you run with
+`--open-world`, which holds back what such a build could change.

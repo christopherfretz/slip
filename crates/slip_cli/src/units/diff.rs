@@ -20,6 +20,7 @@ use crate::commands::{self, Failure, Result};
 use crate::image::Side;
 use crate::skipped_includes::SkippedIncludes;
 use crate::verify_cmd::{MapRead, last_shards, read_map_shard, this_runs_shard};
+use crate::verify_job::openers::Before;
 use crate::worker::post::{Loaded, reads};
 use crate::{status, verify_job, worker};
 
@@ -138,13 +139,13 @@ fn replay(
         })
         .map_err(input)?;
     let left = checked("pre", &pre, &before, fields)?;
-    let right = match post_fields(store, &params, observer, &post, &openings, key) {
+    let right = match post_fields(store, &params, observer, (&pre, &post), &openings, key) {
         // The store does not say whether the run selected every command, so
         // whether its closed world held. The stored TU digest tells: a walk
         // that does not have it is never printed.
         Err(closed) if may_hold => {
             params.skipped_includes = SkippedIncludes::new(false);
-            post_fields(store, &params, observer, &post, &openings, key)
+            post_fields(store, &params, observer, (&pre, &post), &openings, key)
                 .map_err(|open| neither_world(closed, open))?
         }
         right => right?,
@@ -170,7 +171,7 @@ fn post_fields(
     store: &Store,
     params: &verify_job::Params,
     observer: &Observer,
-    post: &Shard,
+    (pre, post): (&Shard, &Shard),
     openings: &[ExistingOpening],
     key: Digest,
 ) -> Result<Fields> {
@@ -187,7 +188,15 @@ fn post_fields(
     // The stored walk's rows of skipped includes are in its TU digest (WP-242).
     options.resolve_skipped_includes |= !params.declared.rules().is_empty();
     let named = params.skipped_includes.owned_named(params.declared.files(), &params.image);
-    let policy = params.skipped_includes.policy(&named);
+    let before = Before::new(
+        &params.image,
+        observer,
+        pre.round,
+        pre.inputs.as_deref(),
+        None,
+        params.declared.files(),
+    );
+    let policy = params.skipped_includes.policy(&named, &before);
     let (after, fields) = params
         .image
         .parse_unit(

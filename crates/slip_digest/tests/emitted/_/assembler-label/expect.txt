@@ -1,0 +1,2 @@
+marked-a Reg<int>::r()::<definition>
+marked-a Reg<int>::v::<definition>

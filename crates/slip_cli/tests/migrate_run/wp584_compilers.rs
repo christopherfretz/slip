@@ -7,6 +7,11 @@
 //! does that. Clang 19, and with it the front end, drops the explicit one and
 //! selects the other.
 //!
+//! The ladders and the engine do not publish the third one, and not because of
+//! the overload either: verify cannot decide the lambda. Without a lambda every
+//! mode publishes the image (`explicit_constraint` and `explicit_deduction` of
+//! `common/failed_lookup.rs`).
+//!
 //! No mode publishes the first two now, and not because of the overload: the
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
@@ -115,7 +120,13 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
             let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
             let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
             assert!(!rows.is_empty(), "{at}");
-            assert!(rows.iter().all(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+            assert!(rows.iter().any(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+            // The generic lambda with the constraint is not recorded completely,
+            // and its recorded part differs.
+            let known = [Some("Changed"), Some("DerivedIndeterminate")];
+            assert!(rows.iter().all(|r| known.contains(&kind(r))), "{at}: {rows:?}");
+            let finding = |r: &&Value| get_str(r, "reason") == Some("finding");
+            assert!(rows.iter().all(finding), "{at}: {rows:?}");
         } else {
             let ladders = !mode.is_empty();
             assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");

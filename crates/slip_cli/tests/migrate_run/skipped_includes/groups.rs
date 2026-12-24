@@ -29,14 +29,15 @@ fn reader(macros: &str, group: &str) -> Program<'static> {
     program
 }
 
-/// The openers the summary lists as let through: line, column, answer.
-fn groups(summary: &Value) -> Vec<(u64, u64, &str)> {
+/// The openers the summary lists as let through for the reader `first`: line,
+/// column, answer.
+pub(super) fn groups<'s>(summary: &'s Value, first: &str) -> Vec<(u64, u64, &'s str)> {
     let said = summary.get("skipped_includes").and_then(|s| s.get("groups"));
     let rows = said.and_then(Value::as_array).unwrap_or_default();
     rows.iter()
         .map(|row| {
             assert!(get_str(row, "file").unwrap().ends_with("/dep/dep.h"), "{row:?}");
-            assert!(get_str(row, "first").unwrap().ends_with("/m.cpp"), "{row:?}");
+            assert!(get_str(row, "first").unwrap().ends_with(first), "{row:?}");
             let number = |name| get_u64(row, name).unwrap();
             assert_eq!(number("observers"), 1, "{row:?}");
             (number("line"), number("column"), get_str(row, "answer").unwrap())
@@ -88,7 +89,7 @@ fn a_group_that_an_owned_macro_skips_is_published_and_listed() {
             let name = format!("{name}-{}", if listed { "all" } else { "one" });
             program.every(&name, &[], |what, did| {
                 did.is_published(what, (5, 5));
-                assert_eq!(groups(&did.summary), [(line, 1, "closed world")], "{what}");
+                assert_eq!(groups(&did.summary, "/m.cpp"), [(line, 1, "closed world")], "{what}");
                 let said = format!("/dep/dep.h:{line}:1 turns on an owned macro in 1 observer(s)");
                 assert!(did.text.contains(&said), "{what}: {}", did.text);
                 did.rests_on_the_declaration(what, 1, 0);
@@ -103,7 +104,7 @@ fn a_group_that_an_owned_macro_skips_is_published_and_listed() {
 fn a_group_that_an_owned_macro_skips_stops_a_judged_reader_open_world() {
     for (name, program, line) in unchanged() {
         program.every(&format!("{name}-open"), OPEN, |what, did| {
-            assert!(groups(&did.summary).is_empty(), "{what}");
+            assert!(groups(&did.summary, "/m.cpp").is_empty(), "{what}");
             did.rests_on_the_declaration(what, 0, 0);
             let carried = did.summary.get("carried_pending").and_then(Value::as_array).unwrap();
             let [row] = carried else { panic!("{what}: {carried:?}") };

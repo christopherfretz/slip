@@ -17,6 +17,7 @@
 //! post-image does not parse), or the job's `Err`.
 
 mod expansions;
+pub(crate) mod openers;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -227,12 +228,23 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
     let mut work = slip_model::VerifyWork::default();
+    let before_image = openers::Before::new(
+        &params.image,
+        observer,
+        params.pre,
+        pre.as_ref()
+            .filter(|p| p.shard.outcome.status == Status::Ok)
+            .and_then(|p| p.shard.inputs.as_deref()),
+        pre.as_ref().map(|p| &p.buffers),
+        params.declared.files(),
+    );
     let walk = VerifyWalk {
         ladders,
         store,
         params,
         observer,
-        pre,
+        pre: pre.as_ref(),
+        before: &before_image,
         active_openings: &active_openings,
         declared_sites,
         work: &mut work,
@@ -240,7 +252,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let before = observer_frontend_runs();
     let (mut shard, judged) =
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
-    work.frontend_runs += observer_frontend_runs() - before;
+    work.frontend_runs += observer_frontend_runs() - before + before_image.frontend_runs();
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
@@ -269,7 +281,9 @@ struct VerifyWalk<'a> {
     store: &'a Store,
     params: &'a Params,
     observer: &'a Observer,
-    pre: Option<Pre>,
+    pre: Option<&'a Pre>,
+    /// The before image, for the directives that the change could turn.
+    before: &'a openers::Before<'a>,
     active_openings: &'a [ExistingOpening],
     declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
@@ -329,6 +343,10 @@ fn compare_live(
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    if through.is_some() && slip_digest::has_linker_text(input) {
+        let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: 1 });
+    }
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     let unverifiable_now =
         |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
@@ -353,7 +371,7 @@ fn compare_live(
     let Some(pre_digests) = pre.shard.digests.as_ref() else {
         return unverifiable_now(post, "pre-image: the map shard has no digests");
     };
-    let guards = step_2_guards(params, observer, &pre, post_inputs, lookups, through.as_ref());
+    let guards = step_2_guards(params, observer, pre, post_inputs, lookups, through.as_ref());
     if let Some(reason) = guards {
         return unverifiable_now(post, &reason);
     }
@@ -387,8 +405,7 @@ fn compare_live(
         AtSums::Equal => {
             if let Some(t) = through.as_mut().filter(|t| t.body.needs_pre()) {
                 post.reparsed += 1;
-                let Some(answers) =
-                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay())?
+                let Some(answers) = t.body.equal_sums(observer, params, pre, t.loaded.overlay())?
                 else {
                     return unverifiable_now(
                         post,
@@ -436,7 +453,7 @@ fn compare_live(
         walk.work,
         observer,
         params,
-        &pre,
+        pre,
         &g,
         &post.digests,
         &post.relaxed_units,
@@ -556,6 +573,11 @@ fn compare_live(
         let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
         post.counters.push(Counter { name, value: nominated });
     }
+    // WP-609: read by the publication gate alone.
+    if comparison.recorded_part_differs > 0 {
+        let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: comparison.recorded_part_differs });
+    }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(
         &outcome::dropped_directives(
@@ -585,7 +607,7 @@ fn compare_live(
     let mut sides = (None, None);
 
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named);
+    let policy = params.skipped_includes.policy(&named, walk.before);
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
@@ -942,7 +964,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named);
+    let policy = params.skipped_includes.policy(&named, walk.before);
     let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
@@ -1096,7 +1118,7 @@ fn overlay_walk(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named);
+    let policy = params.skipped_includes.policy(&named, walk.before);
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(Some(loaded.overlay()));
     let relax_on = relaxed_active_with_edits(&params.declared, &edits);
@@ -3692,6 +3714,7 @@ mod tests {
             params: &params,
             observer: &observer,
             pre: None,
+            before: &openers::Before::new(&params.image, &observer, 0, None, None, None),
             active_openings: &[],
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),

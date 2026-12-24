@@ -47,6 +47,21 @@ pub(super) fn run_with_standard(
     run_fixture(root, limit, source, policy, additional, (options, standard), |_| {})
 }
 
+/// The same, of a run that ends with exit 1.
+pub(super) fn run_that_stops(
+    root: &Path,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    standard: &str,
+) -> Value {
+    let (code, said, summary) =
+        run_to_end(root, "", source, policy, additional, (options, standard), |_| {});
+    assert_eq!(code, 1, "{said}");
+    summary
+}
+
 pub(super) fn run_configured(
     root: &Path,
     limit: &str,
@@ -59,7 +74,7 @@ pub(super) fn run_configured(
     run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
 }
 
-fn run_fixture(
+pub(super) fn run_fixture(
     root: &Path,
     limit: &str,
     source: &str,
@@ -68,6 +83,22 @@ fn run_fixture(
     (options, standard): (&[&str], &str),
     configure: impl FnOnce(&Path),
 ) -> Value {
+    let (code, said, summary) =
+        run_to_end(root, limit, source, policy, additional, (options, standard), configure);
+    assert_eq!(code, 0, "{said}");
+    summary
+}
+
+/// The exit code of a run, its output and its summary.
+fn run_to_end(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    (options, standard): (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> (i32, String, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -115,9 +146,10 @@ fn run_fixture(
         args.extend([flag.into(), path.into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{out}\n{err}");
-    fs::write(root.join("stdout"), out).unwrap();
-    json::parse(&fs::read(summary).unwrap()).unwrap()
+    fs::write(root.join("stdout"), &out).unwrap();
+    let said = format!("{out}\n{err}");
+    let summary = fs::read(&summary).unwrap_or_else(|_| panic!("no summary: {said}"));
+    (code, said, json::parse(&summary).unwrap())
 }
 
 fn count(summary: &Value, name: &str) -> u64 {

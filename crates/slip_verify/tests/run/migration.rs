@@ -1,5 +1,7 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
+use std::collections::BTreeMap;
+
 use slip_model::FileRef;
 use slip_model::agreement::{How, Named, Use};
 use slip_model::digests::GroupClass;
@@ -8,7 +10,7 @@ use slip_model::ownership::Pending;
 use slip_model::relaxed::{Accepted, CHANGED_PREMISE, ChangedSite};
 use slip_model::result::RunReason;
 use slip_model::spellings::{Failed, Span, Spellings};
-use slip_model::verdict::VerdictKind;
+use slip_model::verdict::{Finding, VerdictKind};
 use slip_verify::ownership::OwnershipFoldResult;
 use slip_verify::run::migration::{
     CandidateReading, CandidateSite, JudgeInput, MigrationReason, MigrationTier, MigrationVerdict,
@@ -16,9 +18,9 @@ use slip_verify::run::migration::{
 };
 
 use super::{
-    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, existing_declared,
-    existing_report, existing_shard, finding, header, key, mismatch, tier_shard, unparsed_shard,
-    verified,
+    Declared, Digest, FindingKind, MAP_OK, Phase, Report, RunVerdict, Shard, Status, d,
+    existing_declared, existing_report, existing_shard, finding, header, key, mismatch, tier_shard,
+    unparsed_shard, verified,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -103,6 +105,21 @@ pub(super) fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
         overlay: IMAGE,
         sites,
     }
+}
+
+/// Adds `shard` with the reader's map shard, whose inputs were `original`,
+/// each a file of its own.
+fn add_from(report: &mut Report, position: u64, mut shard: Shard, original: &[&OverlayFile]) {
+    shard.binding.as_mut().unwrap().overlay = Some(IMAGE);
+    let mut pre = shard.clone();
+    (pre.phase, pre.round, pre.binding, pre.verdict) = (Phase::Map, 0, None, None);
+    let input = |f: &&OverlayFile| FileRef {
+        path: f.path.clone(),
+        size: f.pre.size,
+        content: f.pre.content,
+    };
+    pre.inputs = Some(original.iter().map(input).collect());
+    report.add_unchanged_with_job_at(position, &shard.observer, MAIN, Some(&shard), MAP_OK, &pre);
 }
 
 fn site(readers: &[(u8, SiteAnswer)]) -> CandidateSite {
@@ -219,43 +236,171 @@ fn unattributed_rejections_are_counted_per_reader() {
     assert_eq!(judged.unattributed, [d(1)].into());
 }
 
-/// WP-264 (spec/migrate.md §8 step 2): the gate reverts the unit that holds
-/// a key only for a `mismatch` reader's listed direct finding (`changed`,
-/// `removed`, `added`). A reader whose only finding on the brought unit is
-/// indeterminate or derived names no key there, so the gate freezes it and
-/// does not revert the unit. This test goes through `Report::add_at`, where the
-/// report builds the gate's keys.
+/// WP-264, WP-609 (spec/migrate.md §8 step 2): the gate reverts the unit that
+/// holds a key only for a `mismatch` reader's listed definite finding. An
+/// indeterminate one names no key there. This test goes through
+/// `Report::add_at`, where the report builds the gate's keys.
 #[test]
-fn wp264_report_names_a_brought_unit_only_by_a_direct_finding() {
+fn wp264_report_names_a_brought_unit_only_by_a_definite_finding() {
     let keys_of = |findings: Vec<_>| {
         let mut report = report(false, false);
         add_parse(&mut report, 0, mismatch(1, findings));
         add_bound(&mut report, 1, verified(2));
         report.migration_finding_keys().remove(&d(1)).unwrap_or_default()
     };
-    for kind in [
-        FindingKind::Indeterminate,
-        FindingKind::DerivedChanged,
-        FindingKind::DerivedIndeterminate,
-        FindingKind::DerivedOnlyPre,
-        FindingKind::DerivedOnlyPost,
-    ] {
-        let mut only = finding(kind, 3, "/s/shared.h", "brought");
-        match kind {
-            FindingKind::DerivedOnlyPre => only.post = None,
-            FindingKind::DerivedOnlyPost => only.pre = None,
-            _ => {}
-        }
-        let keys = keys_of(vec![only]);
+    for kind in INDETERMINATE {
+        let keys = keys_of(vec![finding(kind, 3, "/s/shared.h", "brought")]);
         assert!(keys.is_empty(), "{kind:?} names no unit for the revert: {keys:?}");
     }
-    for kind in [FindingKind::Changed, FindingKind::Removed, FindingKind::Added] {
+    for kind in DEFINITE {
         let keys = keys_of(vec![
-            finding(kind, 3, "/s/shared.h", "brought"),
-            finding(FindingKind::DerivedChanged, 5, "/s/shared.h", "S<int>"),
+            one_sided(finding(kind, 3, "/s/shared.h", "brought")),
             finding(FindingKind::Indeterminate, 4, "/s/shared.h", "unknown"),
+            finding(FindingKind::DerivedIndeterminate, 5, "/s/shared.h", "S<int>"),
         ]);
         assert_eq!(keys, [key(3)].into(), "{kind:?} names its unit, nothing else does");
+    }
+}
+
+/// The kinds that say that something changed (`spec/migrate.md` §8).
+const DEFINITE: [FindingKind; 6] = [
+    FindingKind::Changed,
+    FindingKind::Removed,
+    FindingKind::Added,
+    FindingKind::DerivedChanged,
+    FindingKind::DerivedOnlyPre,
+    FindingKind::DerivedOnlyPost,
+];
+/// The kinds that say that something was not recorded.
+const INDETERMINATE: [FindingKind; 2] =
+    [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
+
+/// A one-sided derived finding has one unit only.
+fn one_sided(mut finding: Finding) -> Finding {
+    match finding.kind {
+        FindingKind::DerivedOnlyPre => finding.post = None,
+        FindingKind::DerivedOnlyPost => finding.pre = None,
+        _ => {}
+    }
+    finding
+}
+
+/// The report read its one shard as a comparison, and did not refuse the
+/// shard as one that disagrees with itself.
+fn assert_compared(report: &Report) {
+    let json = report.to_json();
+    let observers = json.get("observers").unwrap();
+    assert_eq!(observers.get("mismatch").unwrap().as_u64(), Some(1));
+}
+
+/// WP-609: the gate rejects by every kind that says that something changed,
+/// also when the finding is on an operand or a substitution unit, whose name
+/// is no entity's. It rejects by no kind that says that something was not
+/// recorded, and then the report names what was not. A changed row that the
+/// reader's own tier accepted at its site does not reject either, also when
+/// the run has no outcome, as here where a closed world is asked for and
+/// another reader is missing.
+#[test]
+fn wp609_the_gate_rejects_every_changed_row_and_names_the_others() {
+    use slip_model::Counter;
+    use slip_verify::run::SITES_ACCEPTED_COUNTER;
+    let judge = |findings: Vec<Finding>, waived: bool| {
+        let mut report = report(waived, false);
+        let mut shard = mismatch(1, findings);
+        if waived {
+            shard.by_outcome = tier_shard(1, 1, true).by_outcome;
+            for name in ["verify.outcome.waived", SITES_ACCEPTED_COUNTER] {
+                shard.counters.push(Counter { name: name.to_owned(), value: 1 });
+            }
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        add_parse(&mut report, 0, shard);
+        assert_compared(&report);
+        let rejected = report.migration_definite_rejections().rejected.contains(&d(1));
+        (rejected, report.migration_reader_findings().remove(&d(1)))
+    };
+    for kind in DEFINITE {
+        for name in ["f<int>", "f<int>::<operands>", "<substitution>"] {
+            let row = one_sided(finding(kind, 3, "/s/shared.h", name));
+            assert!(judge(vec![row], false).0, "{kind:?} on {name}");
+        }
+    }
+    let accepted = finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "f<int>");
+    assert!(!judge(vec![accepted], true).0, "accepted at its site");
+    for kind in INDETERMINATE {
+        let row = finding(kind, 3, "/s/shared.h", "f<int>");
+        let other = finding(kind, 4, "/s/shared.h", "f<char>");
+        let (rejected, found) = judge(vec![row.clone(), other], false);
+        assert!(!rejected, "{kind:?} is evidence");
+        let found = found.expect("the reader is not verified");
+        assert_eq!(found.kinds.into_values().collect::<Vec<_>>(), [2]);
+        assert_eq!(found.causes.into_values().sum::<u64>(), 2);
+        let changed = finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "g<int>");
+        assert!(judge(vec![changed, row], false).0, "a changed row beside {kind:?}");
+    }
+}
+
+/// WP-609: an indeterminate row rejects if verify counted its recorded part
+/// as different, and the report names that apart from the changed rows. The
+/// count decides, not the digests of the row: a row of one image has two
+/// different ones as well. A shard whose own tier waived the row has none.
+#[test]
+fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
+    use slip_model::Counter;
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    for kind in INDETERMINATE {
+        for (differs, waived, rejects) in
+            [(0, false, false), (1, false, true), (1, true, false), (0, true, false)]
+        {
+            // This tier waives a derived row only.
+            if waived && kind == FindingKind::Indeterminate {
+                continue;
+            }
+            let mut shard = mismatch(1, vec![finding(kind, 3, "/s/shared.h", "f<int>")]);
+            if waived {
+                shard.by_outcome = tier_shard(1, 1, true).by_outcome;
+                shard.counters.push(Counter { name: "verify.outcome.waived".into(), value: 1 });
+            }
+            if differs > 0 {
+                let name = RECORDED_PART_COUNTER.to_owned();
+                shard.counters.push(Counter { name, value: differs });
+                shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            // Waived in a run without an outcome: the tier is the reader's own.
+            let mut report = report(waived, false);
+            add_parse(&mut report, 0, shard);
+            assert_compared(&report);
+            let case = format!("{kind:?}, {differs} differ, waived {waived}");
+            let rejected = report.migration_definite_rejections().rejected.contains(&d(1));
+            assert_eq!(rejected, rejects, "{case}");
+            let found = report.migration_reader_findings().remove(&d(1));
+            let named = found.is_some_and(|f| f.kinds.contains_key("recorded_part_differs"));
+            assert_eq!(named, rejects, "{case}");
+        }
+    }
+}
+
+/// WP-609: a definition that is not recorded completely and stands in one
+/// image only is listed with its unit's key, by which the run finds the edit
+/// to take back. A unit that is the same in both images is not.
+#[test]
+fn wp609_the_unit_of_a_definition_of_one_image_is_listed() {
+    use slip_model::Counter;
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    for before in [false, true] {
+        let kind = FindingKind::DerivedIndeterminate;
+        let mut one_sided = finding(kind, 3, "/s/shared.h", "hook(int)");
+        *(if before { &mut one_sided.post } else { &mut one_sided.pre }) = None;
+        let mut same = finding(kind, 4, "/s/shared.h", "f<int>");
+        same.post = same.pre;
+        let mut shard = mismatch(1, vec![one_sided.clone(), same]);
+        shard.counters.push(Counter { name: RECORDED_PART_COUNTER.to_owned(), value: 1 });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut report = report(false, false);
+        report.enable_ladder_findings();
+        add_parse(&mut report, 0, shard);
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(3)].into());
+        assert_eq!(report.ladder_findings(&d(1)), [one_sided]);
     }
 }
 
@@ -870,7 +1015,7 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
     assert_observer_tiers(&judged.observers, [Some(MigrationReason::PatternResidue), None]);
 }
 
-/// WP-255: the publication gate admits a mismatch only when every direct finding
+/// WP-255: the publication gate admits a mismatch only when every definite finding
 /// is a dropped nomination Kiln clears (`verify.findings.nominations_clear`). A
 /// nomination it does not clear (removed or added, an alias, witnesses reaching a
 /// moved declaration, an inexact answer) is rejected like any other finding.
@@ -894,19 +1039,22 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
         let out = report.migration_definite_rejections();
         (out.rejected.contains(&d(1)), out.nomination_only.contains(&d(1)))
     };
-    // Every direct finding a cleared dropped nomination: not rejected.
+    // Every definite finding a cleared dropped nomination: not rejected.
     assert_eq!(gate(vec![directive(3)], 1, 1), (false, true));
     assert_eq!(gate(vec![directive(3), directive(4)], 2, 2), (false, true));
     // A nomination Kiln does not clear: rejected.
     assert_eq!(gate(vec![directive(3)], 1, 0), (true, false));
     assert_eq!(gate(vec![directive(3), directive(4)], 2, 1), (true, false));
-    // Another direct finding beside a cleared one: rejected.
-    let other = finding(FindingKind::Changed, 5, "/s/main.cpp", "f");
-    assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
+    // Another definite finding beside a cleared one, a derived one too
+    // (WP-609): rejected.
+    for kind in [FindingKind::Changed, FindingKind::DerivedChanged] {
+        let other = finding(kind, 5, "/s/main.cpp", "f");
+        assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
+    }
 }
 
 #[test]
-fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request() {
+fn wp465_ladder_findings_retain_definite_keys_and_both_locations_only_on_request() {
     use slip_model::verdict::{Site, Where};
 
     let at = |column| Site {
@@ -925,18 +1073,20 @@ fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request()
         if enabled {
             report.enable_ladder_findings();
         }
-        let direct = vec![first.clone(), second.clone()];
-        let mut findings = direct.clone();
-        findings.push(finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "c"));
+        // WP-609: a changed derived row is definite too.
+        let derived = finding(FindingKind::DerivedChanged, 3, "/s/shared.h", "c");
+        let definite = vec![first.clone(), second.clone(), derived];
+        let mut findings = definite.clone();
+        findings.push(finding(FindingKind::Indeterminate, 6, "/s/shared.h", "f"));
         add_parse(&mut report, 0, mismatch(1, findings));
-        let indirect = vec![
-            finding(FindingKind::DerivedChanged, 4, "/s/shared.h", "d"),
+        let evidence = vec![
             finding(FindingKind::Indeterminate, 5, "/s/shared.h", "e"),
+            finding(FindingKind::DerivedIndeterminate, 4, "/s/shared.h", "d"),
         ];
-        add_parse(&mut report, 1, mismatch(2, indirect));
-        assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2)].into());
+        add_parse(&mut report, 1, mismatch(2, evidence));
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(1), key(2), key(3)].into());
         assert!(report.ladder_findings(&d(2)).is_empty());
-        assert_eq!(report.ladder_findings(&d(1)), if enabled { direct.as_slice() } else { &[] });
+        assert_eq!(report.ladder_findings(&d(1)), if enabled { definite.as_slice() } else { &[] });
     }
 }
 
@@ -945,6 +1095,7 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
     for changed in [false, true] {
         let mut report = Report::new(header(vec![], 2), &Declared::none());
         report.enable_migration_verdicts();
+        report.migration_edits(false);
         let content = Content { size: 10, content: CONTENT };
         let shared =
             OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
@@ -965,6 +1116,7 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
                 residue: vec![],
             },
         );
+        report.identities(BTreeMap::from([(FILE.to_vec(), (1, 1)), (extra.path.clone(), (1, 2))]));
         let input_file = |f: &OverlayFile| FileRef {
             path: f.path.clone(),
             size: f.post.size,
@@ -972,10 +1124,10 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         };
         let mut first = with_spellings(verified(1), 1, &[0], &[]);
         first.inputs = Some(vec![input_file(&shared)]);
-        add_bound(&mut report, 0, first);
+        add_from(&mut report, 0, first, &[&shared]);
         let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
         second.inputs = Some(vec![input_file(&shared), input_file(&extra)]);
-        add_bound(&mut report, 1, second);
+        add_from(&mut report, 1, second, &[&shared, &extra]);
         let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
         trial.location.lo = 5;
         trial.location.hi = 7;
@@ -993,6 +1145,40 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         );
         trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}
+
+/// The post-image may have stopped including an original input. In a normal
+/// run withdrawal undoes all writes to the reader's files before retirement,
+/// so the inconsistent evidence is given to the report itself.
+#[test]
+fn wp463_original_input_missing_from_post_still_counts() {
+    for changed in [false, true] {
+        let mut report = Report::new(header(vec![], 2), &Declared::none());
+        report.enable_migration_verdicts();
+        report.migration_edits(false);
+        let pre = Content { size: 4, content: CONTENT };
+        let post = if changed { Content { size: 4, content: d(0xcd) } } else { pre };
+        let file = OverlayFile { path: b"/a.h".to_vec(), pre, post, spans: vec![] };
+        report.overlay(
+            IMAGE,
+            &Overlay {
+                edits: d(0xaa),
+                files: vec![file.clone()],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            },
+        );
+        report.identities(BTreeMap::from([(file.path.clone(), (1, 1))]));
+        for (position, original) in [(0, &[&file][..]), (1, &[])] {
+            let mut shard = verified(position as u8 + 1);
+            shard.inputs = Some(vec![]);
+            add_from(&mut report, position, shard, original);
+        }
+        let expected = if changed { vec![d(2)] } else { vec![d(1), d(2)] };
+        assert_eq!(report.migration_base_readers(), expected.into_iter().collect());
     }
 }
 
