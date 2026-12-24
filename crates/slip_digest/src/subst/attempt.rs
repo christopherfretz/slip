@@ -133,14 +133,37 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         // namespace, stays with the routes below.
         let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
         for (ns, bringers) in adl.namespaces_with_bringers() {
-            let mut key = Stream::new();
-            scope(w, &mut key, ns);
-            s.absorb_stream(&key);
-            let key = key.as_bytes();
-            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
-                all.extend_from_slice(bringers);
-            } else {
-                scopes.push((key.to_vec(), bringers.to_vec()));
+            // THROWAWAY MUTANT WP-755: the entry in its bringer's view.
+            let global = w.ast.decls.get(ns).kind() == DeclKind::TranslationUnit;
+            let mut groups: Vec<(Option<bool>, Vec<DeclId>)> = Vec::new();
+            if mutant("set") && !global && w.ns_rules() {
+                for &b in bringers {
+                    let v = Some(w.entity_view(b));
+                    match groups.iter_mut().find(|(g, _)| *g == v) {
+                        Some((_, all)) => all.push(b),
+                        None => groups.push((v, vec![b])),
+                    }
+                }
+            }
+            if groups.is_empty() {
+                groups.push((None, bringers.to_vec()));
+            }
+            for (view, bringers) in groups {
+                let mut key = Stream::new();
+                match view {
+                    Some(v) => {
+                        key.opt(true);
+                        w.write_ns_in_view(&mut key, ns, v, None);
+                    }
+                    None => scope(w, &mut key, ns),
+                }
+                s.absorb_stream(&key);
+                let key = key.as_bytes();
+                if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+                    all.extend_from_slice(&bringers);
+                } else {
+                    scopes.push((key.to_vec(), bringers));
+                }
             }
         }
         let mut namespaces = Vec::with_capacity(scopes.len());
@@ -173,6 +196,21 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
     }
 }
 
+fn mutant(what: &str) -> bool {
+    std::env::var("SLIP_MUT_ADL").map_or(true, |v| v.split(',').any(|x| x == what))
+}
+
+fn route_scope(w: &mut Walk<'_>, s: &mut Stream, ns: DeclId, found: DeclId) {
+    let global = w.ast.decls.get(ns).kind() == DeclKind::TranslationUnit;
+    if mutant("route") && !global && w.ns_rules() {
+        let view = w.entity_view(found);
+        s.opt(true);
+        w.write_ns_in_view(s, ns, view, None);
+    } else {
+        scope(w, s, ns);
+    }
+}
+
 fn scope(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId) {
     let global = w.ast.decls.get(decl).kind() == DeclKind::TranslationUnit;
     s.opt(!global);
@@ -202,10 +240,10 @@ fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
     let refs = &w.ast.written_refs;
     w.write_found_ref(s, w.entity(route.found));
     match route.kind {
-        RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
-        RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
+        RouteKind::Ordinary { scope: d, .. } => route_scope(w, s.uv(1), d, route.found),
+        RouteKind::AdlNamespace { ns } => route_scope(w, s.uv(2), ns, route.found),
         RouteKind::AdlFriend { class } => w.write_ref(s.uv(3), class),
-        RouteKind::Qualified { ns, .. } => scope(w, s.uv(4), ns),
+        RouteKind::Qualified { ns, .. } => route_scope(w, s.uv(4), ns, route.found),
         RouteKind::Member { class } => w.write_ref(s.uv(5), class),
     }
     w.write_refs(s, refs.route_udirs(route));
