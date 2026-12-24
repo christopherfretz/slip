@@ -1,0 +1,8 @@
+$ nm --defined-only const_variable_template.o
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T _Z1uv
+0000000000000000 b _Z1vIiE
+$ nm --defined-only const_variable_template.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T u()
+0000000000000000 b v<int>

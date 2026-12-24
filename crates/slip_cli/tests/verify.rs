@@ -3016,10 +3016,12 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
         cmd.extend(args);
         let out = f.slip(&cmd);
-        // Limit (iii) is indeterminate since WP-216 (D2): not verified.
+        // A skipped include of an owned file is indeterminate: not verified.
         assert_eq!(out.code(), Some(1), "jobs={jobs}: {out:?}");
         assert!(
-            out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+            out.stdout.contains(
+                "ownership pending unsupported ownership/skipped-include-of-owned-file at "
+            ),
             "jobs={jobs}: {out:?}"
         );
         let mut rep = json::parse(&std::fs::read(f.path(rep_name)).unwrap()).unwrap();
