@@ -2164,6 +2164,8 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
+    // After the counting, which its keys are no use for.
+    let c_homes = crate::c_homes::collect(&mut w, &written, counting.as_ref());
     let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -2176,7 +2178,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
-    let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
+    let imports = crate::rule_use::imports(counting.as_ref(), &mut w, pp);
     let finished =
         crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e), &|e| {
             crate::query::no_ownership_row(w.ast.decls.get(e).kind())
@@ -2230,6 +2232,7 @@ fn run_decided<R>(
         rebuilt,
         existing_use,
         token_homes,
+        c_homes,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
         attempts: Vec::new(),

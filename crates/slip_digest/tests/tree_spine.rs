@@ -771,6 +771,45 @@ fn spine_root_equals_stored_tree_digest() {
     });
 }
 
+/// digest §15, context facts (WP-622): the root of a C-linkage entity's tree
+/// tells which of its declarations share a namespace. The same declarations
+/// in one namespace, or in one of another name, are the same tree.
+#[test]
+fn a_tree_tells_the_namespaces_of_a_c_entity_apart() {
+    let root = |kind: &str, first: &str, second: &str| {
+        let decl = |ns: &str| match kind {
+            "function" => format!("namespace {ns} {{ extern \"C\" void e(int); }}\n"),
+            _ => format!("namespace {ns} {{ extern \"C\" int e; }}\n"),
+        };
+        let mut roots = ["c++20", "c++23"].map(|std| {
+            parse_cpp(&(decl(first) + &decl(second)), std, |p| {
+                let e = p
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        matches!(p.ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var)
+                    })
+                    .expect("the entity");
+                with_ctx(p, |ctx| {
+                    let tree = ctx.entity_tree(e);
+                    assert_eq!(tree.cause, None, "{kind} {first} {second} {std}");
+                    tree.t_root
+                })
+            })
+        });
+        roots.sort_unstable();
+        assert_eq!(roots[0], roots[1], "{kind} {first} {second}");
+        roots[0]
+    };
+    for kind in ["function", "variable"] {
+        let together = root(kind, "a", "a");
+        assert_eq!(root(kind, "b", "b"), together, "{kind}: renamed together");
+        assert_ne!(root(kind, "a", "b"), together, "{kind}: parted");
+        assert_eq!(root(kind, "b", "a"), root(kind, "a", "b"), "{kind}: names do not count");
+    }
+}
+
 // ===========================================================================
 // 10. spine-of-another-entity-rejected
 #[test]
@@ -5253,7 +5292,7 @@ fn fr4_n_d4_spine_of_another_version_refused_by_name() {
         assert_eq!(bytes[0], SPINE_WIRE_VERSION);
         assert_eq!(Spine::decode(&bytes).unwrap(), sp);
         // N-F3 (fix round 6): every earlier version, 2 and 3 included.
-        for v in [0u8, 1, 2, 3, SPINE_WIRE_VERSION + 1, 0xFF] {
+        for v in [0u8, 1, 2, 3, 4, SPINE_WIRE_VERSION + 1, 0xFF] {
             bytes[0] = v;
             let e = Spine::decode(&bytes).unwrap_err();
             assert_eq!(e, TreeError::Version(v));

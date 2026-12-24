@@ -3414,6 +3414,13 @@ mod wp532;
 #[path = "migrate_run/wp557_using_shadow.rs"]
 mod wp557_using_shadow;
 
+#[path = "migrate_run/wp622_c_linkage.rs"]
+mod wp622_c_linkage;
+#[path = "migrate_run/wp622_defaults.rs"]
+mod wp622_defaults;
+#[path = "migrate_run/wp622_programs.rs"]
+mod wp622_programs;
+
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
 #[path = "migrate_run/wp630_block_scope.rs"]
@@ -3483,6 +3490,18 @@ mod lost_calls;
 
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
+
+#[path = "migrate_run/dependency_friends.rs"]
+mod dependency_friends;
+
+#[path = "migrate_run/dependency_friend_programs.rs"]
+mod dependency_friend_programs;
+
+#[path = "migrate_run/dependency_friend_readers.rs"]
+mod dependency_friend_readers;
+
+#[path = "migrate_run/dependency_c_callers.rs"]
+mod dependency_c_callers;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

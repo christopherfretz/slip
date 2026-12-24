@@ -1,0 +1,3 @@
+# C language linkage in rebuilt old_dep.h is read-only (WP-118 R2.2): no rule counts it. Owned, the entity is left in `legacy` and counts (WP-622).
+changed L
+declares old_dep.h rule 1 mapped 0 left 0 left_kept 1

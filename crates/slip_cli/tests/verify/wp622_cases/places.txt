@@ -1,0 +1,538 @@
+=== definition and declaration change places
+want changed one::e(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" constexpr int e(int); }
+namespace two { extern "C" constexpr int e(int a) { return a; } }
+namespace legacy { template<class T, int V = two::e(T{7})> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" constexpr int e(int a) { return a; } }
+namespace two { extern "C" constexpr int e(int); }
+namespace acme { template<class T, int V = two::e(T{7})> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return acme::m(); }
+=== function read outside a template
+want changed one::e(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" constexpr int e(int); }
+namespace two { extern "C" constexpr int e(int a) { return a; } }
+namespace legacy { int m() { return __builtin_constant_p(two::e(7)) ? 1 : 2; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" constexpr int e(int a) { return a; } }
+namespace two { extern "C" constexpr int e(int); }
+namespace acme { int m() { return __builtin_constant_p(two::e(7)) ? 1 : 2; } }
+int main() { return acme::m(); }
+=== variable
+want changed one::k
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern const int k; } }
+namespace two { extern "C" { extern const int k = 7; } }
+namespace legacy { template<class T, int V = two::k + sizeof(T)> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern const int k = 7; } }
+namespace two { extern "C" { extern const int k; } }
+namespace acme { template<class T, int V = two::k + sizeof(T)> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return acme::m(); }
+=== variable read outside a template
+want changed one::k
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern const int k; } }
+namespace two { extern "C" { extern const int k = 7; } }
+namespace legacy { int m() { return __builtin_constant_p(two::k) ? 1 : 2; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern const int k = 7; } }
+namespace two { extern "C" { extern const int k; } }
+namespace acme { int m() { return __builtin_constant_p(two::k) ? 1 : 2; } }
+int main() { return acme::m(); }
+=== function that is not constexpr
+want changed one::w(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int w(int a); }
+namespace two { extern "C" int w(int a) { return a; } }
+namespace legacy { int m() { return two::w(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int w(int a) { return a; } }
+namespace two { extern "C" int w(int a); }
+namespace acme { int m() { return two::w(1); } }
+int main() { return acme::m(); }
+=== variable that is not const
+want changed one::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v; } }
+namespace two { extern "C" { int v = 3; } }
+namespace legacy { int m() { return two::v; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { int v = 3; } }
+namespace two { extern "C" { extern int v; } }
+namespace acme { int m() { return two::v; } }
+int main() { return acme::m(); }
+=== attribute `gnu::const`
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" [[gnu::const]] int f(int); }
+namespace legacy { int m() { return two::f(1) + two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" [[gnu::const]] int f(int); }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1) + two::f(1); } }
+int main() { return acme::m(); }
+=== attribute `gnu::pure`
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" [[gnu::pure]] int f(int); }
+namespace legacy { int m() { return two::f(1) + two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" [[gnu::pure]] int f(int); }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1) + two::f(1); } }
+int main() { return acme::m(); }
+=== attribute `deprecated`
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" [[deprecated]] int f(int); }
+namespace legacy { int m() { return two::f(1) + two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" [[deprecated]] int f(int); }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1) + two::f(1); } }
+int main() { return acme::m(); }
+=== attribute `gnu::weak`
+want changed one::f()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(); }
+namespace two { extern "C" [[gnu::weak]] int f(); }
+namespace legacy { int m() { return two::f ? 1 : 2; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" [[gnu::weak]] int f(); }
+namespace two { extern "C" int f(); }
+namespace acme { int m() { return two::f ? 1 : 2; } }
+int main() { return acme::m(); }
+=== attribute `gnu::weak` of a variable
+want changed one::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v; } }
+namespace two { extern "C" { [[gnu::weak]] extern int v; } }
+namespace legacy { int m() { return &two::v ? 1 : 2; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { [[gnu::weak]] extern int v; } }
+namespace two { extern "C" { extern int v; } }
+namespace acme { int m() { return &two::v ? 1 : 2; } }
+int main() { return acme::m(); }
+=== attribute `gnu::aligned` of a variable
+want changed one::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern char v; } }
+namespace two { extern "C" { [[gnu::aligned(16)]] extern char v; } }
+namespace legacy { int m() { return __alignof__(two::v); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { [[gnu::aligned(16)]] extern char v; } }
+namespace two { extern "C" { extern char v; } }
+namespace acme { int m() { return __alignof__(two::v); } }
+int main() { return acme::m(); }
+=== attribute of a parameter
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" int f([[gnu::unused]] int); }
+namespace legacy { int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f([[gnu::unused]] int); }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== array bound
+want changed one::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v[]; } }
+namespace two { extern "C" { extern int v[3]; } }
+namespace legacy { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[]; } }
+namespace acme { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return acme::m(); }
+=== array bound, the other way
+want changed one::v
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[]; } }
+namespace legacy { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern int v[]; } }
+namespace two { extern "C" { extern int v[3]; } }
+namespace acme { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return acme::m(); }
+=== definition with an attribute
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" [[gnu::const]] int f(int); }
+namespace two { extern "C" int f(int a) { return a; } }
+namespace legacy { int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int a) { return a; } }
+namespace two { extern "C" [[gnu::const]] int f(int); }
+namespace acme { int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== `inline` and the definition
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" inline int f(int a) { return a; } }
+namespace legacy { int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" inline int f(int a) { return a; } }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== `inline` and the definition, the other one called
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" inline int f(int a) { return a; } }
+namespace legacy { int m() { return one::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" inline int f(int a) { return a; } }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return one::f(1); } }
+int main() { return acme::m(); }
+=== `inline`, defined by a third
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" inline int f(int); }
+namespace three { extern "C" int f(int a) { return a; } }
+namespace legacy { int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" inline int f(int); }
+namespace two { extern "C" int f(int); }
+namespace three { extern "C" int f(int a) { return a; } }
+namespace acme { int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== `inline` variable
+want changed one::f
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int f; } }
+namespace two { extern "C" { inline int f = 3; } }
+namespace legacy { int m() { return two::f; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { inline int f = 3; } }
+namespace two { extern "C" { extern int f; } }
+namespace acme { int m() { return two::f; } }
+int main() { return acme::m(); }
+=== aligned type of a variable
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { typedef char A __attribute__((aligned(16))); extern "C" { extern char f; } }
+namespace two { typedef char A __attribute__((aligned(16))); extern "C" { extern A f; } }
+namespace legacy { int m() { return __alignof__(two::f); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { typedef char A __attribute__((aligned(16))); extern "C" { extern A f; } }
+namespace two { typedef char A __attribute__((aligned(16))); extern "C" { extern char f; } }
+namespace acme { int m() { return __alignof__(two::f); } }
+int main() { return acme::m(); }
+=== section
+want changed one::f
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int f; } }
+namespace two { extern "C" { extern int f __attribute__((section("s"))); } }
+namespace legacy { int m() { return two::f; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern int f __attribute__((section("s"))); } }
+namespace two { extern "C" { extern int f; } }
+namespace acme { int m() { return two::f; } }
+int main() { return acme::m(); }
+=== visibility
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" __attribute__((visibility("hidden"))) int f(int); }
+namespace legacy { int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" __attribute__((visibility("hidden"))) int f(int); }
+namespace two { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== default argument
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace legacy { template<class T, class = decltype(two::f(T{}))> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace acme { template<class T, class = decltype(two::f(T{}))> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return acme::m(); }
+=== default argument added to the second
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace legacy { template<class T, class = decltype(two::f(T{}))> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace acme { template<class T, class = decltype(two::f(T{}))> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
+int main() { return acme::m(); }
+=== default argument that no call takes
+want changed one::f(int, int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace legacy { int m() { return two::f(1, 2); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace acme { int m() { return two::f(1, 2); } }
+int main() { return acme::m(); }
+=== default argument that no call takes added
+want changed one::f(int, int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace legacy { int m() { return two::f(1, 2); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace acme { int m() { return two::f(1, 2); } }
+int main() { return acme::m(); }
+=== closures as default arguments, called
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== the second closure edited, called
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 8; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== closures change places, called
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 7; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== closures as default arguments, not called
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== the second closure edited, not called
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 8; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== closures change places, not called
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 7; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== another equal closure is taken
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(); } }
+int main() { return acme::m(); }
+=== friend
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { struct U { }; extern "C" { int f(...); } }
+namespace two { struct U { }; extern "C" { struct S { friend int f(...); }; } }
+namespace legacy { template<class T> auto p(int) -> decltype(f(T{}), 1) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<two::U>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { struct U { }; extern "C" { struct S { friend int f(...); }; } }
+namespace two { struct U { }; extern "C" { int f(...); } }
+namespace acme { template<class T> auto p(int) -> decltype(f(T{}), 1) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<two::U>(0); } }
+int main() { return acme::m(); }
+=== block scope
+want changed legacy::m()
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { struct U { }; extern "C" { int f(...); } }
+namespace two { struct U { }; extern "C" { inline void h() { int f(...); } } }
+namespace legacy { template<class T> auto p(int) -> decltype(f(T{}), 1) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<two::U>(0); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { struct U { }; extern "C" { inline void h() { int f(...); } } }
+namespace two { struct U { }; extern "C" { int f(...); } }
+namespace acme { template<class T> auto p(int) -> decltype(f(T{}), 1) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<two::U>(0); } }
+int main() { return acme::m(); }
+=== every fact at its place
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+typedef char A __attribute__((aligned(16)));
+namespace legacy { extern "C" { int f(int); extern int v[]; extern int i; extern char a; int d(int, int); int c(int); int g(...); constexpr int e(int); extern const int k; } }
+namespace two { extern "C" { inline int f(int a) { return a; } extern int v[3]; inline int i = 3; extern A a; int d(int, int = 1); [[gnu::const]] int c([[gnu::unused]] int); struct S { friend int g(...); }; constexpr int e(int a) { return a; } extern const int k = 7; } }
+namespace legacy { int m() { return legacy::f(1) + two::f(1) + two::d(1) + two::c(1) + legacy::c(1) + two::e(1) + two::k; } }
+int main() { return legacy::m(); }
+--- post
+typedef char A __attribute__((aligned(16)));
+namespace acme { extern "C" { int f(int); extern int v[]; extern int i; extern char a; int d(int, int); int c(int); int g(...); constexpr int e(int); extern const int k; } }
+namespace two { extern "C" { inline int f(int a) { return a; } extern int v[3]; inline int i = 3; extern A a; int d(int, int = 1); [[gnu::const]] int c([[gnu::unused]] int); struct S { friend int g(...); }; constexpr int e(int a) { return a; } extern const int k = 7; } }
+namespace acme { int m() { return acme::f(1) + two::f(1) + two::d(1) + two::c(1) + acme::c(1) + two::e(1) + two::k; } }
+int main() { return acme::m(); }
+=== attribute, three namespaces
+want changed one::f(int)
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" [[gnu::const]] int f(int); }
+namespace two { extern "C" int f(int); }
+namespace three { extern "C" int f(int); }
+namespace legacy { int m() { return two::f(1) + two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int); }
+namespace two { extern "C" [[gnu::const]] int f(int); }
+namespace three { extern "C" int f(int); }
+namespace acme { int m() { return two::f(1) + two::f(1); } }
+int main() { return acme::m(); }

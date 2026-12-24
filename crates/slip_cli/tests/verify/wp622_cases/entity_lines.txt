@@ -1,0 +1,271 @@
+=== a function
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return legacy::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return acme::w(1); }
+=== a constant
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" constexpr int w(int a) { return a; } }
+int main() { int b[legacy::w(2)]; return sizeof b; }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" constexpr int w(int a) { return a; } }
+int main() { int b[acme::w(2)]; return sizeof b; }
+=== a default argument
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a = 3) { return a; } }
+int main() { return legacy::w(); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a = 3) { return a; } }
+int main() { return acme::w(); }
+=== a variable
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" { extern const int v = 3; } }
+int main() { int b[legacy::v]; return sizeof b; }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" { extern const int v = 3; } }
+int main() { int b[acme::v]; return sizeof b; }
+=== declared at block scope there too
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" { int w(int); int g() { int w(int = 4); return w(); } int w(int a) { return a; } } }
+int main() { return legacy::g(); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" { int w(int); int g() { int w(int = 4); return w(); } int w(int a) { return a; } } }
+int main() { return acme::g(); }
+=== from the global namespace
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; }
+extern "C" int w(int a) { return a; }
+int main() { return ::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return acme::w(1); }
+=== to the global namespace
+want verified
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return legacy::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; }
+extern "C" int w(int a) { return a; }
+int main() { return ::w(1); }
+=== another default argument
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a = 3) { return a; } }
+int main() { return legacy::w(); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a = 4) { return a; } }
+int main() { return acme::w(); }
+=== an overload of the target takes the call
+want changed main()
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { int w(long); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return legacy::w(1L); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { int w(long); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return acme::w(1L); }
+=== a stayer moves
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+stayer legacy::w(int)
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return legacy::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return acme::w(1); }
+=== one of two moves
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" int w(int); }
+int main() { return legacy::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" int w(int); }
+int main() { return acme::w(1); }
+=== the second is at block scope
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" { int g() { int w(int); return w(1); } } }
+int main() { return beta::g(); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" { int g() { int w(int); return w(1); } } }
+int main() { return beta::g(); }
+=== parted
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return legacy::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" int w(int); }
+int main() { return acme::w(1); }
+=== joined
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" int w(int a) { return a; } }
+namespace beta { extern "C" int w(int); }
+int main() { return beta::w(1); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" int w(int a) { return a; } }
+int main() { return acme::w(1); }
+=== the definition changes places
+want changed legacy::w(int)
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" constexpr int w(int a) { return a; } }
+namespace beta { extern "C" constexpr int w(int); }
+int main() { return __builtin_constant_p(legacy::w(1)); }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" constexpr int w(int); }
+namespace beta { extern "C" constexpr int w(int a) { return a; }; }
+int main() { return __builtin_constant_p(acme::w(1)); }
+=== the variable of two moves
+want changed legacy::v
+--- rule
+relocate legacy::M => acme :: =
+--- pre
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace legacy { struct M {}; extern "C" { int v = 3; } }
+namespace beta { extern "C" { extern int v; } }
+int main() { return beta::v; }
+--- post
+namespace legacy { struct Stay {}; }
+namespace acme { struct A {}; }
+namespace beta { int z(); }
+namespace acme { struct M {}; extern "C" { int v = 3; } }
+namespace beta { extern "C" { extern int v; } }
+int main() { return beta::v; }

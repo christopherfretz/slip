@@ -1658,7 +1658,9 @@ is: it decides nothing about a key. `slip declare` resolves the line in
 the pre-images with no rules and writes the key's **cover** into
 `Declared.kept`:
 
-- a key whose parent is a namespace or the root: the key;
+- a key whose parent is a namespace or the root, or whose entity has C
+  language linkage (§4.6 compares the namespaces of its declarations,
+  WP-622): the key;
 - a key that follows an owner (a specialisation keyed under its template,
   a member, an enumerator or a hidden friend keyed under its class, an
   entity keyed under a function): the nearest unit of its parent chain
@@ -1666,8 +1668,8 @@ the pre-images with no rules and writes the key's **cover** into
   cannot leave the owner's namespace (clang 19: "function template
   specialization of 'f' not in a namespace enclosing 'legacy'"), and
   removing it is a finding, so the owner's key, proved by §9.2, covers it;
-- any other key (a namespace, C language linkage or a builtin on the
-  chain, a chain with a link that has no record or that does not end
+- any other key (a namespace, an owner with C language linkage or a
+  builtin on the chain, a chain with a link that has no record or that does not end
   within the records' count): the key itself. §9.2 finds it `unfit` and
   the run is not verified.
 
@@ -1690,9 +1692,8 @@ and `unobserved_c_linkage_stayer_*` fixtures.)
 **C language linkage.** A C-linkage entity is a member of every namespace
 one of its declarations is in ([dcl.link]), and qualified lookup finds it
 only there ([namespace.qual]); its key holds no namespace, so one key
-cannot say where its declarations are. A C-linkage stayer is therefore
-`unfit` and the run is not verified, until the walk counts its
-declarations one by one (§8).
+cannot say where its declarations are. §9.2 finds the key `held`, and
+§4.6 holds each declaration to its place (WP-622).
 
 **Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
 "designated members"). Until then the harness's binder is fix-up (ledger
@@ -1849,8 +1850,8 @@ order; one that gives another rule with its match is `Duplicate`.
 
 **An entity with C language linkage.** Its key's parent is `c_linkage`
 whatever namespace declares it (`digest.md` §3), so moving it between
-namespaces changes no key: it needs no line; a line given is accepted and
-writes none. Renaming it does: for an
+namespaces changes no key, and it moves with the line of its namespace
+(§4.6). Renaming it needs a line of its own: for an
 `<entity>` whose `Key` has the parent `c_linkage`, the line's `<parent>`
 is resolved and checked like any other (it says where the declaration
 is, and a name that resolves to nothing is an error), and the rule is
@@ -1867,20 +1868,11 @@ C sources and the linker see of such a rename is §8's. Such a line's
 parent looks nothing up in the rules above (its rule does not depend on
 it), so it has no probe (**Order**). A line that moves the function
 without renaming it (`relocate legacy::c_fn(int) => acme :: c_fn`, or
-`=`) is the one that needs none: its parent is still resolved and
-checked, and it writes no rule (the rule would be an identity rule,
-which §2.1 refuses, and beside a rename of the function it would hide
-the rename, WP-111 review F1). `slip declare` says so on standard error,
-one note per such line (`spec/exec.md` §8.8); `Resolved.unwritten`
-lists their line numbers.
-
-Both answers to a line that changes no key are meant, and they differ
-for a reason. For an entity with C language linkage the line is a true
-statement about the source (the declaration moved) that needs no rule,
-because its key does not hold the namespace: a note, no rule. For any
-other entity a `relocate` whose target is its own source declares
-nothing (`relocate n::C => n :: =`): it is the error `Refused` (an
-identity rule).
+`=`) is `Refused` (WP-622). It could write only an identity rule, which
+§2.1 refuses and which would hide a rename of the function beside it
+(WP-111 review F1), and without a rule nothing says that the declarations
+move, so §4.6 would refuse the image the line describes. No mode of `slip
+migrate run` writes such a line: it writes the line of the namespace.
 
 **A namespace split in two.** A namespace rule says that the owned
 members of the namespace moved together. A namespace whose members went
@@ -1911,7 +1903,7 @@ lines, which are resolved last because they need the rules (and
 | `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept` (a stayer's cover included; two stayers of one cover, or a stayer and a `kept` line of it, are not `Duplicate`). Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule or enclosing (or equal to) a rule's target parent chain, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace or has no pre-image record (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule); `relocate` of an entity with C language linkage without a new name (above); or `existing` for a namespace matched by a `relocate` rule or enclosing (or equal to) a rule's target parent chain, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace or has no pre-image record (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -3501,6 +3493,57 @@ tests, grouping, insertion and carrier checks and own-write hull
 (`tree::site::held_sites`), the file test on both digest group lists
 (`Sites::unmappable`) and the fold into the tier
 (`verify_sites::decide`, `tier_with_sites`) are trusted with the job.
+
+### 4.6 The namespaces that declare an entity with C language linkage
+
+Two declarations of a function or variable with C language linkage and one
+name are one entity, whatever namespaces they are in ([dcl.link]/7). Its key
+names no namespace, so neither the key nor the rules say where the entity is
+declared. The comparison does (WP-622).
+
+A **home** of such an entity is a namespace that one of its declarations is
+in, the global namespace among them; a declaration at block scope counts for
+the namespace around the function. The walk lists the homes in the order in
+which the declarations first name them, each with whether the entity's
+definition is in it. The map shard holds the pre-image's lists (`c_homes`,
+`spec/model.md` §8); an entity that only the global namespace declares is
+left out. The verify walk makes the list of the post-image and gives each
+home the pre-image namespaces it **stands for**:
+
+- itself. Only a namespace that a rule takes the members out of, or that is
+  in one, does not, for an entity that the namespace rules move and a
+  declaration that they apply to (one in a dependency is not);
+- the namespace whose members the rules send to it, unless the entity's key
+  is in `Declared.kept` (a stayer).
+
+The entity's lists agree when they have one length and, position by
+position, the pre-image's namespace is one that the post-image's home stands
+for, and both or neither hold the definition. An entity without a list in
+the map shard agrees when every home of the post-image stands for the global
+namespace. A home without a determinate key stands for nothing.
+
+One entity may move without a rule that says so: where the declaration has no
+rule for a namespace and no line for the entity (a rule or a stayer), and one
+namespace declares it before and one after, only the definition is compared,
+because no second declaration exists for a name to find instead of the first.
+
+An entity of the pre-image whose lists do not agree is a `changed` finding
+with its key and file, and with neither digest: the two units may be equal.
+A `changed` finding of its digest is kept as it is, one per key. No line of
+the declaration exempts it, no cause is waived for it by step 5, and Rule S
+(§4.5) does not take it. An entity that only the post-image has is `added`
+already. The groups of such an entity are read although their sums agree
+(§4.1).
+
+This covers what one translation unit sees. What it is: a stayer that moved
+to another namespace, a mover left behind or moved elsewhere, a declaration
+added in or taken from a third namespace, and a definition that changes
+places with a declaration. GCC reads the last from the source: only the
+declaration that defines `e` gives a constant for `two::e(7)`. What belongs
+to one declaration beyond that is in the entity's digest at its place
+(`digest-kinds.md` §5.6, §10.1). Tests:
+`crates/slip_cli/tests/verify/wp622_cases/`, at C++17, C++20 and C++23;
+`wrong-images/wp622/`.
 
 ## 5. The verify job
 
@@ -5505,33 +5548,45 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
-  fix round 4, design 220r2 §1). A C-linkage entity is a member of every
-  namespace one of its declarations is in ([dcl.link]), and qualified
-  lookup finds it only there ([namespace.qual]); its key has no namespace
-  (`c_linkage`), so a run does not show where its declarations lie, in
-  either direction:
-  - a C-linkage entity the plan **keeps**, never accepted, in one of two
-    ways by the line that names it:
-    - a **`kept`** line: refused by `slip declare` (status 1, `Refused`:
-      "its key holds no namespace (C language linkage)", §2.3), so no
-      container is written and nothing is verified
-      (`unobserved_v19_c_linkage_kept`);
-    - a **`stayer`** line: taken by `slip declare`, which covers it with
-      its own key; §9.2 finds that key `unfit`, so the run is
-      `not_verified` (`kept unfit <key16> <name>`), the image right or
-      wrong (re-check d V1; `unobserved_c_linkage_stayer_*`, the hook test
-      `planner_c_linkage_stayer_is_rejected`);
-  - a C-linkage entity the plan **moves** and the image leaves behind in
-    the old namespace (or moves and the image declares elsewhere): not
-    shown. §9.2 does not count a C-linkage entity in `direct`, so the
-    image verifies (open item O1 of design 220r2).
-  Both close when §9.2 counts a C-linkage entity's declarations one by
-  one, each by the namespace chain of its own semantic context, and its
-  digest holds the set of namespaces that declare it (the C-linkage
-  package, design 220r2 §1). It depends on Kiln joining `extern "C"`
-  declarations of one function in two namespaces into one chain, each
-  keeping its own context (`slip_kiln` `tests/written.rs`,
-  `c_linkage_function_in_two_namespaces_is_one_chain`).
+  fix round 4, WP-622). A C-linkage entity is a member of every namespace
+  one of its declarations is in ([dcl.link]), and its key has no namespace
+  (`c_linkage`). §4.6 compares them, and an image that has a declaration in
+  another namespace than the declaration says is `changed`. What is left:
+  - No reader compares two declarations that no translation unit sees
+    together. That is right for a function and for a variable: a C-linkage
+    entity is one symbol, and a file that sees one declaration has one name
+    for it (`wrong-images/wp622/no-reader-sees-both`).
+  - A **`kept`** line is still refused by `slip declare` (status 1,
+    `Refused`: "its key holds no namespace (C language linkage)", §2.3,
+    `unobserved_v19_c_linkage_kept`). A **`stayer`** line is taken.
+  - A line of its own cannot move an entity (§2.3): without a new name it is
+    `Refused`; with one the rule says the name only, and an image that also
+    moves the declarations is `changed`, right or wrong. The line of the
+    namespace, beside it, says that they move.
+  - An array bound is taken from a declaration in another namespace: where
+    `one` declares `v[3]` before `two` declares `v[]`, the front end gives
+    `two::v` the type `int[3]`, and GCC and Clang `int[]` ([dcl.array]). An
+    edit that writes the bound in the second declaration is therefore
+    accepted, although `decltype(two::v)` changes (Kiln WP-5811;
+    `wp622_known_wrong_images_are_accepted`). In the other order the front
+    end agrees with them.
+  - A namespace that the rules make destination and source at once. Examples:
+    `relocate legacy => :: acme` beside `relocate acme => :: modern`; or
+    `relocate legacy::v2 => :: legacy` alone, where `legacy::v2::v2` exists. If
+    a read-only file declares the entity in it, that home of the post-image
+    stands for two of the pre-image: itself, and the one whose members the
+    rules send to it. An image where the owned definition joins the read-only
+    declaration and an owned declaration leaves it is therefore accepted,
+    although `w(7)` stops being a constant for GCC or becomes one (WP-742;
+    `wp622_known_wrong_images_are_accepted`). Only a declaration written by
+    hand has such rules: a migration has one rule, between two namespaces of
+    one parent (`to_parent` and `to_tail`, `spec/migrate.md` §4.6).
+  - A misplaced declaration in a file whose group equals the pre-image's by
+    its alternate sum only (§4.1): a using-directive or alias at namespace
+    scope names the moved namespace, and a dependency declares something in
+    the destination. The group has no unit list then, so the observer fails
+    and the verdict is `incomplete` (exit 4) where a `changed` finding is due
+    (WP-742; `wp622_limit_a_finding_is_due_where_a_group_has_no_unit_list`).
 - **Names Kiln did not record, under `verified-by-outcome`** (WP-342, §4
   step 5). The tier proves behaviour within the observer, not names: a
   lookup inside a substitution that Kiln counts in an account
@@ -6087,7 +6142,8 @@ shadow to its introducing declaration and target.
 A reader sets `resolved` only when Kiln records a selected lookup route
 through that shadow (including the selection for an instantiation) and
 the target's namespace chain was mapped by the same rule. An injected
-enumerator takes that chain from its enclosing enum. Presence among the
+enumerator takes that chain from its enclosing enum, an entity with C
+language linkage from each of its owned declarations. Presence among the
 candidates, a lookup that bypasses the import and a target that stayed
 in another namespace supply no such evidence. Nor does the first name of
 a member access on a type-dependent object (`Name` in `this->Name::m()`):
@@ -6215,8 +6271,8 @@ each entity whose mapped key is a kept key `K`, first match wins:
 
 | State | Condition | Effect |
 |---|---|---|
-| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace or the root: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `c_linkage`, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
-| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was | `kept_via(r)` for each such rule: the observer is stale |
+| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace, the root or `c_linkage`: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
+| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was (a key under `c_linkage` has none) | `kept_via(r)` for each such rule: the observer is stale |
 | `held` | otherwise: its own key `K`, nothing mapped; a dependency entity qualifies | none |
 
 and writes one `KeptUse` per kept key some entity has (`RuleUse.kept`).
@@ -6284,7 +6340,10 @@ pre-image lacks `K`, a post-image `K` is `added` unless `created`.
   clang 19 does, so no valid source leaves an owned guide behind and
   WP-111's `guide-of-owned-template-left` (whose post-image held one) is
   gone (`spec/landed/digest-kinds/WP-163.md`). An entity with C
-  language linkage has the parent `c_linkage` and is not counted. A
+  language linkage has the parent `c_linkage`: no namespace is a level of
+  its key, so it counts for no namespace rule, and a count of the
+  declarations that rules match would say nothing of one that none matches.
+  §4.6 compares them one by one. A
   namespace's own key is not counted in `direct` (the merge of §2.1);
   a namespace a rule matched counts in `via`, as before.
 - *`Declared.kept`* is compared with the entity's mapped key, the key it

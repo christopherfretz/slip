@@ -15,16 +15,16 @@ use slip_model::migrate::{
     DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
     DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
-    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts,
-    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
-    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
-    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature, policy_name,
+    FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PATH_FRIENDS,
+    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, HoldClass, HoldRoute,
+    HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberPlacement, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact,
+    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance,
+    ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun,
+    UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -72,6 +72,7 @@ fn base_map_shard() -> Shard {
         read_only_cuts: None,
         made_by: None,
         token_homes: None,
+        c_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -362,6 +363,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             holds.into_row(),
             future.clone(),
             pri.into_physical_friends_row(),
+            pri.into_path_friends_row(),
         ],
     );
     assert_eq!(blob.format, FACT_BLOB_FORMAT);
@@ -374,6 +376,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     assert_eq!(MembersFact::from_bytes(back.row(FACT_KIND_MEMBERS).unwrap()).unwrap(), mem);
     assert_eq!(PrimariesFact::from_bytes(back.row(FACT_KIND_PRIMARIES).unwrap()).unwrap(), pri);
     assert_eq!(back.row(FACT_KIND_PHYSICAL_FRIENDS), back.row(FACT_KIND_PRIMARIES));
+    assert_eq!(back.row(FACT_KIND_PATH_FRIENDS), back.row(FACT_KIND_PRIMARIES));
     assert_eq!(ExistingFact::from_bytes(back.row(FACT_KIND_EXISTING).unwrap()).unwrap(), ex);
     assert_eq!(
         UsedDeclaredOnlyFact::from_bytes(back.row(FACT_KIND_USED_DECLARED_ONLY).unwrap()).unwrap(),
@@ -414,10 +417,12 @@ fn fact_blob_and_payload_reader_guards() {
     e.uv(1).bytes(b"/src/a.h").count(2).uv(9).bytes(b"a").uv(8).bytes(b"b");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
-    // The physical-friend annotation uses the same validated wire payload as primaries.
-    let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_PHYSICAL_FRIENDS).bytes(&[0]);
-    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // The friend annotations use the same validated wire payload as primaries.
+    for kind in [FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PATH_FRIENDS] {
+        let mut e = Encoder::new();
+        e.uv(1).bytes(b"/src/a.h").count(1).uv(kind).bytes(&[0]);
+        assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    }
 
     // OwnershipFact: empty, unsorted, invalid bool, empty name, overlapping entities & local.
     let mut e = Encoder::new();

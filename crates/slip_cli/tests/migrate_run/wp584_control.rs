@@ -6,7 +6,7 @@ use super::wp571_split::{
     LADDERS, OPEN, Run, USER, migrate_at, migrate_limited, migrate_within, programs,
 };
 use super::wp636_stays::{
-    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays, values,
+    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays,
 };
 use super::*;
 
@@ -79,6 +79,11 @@ fn held_back<'a>(
 /// The ends of a run that has spent its judgments when the search rejects, so
 /// that no unit can stay (WP-636).
 const SPENT: [&str; 2] = ["budget", "budget_exhausted"];
+
+/// The rows of the one reader that a run without a stay ends `rejected` with.
+fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str, bool)> {
+    held_back(summary, patch, main, ["nothing_to_propose", "rejected"])
+}
 
 /// The rows of the reader that the first search rejected in `m.cpp`.
 fn first_rows(run: &Run) -> Vec<(&str, bool)> {
@@ -405,14 +410,14 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
 /// The one reader of the program is rejected for no reason but that verify
 /// does not accept it. The summary names it, with the judge's findings.
 fn stopped_by_verify_alone(run: &Run, name: &str) {
-    let c = control_at(&run.summary, "budget");
+    let c = control(&run.summary);
     let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
     assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
     assert_eq!(get_str(reader, "reasons"), Some("mismatch"), "{name}");
     let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
     assert!(kinds.contains(&Some("DerivedChanged")), "{name}: {kinds:?}");
     // The search and the publication each refuse the image.
-    let left = first_rows(run);
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
     assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
     let why = c.get("unpublished").unwrap();
     assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
@@ -495,55 +500,25 @@ fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
 
-/// `cf` is no unit of the plan, because the read-only file declares it too
-/// (WP-689).
-/// It moves with its opening, and nothing can make it stay: only `unrelated`
-/// does, and the image is rejected again.
-fn c_linkage(name: &str, otherwise: u8) -> Run {
-    let (main, dep) = c_linkage_files(otherwise);
-    let run = |rounds, mark: &str| {
-        let tag = format!("wp584-c-linkage-{name}-{mark}");
-        migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)
-    };
-    first_answer(
-        "c++23",
-        &Then {
-            stop: "rejected",
-            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::unrelated()"],
-            value: 4,
-        },
-        parts,
-        run,
-    )
-}
-
-fn c_linkage_files(otherwise: u8) -> (String, &'static str) {
-    let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
+fn found_by_argument(name: &str, otherwise: u8) -> Run {
+    let dep = "namespace acme { template <class T> int cf(T) { return 0; } }\n";
     let main = format!(
         "#include \"dep/dep.h\"
-namespace legacy {{ extern \"C\" int cf(int x, int y) {{ return x + y; }} }}
+namespace legacy {{ struct N {{}}; }}
 namespace app {{ template <class T> int f(T t) {{
-  if constexpr (requires {{ legacy::cf(t); }}) return {otherwise}; else return 4; }} }}
-int main() {{ return app::f(1); }}
+  if constexpr (requires {{ cf(t); }}) return {otherwise}; else return 4; }} }}
+int main() {{ return app::f(legacy::N{{}}); }}
 {UNRELATED}"
     );
-    (main, dep)
+    migrate(&format!("wp584-argument-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
 }
 
-/// The default argument of the C function's other declaration comes into
-/// view with the move, so a `requires` in a template changes its answer.
-/// The program returned 4, and the image that verify does not accept 3.
+/// The destination's function comes into view with the argument's type, so a
+/// `requires` in a template changes its answer. The program returned 4, and
+/// the image that verify does not accept 3.
 #[test]
-fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
-
-    // KNOWN WRONG, not wanted behaviour: a run without `--judged-control` or
-    // `--site-ladders` publishes that image.
-    let (main, dep) = c_linkage_files(3);
-    let root = test_root("wp584-c-linkage-ordinary");
-    let summary = run_with_standard(&root, "5", &main, "", &[("dep/dep.h", dep)], &[], "c++23");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    values("c++23", &root, &summary, [4, 3]);
+fn wp584_a_changed_requires_answer_is_not_published() {
+    stopped_by_verify_alone(&found_by_argument("wrong", 3), "found by argument");
 }
 
 /// A STATED LIMIT, not wanted behaviour. This image is right, since both
@@ -551,7 +526,7 @@ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
 /// not that nothing depends on it, so the control publishes nothing.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
+    stopped_by_verify_alone(&found_by_argument("right", 4), "equal answers");
 }
 
 /// One overload is read-only and stays, so the set's other members cannot

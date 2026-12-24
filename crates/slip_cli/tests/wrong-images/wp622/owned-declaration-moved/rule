@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+stayer legacy::hv(int)
+stayer template <class> int legacy::look(type-parameter-0-0)

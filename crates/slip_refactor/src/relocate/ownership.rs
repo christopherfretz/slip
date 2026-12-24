@@ -22,6 +22,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{QualLink, REF_INEXACT, RefRole, range_fault};
 use slip_kiln::kiln::pp::PpRecord;
@@ -491,11 +492,21 @@ pub(super) fn collect(
         // record it under its name, so the policy resolver finds `stay <pin>`. Only an
         // owned one: a dependency's is never a pinned mover, and recording it would add
         // an S1 stay no rule asked for.
-        let is_plain_unit = d == e
+        //
+        // An entity with C language linkage that a read-only file declares in the root is
+        // one too (WP-622): that declaration keeps its namespace, and every declaration of
+        // the entity must keep the namespace it shares with it. Its row is the read-only
+        // declaration's, so it is a dependency's, which stays (S1), whichever declaration
+        // comes first.
+        let c_linkage_of_dependency = ast.language_linkage(e) == LanguageLinkage::C
+            && !keys.owned(e)
+            && file_cache
+                .expansion_class(sm, ast.decls.get(d).loc())
+                .is_some_and(|(_, class)| class == FileClass::ReadOnly);
+        let is_plain_unit = ((d == e && keys.owned(e)) || c_linkage_of_dependency)
             && !is_spec
             && !is_guide
             && !is_internal_unit
-            && keys.owned(e)
             && namespace_scope_unit(ast, keys, d) == e;
         if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
             continue;

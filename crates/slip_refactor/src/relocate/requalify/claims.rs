@@ -699,7 +699,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             Ok(match session {
                 _ if !root_open => None,
                 Some(Ok(_)) => None,
-                Some(Err(refusal)) => Some(if refusal.decl.is_none() { "refused" } else { "refused_at_decl" }),
+                Some(Err(refusal)) => {
+                    Some(if refusal.decl.is_none() { "refused" } else { "refused_at_decl" })
+                }
                 None => Some("absent"),
             })
         };
