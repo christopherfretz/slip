@@ -1013,6 +1013,15 @@ mod tests {
         let good = || vec![job(observer, Some(id))];
         let empty = read(good(), binding);
         assert!(empty.pre.source.is_none() && empty.post.source.is_none());
+        {
+            use crate::verify_diagnostics::{Placement, write_placement};
+            write_placement(&dir, plan, &parsed, &Placement::default()).unwrap();
+            let run = record(good());
+            let lost = || lost_evidence(Some(&Sidecars::new(&dir, plan, &run)), id, &parsed, true);
+            assert!(lost(), "the points file is absent");
+            write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
+            assert!(!lost(), "both files are there");
+        }
         write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
         assert_eq!(read(good(), binding), place);
         assert_eq!(read(good(), slip_model::Binding { pre: 2, ..binding }), empty);

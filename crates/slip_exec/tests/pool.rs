@@ -2060,3 +2060,18 @@ fn s6_late_exec_variant_probes() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// A worker that exited with status 0 and whose answer is late is not the
+/// one that memory pressure decides on: its shard and evidence would be lost.
+#[test]
+fn zz_wp751_pressure_does_not_take_a_late_answer() {
+    let dir = scratch("zz-late-pressure");
+    let obs = observers(&["sleep:4000", "held:2500"]);
+    let sampler = FakeSampler::new(Mode::Constant(200 * MIB));
+    let mut opts = options(2, config(100 * MIB, Some(GIB)));
+    opts.sample_interval = Duration::from_millis(1000);
+    let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    let ends: Vec<_> = records_of(&s.run, &obs[1]).iter().map(|j| (j.attempt, j.end)).collect();
+    assert_eq!(ends, [(1, End::Completed)]);
+}
