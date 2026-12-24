@@ -1,0 +1,53 @@
+values: clang++-19 / clang++-22 / g++-13 / g++-14
+1a-own-type                                C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1a-own-type                                C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1b-dep-type                                C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1b-dep-type                                C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1c-stdtuple                                C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1c-stdtuple                                C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+1d-static-in-use                           C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+1d-static-in-use                           C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+1e-control-a-struct                        C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+1e-control-a-struct                        C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+1f-control-local                           C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+1f-control-local                           C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2a-pointer                                 C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2a-pointer                                 C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2b-parameter                               C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2b-parameter                               C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2c-defined-outside                         C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2c-defined-outside                         C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2d-defined-outside-header                  C++17 engine   exit 0 published: m.cpp, s.h, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2d-defined-outside-header                  C++23 engine   exit 0 published: m.cpp, s.h, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2e-in-a-directive                          C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2e-in-a-directive                          C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2f-enum                                    C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2f-enum                                    C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2g-class-of-the-dependency                 C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2g-class-of-the-dependency                 C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2h-first-declared-there                    C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2h-first-declared-there                    C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2i-nested-class-first-declared-inside      C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2i-nested-class-first-declared-inside      C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2j-the-same-and-used                       C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2j-the-same-and-used                       C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+2k-the-class-itself                        C++17 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+2k-the-class-itself                        C++23 engine   exit 1 unit_unknown published: nothing; 7/7/7/7 -> -
+3a-relative-two-nested                     C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+3a-relative-two-nested                     C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+3b-legacy-or-other-by-alias                C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+3b-legacy-or-other-by-alias                C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+3c-nested-legacy-hides                     C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+3c-nested-legacy-hides                     C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+3d-one-reader-has-a-dependency-part        C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+3d-one-reader-has-a-dependency-part        C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4a-alias-of-the-root                       C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4a-alias-of-the-root                       C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4b-alias-in-a-dependency                   C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+4b-alias-in-a-dependency                   C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+4c-owned-alias-both-sides                  C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4c-owned-alias-both-sides                  C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4d-type-alias-of-a-dependency-class        C++17 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+4d-type-alias-of-a-dependency-class        C++23 engine   exit 0 published: m.cpp, zz.cpp; 7/7/7/7 -> 7/7/7/7
+4e-alias-of-a-nested-dependency-namespace  C++17 engine   exit 0 published: nothing; 7/7/7/7 -> -
+4e-alias-of-a-nested-dependency-namespace  C++23 engine   exit 0 published: nothing; 7/7/7/7 -> -
