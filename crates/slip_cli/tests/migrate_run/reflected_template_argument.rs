@@ -214,7 +214,7 @@ fn qualified(from: &str, forms: &[&str], places: &[&str], inside: bool, argument
 #[test]
 fn a_qualified_type_is_right_in_every_form() {
     let stays = format!("#pragma once\nnamespace dep {{ {QUALIFIED} }}\n");
-    let shadowed = format!("{stays}namespace acme {{ namespace dep {{ {QUALIFIED} }} }}\n");
+    let shadowed = qualifier_taken();
     // In the last row nothing but `::dep` names the type inside `acme`.
     for (name, dep, from, inside, forms) in [
         ("moves-inside", "", "legacy", true, &FORMS[..]),
@@ -237,31 +237,44 @@ fn a_qualified_type_is_right_in_every_form() {
 /// is `acme::dep` there, which has all five. The engine does not offer the
 /// spelling `::dep::Class` for a name that has a qualifier already, so it
 /// refuses the program, as it does the same type as an argument without a
-/// reflection. The site ladders and the ordinary mode publish a right image.
+/// reflection.
 #[test]
 fn known_loss_a_type_whose_qualifier_is_taken_in_the_destination_is_refused() {
-    let stays = format!("#pragma once\nnamespace dep {{ {QUALIFIED} }}\n");
-    let dep = format!("{stays}namespace acme {{ namespace dep {{ {QUALIFIED} }} }}\n");
-    for (n, form) in FORMS[..5].iter().enumerate() {
-        for place in PLACES {
-            for (name, argument) in [("reflection", "^^"), ("type", "")] {
-                // Without a reflection `Alias` is `int` in both images.
-                if form.ends_with("Alias") && argument.is_empty() {
-                    continue;
-                }
-                let main = qualified("dep", &[form], &[place], true, argument);
-                let tag = format!("shadowed-{name}-{place}-{n}");
-                migrated(&tag, ENGINE, &dep, &main).refuses();
-                if argument.is_empty() {
-                    continue;
-                }
-                for mode in [LADDERS, ORDINARY] {
-                    let ran = migrated(&tag, mode, &dep, &main);
-                    assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
-                }
-            }
+    let dep = qualifier_taken();
+    for place in PLACES {
+        for (n, form) in FORMS[..5].iter().enumerate() {
+            let main = qualified("dep", &[form], &[place], true, "^^");
+            migrated(&format!("shadowed-{place}-{n}"), ENGINE, &dep, &main).refuses();
+        }
+        // The class as an argument without a reflection.
+        let main = qualified("dep", &FORMS[..1], &[place], true, "");
+        migrated(&format!("shadowed-type-{place}"), ENGINE, &dep, &main).refuses();
+    }
+}
+
+/// The site ladders and the ordinary mode publish a right image of the ten.
+/// The ladders do so in one program too. The ordinary mode publishes nothing
+/// for a program that has the type in a parameter and in a variable, with a
+/// reflection or without.
+#[test]
+fn a_type_whose_qualifier_is_taken_is_right_in_the_other_modes() {
+    let dep = qualifier_taken();
+    let moves = |tag: &str, mode, forms: &[&str], places: &[&str]| {
+        let ran = migrated(tag, mode, &dep, &qualified("dep", forms, places, true, "^^"));
+        assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
+    };
+    moves("taken-all", LADDERS, &FORMS[..5], &PLACES);
+    for place in PLACES {
+        for (n, form) in FORMS[..5].iter().enumerate() {
+            moves(&format!("taken-{place}-{n}"), ORDINARY, &[form], &[place]);
         }
     }
+}
+
+/// `dep` is a namespace of the dependency and, with the same names, of `acme`.
+fn qualifier_taken() -> String {
+    let stays = format!("#pragma once\nnamespace dep {{ {QUALIFIED} }}\n");
+    format!("{stays}namespace acme {{ namespace dep {{ {QUALIFIED} }} }}\n")
 }
 
 /// A name that designates another type after the move, 50 for 7: the
