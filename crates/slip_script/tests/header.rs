@@ -603,3 +603,6 @@ fn wp283_link_oracle_ignores_path_ld() {
     child.env(CHILD, scratch.0.path()).env("PATH", path);
     assert_child_passed(child);
 }
+
+#[path = "zz_skips/header.rs"]
+mod zz_skips;
