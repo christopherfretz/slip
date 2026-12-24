@@ -959,3 +959,9 @@ fn zz_wp611_gate() {
 fn zz_wp611_directives() {
     check("zz-r2", include_str!("derived_rows/zz_wp611r2.txt"), |_| true);
 }
+
+#[test]
+#[ignore = "probe"]
+fn zz_wp611_nested() {
+    check("zz-nested", include_str!("derived_rows/zz_wp611r2_nested.txt"), |_| true);
+}

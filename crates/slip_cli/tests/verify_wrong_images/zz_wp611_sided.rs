@@ -1,7 +1,7 @@
 //! Probe: a body of a variable that runs before `main`, instantiated in one
 //! image alone, where only a body in no unit names it: a lambda in a constant
 //! bound, whose value stays the same.
-use super::{accepted, moved};
+use super::{PRIMARY, accepted, agree, initialised, moved};
 
 const HEAD: &str = "int out = 1;\n\
     template<int n> struct R { static int x; };\n\
@@ -58,4 +58,48 @@ fn zz_wp611_one_sided_from_a_bound() {
         }
     }
     assert!(bad.is_empty(), "wrong images accepted: {bad:#?}");
+}
+
+/// A variable whose initialiser is in the class and whose definition stands
+/// outside it, both in source.
+#[test]
+fn zz_wp611_init_in_class_defined_outside() {
+    let forms = [
+        (
+            "template<> template<class U> struct P$<long>::B<U*, 3> { static const int w = INIT; };\n\
+             template<> template<class U> const int P$<long>::B<U*, 3>::w;",
+            "P$<long>::B<char*, 3>::w",
+        ),
+        (
+            "template<> template<class U> struct P$<long>::B<U*, 3> { static constexpr int w = INIT; };\n\
+             template<> template<class U> constexpr int P$<long>::B<U*, 3>::w;",
+            "P$<long>::B<char*, 3>::w",
+        ),
+        (
+            "template<class T> struct O$ { template<class U> struct I; \
+             template<> struct I<int> { static const int s = INIT; }; };\n\
+             const int O$<char>::I<int>::s;",
+            "O$<char>::I<int>::s",
+        ),
+        (
+            "template<class T> struct Q$ { static const int s = INIT; };\n\
+             template<class T> const int Q$<T>::s;",
+            "Q$<char>::s",
+        ),
+        (
+            "template<class T> struct R$ { template<class U> struct I { static const int s = INIT; }; };\n\
+             template<class T> template<class U> const int R$<T>::I<U>::s;",
+            "R$<char>::I<int>::s",
+        ),
+    ];
+    for (i, (form, variable)) in forms.into_iter().enumerate() {
+        let form = if i < 2 { format!("{PRIMARY}\n{form}") } else { form.to_owned() };
+        let text = format!("{}\n{}\n", form.replace('$', "0"), form.replace('$', "1"));
+        let text = text + &agree(&[variable.replace('$', "0")]);
+        let (right, wrong) = initialised(&format!("zz-in-class-{i}"), &text);
+        println!("RIGHT {i} {right:?}");
+        for w in &wrong {
+            println!("WRONG {i} {w:?}");
+        }
+    }
 }

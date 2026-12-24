@@ -1,0 +1,227 @@
+Probe: a lambda whose directive names the moved namespace beside a bound that is a
+constant in one image only, in more places; and defaulted comparisons of local classes
+in instantiations. 7 before; every program that is published is to give 7.
+//== nested_dir_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_dir_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_dir_after_23_dep.h"
+namespace llvm::sys { namespace nested_dir_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { using namespace llvm::sys::nested_dir_after_23; char a[k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nested_dir_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_dir_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_dir_before_23_dep.h"
+namespace llvm::sys { namespace nested_dir_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { using namespace llvm::sys::nested_dir_before_23; char a[k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nested_use_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_use_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_use_after_23_dep.h"
+namespace llvm::sys { namespace nested_use_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { using llvm::sys::nested_use_after_23::k; char a[k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nested_use_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_use_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_use_before_23_dep.h"
+namespace llvm::sys { namespace nested_use_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { using llvm::sys::nested_use_before_23::k; char a[k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nested_ali_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_ali_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_ali_after_23_dep.h"
+namespace llvm::sys { namespace nested_ali_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { namespace X = llvm::sys::nested_ali_after_23; char a[X::k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nested_ali_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nested_ali_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nested_ali_before_23_dep.h"
+namespace llvm::sys { namespace nested_ali_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { using I = decltype([] { namespace X = llvm::sys::nested_ali_before_23; char a[X::k('a')]; return int(sizeof a); }); return I{}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_dir_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_dir_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_dir_after_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_dir_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return [] { using namespace llvm::sys::nestedPlain_dir_after_23; char a[k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_dir_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_dir_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_dir_before_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_dir_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return [] { using namespace llvm::sys::nestedPlain_dir_before_23; char a[k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_use_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_use_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_use_after_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_use_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return [] { using llvm::sys::nestedPlain_use_after_23::k; char a[k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_use_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_use_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_use_before_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_use_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return [] { using llvm::sys::nestedPlain_use_before_23::k; char a[k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_ali_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_ali_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_ali_after_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_ali_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return [] { namespace X = llvm::sys::nestedPlain_ali_after_23; char a[X::k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedPlain_ali_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedPlain_ali_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedPlain_ali_before_23_dep.h"
+namespace llvm::sys { namespace nestedPlain_ali_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return [] { namespace X = llvm::sys::nestedPlain_ali_before_23; char a[X::k('a')]; return int(sizeof a); }(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_dir_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_dir_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_dir_after_23_dep.h"
+namespace llvm::sys { namespace nestedClass_dir_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { using namespace llvm::sys::nestedClass_dir_after_23; char a[k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_dir_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_dir_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_dir_before_23_dep.h"
+namespace llvm::sys { namespace nestedClass_dir_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { using namespace llvm::sys::nestedClass_dir_before_23; char a[k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_use_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_use_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_use_after_23_dep.h"
+namespace llvm::sys { namespace nestedClass_use_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { using llvm::sys::nestedClass_use_after_23::k; char a[k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_use_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_use_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_use_before_23_dep.h"
+namespace llvm::sys { namespace nestedClass_use_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { using llvm::sys::nestedClass_use_before_23::k; char a[k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_ali_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_ali_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_ali_after_23_dep.h"
+namespace llvm::sys { namespace nestedClass_ali_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { namespace X = llvm::sys::nestedClass_ali_after_23; char a[X::k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== nestedClass_ali_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace nestedClass_ali_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../nestedClass_ali_before_23_dep.h"
+namespace llvm::sys { namespace nestedClass_ali_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { struct Q { int r() { using I = decltype([] { namespace X = llvm::sys::nestedClass_ali_before_23; char a[X::k('a')]; return int(sizeof a); }); return I{}(); } }; return Q{}.r(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_dir_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_dir_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_dir_after_23_dep.h"
+namespace llvm::sys { namespace twoDeep_dir_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { using namespace llvm::sys::twoDeep_dir_after_23; char a[k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_dir_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_dir_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_dir_before_23_dep.h"
+namespace llvm::sys { namespace twoDeep_dir_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { using namespace llvm::sys::twoDeep_dir_before_23; char a[k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_use_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_use_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_use_after_23_dep.h"
+namespace llvm::sys { namespace twoDeep_use_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { using llvm::sys::twoDeep_use_after_23::k; char a[k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_use_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_use_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_use_before_23_dep.h"
+namespace llvm::sys { namespace twoDeep_use_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { using llvm::sys::twoDeep_use_before_23::k; char a[k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_ali_after_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_ali_after_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_ali_after_23_dep.h"
+namespace llvm::sys { namespace twoDeep_ali_after_23 { inline int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { namespace X = llvm::sys::twoDeep_ali_after_23; char a[X::k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== twoDeep_ali_before_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace twoDeep_ali_before_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
+//-- m.cpp
+#include "../twoDeep_ali_before_23_dep.h"
+namespace llvm::sys { namespace twoDeep_ali_before_23 { constexpr int k(int) { return 7; } } }
+using L = decltype([] { return decltype([] { return decltype([] { namespace X = llvm::sys::twoDeep_ali_before_23; char a[X::k('a')]; return int(sizeof a); }){}(); }){}(); });
+int g() { return L{}(); }
+int main() { return g(); }
+//== control_23 c++23 7 7
+namespace llvm::sys { namespace control_23 { inline int k(int) { return 7; } } }
+int g() { return llvm::sys::control_23::k(1); }
+int main() { return g(); }
+//== control_20 c++20 7 7
+namespace llvm::sys { namespace control_20 { inline int k(int) { return 7; } } }
+int g() { return llvm::sys::control_20::k(1); }
+int main() { return g(); }
