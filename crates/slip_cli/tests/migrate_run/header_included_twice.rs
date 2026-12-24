@@ -95,6 +95,23 @@ struct TwoDeclCase {
 }
 
 #[derive(Clone, Copy)]
+enum GccSupport {
+    Both,
+    RejectsPre,
+    RejectsBoth,
+}
+
+impl GccSupport {
+    const fn rejects_pre(self) -> bool {
+        matches!(self, Self::RejectsPre | Self::RejectsBoth)
+    }
+
+    const fn rejects_post(self) -> bool {
+        matches!(self, Self::RejectsBoth)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct SameScopeShape {
     name: &'static str,
     pre_header: &'static str,
@@ -104,11 +121,10 @@ struct SameScopeShape {
     swap: &'static [(&'static str, &'static str)],
     pre: i32,
     post: i32,
-    /// True when GCC 13 rejects the pre or post source (e.g., two equal
+    /// Whether GCC 13 accepts or rejects the pre/post source (e.g., two equal
     /// `Hold<f(T{})>` template-id types where GCC reports `'f' was not
     /// declared in this scope`, even without a header).
-    gcc_rejects_pre: bool,
-    gcc_rejects_post: bool,
+    gcc: GccSupport,
     /// Pinned `(kind, entity_name)` finding row emitted by `slip verify` for
     /// the wrong twin (second-inclusion entity, or `main()` for body shapes).
     expected_finding: (&'static str, &'static str),
@@ -973,8 +989,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "main()"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -993,8 +1008,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         ],
         pre: 34,
         post: 43,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "main()"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1009,8 +1023,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("V acme::b\n", "V acme::a\n")],
         pre: 34,
         post: 33,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "main()"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1025,8 +1038,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "main()"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1041,8 +1053,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: (
             "derived_changed",
             "main()::local(1)::operator()<long>(long) const::<definition>",
@@ -1060,8 +1071,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "call(long)"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1076,8 +1086,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "two(int)"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1096,8 +1105,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "w::Two"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1112,8 +1120,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: false,
+        gcc: GccSupport::RejectsPre,
         expected_finding: ("derived_changed", "Two<long>::v::<value>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1132,8 +1139,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("derived_changed", "bindings in alias w::Two<long>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1148,8 +1154,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS other\n", "NS trap\n")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using trap::g>"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1164,8 +1169,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS other\n", "NS trap\n")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using_directive trap>"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1180,8 +1184,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("V acme::b\n", "V acme::c\n")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "(anonymous struct for two)::v"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1196,8 +1199,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "S<long>::v"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1216,8 +1218,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         ],
         pre: 34,
         post: 43,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("changed", "two()"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1232,8 +1233,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: (
             "derived_changed",
             "(anonymous namespace)::two::local(0)::operator()<long>(long) const::<definition>",
@@ -1251,8 +1251,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS q\n", "NS t\n")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using_directive acme::t>"),
         engine_stop: "pass_abandoned",
         engine_publishes: false,
@@ -1267,8 +1266,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("NS acme\n", "NS trap\n")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("added", "<using_directive trap>"),
         engine_stop: "rejected",
         engine_publishes: false,
@@ -1283,8 +1281,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "Two<long>::v::<value>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1299,8 +1296,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "bindings in alias Two<long>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1315,8 +1311,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "bindings in the base-clause of Two<long>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1331,8 +1326,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1347,8 +1341,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "Two<long>::<value>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1363,8 +1356,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "bindings in default argument 2 of Two for <long>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1379,8 +1371,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: true,
-        gcc_rejects_post: true,
+        gcc: GccSupport::RejectsBoth,
         expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1395,8 +1386,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         swap: &[("using other::f;", "using trap::f;")],
         pre: 34,
         post: 37,
-        gcc_rejects_pre: false,
-        gcc_rejects_post: false,
+        gcc: GccSupport::Both,
         expected_finding: ("derived_changed", "Two<long>(long)::<definition>"),
         engine_stop: "refusal_free",
         engine_publishes: true,
@@ -1758,12 +1748,12 @@ int main() {}
     let m_targ = c_targ.main.replace("legacy::W2", "legacy::W1");
     assert_ne!(m_targ, c_targ.main);
 
-    let c_ttarg = twin_case("template-arg-list");
-    let m_ttarg = c_ttarg.pre_main.replace(
+    let twin_targ = twin_case("template-arg-list");
+    let twin_main = twin_targ.pre_main.replace(
         "template <class X> struct Wrap { static constexpr int v = 4; };",
         "using legacy::Wrap;",
     );
-    assert_ne!(m_ttarg, c_ttarg.pre_main);
+    assert_ne!(twin_main, twin_targ.pre_main);
 
     let c_using = ref_case("using-declaration");
     let m_using = c_using.main.replace("target = other", "target = legacy");
@@ -1784,9 +1774,9 @@ int main() {}
         ("copy-template-arg-list", c_targ.header, m_targ.as_str(), c_targ.name_at_issue),
         (
             "copy-twin-template-arg-list",
-            c_ttarg.pre_header,
-            m_ttarg.as_str(),
-            c_ttarg.name_at_issue,
+            twin_targ.pre_header,
+            twin_main.as_str(),
+            twin_targ.name_at_issue,
         ),
         ("copy-using-declaration", c_using.header, m_using.as_str(), c_using.name_at_issue),
         ("copy-base-class", c_base.header, m_base.as_str(), c_base.name_at_issue),
@@ -2306,14 +2296,14 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 standard,
                 &pre,
                 case.pre,
-                case.gcc_rejects_pre,
+                case.gcc.rejects_pre(),
             );
             assert_same_scope_exits(
                 &format!("{tag}-post"),
                 standard,
                 &post,
                 case.post,
-                case.gcc_rejects_post,
+                case.gcc.rejects_post(),
             );
 
             let (rc, out, err) = run_hand_verify(
@@ -2351,7 +2341,7 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 assert_eq!(run.code, case.pre, "{mtag}");
                 assert_eq!(run.stop(), want_stop, "{mtag}: {:?}", run.summary);
                 assert_eq!(!run.patch.is_empty(), want_pub, "{mtag}: patch={}", run.patch);
-                if !case.gcc_rejects_pre {
+                if !case.gcc.rejects_pre() {
                     assert_published_image_exits(&mtag, standard, &run, case.pre);
                 }
             }
