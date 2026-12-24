@@ -350,3 +350,6 @@ fn short_expr_range_controls_parse_and_rewrite_cleanly() {
         assert!(patch.contains(want_line), "{tag}: expected `{want_line}` in patch:\n{patch}");
     }
 }
+
+#[path = "zz_short_range_compose.rs"]
+mod zz_short_range_compose;

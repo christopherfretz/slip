@@ -165,3 +165,6 @@ fn known_loss_explicit_qualified_operator_call_rejected_in_engine_published_in_l
         }
     }
 }
+
+#[path = "zz_short_range_forms.rs"]
+mod zz_short_range_forms;
