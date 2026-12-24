@@ -278,6 +278,11 @@ impl MigrateClaimBuilder {
         self.judge_sites.get_or_insert_with(Vec::new);
     }
 
+    /// Collect them for names whose claim is a refusal too. The claims stay the same.
+    pub fn enable_site_ladders(&mut self) {
+        self.site_ladders = true;
+    }
+
     /// Take this reader's D-1 candidate sidecar before finishing the claims.
     pub fn take_judge_sites(&mut self) -> Vec<JudgeSite> {
         self.judge_sites.take().unwrap_or_default()
