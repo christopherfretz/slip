@@ -1688,9 +1688,8 @@ fn set_elems(
     // Fail closed if two distinct declarations produced identical ref_bytes
     // with conflicting `(key, scoped)`.
     for pair in elems.windows(2) {
-        if pair[0].ref_bytes == pair[1].ref_bytes
-            && (pair[0].key != pair[1].key || pair[0].scoped != pair[1].scoped)
-        {
+        let (a, b) = (&pair[0].0, &pair[1].0);
+        if a.ref_bytes == b.ref_bytes && (a.key != b.key || a.scoped != b.scoped) {
             return None;
         }
     }
