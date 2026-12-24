@@ -32,6 +32,7 @@ fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2]) {
         assert_eq!(report.get("unwritten_openings"), Some(&Value::Null), "{what}");
         let first = &rows(report, "blame")[0];
         let image = get_str(first, "overlay").unwrap();
+        assert_eq!(ladders.refused(), ["a.h"], "{what}");
         assert_eq!(ladders.text(image, "a.h"), None, "{what}");
         let text = ladders.text(image, file).unwrap();
         assert!(text.contains(names), "{what}: {text}");
