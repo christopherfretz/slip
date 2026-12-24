@@ -1,0 +1,156 @@
+diff --git a/crates/slip_digest/src/subst.rs b/crates/slip_digest/src/subst.rs
+index 6ae17d5055..b08aa3a4de 100644
+--- a/crates/slip_digest/src/subst.rs
++++ b/crates/slip_digest/src/subst.rs
+@@ -50,7 +50,7 @@ use std::collections::HashSet;
+ use slip_kiln::kiln::ast::decl::DeclKind;
+ use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
+ use slip_kiln::kiln::ast::written_refs::{
+-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
++    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
+     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+ };
+ use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
+@@ -915,6 +915,12 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+     let ast = w.ast;
+     let rows = ast.written_refs.subst_rows(id);
+     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
++    // TRIAL, local measurement only. ZZ_MUT: `c` a failed lookup of a
++    // certified check is decided; `o` its position is written; `v` its recorded facts are written too.
++    let certified = zz('c')
++        && ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction
++        && !ast.written_refs.subst_diverged(id)
++        && w.zz_cert.get_or_init(|| ast.written_refs.subst_certified(ast))[id.index()];
+     let namespace = |d: DeclId| {
+         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+     };
+@@ -951,6 +957,19 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+             // Kiln records the unresolved row at this failure point.
+             // The failed-attempt payload records the lookup that failed.
+             s.uv(4);
++        } else if certified && row.flags & REF_UNRESOLVED != 0 {
++            s.uv(4);
++            if zz('o') {
++                // Which name of the written constraint failed, by position.
++                let at = ast.written_refs.subst_region(ast, id).position(|e| e.0 == row.entry);
++                s.opt(at.is_some()).uv(at.map_or(0, |n| n as u64));
++            }
++            if zz('v') {
++                if ast.written_refs.subst_route_state(row) == RouteState::Incomplete {
++                    s.indeterminate(ROW_UNRESOLVED);
++                }
++                attempt::lookup(w, s, row);
++            }
+         } else {
+             s.uv(4).indeterminate(ROW_UNRESOLVED);
+         }
+@@ -1110,3 +1129,9 @@ mod tests {
+         assert_eq!(kind_word(slot_of(SubstKind::ConstexprBody)), "constexpr_body");
+     }
+ }
++
++/// TRIAL, local measurement only.
++pub(crate) fn zz(c: char) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()).contains(c)
++}
+diff --git a/crates/slip_digest/src/subst/attempt.rs b/crates/slip_digest/src/subst/attempt.rs
+index abdc2bede8..05dc173591 100644
+--- a/crates/slip_digest/src/subst/attempt.rs
++++ b/crates/slip_digest/src/subst/attempt.rs
+@@ -111,7 +111,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
+     }
+ }
+ 
+-fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
++pub(super) fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+     let ast = w.ast;
+     let refs = &ast.written_refs;
+     s.uv(row.how as u64).uv(u64::from(row.flags));
+@@ -133,14 +133,36 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+         // namespace, stays with the routes below.
+         let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
+         for (ns, bringers) in adl.namespaces_with_bringers() {
+-            let mut key = Stream::new();
+-            scope(w, &mut key, ns);
+-            s.absorb_stream(&key);
+-            let key = key.as_bytes();
+-            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+-                all.extend_from_slice(bringers);
++            // ZZ throwaway: the namespace from the point of view of each class that brings it.
++            let mut parts: Vec<(Option<(bool, Option<Cause>)>, Vec<DeclId>)> = Vec::new();
++            let ns_kind = ast.decls.get(ns).kind() == DeclKind::Namespace;
++            if super::zz('y') && ns_kind && !bringers.is_empty() {
++                for &b in bringers {
++                    let v = w.entity_view_res(b);
++                    if let Some((_, l)) = parts.iter_mut().find(|(k, _)| *k == Some(v)) {
++                        l.push(b);
++                    } else {
++                        parts.push((Some(v), vec![b]));
++                    }
++                }
+             } else {
+-                scopes.push((key.to_vec(), bringers.to_vec()));
++                parts.push((None, bringers.to_vec()));
++            }
++            for (view, bringers) in parts {
++                let mut key = Stream::new();
++                if let Some((view, cause)) = view {
++                    key.opt(true);
++                    w.write_ns_in_view(&mut key, ns, view, cause);
++                } else {
++                    scope(w, &mut key, ns);
++                }
++                s.absorb_stream(&key);
++                let key = key.as_bytes();
++                if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
++                    all.extend_from_slice(&bringers);
++                } else {
++                    scopes.push((key.to_vec(), bringers));
++                }
+             }
+         }
+         let mut namespaces = Vec::with_capacity(scopes.len());
+@@ -201,6 +223,21 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
+ fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+     let refs = &w.ast.written_refs;
+     w.write_found_ref(s, w.entity(route.found));
++    if super::zz('Y') {
++        // ZZ throwaway: the namespace of a route from the point of view of what it found.
++        let part = match route.kind {
++            RouteKind::Ordinary { scope: d, .. } => Some((1, d)),
++            RouteKind::AdlNamespace { ns } => Some((2, ns)),
++            RouteKind::Qualified { ns, .. } => Some((4, ns)),
++            _ => None,
++        };
++        if let Some((tag, ns)) = part.filter(|p| w.ast.decls.get(p.1).kind() == DeclKind::Namespace) {
++            w.write_ns_found(s.uv(tag).opt(true), ns, &[route.found]);
++            w.write_refs(s, refs.route_udirs(route));
++            s.count(refs.qual_steps(route).len());
++            return;
++        }
++    }
+     match route.kind {
+         RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+         RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index c97f1ec480..4eac47bed5 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -380,6 +380,8 @@ pub(crate) struct DebugChecks {
+     reason = "independent states of the walk, each saved alone"
+ )]
+ pub(crate) struct Walk<'a> {
++    /// TRIAL
++    pub zz_cert: std::cell::OnceCell<Vec<bool>>,
+     pub ast: &'a Ast,
+     pub sm: &'a SourceManager,
+     pub subject_path: &'a dyn Fn(slip_kiln::kiln::source::FileId) -> Vec<u8>,
+@@ -1007,6 +1009,7 @@ impl<'a> Walk<'a> {
+     #[allow(clippy::too_many_lines, reason = "one initialiser for each field of the walk")]
+     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
+         Walk {
++            zz_cert: std::cell::OnceCell::new(),
+             ast: input.ast,
+             sm: input.sm,
+             subject_path: input.subject_path,

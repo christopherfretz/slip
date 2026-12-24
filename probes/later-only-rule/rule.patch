@@ -1,0 +1,325 @@
+diff --git a/crates/slip_digest/src/relax.rs b/crates/slip_digest/src/relax.rs
+index 00ba6ce424..fc08be4b12 100644
+--- a/crates/slip_digest/src/relax.rs
++++ b/crates/slip_digest/src/relax.rs
+@@ -544,6 +544,10 @@ pub(crate) struct RelaxState<'a> {
+ }
+ 
+ impl<'a> RelaxState<'a> {
++    pub(crate) fn zz_main(&self) -> Option<FileId> {
++        self.config.main_file
++    }
++
+     pub(crate) fn new(config: Relax<'a>) -> RelaxState<'a> {
+         let mut missing = BTreeSet::new();
+         for m in config.tables.missing_for_sets() {
+diff --git a/crates/slip_digest/src/subst.rs b/crates/slip_digest/src/subst.rs
+index 6ae17d5055..d2e6965a75 100644
+--- a/crates/slip_digest/src/subst.rs
++++ b/crates/slip_digest/src/subst.rs
+@@ -50,7 +50,7 @@ use std::collections::HashSet;
+ use slip_kiln::kiln::ast::decl::DeclKind;
+ use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
+ use slip_kiln::kiln::ast::written_refs::{
+-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
++    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
+     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+ };
+ use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
+@@ -915,6 +915,20 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+     let ast = w.ast;
+     let rows = ast.written_refs.subst_rows(id);
+     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
++    // TRIAL, local measurement only. ZZ_MUT: `c` a failed lookup of a
++    // certified check is decided; `o` its position is written; `v` its recorded facts are written too.
++    let certified = zz('c')
++        && ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction
++        && !ast.written_refs.subst_diverged(id)
++        && (w.zz_cert.get_or_init(|| ast.written_refs.subst_certified(ast))[id.index()]
++            || (zz('t') && zz_reach(w)[id.index()] && {
++                let _ = zz_places(w, Some(&mut *s), id);
++                true
++            })
++            || (zz('s') && !zz('t')
++                && ast.written_refs.subst_key(id).outcome == SubstOutcome::Unsatisfied
++                && w.zz_text.get_or_init(|| ast.written_refs.subst_text_only(ast))[id.index()]
++                && zz_places(w, Some(&mut *s), id)));
+     let namespace = |d: DeclId| {
+         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+     };
+@@ -951,6 +965,19 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+             // Kiln records the unresolved row at this failure point.
+             // The failed-attempt payload records the lookup that failed.
+             s.uv(4);
++        } else if certified && row.flags & REF_UNRESOLVED != 0 {
++            s.uv(4);
++            if zz('o') {
++                // Which name of the written constraint failed, by position.
++                let at = ast.written_refs.subst_region(ast, id).position(|e| e.0 == row.entry);
++                s.opt(at.is_some()).uv(at.map_or(0, |n| n as u64));
++            }
++            if zz('v') {
++                if ast.written_refs.subst_route_state(row) == RouteState::Incomplete {
++                    s.indeterminate(ROW_UNRESOLVED);
++                }
++                attempt::lookup(w, s, row);
++            }
+         } else {
+             s.uv(4).indeterminate(ROW_UNRESOLVED);
+         }
+@@ -1110,3 +1137,153 @@ mod tests {
+         assert_eq!(kind_word(slot_of(SubstKind::ConstexprBody)), "constexpr_body");
+     }
+ }
++
++/// TRIAL, local measurement only.
++pub(crate) fn zz(c: char) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()).contains(c)
++}
++
++/// TRIAL. Writes the places a stopped check skipped, by position in the written
++/// constraint. False when `l` is on and a place is not in a later requirement
++/// (read off the text: no `;` between the failed name and the place).
++fn zz_places(w: &Walk<'_>, s: Option<&mut Stream>, id: SubstKeyId) -> bool {
++    let ast = w.ast;
++    let r = &ast.written_refs;
++    let at = |l| w.sm.offset_of(w.sm.expansion_loc(l));
++    let failed: Vec<_> = r
++        .subst_rows(id)
++        .iter()
++        .filter(|x| x.entity.is_none() && x.flags & REF_UNRESOLVED != 0)
++        .filter_map(|x| at(r.get(x.entry).range.lo))
++        .collect();
++    let base = failed.iter().map(|&(_, o)| o).max().unwrap_or(0);
++    let mut later = true;
++    let mut out = Vec::new();
++    for n in r.subst_skipped_names(id) {
++        let Some((f, o)) = at(n.entry.map_or(n.at, |e| r.get(e).range.lo)) else { later = false; continue };
++        out.push((o as i64 - base as i64, n.reason as u64));
++        let l0 = n.entry.map_or(n.at, |e| r.get(e).range.lo);
++        let ok = w.sm.expansion_loc(l0) == l0
++            && failed.iter().any(|&(g, _)| g == f)
++            && o > base
++            && zz_semicolon(&w.sm.text(f).as_bytes()[base as usize..o as usize]);
++        let ok = ok
++            || (zz('m')
++                && (matches!(n.reason as u64, 2 | 3)
++                    || zz_operand(w.sm.text(f).as_bytes(), if failed.is_empty() || o <= base { 0 } else { base as usize }, o as usize)));
++        if !ok {
++            later = false;
++        }
++        if let Some(p) = std::env::var_os("ZZ_PLACES") {
++            use std::io::Write as _;
++            if let Ok(mut f2) = std::fs::OpenOptions::new().append(true).create(true).open(p) {
++                let k = r.subst_key(id).template;
++                let main = w.relax.as_ref().and_then(|r| r.zz_main()).map(|m| w.sm.file_name(m).to_string());
++                let _ = f2.write_all(format!("{main:?}\t{}\t{:?}\t{}\t{base}\t{o}\t{:?}\t{}\n", id.index(), at(ast.decls.get(k).loc()).map(|x| x.1), w.sm.file_name(f), n.reason, u8::from(ok)).as_bytes());
++            }
++        }
++    }
++    out.sort_unstable();
++    if let Some(s) = s {
++        s.count(out.len());
++        for (d, reason) in out {
++            s.uv(d.unsigned_abs()).uv(u64::from(d < 0)).uv(reason);
++        }
++    }
++    later || !zz('l')
++}
++
++/// TRIAL. Per key: certified but for skipped places that `zz_places` allows,
++/// in the key itself and in every key it relies on.
++fn zz_reach<'a>(w: &'a Walk<'_>) -> &'a [bool] {
++    w.zz_text.get_or_init(|| {
++        let ast = w.ast;
++        let r = &ast.written_refs;
++        let cert = w.zz_cert.get_or_init(|| r.subst_certified(ast));
++        let mut by: Vec<Vec<u32>> = vec![Vec::new(); cert.len()];
++        let _ = r.subst_reliance(ast, |a, t| by[t].push(a as u32));
++        let mut ok: Vec<bool> = r
++            .subst_keys()
++            .map(|(id, k)| {
++                let own = r.subst_skipped_names(id);
++                cert[id.index()]
++                    || (k.unaccounted().is_some_and(|n| {
++                        n != u16::MAX
++                            && r.subst_unrecorded(id) == 0
++                            && !r.subst_diverged(id)
++                            && r.subst_skips(ast, id).map_or(n == 0, |x| {
++                                x.skipped.is_some_and(|c| c as usize <= own.len() && u32::from(n) <= c)
++                            })
++                    }) && (own.is_empty() || zz_places(w, None, id)))
++            })
++            .collect();
++        let mut work: Vec<usize> = (0..ok.len()).filter(|&i| !ok[i]).collect();
++        while let Some(t) = work.pop() {
++            for &a in &by[t] {
++                if std::mem::replace(&mut ok[a as usize], false) {
++                    work.push(a as usize);
++                }
++            }
++        }
++        ok
++    })
++}
++
++/// TRIAL, read off the text: the place stands in the right operand of a `&&`
++/// of the constraint, or in a later requirement, behind `lo`.
++fn zz_operand(t: &[u8], lo: usize, o: usize) -> bool {
++    let (mut depth, mut semi, mut i) = (0i32, false, o);
++    while i > lo {
++        i -= 1;
++        match t[i] {
++            b')' | b'}' | b']' => depth += 1,
++            b'(' | b'[' if depth == 0 => {}
++            b'{' if depth == 0 => {
++                let head = String::from_utf8_lossy(&t[i.saturating_sub(300)..i]).into_owned();
++                let mut h = head.trim_end();
++                if h.ends_with(')') {
++                    let mut d = 0;
++                    let Some(at) = h.bytes().rposition(|c| {
++                        d += i32::from(c == b')') - i32::from(c == b'(');
++                        d == 0
++                    }) else { return false };
++                    h = h[..at].trim_end();
++                }
++                if h.ends_with("requires") {
++                    if semi {
++                        return true;
++                    }
++                } else if h.ends_with([';', '{', '}']) {
++                } else {
++                    return false;
++                }
++                semi = false;
++            }
++            b'(' | b'{' | b'[' => depth -= 1,
++            b';' if depth == 0 => semi = true,
++            b'&' | b'|' if depth == 0
++                && !semi
++                && i > 1
++                && t[i - 1] == t[i]
++                && t.get(i + 1).is_some_and(|c| c.is_ascii_whitespace())
++                && (t[i - 2].is_ascii_whitespace() || t[i - 2] == b')') => return true,
++            _ => {}
++        }
++    }
++    false
++}
++
++/// A `;` at the nesting depth of the start, or further out.
++fn zz_semicolon(t: &[u8]) -> bool {
++    let mut depth = 0i32;
++    for &c in t {
++        match c {
++            b'(' | b'{' | b'[' => depth += 1,
++            b')' | b'}' | b']' => depth -= 1,
++            b';' if depth <= 0 => return true,
++            _ => {}
++        }
++    }
++    false
++}
+diff --git a/crates/slip_digest/src/subst/attempt.rs b/crates/slip_digest/src/subst/attempt.rs
+index abdc2bede8..05dc173591 100644
+--- a/crates/slip_digest/src/subst/attempt.rs
++++ b/crates/slip_digest/src/subst/attempt.rs
+@@ -111,7 +111,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
+     }
+ }
+ 
+-fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
++pub(super) fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+     let ast = w.ast;
+     let refs = &ast.written_refs;
+     s.uv(row.how as u64).uv(u64::from(row.flags));
+@@ -133,14 +133,36 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+         // namespace, stays with the routes below.
+         let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
+         for (ns, bringers) in adl.namespaces_with_bringers() {
+-            let mut key = Stream::new();
+-            scope(w, &mut key, ns);
+-            s.absorb_stream(&key);
+-            let key = key.as_bytes();
+-            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+-                all.extend_from_slice(bringers);
++            // ZZ throwaway: the namespace from the point of view of each class that brings it.
++            let mut parts: Vec<(Option<(bool, Option<Cause>)>, Vec<DeclId>)> = Vec::new();
++            let ns_kind = ast.decls.get(ns).kind() == DeclKind::Namespace;
++            if super::zz('y') && ns_kind && !bringers.is_empty() {
++                for &b in bringers {
++                    let v = w.entity_view_res(b);
++                    if let Some((_, l)) = parts.iter_mut().find(|(k, _)| *k == Some(v)) {
++                        l.push(b);
++                    } else {
++                        parts.push((Some(v), vec![b]));
++                    }
++                }
+             } else {
+-                scopes.push((key.to_vec(), bringers.to_vec()));
++                parts.push((None, bringers.to_vec()));
++            }
++            for (view, bringers) in parts {
++                let mut key = Stream::new();
++                if let Some((view, cause)) = view {
++                    key.opt(true);
++                    w.write_ns_in_view(&mut key, ns, view, cause);
++                } else {
++                    scope(w, &mut key, ns);
++                }
++                s.absorb_stream(&key);
++                let key = key.as_bytes();
++                if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
++                    all.extend_from_slice(&bringers);
++                } else {
++                    scopes.push((key.to_vec(), bringers));
++                }
+             }
+         }
+         let mut namespaces = Vec::with_capacity(scopes.len());
+@@ -201,6 +223,21 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
+ fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+     let refs = &w.ast.written_refs;
+     w.write_found_ref(s, w.entity(route.found));
++    if super::zz('Y') {
++        // ZZ throwaway: the namespace of a route from the point of view of what it found.
++        let part = match route.kind {
++            RouteKind::Ordinary { scope: d, .. } => Some((1, d)),
++            RouteKind::AdlNamespace { ns } => Some((2, ns)),
++            RouteKind::Qualified { ns, .. } => Some((4, ns)),
++            _ => None,
++        };
++        if let Some((tag, ns)) = part.filter(|p| w.ast.decls.get(p.1).kind() == DeclKind::Namespace) {
++            w.write_ns_found(s.uv(tag).opt(true), ns, &[route.found]);
++            w.write_refs(s, refs.route_udirs(route));
++            s.count(refs.qual_steps(route).len());
++            return;
++        }
++    }
+     match route.kind {
+         RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+         RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index c97f1ec480..b7c345b45f 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -380,6 +380,9 @@ pub(crate) struct DebugChecks {
+     reason = "independent states of the walk, each saved alone"
+ )]
+ pub(crate) struct Walk<'a> {
++    /// TRIAL
++    pub zz_cert: std::cell::OnceCell<Vec<bool>>,
++    pub zz_text: std::cell::OnceCell<Vec<bool>>,
+     pub ast: &'a Ast,
+     pub sm: &'a SourceManager,
+     pub subject_path: &'a dyn Fn(slip_kiln::kiln::source::FileId) -> Vec<u8>,
+@@ -1007,6 +1010,8 @@ impl<'a> Walk<'a> {
+     #[allow(clippy::too_many_lines, reason = "one initialiser for each field of the walk")]
+     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
+         Walk {
++            zz_cert: std::cell::OnceCell::new(),
++            zz_text: std::cell::OnceCell::new(),
+             ast: input.ast,
+             sm: input.sm,
+             subject_path: input.subject_path,
