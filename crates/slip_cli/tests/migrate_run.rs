@@ -3672,3 +3672,5 @@ mod trait_builtin_constrained;
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+#[path = "migrate_run/wp760_dense_destination.rs"]
+mod wp760_dense_destination;
