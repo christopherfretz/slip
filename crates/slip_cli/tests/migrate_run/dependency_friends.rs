@@ -32,7 +32,11 @@ fn migrate(
     all.extend(files);
     let run = migrate_at(standard, &tag, main, &all, "", options, None);
     assert_eq!(run.code, 7, "{tag}: {}", run.patch);
-    let units: Vec<_> = all.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
+    let units: Vec<_> = all
+        .iter()
+        .map(|f| f.0)
+        .filter(|f| Path::new(f).extension().is_some_and(|e| e == "cpp"))
+        .collect();
     let src = run.root.join("src");
     assert_eq!(by_gcc(&run.root, standard, &src, &units), 7, "{tag}: sources");
     if !run.patch.is_empty() {
