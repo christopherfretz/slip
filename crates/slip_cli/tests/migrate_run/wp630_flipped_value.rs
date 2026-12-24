@@ -82,9 +82,11 @@ fn hand_image(
 /// the findings that `slip verify` must have for the image written by hand.
 type Program<'a> = (&'a str, String, &'a str, &'a [&'a str]);
 
-/// `before` and `after` are the values of the program and of the image written by hand.
+/// `engine` is how the judged engine stops. `before` and `after` are the values of the
+/// program and of the image written by hand.
 fn nothing_is_published(
     group: &str,
+    engine: &str,
     standards: &[&str],
     [before, after]: [i32; 2],
     dependency: &str,
@@ -96,7 +98,7 @@ fn nothing_is_published(
         for standard in standards {
             let tag = format!("flip-{group}-{name}-{standard}");
             for (mode, options, end) in
-                [("engine", ENGINE, "rejected"), ("ladders", LADDERS, ladders_stop)]
+                [("engine", ENGINE, engine), ("ladders", LADDERS, ladders_stop)]
             {
                 let tag = format!("{tag}-{mode}");
                 let (patch, _, summary, values) =
@@ -191,7 +193,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
     .into_iter()
     .map(|(name, first, uses, end)| (name, program(&(first + uses)), end, value))
     .collect();
-    nothing_is_published("candidate", CONCEPTS, [1, 2], dependency, &programs);
+    nothing_is_published("candidate", "base_verified", CONCEPTS, [1, 2], dependency, &programs);
 }
 
 /// The dependency specializes `P` for an `acme::Arg` that it only declares, so the moved
@@ -226,7 +228,14 @@ fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_publishe
         (name, source, "base_verified", joined)
     })
     .collect();
-    nothing_is_published("specialization", CONCEPTS, [1, 2], dependency, &programs);
+    nothing_is_published(
+        "specialization",
+        "base_verified",
+        CONCEPTS,
+        [1, 2],
+        dependency,
+        &programs,
+    );
 }
 
 const NOEXCEPT_DEP: &str = "void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
@@ -255,7 +264,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
         "derived_changed legacy::X::X()::<operands>",
     ];
     let programs = [("constraint", source, "base_verified", &findings[..])];
-    nothing_is_published("noexcept", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
+    nothing_is_published("noexcept", "base_verified", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
 }
 
 /// The same `noexcept`, read by a function that is not a template, through a dependent
@@ -269,7 +278,7 @@ fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
     );
     let findings = ["derived_changed v<int>::<value>", "derived_changed bindings in alias R<int>"];
     let programs = [("alias", source, "base_verified", &findings[..])];
-    nothing_is_published("noexcept", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
+    nothing_is_published("noexcept", "base_verified", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
 }
 
 /// The read-only dependency has two candidates for `touch(legacy::Info{})`:
@@ -347,6 +356,8 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
 
 /// The twin that is held. The attempt instantiates `Def<int>`, which defines the friend
 /// that `seen<int>` detects later. The detection and what it selects are in the digest.
+/// The engine lets `Info` stay for it, and rejects the sources too: verify cannot place
+/// the instantiation of that friend.
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
     let (source, dependency) = lost_attempt(
@@ -360,5 +371,5 @@ fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
     );
     let standards = &["c++17", "c++20", "c++23"];
     let programs = [("friend", source, "base_verified", &["changed main()"][..])];
-    nothing_is_published("attempt", standards, [50, 7], &dependency, &programs);
+    nothing_is_published("attempt", "rejected", standards, [50, 7], &dependency, &programs);
 }

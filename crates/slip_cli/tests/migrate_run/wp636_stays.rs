@@ -615,7 +615,8 @@ const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 /// The rejection names no moving unit, only a place in one. That unit stays,
 /// and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9.
+/// and with the unit staying it would call the other one: 5 instead of 9. In
+/// the last two programs `g` moves with that overload, and the value stays 9.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
@@ -652,10 +653,10 @@ int main() { return legacy::g(); }\n";
         ("kept-lambda", "auto make = [] { enum E { a = 4 }; return a; };", "legacy::make"),
         ("kept-function", "auto make() { enum E { a = 4 }; return a; }", "legacy::make()"),
     ] {
-        // `FE` has the first error. With it stays the opening of `UE(a)`, so
-        // the next image has no `a` for `g`, and `g` stays in a second step.
-        let steps = vec![vec!["legacy::FE", unit], vec!["legacy::g()"]];
-        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, steps, 2));
+        // `FE` has the first error. With it stays the opening of `UE(a)`, and
+        // `g` moves and names `::legacy::a` (since the front end of WP-630).
+        let steps = vec![vec!["legacy::FE", unit]];
+        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, steps, 3));
     }
     let beside = "namespace legacy { int unrelated() { return 0; } }\n";
     for (name, text, policy, value, steps, movers) in programs {
@@ -675,11 +676,11 @@ int main() { return legacy::g(); }\n";
                 kept.push(units);
             }
             assert_eq!(kept, steps, "{name}");
-            if steps.len() == 2 {
-                // Two steps, and the image of a run in which the policy keeps
-                // the same units from the start.
-                let by_policy =
-                    format!("{policy}stay legacy::FE\nstay legacy::g\nstay legacy::make\n");
+            if name.starts_with("kept-") {
+                assert!(right.patch.contains("(::legacy::a)"), "{name}: {}", right.patch);
+                // The image of a run in which the policy keeps the same units
+                // from the start.
+                let by_policy = format!("{policy}stay legacy::FE\nstay legacy::make\n");
                 let tag = format!("around-policy-{name}");
                 let at_once = run(&tag, standard, &main.replace("MORE", "0"), &extra, &by_policy);
                 assert!(stays(&at_once.summary).is_empty(), "{name}: {:?}", at_once.summary);
@@ -692,6 +693,12 @@ int main() { return legacy::g(); }\n";
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
+            if name.starts_with("kept-") {
+                assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
+                assert_eq!(stays(&wrong.summary), stays(&right.summary), "{name}");
+                gcc_agrees(standard, &wrong);
+                continue;
+            }
             let file = ["legacy::pick(int)", "legacy::unrelated()"];
             let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
             let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();

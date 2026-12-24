@@ -577,20 +577,14 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
             used(lambda),
             one,
             lost,
-            (
-                "refusal_free",
-                &["diagnostic: legacy::FE; diagnostic: legacy::make", "diagnostic: legacy::g()"],
-            ),
+            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make"]),
         ),
         (
             "using-function",
             used(function),
             one,
             lost,
-            (
-                "refusal_free",
-                &["diagnostic: legacy::FE; diagnostic: legacy::make()", "diagnostic: legacy::g()"],
-            ),
+            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make()"]),
         ),
         (
             "wildcard-lambda",

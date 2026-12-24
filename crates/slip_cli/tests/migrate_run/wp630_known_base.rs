@@ -208,9 +208,11 @@ const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
 /// it at instantiation and finds the member of `Hides`, which leads to 50. What the
 /// definition finds is `legacy::B`, and an image that names it returns 4, without a
 /// complaint from `slip verify`. So such a name gets no proposal, and the engine rejects
-/// the program. With `Plain`, which hides nothing, the same: a program is lost that
-/// could move. A record of what each specialization finds would tell the two apart
-/// (Kiln WP-5770).
+/// the image that has it moved. In `local` and `nested` it then lets the template of the
+/// name stay (WP-636), with the name as written, and publishes the rest. In `written`
+/// nothing is left to move. With `Plain`, which hides nothing, the same, and there the
+/// template could move too. A record of what each specialization finds would tell the
+/// two apart (Kiln WP-5770).
 ///
 /// These programs turned round with the pin move: Kiln `93c1f65b6` gave the name a
 /// proven route, and the engine published the wrong image.
@@ -219,7 +221,8 @@ const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
 /// the base again. It does so behind some other objects that the front end calls the
 /// current instantiation too (`wp630_definition_proposals.rs`, the known wrong ones).
 #[test]
-fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
+fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
+    let gcc = both_gcc();
     for (form, bases, class) in [
         (
             "local",
@@ -260,17 +263,38 @@ fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
                 (source, HIDDEN)
             };
             let tag = format!("hides-{form}-{base}");
-            let (patch, report, summary, values) =
-                migrated(&tag, "c++23", ENGINE, &source, dependency);
-            let stop = get_str(&summary, "stop_reason");
-            if form == "this" {
+            for standard in ["c++17", "c++20", "c++23"] {
+                let tag = format!("{tag}-{standard}");
+                let (patch, report, summary, values) =
+                    migrated_with(&gcc, &tag, standard, ENGINE, &source, dependency);
+                let stop = get_str(&summary, "stop_reason");
+                // GCC looks the qualifier up in the definition alone.
+                let clang = if form != "this" && base == "Hides" { 50 } else { 4 };
+                let value = [vec![4; gcc.len()], vec![clang]].concat();
+                if form == "written" {
+                    assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                    assert!(values.iter().all(|row| *row == value), "{tag}: {values:?}");
+                    continue;
+                }
                 assert_eq!(stop, Some("refusal_free"), "{tag}");
                 wp343_verified(&tag, &report, &patch);
-                assert!(patch.contains("this->legacy::In::IB::m()"), "{tag}: {patch}");
-                assert_eq!(values, [4, 4], "{tag}");
-            } else {
-                assert_eq!((stop, patch.as_str()), (Some("rejected"), ""), "{tag}");
-                assert_eq!(values[0], if base == "Hides" { 50 } else { 4 }, "{tag}");
+                assert_eq!(values, [value.clone(), value], "{tag}");
+                let kept = wp636_stays::stays(&summary);
+                if form == "this" {
+                    assert!(patch.contains("this->legacy::In::IB::m()"), "{tag}: {patch}");
+                    assert_eq!(kept, [], "{tag}");
+                    continue;
+                }
+                let unit = if form == "local" { "legacy::f" } else { "legacy::O" };
+                // `Hides` changes what the name finds, and with `Plain` it finds nothing.
+                let why = if base == "Hides" { "finding" } else { "diagnostic" };
+                let [(units, reason, _)] = &kept[..] else { panic!("{tag}: {kept:?}") };
+                assert_eq!((&units[..], *reason), (&[unit][..], why), "{tag}");
+                assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
+                assert!(
+                    !patch.contains("+return l.") && !patch.contains("-return l."),
+                    "{tag}: {patch}"
+                );
             }
         }
     }
@@ -298,7 +322,7 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 ///
 /// So neither spelling is right for every type, and a global qualifier proves nothing
 /// either. `slip verify` says `verified` for both. The name gets no proposal, whether the
-/// dependent base stands first or last. The engine rejects each program. With `acme` the
+/// dependent base stands first or last. The engine publishes nothing. With `acme` the
 /// site ladders move the rest and keep `l.legacy::Base::m()`, which a using-declaration
 /// makes valid. With `legacy` they publish nothing.
 ///
@@ -335,8 +359,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(values[0], row(before), "{tag}");
                     if mode == "engine" || member == "legacy" {
-                        let end = if mode == "engine" { "rejected" } else { "base_verified" };
-                        assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+                        assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                         continue;
                     }
                     assert_eq!(stop, Some("refusal_free"), "{tag}");
@@ -382,7 +405,7 @@ fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
 /// The loss that goes with it. The dependent base hides nothing in any specialization,
 /// but its class is not known where the template is defined, itself or one level up. A
 /// member class of the template counts as such a base too, whatever its own bases are.
-/// Such a name gets no proposal either, and the engine rejects the program. Kiln
+/// Such a name gets no proposal either, and the engine publishes nothing. Kiln
 /// `93c1f65b6` moved all three (`refusal_free`, 4 before and after).
 ///
 /// Right twin: a base that is an ordinary class. It moves.
@@ -409,7 +432,7 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
                 wp343_verified(&tag, &report, &patch);
                 assert!(patch.contains("l.acme::B::m()"), "{tag}: {patch}");
             } else {
-                assert_eq!((stop, patch.as_str()), (Some("rejected"), ""), "{tag}");
+                assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
             }
         }
     }
