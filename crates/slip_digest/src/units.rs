@@ -887,13 +887,20 @@ pub(crate) fn instantiated_outside_class(w: &Walk<'_>, d: DeclId) -> bool {
 /// Declaration `d` was made by the instantiation of an entity that does
 /// not contain what it declares (WP-696): [`instantiated_outside_class`],
 /// or a block-scope `extern` declaration of an instantiated function. The
-/// call operator of a generic lambda is local, so it has no effective kind:
-/// Kiln's own record of it says that it is instantiated.
+/// call operator of a generic lambda is local, so it has no effective kind,
+/// and neither has a function in its body. Kiln records of the call operator,
+/// and of a member function of a local class in it, that they are
+/// instantiated. Of a plain lambda in it Kiln records nothing, so the nearest
+/// context with a record answers.
 pub(crate) fn made_by_another(w: &Walk<'_>, d: DeclId) -> bool {
     let in_instantiated_body = || {
         let function = w.ast.decls.lexical_ctx(d);
+        let mut contexts = std::iter::successors(function, |&f| w.ast.decls.get(f).ctx());
+        // With any other kind the body is written in source: `d` is read by
+        // the unit (`in_templated_body`), or is in a pattern that nothing
+        // instantiated.
         implicit_from(w, function)
-            || function.and_then(|f| own_spec_kind(w, f)) == Some(SpecKind::ImplicitInstantiation)
+            || contexts.find_map(|f| own_spec_kind(w, f)) == Some(SpecKind::ImplicitInstantiation)
     };
     instantiated_outside_class(w, d) || (w.is_local_extern(d) && in_instantiated_body())
 }

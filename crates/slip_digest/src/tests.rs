@@ -1276,9 +1276,11 @@ fn comparing_attributes_leaves_nothing_in_the_unit() {
     }
 }
 
-/// A block-scope declaration in the body of a generic lambda is made when the
-/// call operator is instantiated. One that an explicit instantiation makes is
-/// written: every image that has the directive has it.
+/// A block-scope declaration in the body of a generic lambda, or in a function
+/// inside that body, is made when the call operator is instantiated. One in a
+/// member function that the explicit instantiation of its class makes is
+/// written: every image that has the directive has it. So is one in an
+/// explicit specialisation, also in a generic lambda there that nothing calls.
 #[test]
 fn a_block_scope_declaration_of_a_generic_lambda_adds() {
     let cold = "extern __attribute__((cold)) void g(int);";
@@ -1299,6 +1301,29 @@ fn a_block_scope_declaration_of_a_generic_lambda_adds() {
     )));
     let plain = lambda.replace("__attribute__((cold)) ", "");
     assert!(!adds(&format!("{plain} void use() {{ l(1); }}")));
+    for inside in [
+        format!("struct S {{ static void f() {{ {cold} }} }}; S::f();"),
+        format!("struct S {{ static void f() {{ [] {{ {cold} }}(); }} }}; S::f();"),
+        format!("[](auto) {{ {cold} }}(1);"),
+        format!("[] {{ {cold} }}();"),
+        format!("[] {{ [] {{ {cold} }}(); }}();"),
+    ] {
+        let lambda = format!("inline constexpr auto l = [](auto) {{ {inside} }};");
+        assert!(adds(&format!("{lambda} void use() {{ l(1); }}")), "{inside}");
+        assert!(!adds(&lambda), "{inside}");
+        let plain = lambda.replace("__attribute__((cold)) ", "");
+        assert!(!adds(&format!("{plain} void use() {{ l(1); }}")), "{inside}");
+        let written =
+            format!("template <class T> void f(T); template <> void f(int) {{ {inside} }}");
+        assert_eq!(adds(&written), inside.starts_with("[](auto)"), "{inside}");
+    }
+    let written = format!(
+        "template <class T> void f(T); template <> void f(int) {{ auto l = [](auto) {{ {cold} }}; }}"
+    );
+    assert!(!adds(&written));
+    // The class is instantiated, and its member function is written.
+    let member = format!("template <> void K<int>::f() {{ auto l = [](auto) {{ {cold} }}; }}");
+    assert!(!adds(&format!("template <class T> struct K {{ void f(); }}; {member}")));
     let class = format!("template <class T> struct K {{ void f() {{ {cold} }} }};");
     assert!(adds(&format!("{class} void use() {{ K<int>().f(); }}")));
     assert!(!adds(&format!("{class} template struct K<int>;")));

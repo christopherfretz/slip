@@ -177,6 +177,69 @@ template <class T> struct K {{ char c[sizeof(l(T()))]; }};\n"
     right(&[counted("lambda-plain", ""), both]);
 }
 
+/// `probe` counts its calls in another file, and `dep` has a declaration of it
+/// with `const`.
+fn counted_elsewhere(name: &'static str, dep: &str) -> Program {
+    let main = "int probe(int);
+int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
+    let second = "#include \"dep/dep.h\"\nint probe(int) { n += 1; return 1; }\n";
+    Program { second: Some(second), ..program(name, &format!("inline int n = 7;\n{dep}\n"), main) }
+}
+
+/// A header whose generic lambda has `body`. Only the lost candidate calls it.
+fn lambda(body: &str) -> String {
+    format!(
+        "inline constexpr auto l = [](auto) {{ {body} return 1; }};
+template <class T> struct K {{ char c[sizeof(l(T()))]; }};"
+    )
+}
+
+/// The function that declares `probe` is inside the body of the generic
+/// lambda: a plain lambda, a member function of a local class, a plain lambda
+/// in that, or another generic lambda.
+#[test]
+fn an_attribute_that_a_function_in_a_generic_lambda_adds_is_not_published() {
+    let inside = |block: &str| {
+        [
+            ("lambda-lambda", format!("[] {{ {block} }}();")),
+            (
+                "lambda-member",
+                format!("struct S {{ static int f() {{ {block} return 1; }} }}; S::f();"),
+            ),
+            (
+                "lambda-member-lambda",
+                format!(
+                    "struct S {{ static int f() {{ [] {{ {block} }}(); return 1; }} }}; S::f();"
+                ),
+            ),
+            ("lambda-generic", format!("[](auto) {{ {block} }}(1);")),
+        ]
+    };
+    let base = [Some("base_verified"); 2];
+    let (seven, fifty) = ([Some(7), Some(50)], [Some(50); 2]);
+    let block = "extern __attribute__((const)) int probe(int);";
+    for (name, body) in inside(block) {
+        refused(&counted_elsewhere(name, &lambda(&body)), "probe(int)", [seven, fifty], base);
+    }
+    // Nothing defines `probe`: a weak one has no address.
+    let weak = lambda("[] { extern __attribute__((weak)) int probe(int); }();");
+    let main = "int probe(int);\nint main() { return &probe ? 7 : 50; }\n";
+    let weak = program("lambda-lambda-weak", &format!("{weak}\n"), main);
+    refused(&weak, "probe(int)", [SEVEN, [Some(50), Some(7)]], base);
+    // The candidate goes when `legacy` does, and the attribute with it.
+    let mut lost =
+        counted_elsewhere("lambda-lambda-lost", &lambda(&format!("[] {{ {block} }}();")));
+    lost.dep = lost.dep.replace("namespace acme {", "namespace acme { }\nnamespace legacy {");
+    refused(&lost, "probe(int)", [fifty, seven], base);
+    // No attribute, or both images call the lambda.
+    let [plain, ..] = inside("extern int probe(int);").map(|(_, body)| lambda(&body));
+    let mut both =
+        counted_elsewhere("lambda-lambda-both", &lambda(&format!("[] {{ {block} }}();")));
+    both.dep.push_str("constexpr int z = sizeof(l(1));\n");
+    both.main = both.main.replace("n == 9 ? 7 : 50", "n == 9 ? 50 : 7");
+    right(&[counted_elsewhere("lambda-lambda-plain", &plain), both]);
+}
+
 /// Refused by design, value unchanged: each program gives 7 before and after
 /// the move with every compiler. The image still has a declaration that says
 /// more, and equal values here do not show that the property is harmless.
@@ -420,6 +483,35 @@ template <class T> struct K {{ char c[sizeof(l(T()))]; }};\n"
     let p = of("lambda-local-friend", "__attribute__((constructor))");
     known_wrong(&p, SEVEN, [Some(7), Some(50)]);
     right(&[of("lambda-local-plain", "")]);
+}
+
+/// KNOWN WRONG in the ordinary mode, owner WP-711. A lambda in the initialiser
+/// of a variable template, or in a default argument of a function template,
+/// declares the function, and only the lost candidate instantiates it. The
+/// contexts of the lambda are not the variable or the function, so nothing
+/// says that its body is instantiated. The engine and the site ladders refuse
+/// the image, but not for the attribute: they refuse it without one too.
+#[test]
+fn an_attribute_of_a_lambda_in_an_initialiser_is_published_and_known_wrong() {
+    let of = |name, attribute: &str, dep: &str| {
+        let block = format!("[] {{ extern {attribute} int probe(int); return 1; }}()");
+        counted_elsewhere(name, &dep.replace("LAMBDA", &block))
+    };
+    let variable = "template <class U> inline const auto v = LAMBDA;
+template <class T> struct K { char c[sizeof(v<T>)]; };";
+    let argument = "template <class U> auto go(U, int = LAMBDA) { return 1; }
+template <class T> struct K { char c[sizeof(go(T()))]; };";
+    let stops = [Some("rejected"), Some("verify_rejected")];
+    let values = [("-O2", [Some(7), Some(50)], [Some(50); 2])];
+    for (name, plain, dep) in [
+        ("variable-lambda", "variable-lambda-plain", variable),
+        ("argument-lambda", "argument-lambda-plain", argument),
+    ] {
+        let p = of(name, "__attribute__((const))", dep);
+        known_wrong_at(&p, &STANDARDS, stops, &values);
+        let same = [("-O2", SEVEN, SEVEN)];
+        known_wrong_at(&of(plain, "", dep), &STANDARDS, stops, &same);
+    }
 }
 
 /// KNOWN WRONG, owner WP-711. The row `added` is of functions only: what an
