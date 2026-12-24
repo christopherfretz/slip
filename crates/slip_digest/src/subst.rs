@@ -745,6 +745,11 @@ impl Account {
         if self.own.is_none() || self.delegated_none {
             s.indeterminate(NO_ACCOUNT);
         }
+        // THROWAWAY: the number of choices, so that a row compares equal only
+        // with as many. Each key it delegates to writes its own number.
+        if let Some(own) = self.own.filter(|&n| n > 0) {
+            s.uv(u64::from(own));
+        }
         if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
             s.indeterminate(UNACCOUNTED);
         }
