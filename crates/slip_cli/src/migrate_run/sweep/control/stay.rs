@@ -3,11 +3,12 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj, json_u64,
-    protocol,
+    BTreeMap, BTreeSet, Digest, EditSet, Measured, Physical, Projection, Value, compare, json_obj,
+    json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
+use slip_model::migrate::UnitRef;
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -23,13 +24,14 @@ impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
-    /// The searches so far took `judges` of the budget. If two more like the one
-    /// before the latest stay do not fit in it, then all that the rejected
-    /// readers read stays: a chain of stays does not take from the run what it
-    /// does not touch.
+    /// `set` has the edits of that image. The searches so far took `judges` of
+    /// the budget. If two more like the one before the latest stay do not fit in
+    /// it, then all that the rejected readers read stays: a chain of stays does
+    /// not take from the run what it does not touch.
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
+        set: &EditSet,
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
@@ -45,11 +47,15 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
-        // The units that are named come first, then those around the names,
-        // then whole files.
+        // The last stay takes all that the rejected readers read. Otherwise a
+        // type that a function which stays is found through comes first, then
+        // the units that are named, those around the names, whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if units.is_empty() {
+            units = Self::out_of_reach(set, m, rejected, movers, table, basis.tracks);
         }
         if units.is_empty() {
             units.clone_from(&m.units);
@@ -105,6 +111,39 @@ impl Projection {
         ]));
         self.pin_related(&units, round);
         Some(round)
+    }
+
+    /// The moving types through which argument-dependent lookup found a function
+    /// that this image leaves where it was. A plan lets such a type move, since
+    /// it cannot tell if anything calls the function like that. So this is only
+    /// asked about a reader that an error or a difference refutes, and which
+    /// reads the function's file.
+    fn out_of_reach(
+        set: &EditSet,
+        m: &Measured,
+        rejected: &protocol::Readers,
+        movers: &BTreeSet<Digest>,
+        table: &Physical,
+        tracks: &[UnitTrack],
+    ) -> Units {
+        let refuted = tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let refuted = refuted.filter(|t| m.rows.refuted(t.observer));
+        let read: BTreeSet<_> = refuted.flat_map(|t| &t.inputs).collect();
+        if read.is_empty() {
+            return Units::new();
+        }
+        let (openings, moved) = Self::openings(table, set);
+        let left: BTreeSet<_> = openings.into_iter().flat_map(|opening| opening.units).collect();
+        let stays =
+            |key: &Digest| !movers.contains(key) || (left.contains(key) && !moved.contains(key));
+        let lost = table.reach_lost(&stays).into_iter().filter(|lost| {
+            let function = match &lost.function {
+                UnitRef::Keyed(key) => stays(key),
+                UnitRef::Pinned | UnitRef::Fixed => true,
+            };
+            function && !stays(&lost.from) && read.contains(&lost.file)
+        });
+        lost.map(|lost| (lost.from, "adl_reach_lost")).collect()
     }
 
     /// The report of the units that stayed, and of those that could not.

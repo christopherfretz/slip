@@ -70,6 +70,17 @@ impl Rows {
             None => (*reason).into(),
         }
     }
+
+    /// Whether an error or a difference rejected this reader, and not only
+    /// something that verify cannot decide.
+    pub fn refuted(&self, id: Digest) -> bool {
+        let rows = self.all.iter().filter(|((reader, _), _)| *reader == id.0);
+        rows.map(|(_, row)| row).any(|(reason, detail)| {
+            let kind = detail.get("kind").and_then(Value::as_str);
+            let open = ["Indeterminate", "DerivedIndeterminate"];
+            *reason == "diagnostic" || kind.is_some_and(|kind| !open.contains(&kind))
+        })
+    }
 }
 
 #[cfg(test)]

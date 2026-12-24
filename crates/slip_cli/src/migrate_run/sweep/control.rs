@@ -267,7 +267,8 @@ pub(super) fn run(
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
+        && let set = result.control.as_ref().map_or(basis.ordinary, |c| &c.image.set)
+        && let Some(round) = p.stay(result, set, &movers, context.table, basis, driver, judges)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
