@@ -501,7 +501,8 @@ fn requires(name: &str, standard: &str, otherwise: u8) -> Run {
         let tag = format!("wp584-requires-{name}-{mark}-{standard}");
         run_within(standard, rounds, &tag, &main, &[], STAY)
     };
-    let stays = &["finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A); legacy::unrelated()"];
+    let stays =
+        &["finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A); legacy::unrelated()"];
     first_answer(standard, &Then { stop: "base_verified", stays, value: 9 }, parts, run)
 }
 

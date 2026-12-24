@@ -30,8 +30,8 @@ const MOVED: End = (Some(7), "refusal_free");
 const NOTHING: End = (None, "refusal_free");
 /// The gate rejects the reader. Published as 50 before WP-611.
 const WRONG: End = (None, "base_verified");
-/// The same, by the engine.
-const REJECTED: End = (None, "rejected");
+/// The same, by the engine: every mover stays (WP-636).
+const REJECTED: End = (None, "base_verified");
 
 /// `text` with the defaulted `==` made a defaulted `<=>`, whose answers are
 /// `equal` for true and `less` for false.

@@ -4,6 +4,7 @@
 //! in the ordinary mode and with the site ladders.
 
 use super::wp571_split::{LADDERS, migrate_at};
+use super::wp636_stays::{causes, same_value};
 use super::*;
 
 #[path = "definitions_without_a_row.rs"]
@@ -790,9 +791,12 @@ fn the_judged_engine_refuses_a_definition_of_one_image() {
             let tag = format!("wp609-engine-{name}-{value}-{standard}");
             let extra = [("dep/d.h", &dep[..])];
             let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
+            // An array of variable length is recorded in neither image, so the
+            // reader is still refused when everything in it stays (WP-636).
+            let stop = if dep.contains(VLA) { "rejected" } else { "base_verified" };
             // Nothing is published, so the value is that of the program itself.
             let end = (run.stop(), &run.patch[..], run.code);
-            assert_eq!(end, ("rejected", "", value), "{tag}");
+            assert_eq!(end, (stop, "", value), "{tag}");
         }
     }
 }
@@ -984,9 +988,10 @@ fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
 
 /// `b.cpp` has a macro whose text WP-610 lets a reader accept, and a dependent
 /// call that finds `acme::f` only when `S` moves. The equal texts answer for the
-/// macro alone: the changed row of `pick` rejects the reader in the ordinary
-/// mode and in the judged engine. The site ladders publish the macro's new text
-/// and leave `S` where it is. The image with all of it moved returns 50, with
+/// macro alone: the changed row of `pick` rejects the reader in every mode, and
+/// `S` never moves. The ordinary mode then publishes nothing. The site ladders
+/// and the judged engine leave all of `b.cpp` where it is (WP-636) and publish
+/// the macro's new text. The image with all of it moved returns 50, with
 /// Clang 19 and with GCC 13, at each of these standards. Without `acme::f` the
 /// class moves in every mode, and the macro in all but the ordinary one, which
 /// leaves it as it is.
@@ -1017,8 +1022,14 @@ fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
                 let added: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).collect();
                 let moves =
                     |text: &str| added.iter().any(|l| l.contains("acme") && l.contains(text));
-                let expected = (mode == "ladders" || !finds && mode == "judged", !finds);
+                let expected = (mode != "ordinary", !finds);
                 assert_eq!((moves("EXPECT("), moves("struct S")), expected, "{tag}: {}", run.patch);
+                if finds && mode == "judged" {
+                    let kept = "finding: DerivedChanged: all of b.cpp: \
+                                legacy::S; legacy::f(legacy::S, long)";
+                    assert_eq!(causes(&run.root, &run.summary), [kept], "{tag}");
+                    same_value(standard, &run.root, &run.summary, 0);
+                }
             }
         }
     }

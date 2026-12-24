@@ -206,11 +206,12 @@ impl Ran {
         }
     }
 
-    /// The rows for which the judged engine publishes nothing: why, and the kind
-    /// of finding.
+    /// The rows for which the judged engine rejected its first image, so that a
+    /// unit stays (WP-636): why, and the kind of finding.
     fn engine_rows(&self) -> Vec<(&str, &str)> {
         let control = report(&self.summary).get("judged_control").unwrap();
-        let readers = rows(control.get("unpublished").unwrap(), "readers");
+        let first = &rows(control, "stays")[0];
+        let readers = rows(first.get("unpublished").unwrap(), "readers");
         let row = |r| {
             let kind = get_field(r, "evidence").and_then(|e| get_str(e, "kind"));
             (get_str(r, "reason").unwrap(), kind.unwrap_or_default())
@@ -544,7 +545,7 @@ fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison(
                 match mode {
                     "ladders" => assert_eq!(ran.rejecting(), [PICKED], "{tag}"),
                     "engine" => {
-                        assert_eq!(ran.stop(), "rejected", "{tag}");
+                        assert_eq!(ran.stop(), "base_verified", "{tag}");
                         assert!(
                             ran.engine_rows().contains(&("finding", "DerivedChanged")),
                             "{tag}"

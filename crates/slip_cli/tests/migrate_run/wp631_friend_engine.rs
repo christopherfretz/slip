@@ -111,7 +111,14 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                     // The class stays for it, and nothing is left to move (WP-636).
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(stop, Some("base_verified"), "{}", p.name);
-                    assert_eq!(causes(&root, &summary), [STAY], "{} {std}", p.name);
+                    // In these two the first row is that of `flag`, which is there
+                    // after the move alone.
+                    let stay = if ["call_builtin", "check_builtin"].contains(&p.name) {
+                        STAY.replace("SideEffectUnplaced", "DerivedOnlyPost")
+                    } else {
+                        STAY.to_owned()
+                    };
+                    assert_eq!(causes(&root, &summary), [stay], "{} {std}", p.name);
                 }
                 if refused(&summary, mode) == 1 {
                     refused_for_it.push(p.name);

@@ -267,7 +267,7 @@ int main() { return legacy::q(); }\n";
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let stays = [
             "finding: DerivedChanged: all of m.cpp: legacy::q()",
-            "unaccounted substitution/unaccounted: all that m.cpp reads: legacy::Info",
+            "finding: DerivedChanged: all that m.cpp reads: legacy::Info",
         ];
         assert_eq!(causes(&root, &summary), stays);
         let census = get_field(&summary, "stayer_census").unwrap();
@@ -296,7 +296,7 @@ int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
         let options = ["--judged-control"];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let cause = "unaccounted substitution/unaccounted: all that m.cpp reads: ";
+        let cause = "finding: DerivedChanged: all that m.cpp reads: ";
         let stays = causes(&root, &summary);
         assert_eq!(stays, [format!("{cause}legacy::Info; legacy::Other")]);
         let census = get_field(&summary, "stayer_census").unwrap();

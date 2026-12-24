@@ -6,10 +6,10 @@
 //! KNOWN LOSS, WP-702: if the file declares both, more is published with one of
 //! them kept. The first test has that policy line.
 //!
-//! The programs are COPIES of `hash_template`, `eq_base`, `lt_conv`, `std_swap`
-//! and `class_moves` in `derived_rows/standard_library.txt`, and of
-//! `w_independent` in `derived_rows/lookup_records.txt` (WP-609). A tree that
-//! has those files does not need this one.
+//! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
+//! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
+//! `derived_rows/lookup_records.txt` (WP-609), which says what each mode
+//! publishes. Here is what stays, and what a policy publishes.
 use super::wp438_judge::run_with_standard;
 use super::wp636_stays::{answered, causes, same_value};
 use super::*;
