@@ -491,10 +491,10 @@ namespace acme { namespace legacy { ::legacy::R *g(); } }
     let member = "class A { struct legacy { }; friend R g(); int v = 7; };";
     let base = "struct B { struct legacy { }; }; class A : B { friend R g(); int v = 7; };";
     let trailing = "class A { friend auto g() -> R; int v = 7; };";
-    let pointed = "class A { friend R *g(); int v = 7; };";
+    let result_star = "class A { friend R *g(); int v = 7; };";
     let returns = "::legacy::R legacy::g() { return {7}; }";
     let reads = "::legacy::R legacy::g() { return {A{}.v}; }";
-    let points = "::legacy::R *legacy::g() { static R r{7}; return &r; }";
+    let star_body = "::legacy::R *legacy::g() { static R r{7}; return &r; }";
     let nearer = [Nothing("rejected"), Stays, Stays];
     let hidden = [Nothing("rejected"), Nothing("unattributed_ownership"), Stays];
     let alone = StaysAlone("class A : ::acme::B { friend R g();");
@@ -512,7 +512,14 @@ namespace acme { namespace legacy { ::legacy::R *g(); } }
             ".v",
             [Moves("auto ::legacy::g()"), Stays, Stays],
         ),
-        ("class-pointer", pointer, pointed, points, "->v", [Moves("*::legacy::g()"), Stays, Stays]),
+        (
+            "class-pointer",
+            pointer,
+            result_star,
+            star_body,
+            "->v",
+            [Moves("*::legacy::g()"), Stays, Stays],
+        ),
     ] {
         let main = format!(
             "namespace legacy {{ {class} }}\n{definition}\n\
