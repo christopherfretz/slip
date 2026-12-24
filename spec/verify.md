@@ -2733,14 +2733,6 @@ what that leaves behind shows in no compared unit, verify accepts the
 image, and all three modes of `slip migrate` publish it, with a changed
 value (`slip_cli` `migrate_run::lost_candidate`, C++17 to C++23):
 
-- **The definition of an entity both images declare, in one image only
-  (WP-696).** The argument above covers a unit that nothing in common
-  refers to. A friend defined in the instantiated class can define a
-  function that both images declare and refer to: the references are
-  equal, the definition is a one-sided derived unit, and it has no mark,
-  because it is emitted for the reference. Seen by the address of a weak
-  function, and by `__builtin_constant_p` of a constexpr function in a
-  function template or in an inline function (Clang only).
 - **The same instantiations in another order (WP-695).** No unit is
   one-sided. Seen by the order of constants in a linker section, of
   `constructor` member functions (Clang only), and of the addresses of
@@ -2750,14 +2742,17 @@ value (`slip_cli` `migrate_run::lost_candidate`, C++17 to C++23):
   template's parameters. The front end, as Clang, instantiates the class
   where the candidate is declared, in both images; GCC instantiates it
   when the candidate is tried. No unit differs, so every observer can
-  show it and is accepted: the forms above, a constant of
-  `__builtin_constant_p`, a default template argument or a constraint
-  that needs the definition, a deduced return type, the size of an array,
-  a partial specialisation declared later (GCC then rejects the image), a
-  `used` or a data weak symbol, a `constructor` function, the number of
-  entries of a section, and one variable with an initialiser that runs at
-  start-up. With a candidate that needs the class for a parameter these
-  forms are refused, as they are compared or marked.
+  show it and is accepted: the forms above, a partial specialisation
+  declared later (GCC then rejects the image), a `used` or a data weak
+  symbol, a `constructor` function, the number of entries of a section,
+  and one variable with an initialiser that runs at start-up. With a
+  candidate that needs the class for a parameter these forms are refused,
+  as they are compared or marked.
+
+The image is refused if the class defines a friend, for example a function
+that both images declare and use and that only one of them then defines. The
+friend is a finding of its own (step 1b), whichever way the candidate names
+the class.
 
 **Known wrong: a qualifier that a dependent base hides (WP-698).** A class
 that is local to a function template has a base that depends on the

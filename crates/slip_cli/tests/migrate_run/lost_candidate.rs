@@ -4,18 +4,15 @@
 //! instantiation of `K<int>` leaves behind can change a value.
 //!
 //! KNOWN WRONG, in all three modes: `slip migrate` publishes the programs of
-//! the first three tests, and `slip verify` calls the images verified.
+//! the first two tests, and `slip verify` calls the images verified. WP-695 is
+//! to treat them. Both images instantiate the same, in another order. Or the
+//! candidate names `K<int>` in its return type only: the front end then
+//! instantiates it where the candidate is declared, and so in both images, and
+//! GCC does when the candidate is tried.
 //!
-//! * WP-696 is to treat a definition that one image has. The instantiation
-//!   defines a function that both images declare and use. The definition does
-//!   not count as emitted (`spec/verify.md` §4 step 3).
-//! * WP-695 is to treat the rest. Both images instantiate the same, in another
-//!   order. Or the candidate names `K<int>` in its return type only: the front
-//!   end then instantiates it where the candidate is declared, and so in both
-//!   images, and GCC does when the candidate is tried.
-//!
-//! The programs of the last test change a value in the same way, and are not
-//! published.
+//! The programs of the last two tests change a value in the same way, and are
+//! not published. A friend that an instantiation defines is a finding of its
+//! own (`spec/verify.md` §4 step 1b).
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
@@ -48,6 +45,9 @@ template <class T> struct K { friend constexpr int flag(Tag) { return 1; } };
 ";
 /// `K<int>` makes `St<int>` start or emit something.
 const HOLDS: &str = "template <class T> struct K { char c[&St<T>::WHAT ? 1 : 2]; };\n";
+/// `St<T>::f` runs at start-up.
+const CONSTRUCTOR: &str = "inline int n = 7;
+template <class T> struct St { [[gnu::used, gnu::constructor]] static void f() { n = 50; } };\n";
 /// `St<long>`, and then `St<int>` if nothing asked for it before.
 const LONG_FIRST: &str = "auto *b = &St<long>::WHAT;\nint z = sizeof(K<int>);\n";
 
@@ -147,51 +147,6 @@ pub(super) fn published_values_at(
     images
 }
 
-/// KNOWN WRONG, WP-696: the definition of `probe` or `flag` is in one image
-/// only.
-#[test]
-fn known_wrong_a_definition_that_one_image_has_is_published() {
-    let weak = "extern \"C\" [[gnu::weak]] int probe();
-template <class T> struct K { friend int probe() { return 1; } };\n";
-    let run = "template <class T> int run() { return __builtin_constant_p(flag(T{})) ? 50 : 7; }\n";
-    published_values(
-        "lost-candidate",
-        &[
-            (
-                program(
-                    "weak",
-                    weak,
-                    PARAMETER,
-                    "int main() { int (*volatile p)() = probe; return p ? 50 : 7; }\n",
-                ),
-                [7, 50],
-                [7, 50],
-            ),
-            (
-                program(
-                    "template",
-                    &format!("{FLAG}{run}"),
-                    PARAMETER,
-                    "int main() { return run<Tag>(); }\n",
-                ),
-                [7, 50],
-                [7, 50],
-            ),
-            (
-                program(
-                    "inline-function",
-                    FLAG,
-                    PARAMETER,
-                    "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
-int main() { return run(); }\n",
-                ),
-                [7, 50],
-                [7, 7],
-            ),
-        ],
-    );
-}
-
 /// KNOWN WRONG, WP-695: `St<int>` comes before `St<long>` after the move.
 #[test]
 fn known_wrong_another_order_of_instantiation_is_published() {
@@ -248,21 +203,112 @@ template <class T> struct St { [[gnu::used, gnu::constructor]] static void f() \
     );
 }
 
+/// The candidate names `K<int>` in its return type only.
+fn return_type() -> String {
+    CALL.replace(
+        "int touch(const K<int> &);",
+        "template <class U> auto touch(U) -> decltype(K<int>(), typename U::nope());",
+    )
+}
+
 /// KNOWN WRONG, WP-695: GCC instantiates `K<int>` after the move only.
 #[test]
 fn known_wrong_an_instantiation_of_the_other_compiler_is_published() {
-    let return_type = CALL.replace(
-        "int touch(const K<int> &);",
-        "template <class U> auto touch(U) -> decltype(K<int>(), typename U::nope());",
-    );
-    let program = program(
-        "return-type",
-        FLAG,
-        &return_type,
-        "constexpr int y = __builtin_constant_p(flag(Tag{})) ? 50 : 7;\nint main() { return y; }\n",
-    );
+    let dep = holds(CONSTRUCTOR, "f");
+    let program = program("return-type", &dep, &return_type(), "int main() { return n; }\n");
     let program = Program { older: true, ..program };
     published_values("lost-candidate", &[(program, [50, 50], [7, 50])]);
+}
+
+/// Nothing is published, and these are the values that the image would have.
+fn refused(
+    standards: &[&str],
+    modes: &[(&str, &[&str])],
+    programs: &[(Program, &str, Values, Values)],
+) {
+    for standard in standards {
+        for (p, not_engine, clang, gcc) in programs {
+            for (mode, options) in modes {
+                let at = format!("lost-candidate-{}-{mode}-{standard}", p.name);
+                let root = test_root(&at);
+                let dep = [("dep/dep.h", p.dep.as_str())];
+                let summary = run_with_standard(&root, "40", &p.main, "", &dep, options, standard);
+                let stop = if *mode == "engine" { "rejected" } else { not_engine };
+                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                assert!(patch.is_empty(), "{at}: {patch}");
+                let before = values(&root, standard, &root.join("src/m.cpp"), p.older);
+                let moved = root.join("moved.cpp");
+                fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
+                let after = values(&root, standard, &moved, p.older);
+                for ((is_gcc, before), (_, after)) in before.into_iter().zip(after) {
+                    let expected = if is_gcc { gcc } else { clang };
+                    assert_eq!([before, after], *expected, "{at}, GCC: {is_gcc}");
+                }
+            }
+        }
+    }
+}
+
+/// `K<int>` defines a friend that both images declare and use.
+#[test]
+fn a_friend_that_the_lost_candidate_defines_is_refused() {
+    let weak = "extern \"C\" [[gnu::weak]] int probe();
+template <class T> struct K { friend int probe() { return 1; } };\n";
+    let run = "template <class T> int run() { return __builtin_constant_p(flag(T{})) ? 50 : 7; }\n";
+    let stop = "base_verified";
+    let programs = [
+        (
+            program(
+                "weak",
+                weak,
+                PARAMETER,
+                "int main() { int (*volatile p)() = probe; return p ? 50 : 7; }\n",
+            ),
+            stop,
+            [7, 50],
+            [7, 50],
+        ),
+        (
+            program(
+                "template",
+                &format!("{FLAG}{run}"),
+                PARAMETER,
+                "int main() { return run<Tag>(); }\n",
+            ),
+            stop,
+            [7, 50],
+            [7, 50],
+        ),
+        (
+            program(
+                "inline-function",
+                FLAG,
+                PARAMETER,
+                "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
+int main() { return run(); }\n",
+            ),
+            stop,
+            [7, 50],
+            [7, 7],
+        ),
+        (
+            Program {
+                older: true,
+                ..program(
+                    "return-type-friend",
+                    FLAG,
+                    &return_type(),
+                    "constexpr int y = __builtin_constant_p(flag(Tag{})) ? 50 : 7;
+int main() { return y; }\n",
+                )
+            },
+            stop,
+            [50, 50],
+            [7, 50],
+        ),
+    ];
+    refused(&["c++17", "c++20", "c++23"], &MODES, &programs);
 }
 
 /// The same candidate, where something that is compared differs as well. The
@@ -279,8 +325,6 @@ template <class T> constexpr int det(long) { return 7; }\n";
     let start = "inline int n = 7;
 template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = 50);\n";
-    let constructor = "inline int n = 7;
-template <class T> struct St { [[gnu::used, gnu::constructor]] static void f() { n = 50; } };\n";
     let order = "inline int n = 7;
 template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);\n";
@@ -300,7 +344,7 @@ template <class T> struct K { friend int probe() { return 1; } };\n";
                     "constexpr int y = __builtin_constant_p(flag(Tag{{}})) ? 50 : 7;\n{constant}"
                 ),
             ),
-            reader,
+            base,
         ),
         (
             program(
@@ -334,33 +378,15 @@ template <class T> struct K { friend int probe() { return 1; } };\n";
                 used,
                 "int main() { int (*volatile p)() = probe; return p ? 50 : 7; }\n",
             ),
-            reader,
+            base,
         ),
         (program("start", &holds(start, "v"), number), reader),
-        (program("constructor-alone", &holds(constructor, "f"), number), reader),
+        (program("constructor-alone", &holds(CONSTRUCTOR, "f"), number), reader),
         (
             program("start-order", &holds(order, "v"), &(LONG_FIRST.replace("WHAT", "v") + number)),
             reader,
         ),
     ];
-    for standard in ["c++20", "c++23"] {
-        for (p, ladders) in &programs {
-            for (mode, options) in &MODES[..2] {
-                let at = format!("lost-candidate-{}-{mode}-{standard}", p.name);
-                let root = test_root(&at);
-                let dep = [("dep/dep.h", p.dep.as_str())];
-                let summary = run_with_standard(&root, "40", &p.main, "", &dep, options, standard);
-                let stop = if *mode == "engine" { "rejected" } else { ladders };
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert!(patch.is_empty(), "{at}: {patch}");
-                let before = values(&root, standard, &root.join("src/m.cpp"), false);
-                assert!(before.iter().all(|&(_, value)| value == 7), "{at}: {before:?}");
-                let moved = root.join("moved.cpp");
-                fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
-                let after = values(&root, standard, &moved, false);
-                assert!(after.iter().all(|&(_, value)| value == 50), "{at}: {after:?}");
-            }
-        }
-    }
+    let programs = programs.map(|(program, ladders)| (program, ladders, [7, 50], [7, 50]));
+    refused(&["c++20", "c++23"], &MODES[..2], &programs);
 }
