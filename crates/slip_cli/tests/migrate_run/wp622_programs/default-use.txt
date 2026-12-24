@@ -48,7 +48,7 @@ namespace legacy { int g() { return c(); } }
 int main() { return legacy::g(); }
 === dfu-pick
 value 7
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" constexpr int c(int = 7);
@@ -84,7 +84,7 @@ namespace legacy { int g() { return ::c() * 10 + acme::c(); } }
 int main() { return legacy::g(); }
 === dfu-readmover
 value 75
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);
@@ -206,7 +206,7 @@ namespace legacy { int g() { return other::c(); } }
 int main() { return legacy::g(); }
 === dfu-names-hides
 value 6
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 extern "C" int c(int = 7);

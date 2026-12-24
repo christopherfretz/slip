@@ -70,7 +70,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === own-held-decl
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -100,7 +100,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { extern "C" constexpr int hv(int a, int) { return a; } }
 === own-held-def
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -130,7 +130,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a + DEPK() - 3; } }
 === own-policy
 value 41
-publishes ladders ordinary
+publishes judged ladders ordinary
 stay legacy::hv
 --- dep/dep.h
 #pragma once
@@ -192,7 +192,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === own-decl-macro
 value 41
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct B { static constexpr int k() { return 3; } }; }
@@ -254,7 +254,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === rev-constexpr
 value 41
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
@@ -274,7 +274,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === rev-inline
 value 43
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" inline int hv(int a) { return a; } }

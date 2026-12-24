@@ -255,10 +255,10 @@ int main() { return pick<legacy::N>(0); }
         let summary = run_with_standard(&root, "40", main, "", &[], options, STANDARD);
         (get_str(&summary, "stop_reason").unwrap().to_owned(), root)
     };
-    for (mode, stop) in [("--judged-control", "rejected"), ("--site-ladders", "base_verified")] {
+    for mode in ["--judged-control", "--site-ladders"] {
         let (reason, root) = image(&mode[2..], &[mode]);
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-        assert_eq!((&*reason, &*patch), (stop, ""), "{mode}");
+        assert_eq!((&*reason, &*patch), ("base_verified", ""), "{mode}");
     }
     let (reason, root) = image("ordinary", &[]);
     assert_eq!(reason, "refusal_free");

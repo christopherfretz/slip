@@ -104,7 +104,7 @@ namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } }
 namespace legacy { int o() { return look(N{4}); } }
 === ch-constexpr-pick-block
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -126,7 +126,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ch-constexpr-pick-header
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -152,7 +152,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === ch-constexpr-pick-both
 value 11
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -179,7 +179,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === ch-constexpr-pick-own
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -201,7 +201,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ch-constexpr-array
 value 44
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -221,7 +221,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ch-inline
 value 44
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -241,8 +241,7 @@ namespace legacy { extern "C" inline int hv(int a) { return a; } }
 namespace legacy { int o() { return look(4); } }
 === ch-inline-both
 value 14
-publishes ordinary
-loss judged: the entity stays, and a macro of the dependency names it in a function that moves
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -267,7 +266,7 @@ namespace legacy { int o() { return look(4); } }
 namespace legacy { extern "C" inline int hv(int a) { return a; } }
 === ch-plain-block
 value 14
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -287,7 +286,7 @@ namespace legacy { extern "C" {  int hv(int a) { return a; } } }
 namespace legacy { int o() { return look(4); } }
 === ck-pick-block
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -310,7 +309,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -333,7 +332,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ck-array-block
 value 74
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -354,7 +353,7 @@ namespace legacy { extern "C" { constexpr int hv(int a) { return a; } } }
 namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ck-array
 value 74
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -375,7 +374,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ck-inline-block
 value 74
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -396,7 +395,7 @@ namespace legacy { extern "C" { inline int hv(int a) { return a; } } }
 namespace legacy { int o() { return look(4); } }
 === ck-inline
 value 74
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -417,7 +416,7 @@ namespace legacy { extern "C" inline int hv(int a) { return a; } }
 namespace legacy { int o() { return look(4); } }
 === ck-plain-block
 value 44
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -438,7 +437,7 @@ namespace legacy { extern "C" {  int hv(int a) { return a; } } }
 namespace legacy { int o() { return look(4); } }
 === ck-plain
 value 44
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -459,7 +458,7 @@ namespace legacy { extern "C"  int hv(int a) { return a; } }
 namespace legacy { int o() { return look(4); } }
 === ck-pick-comment
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -481,7 +480,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick-called
 value 31
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -504,7 +503,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick-own-look
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -629,7 +628,7 @@ namespace legacy { using other::hv; }
 namespace legacy { int o() { return look(N{5}); } }
 === cu-c-target
 value 71
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace other { extern "C" constexpr int hv(int); }
@@ -653,7 +652,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-m
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -677,7 +676,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-alias
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -798,7 +797,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-comment
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -822,7 +821,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-inline
 value 74
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -844,7 +843,7 @@ namespace legacy::in { extern "C" inline int hv(int a) { return a; } }
 namespace legacy { int o() { return look(4); } }
 === cs-ns-alias
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -867,7 +866,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-alias-refused
 value 41
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -912,7 +911,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-mixed
 value 81
-publishes ladders
+publishes judged ladders
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -937,7 +936,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === cs-chain
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -963,7 +962,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-outside
 value 71
 gcc 72
-publishes ladders
+publishes judged ladders
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -1083,7 +1082,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-over
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -1129,7 +1128,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-other
 value 51
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -1153,7 +1152,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-refused
 value 71
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1248,7 +1247,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ad-nested-over
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -1294,7 +1293,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ad-nested-other
 value 51
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once

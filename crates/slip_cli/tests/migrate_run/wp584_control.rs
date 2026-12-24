@@ -418,7 +418,7 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
     let run = bound(5, "wrong", "namespace msys { }", JUDGED[0]);
-    let left = held_back(&run.summary, &run.patch, "/m.cpp", ["ENDS0", "ENDS1"]);
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
     assert_eq!(left, [("finding", false)]);
 }
 
@@ -462,7 +462,11 @@ int main() {{ return app::f(1); }}
         let tag = format!("wp584-c-linkage-{mark}");
         migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)
     };
-    let then = Then { stop: "rejected", stays: &["STAYS-C"], value: 4 };
+    let then = Then {
+        stop: "rejected",
+        stays: &["finding: Changed: all of m.cpp: legacy::unrelated()"],
+        value: 4,
+    };
     let run = first_answer("c++23", &then, parts, run);
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
@@ -483,7 +487,11 @@ namespace app {{ template <class T> int f(T t) {{
 int main() {{ return app::f(legacy::N{{}}); }}
 {UNRELATED}"
     );
-    let then = Then { stop: "rejected", stays: &["STAYS-A"], value: 4 };
+    let then = Then {
+        stop: "base_verified",
+        stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N; legacy::unrelated()"],
+        value: 4,
+    };
     let run = |rounds, mark: &str| {
         let tag = format!("wp584-argument-{name}-{mark}");
         migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)

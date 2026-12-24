@@ -1,6 +1,6 @@
 === ref-25-35
 value 25
-publishes ladders ordinary
+publishes judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
@@ -26,7 +26,7 @@ int main() { return pick<legacy::N>(0) * 10 + 0 + legacy::o() + legacy::p(); }
 namespace legacy { int o() { return hv(N{10}); } int (*keep())(N) { return &hv; } }
 === ref-41-42
 value 41
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -48,7 +48,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ref-41-control
 value 14
-publishes ordinary
+publishes judged ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -68,7 +68,7 @@ namespace legacy { extern "C"  int hv(int a) { return a; } }
 namespace legacy { int o() { return look(4); } }
 === ref-71-72
 value 71
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once
@@ -92,7 +92,7 @@ template<class T> int pick(...) { return 2; }
 namespace legacy { int o() { return pick<int>(0); } }
 === ref-71-control
 value 74
-publishes
+publishes judged
 fold_error ordinary
 --- dep/dep.h
 #pragma once

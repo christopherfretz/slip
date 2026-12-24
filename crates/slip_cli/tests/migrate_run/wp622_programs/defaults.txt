@@ -19,7 +19,7 @@ extern "C" int cf(int a, int b) { return a + b; }
 namespace legacy { int o() { return cf(1); } }
 === def-two-body
 value 54
-publishes ladders
+publishes judged ladders
 --- dep/dep.h
 #pragma once
 --- own.h
