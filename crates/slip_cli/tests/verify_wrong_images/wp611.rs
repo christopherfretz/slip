@@ -1214,7 +1214,7 @@ fn wp611_known_loss_a_lambda_in_the_lambda_of_a_bound() {
 
 /// A directive for the moved namespace inside a lambda in a type. The
 /// destination is open in a read-only dependency already, with a better
-/// `k(char)`, which the lambda finds after the move. In `OPENED` the moved
+/// The dependency's `k(char)` is what the lambda finds after the move. In `OPENED` the moved
 /// function loses to it, in `BESIDE` a global one does. `#` is the lambda.
 const OPENED: &str = "namespace NAME { constexpr int k(int) { return 7; } }\n";
 const BESIDE: &str = "\
@@ -1225,66 +1225,109 @@ constexpr int k(int) { return 7; }
 /// The lambda, which finds `k` by a directive.
 const ASKS_K: &str = "[] { using namespace NAME; return k('a'); }";
 
-/// The images of `uses` after `head`. The right twin's dependency has another
-/// name for its function.
-fn opened(standard: &str, tag: &str, head: &str, uses: &str, right: bool) -> Run {
-    let theirs = if right { "z" } else { "k" };
-    let [pre, post] = ["old", "target"].map(|name| {
-        let program = format!("{head}{}", uses.replace('#', ASKS_K)).replace("NAME", name);
+/// What the dependency has: a better `k` in the destination, another function
+/// there, or `k` in a namespace that no program names.
+#[derive(Clone, Copy)]
+enum Theirs {
+    Better,
+    Other,
+    Elsewhere,
+}
+
+/// The images of `uses` after `head`.
+fn opened(standard: &str, tag: &str, head: &str, uses: &str, theirs: Theirs) -> Run {
+    let (space, name, value, end) = match theirs {
+        Theirs::Better => ("target", "k", 50, "wrong"),
+        Theirs::Other => ("target", "z", 7, "right"),
+        Theirs::Elsewhere => ("elsewhere", "k", 7, "control"),
+    };
+    let [pre, post] = ["old", "target"].map(|moved| {
+        let program = format!("{head}{}", uses.replace('#', ASKS_K)).replace("NAME", moved);
         format!(
-            "namespace target {{ struct Dep {{ int v; }}; \
-             constexpr int {theirs}(char) {{ return 50; }} }}\n// end of dep/dep.h\n\
+            "namespace {space} {{ struct Dep {{ int v; }}; \
+             constexpr int {name}(char) {{ return 50; }} }}\n// end of dep/dep.h\n\
              {program}\nint main() {{ return g(); }}\n"
         )
     });
-    let tag = format!("opened-{tag}-{}", if right { "right" } else { "wrong" });
-    let value = if right { 7 } else { 50 };
+    let tag = format!("opened-{tag}-{end}");
     judge(standard, &tag, "relocate old => :: target\n", (&pre, 7), (&post, value))
 }
 
+/// A lambda with a directive in a type, `#`, and its row where it calls
+/// another function.
+const ASKING: [Program<'static>; 7] = [
+    ("using L$ = decltype(#);\nint g$() { return L${}(); }", "derived_changed", "L$::local(0)"),
+    (
+        "struct S$ { decltype(#) m; };\nint g$() { return S$().m(); }",
+        "derived_changed",
+        "S$::m::local(0)",
+    ),
+    (
+        "struct S$ { decltype(#) m = {}; };\nint g$() { return S$().m(); }",
+        "derived_changed",
+        "S$::m::local(0)",
+    ),
+    (
+        "template<class F> struct Z$ { int v = F{}(); };\n\
+         int g$() { return Z$<decltype(#)>().v; }",
+        "derived_changed",
+        "g$()::local(0)",
+    ),
+    (
+        "inline decltype(#) r$() { return {}; }\nint g$() { return r$()(); }",
+        "derived_changed",
+        "r$()::local(0)",
+    ),
+    (
+        "inline void e$() noexcept(decltype(#){}() == 7) { }\n\
+         int g$() { return noexcept(e$()) ? 7 : 50; }",
+        "derived_changed",
+        "e$()::local(0)",
+    ),
+    // In a requires-expression the user's own stream has the lambda.
+    ("int g$() { return requires { requires #() == 7; } ? 7 : 50; }", "changed", "g$()"),
+];
+
+/// The first of them with a using-declaration.
+const DECLARES: Program<'_> = (
+    "using L$ = decltype([] { using NAME::k; return k('a'); });\nint g$() { return L${}(); }",
+    "derived_changed",
+    "L$::local(0)",
+);
+
 #[test]
 fn wp611_a_directive_in_a_lambda_in_a_type() {
-    const ALIAS: Program<'_> =
-        ("using L$ = decltype(#);\nint g$() { return L${}(); }", "derived_changed", "L$::local(0)");
-    let declaration = ALIAS.0.replace('#', "[] { using NAME::k; return k('a'); }");
-    let own = [ALIAS, (&declaration, ALIAS.1, ALIAS.2)];
-    let beside = [
-        ALIAS,
-        (
-            "struct S$ { decltype(#) m; };\nint g$() { return S$().m(); }",
-            "derived_changed",
-            "S$::m::local(0)",
-        ),
-        (
-            "struct S$ { decltype(#) m = {}; };\nint g$() { return S$().m(); }",
-            "derived_changed",
-            "S$::m::local(0)",
-        ),
-        (
-            "template<class F> struct Z$ { int v = F{}(); };\n\
-             int g$() { return Z$<decltype(#)>().v; }",
-            "derived_changed",
-            "g$()::local(0)",
-        ),
-        (
-            "inline decltype(#) r$() { return {}; }\nint g$() { return r$()(); }",
-            "derived_changed",
-            "r$()::local(0)",
-        ),
-        (
-            "inline void e$() noexcept(decltype(#){}() == 7) { }\n\
-             int g$() { return noexcept(e$()) ? 7 : 50; }",
-            "derived_changed",
-            "e$()::local(0)",
-        ),
-        // In a requires-expression the user's own stream has the lambda.
-        ("int g$() { return requires { requires #() == 7; } ? 7 : 50; }", "changed", "g$()"),
-    ];
     for standard in NEWER {
-        for (tag, head, programs) in [("own", OPENED, &own[..]), ("beside", BESIDE, &beside[..])] {
+        for (tag, head, programs) in
+            [("own", OPENED, &[ASKING[0], DECLARES][..]), ("beside", BESIDE, &ASKING[..])]
+        {
             let (uses, rows) = together(programs);
-            refused(&opened(standard, tag, head, &uses, false), &rows);
-            accepted(tag, &opened(standard, tag, head, &uses, true));
+            refused(&opened(standard, tag, head, &uses, Theirs::Better), &rows);
+            accepted(tag, &opened(standard, tag, head, &uses, Theirs::Elsewhere));
+        }
+        let (uses, _) = together(&[DECLARES]);
+        accepted("declares", &opened(standard, "declares", OPENED, &uses, Theirs::Other));
+    }
+}
+
+/// RIGHT PROGRAMS LOST: the dependency opens the destination already, so the
+/// directive names another namespace after the move, though the lambda calls
+/// the same function. The loss is WP-602's (`spec/verify.md` §8), and WP-613
+/// is to cure it.
+#[test]
+fn wp611_known_loss_a_directive_into_a_namespace_that_a_dependency_opens() {
+    for standard in NEWER {
+        for (tag, head, programs) in
+            [("own", OPENED, &ASKING[..1]), ("beside", BESIDE, &ASKING[..])]
+        {
+            let (uses, mut rows) = together(programs);
+            for (kind, unit) in &mut rows {
+                if let Some(user) = unit.strip_suffix("::local(0)") {
+                    *unit = format!("{user}::<using_directive 0>");
+                    "changed".clone_into(kind);
+                }
+            }
+            refused(&opened(standard, tag, head, &uses, Theirs::Other), &rows);
         }
     }
 }
@@ -1308,12 +1351,12 @@ fn wp611_known_loss_a_directive_in_a_lambda_without_a_number() {
         ),
     ]);
     for standard in NEWER {
-        for right in [false, true] {
-            let r = opened(standard, "no-number", BESIDE, &uses, right);
+        for theirs in [Theirs::Better, Theirs::Other] {
+            let r = opened(standard, "no-number", BESIDE, &uses, theirs);
             refused(&r, &[]);
             for (kind, user) in &rows {
                 let row = |(k, name): &(String, String)| k == kind && name.contains(user.as_str());
-                assert!(r.findings.iter().any(row), "{user}, right {right}: {r:?}");
+                assert!(r.findings.iter().any(row), "{user}: {r:?}");
             }
         }
     }

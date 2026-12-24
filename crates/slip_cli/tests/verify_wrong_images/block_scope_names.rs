@@ -366,6 +366,11 @@ fn compares(namespaces: &str, declaration: &str, comparison: &str) -> String {
 
 const DEFAULTED: &str = "bool operator==(const L&) const = default;";
 
+/// The unit of that comparison's body, which has the operator that it picks
+/// (WP-611).
+const PICKED: (&str, &str) =
+    ("derived_changed", "g()::local(0)::operator==(const L &) const::<definition>");
+
 /// The kind of the declaration counts: an alias makes nothing visible.
 #[test]
 fn a_directive_that_becomes_an_alias_is_rejected() {
@@ -378,7 +383,7 @@ fn a_directive_that_becomes_an_alias_is_rejected() {
     for standard in ["c++20", "c++23"] {
         let of = In { standard, ..CXX20 };
         assert_eq!([&pre, &post].map(|t| of.value("kind", t)), [7, 50]);
-        of.rejected("kind", MOVES, &pre, &post, &[("changed", "g()")]);
+        of.rejected("kind", MOVES, &pre, &post, &[("changed", "g()"), PICKED]);
     }
     // In either direction and without a rule, with nothing found through it.
     for (tag, function, name) in [
@@ -535,15 +540,15 @@ fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
     }
 }
 
-/// KNOWN WRONG RESULTS, not wanted behaviour (`spec/verify.md` §8, WP-602).
 /// In a lambda the shadows of a local class's member using-declaration are no
-/// units, and nothing else writes what the declaration names. An image where
-/// it names the other base is `verified`. Where a defaulted comparison uses
-/// it, the image returns 50. No namespace is split here. The images were
-/// accepted before WP-602 too. The values are Clang's: GCC finds the
+/// units, and nothing else writes what the declaration names (`spec/verify.md`
+/// §8, WP-602). An image where it names the other base is `verified` while
+/// nothing uses it, and does the same. Where a defaulted comparison uses it,
+/// the image returns 50, and the unit of the comparison's body says so
+/// (WP-611). No namespace is split here. The values are Clang's: GCC finds the
 /// comparison ambiguous, and refuses a class in a `decltype`.
 #[test]
-fn known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base() {
+fn a_member_using_declaration_in_a_lambda_that_changes_a_defaulted_comparison_is_rejected() {
     let program = |at: &str, named: &str, place: &str, compares: bool| {
         let base = |equal: &str| {
             format!("struct B {{ bool operator==(const B&) const {{ return {equal}; }} }};")
@@ -566,13 +571,18 @@ fn known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base() {
             place.replace('#', &lambda)
         )
     };
-    for (tag, first, place) in [
-        ("function", 0, "inline int g() { return #(); }"),
-        ("member", 0, "struct S { int m() { return #(); } }; inline int g() { return S{}.m(); }"),
-        ("variable", 0, "inline int v = #(); inline int g() { return v; }"),
+    let member = "struct S { int m() { return #(); } }; inline int g() { return S{}.m(); }";
+    for (tag, first, unit, place) in [
+        ("function", 0, "g()", "inline int g() { return #(); }"),
+        ("member", 0, "S::m()", member),
+        ("variable", 0, "v", "inline int v = #(); inline int g() { return v; }"),
         // A lambda in an unevaluated operand is C++20's.
-        ("alias", 1, "using A = decltype(#); inline int g() { return A{}(); }"),
+        ("alias", 1, "A", "using A = decltype(#); inline int g() { return A{}(); }"),
     ] {
+        let lambda = format!("llvm::w::{unit}::local(0)::operator()()");
+        let class = lambda.strip_suffix("()").unwrap();
+        let picked =
+            format!("{lambda} const::local(1)::operator==(const {class}::M &) const::<definition>");
         for (compares, after) in [(true, 50), (false, 7)] {
             let pre = program("sys", "sys", place, compares);
             let right = program("msys", "llvm::msys", place, compares);
@@ -584,7 +594,12 @@ fn known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base() {
                 let values = [&pre, &right, &wrong].map(|t| of.value(&tag, t));
                 assert_eq!(values, [7, 7, after], "{tag}");
                 of.accepted(&format!("{tag}-right"), MOVES, &pre, &right);
-                of.accepted(&tag, MOVES, &pre, &wrong);
+                if compares {
+                    let row = ("derived_changed", picked.as_str());
+                    of.rejected(&tag, MOVES, &pre, &wrong, &[row]);
+                } else {
+                    of.accepted(&tag, MOVES, &pre, &wrong);
+                }
             }
         }
     }
@@ -738,8 +753,8 @@ fn images(lexical: bool, head: &str, inner: &str, call: &str) -> [String; 3] {
 }
 
 /// `operator==` of a defaulted comparison is found through the directive
-/// alone, and no other finding reports that it changed. The wrong image
-/// returns 50, the right one 7.
+/// alone. Its function is `changed`, and so is the unit of the comparison's
+/// body. The wrong image returns 50, the right one 7.
 #[test]
 fn a_directive_that_rebinds_a_defaulted_comparison_is_rejected() {
     let head = "struct E { int v; }; namespace llvm { namespace @ { \
@@ -747,11 +762,14 @@ fn a_directive_that_rebinds_a_defaulted_comparison_is_rejected() {
     let other = "namespace msys { inline bool operator==(E, E) { return false; } }";
     let body = "using namespace #; struct L { E e; bool operator==(const L&) const = default; }; \
                 return L{} == L{} ? 7 : 50;";
-    for (tag, function, call, unit) in [
-        ("function", "int g() { ! }", "g()", "g()"),
-        ("member", "struct S { int g() { ! } int k = 0; };", "S{}.g()", "S::g()"),
-        ("lambda", "int g() { return [] { ! }(); }", "g()", "g()"),
-        ("qualified", "int g() { (void)llvm::@::f(); ! }", "g()", "g()"),
+    let local = "::local(0)::operator==(const L &) const::<definition>";
+    let in_lambda = "::local(0)::operator()() const::local(0)\
+                     ::operator==(const %::local(0)::operator()::L &) const::<definition>";
+    for (tag, function, call, unit, picked) in [
+        ("function", "int g() { ! }", "g()", "g()", local),
+        ("member", "struct S { int g() { ! } int k = 0; };", "S{}.g()", "S::g()", local),
+        ("lambda", "int g() { return [] { ! }(); }", "g()", "g()", in_lambda),
+        ("qualified", "int g() { (void)llvm::@::f(); ! }", "g()", "g()", local),
     ] {
         for lexical in [false, true] {
             let tag = format!("eq-{tag}-{lexical}");
@@ -760,7 +778,9 @@ fn a_directive_that_rebinds_a_defaulted_comparison_is_rejected() {
             assert_eq!([&pre, &wrong, &right].map(|t| value(&tag, t)), [7, 50, 7], "{tag}");
             let w = if lexical { "llvm::w" } else { "w" };
             let unit = format!("{w}::{unit}");
-            let report = rejected(&tag, MOVES, &pre, &wrong, &[("changed", &unit)]);
+            let picked = format!("{unit}{}", picked.replace('%', &unit));
+            let rows = [("changed", unit.as_str()), ("derived_changed", &picked)];
+            let report = rejected(&tag, MOVES, &pre, &wrong, &rows);
             names(&report, &tag, ["llvm::sys", &format!("{w}::msys")]);
             accepted(&format!("{tag}-right"), MOVES, &pre, &right);
         }
@@ -792,17 +812,16 @@ fn a_directive_that_names_another_namespace_is_rejected_with_nothing_found_throu
     }
 }
 
-/// KNOWN WRONG RESULTS, not wanted behaviour (`spec/verify.md` §8, WP-602;
-/// WP-611 is to cure them). While the old namespace is in the image beside
-/// the new one, both are one entity for a block-scope declaration. A
-/// directive that names the wrong one is accepted, and nothing says which
-/// operator an explicitly defaulted comparison of a local class picks. So the
-/// image returns 50 and verifies. It was accepted before WP-602 too. The
-/// control writes the comparison by hand. `==` stands here for every defaulted
-/// comparison; the next test has the others. The first program runs at C++23
-/// too.
+/// While the old namespace is in the image beside the new one, both are one
+/// entity for a block-scope declaration, so a directive that names the wrong
+/// one has no finding of its own (`spec/verify.md` §8, WP-602). The operator
+/// that an explicitly defaulted comparison of a local class then picks is in
+/// the unit of its body (WP-611), which is the only finding. The image
+/// returns 50. The control writes the comparison by hand. `==` stands here for
+/// every defaulted comparison; the next test has the others. The first program
+/// runs at C++23 too.
 #[test]
-fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison() {
+fn a_directive_at_the_other_half_that_rebinds_a_defaulted_comparison_is_rejected() {
     const OLD: &str = "using namespace llvm::sys;";
     const NEW: &str = "using namespace llvm::msys;";
     let kept = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
@@ -890,11 +909,8 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison()
                 let pre = compares(before, OLD, comparison);
                 let image = compares(after, wrong, comparison);
                 assert_eq!([&pre, &image].map(|t| of.value(&tag, t)), [7, 50], "{tag}");
-                if comparison == DEFAULTED {
-                    of.accepted(&tag, rule, &pre, &image);
-                } else {
-                    of.rejected(&tag, rule, &pre, &image, &[("changed", "g()")]);
-                }
+                let row = if comparison == DEFAULTED { PICKED } else { ("changed", "g()") };
+                of.rejected(&tag, rule, &pre, &image, &[row]);
                 let image = compares(after, right, comparison);
                 assert_eq!(of.value(&tag, &image), 7, "{tag}");
                 of.accepted(&format!("{tag}-right"), rule, &pre, &image);
@@ -903,12 +919,12 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison()
     }
 }
 
-/// KNOWN WRONG RESULTS as in the test above (WP-611 is to cure them), for
-/// each explicitly defaulted comparison of a local class: `==`, `!=`, `<=>`,
-/// `<` and `>=`, and a `<=>` synthesised from `==` and `<`. The first program
-/// runs at C++23 too.
+/// The same for each explicitly defaulted comparison of a local class: `==`,
+/// `!=`, `<=>`, `<` and `>=`, and a `<=>` synthesised from `==` and `<`. The
+/// row is that of the `==` or the `<=>` that the comparison is made from. The
+/// first program runs at C++23 too.
 #[test]
-fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison() {
+fn a_directive_at_the_other_half_that_rebinds_any_defaulted_comparison_is_rejected() {
     let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
     let template = |result: &str, operator: &str, value: &str| {
         format!(
@@ -975,18 +991,19 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison
         for standard in first_at_23(i, &STANDARDS[1..]) {
             let of = In { standard, ..CXX20 };
             assert_eq!([&pre, &wrong, &right].map(|t| of.value(&tag, t)), [7, 50, 7], "{tag}");
-            of.accepted(&tag, rule, &pre, &wrong);
+            let operator = if i == 0 { "==" } else { "<=>" };
+            let picked = PICKED.1.replace("==", operator);
+            of.rejected(&tag, rule, &pre, &wrong, &[(PICKED.0, &picked)]);
             of.accepted(&format!("{tag}-right"), rule, &pre, &right);
         }
     }
 }
 
-/// KNOWN WRONG RESULTS as in the tests above (WP-611 is to cure them): the
-/// owned `sys` keeps the directive or the using-declaration that leads to
-/// `operator==`. There is no finding either. These two are not `verified`
-/// only because no `kept` line names what stays.
+/// The same where the owned `sys` keeps the directive or the
+/// using-declaration that leads to `operator==`. No `kept` line names what
+/// stays.
 #[test]
-fn known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding() {
+fn a_directive_that_leaves_what_leads_to_an_operator_is_rejected() {
     const OLD: &str = "using namespace llvm::sys;";
     const NEW: &str = "using namespace llvm::msys;";
     let third = format!("namespace third {{ {EQUAL} }}");
@@ -1004,9 +1021,7 @@ fn known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding(
             let pre = compares(&split("sys"), OLD, DEFAULTED);
             let image = compares(&split("msys"), NEW, DEFAULTED);
             assert_eq!([&pre, &image].map(|t| of.value(&tag, t)), [7, 50], "{tag}");
-            let (result, _) = of.image(&tag, MOVES, &pre, &image);
-            assert_eq!(result.verdict, "not_verified", "{tag}: {result:?}");
-            assert!(result.findings.is_empty() && result.stale.len() == 1, "{tag}: {result:?}");
+            of.rejected(&tag, MOVES, &pre, &image, &[PICKED]);
         }
     }
 }

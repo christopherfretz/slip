@@ -341,7 +341,7 @@ impl Run {
 }
 
 /// The first row of a verdict that says that something changed.
-fn rejecting(shard: &Shard) -> Option<String> {
+pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let verdict = shard.verdict.as_ref()?;
     assert_eq!(verdict.findings.len() as u64, verdict.total, "the shard has not every row");
     let first = |wanted: fn(FindingKind) -> bool| {
@@ -397,6 +397,18 @@ fn of_the_engine<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
+    check_with(tag, &programs, &of_the_engine(&programs), right);
+}
+
+/// As [`check`], of the programs that are `wanted` and the controls.
+fn check_some(
+    tag: &str,
+    fixture: &str,
+    wanted: impl Fn(&Program<'_>) -> bool,
+    right: impl Fn(&Program<'_>) -> bool,
+) {
+    let mut programs = programs(fixture);
+    programs.retain(|p| p.name.starts_with("control_") || wanted(p));
     check_with(tag, &programs, &of_the_engine(&programs), right);
 }
 
@@ -713,12 +725,32 @@ fn known_front_end_error_of_a_defaulted_unequal() {
     );
 }
 
-/// The same unit when the lambda finds the destination by a directive or a
-/// using-declaration.
+const LAMBDA_DIRECTIVES: &str = include_str!("derived_rows/lambda_directives.txt");
+const DEFAULTED_IN_TYPES: &str = include_str!("derived_rows/defaulted_in_types.txt");
+
+/// The lambda finds the destination by a directive or a using-declaration.
 #[test]
 fn a_directive_in_a_lambda_in_a_type_rejects() {
-    let fixture = include_str!("derived_rows/lambda_directives.txt");
-    check("directives", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
+    check_some("directives", LAMBDA_DIRECTIVES, |p| !is_same(p), kept);
+}
+
+fn is_same(p: &Program<'_>) -> bool {
+    p.name.contains("_same_")
+}
+
+/// RIGHT PROGRAMS LOST. A dependency opens the destination already, so the
+/// directive names another namespace after the move (`changed
+/// <...>::<using_directive 0>`), though the program means the same. The loss
+/// is WP-602's, and WP-613 is to cure it. A using-declaration's twin moves.
+#[test]
+fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
+    let of_a_directive =
+        |p: &Program<'_>| kept(p) && p.why.iter().all(|why| why.ends_with("::<using_directive 0>"));
+    let declares = |p: &Program<'_>| p.name.starts_with("open_declaration_");
+    check_some("lost-directives", LAMBDA_DIRECTIVES, is_same, |p| {
+        if declares(p) { moved(p) } else { of_a_directive(p) }
+    });
+    check_some("lost-defaulted", DEFAULTED_IN_TYPES, is_same, of_a_directive);
 }
 
 /// The array bound beside the directive is a constant in one image only, so the
@@ -755,12 +787,11 @@ fn an_expression_without_an_extent_in_a_signature_rejects() {
     check("extents", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
 }
 
-/// What such a lambda declares: a comparison that is defaulted has a unit, which
-/// says the function it selects.
+/// What such a lambda declares: a comparison that is defaulted. The directive's
+/// row comes first; `verify_wrong_images` has the row of the comparison's body.
 #[test]
 fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
-    let fixture = include_str!("derived_rows/defaulted_in_types.txt");
-    check("defaulted", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
+    check_some("defaulted", DEFAULTED_IN_TYPES, |p| !is_same(p), kept);
 }
 
 /// The programs `_same_` of a fixture move, and nothing of them is
@@ -862,6 +893,21 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
+const COMPARISONS_IN_TEMPLATES: &str = include_str!("derived_rows/comparisons_in_templates.txt");
+
+/// The directive is outside the lambda.
+fn is_outer(p: &Program<'_>) -> bool {
+    p.name.starts_with("outer_")
+}
+
+/// The front end selects another function than the compilers here, so the unit
+/// of the comparison's body cannot differ. The row of the lambda's directive
+/// rejects, which names a namespace that a dependency has opened (WP-602).
+#[test]
+fn a_directive_beside_a_comparison_that_the_front_end_resolves_wrongly_rejects() {
+    check_some("comparisons", COMPARISONS_IN_TEMPLATES, |p| !is_outer(p), kept);
+}
+
 /// Images that no row stops: the ten strings, in any of the three modes and at
 /// their own standard with the engine too, are a stated limit of verify; in the
 /// templates the front end selects another function than the compilers, in
@@ -872,8 +918,7 @@ fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 10);
     check_with("documented", &strings, &strings, changed);
-    let fixture = include_str!("derived_rows/comparisons_in_templates.txt");
-    check("templates", fixture, changed_without_ladders);
+    check_some("templates", COMPARISONS_IN_TEMPLATES, is_outer, changed_without_ladders);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }

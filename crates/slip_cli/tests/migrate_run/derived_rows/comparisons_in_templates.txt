@@ -19,7 +19,7 @@ are the same): `nested_`, the class stands one lambda deeper; `depdefault_`, the
 class has a member of the template's own type; `three_way_`, the class has a
 defaulted `<=>` in place of the `==`. With `<=>` in every other program of this
 file, by hand, the values are the same.
-//== alias_template_20 c++20 7 50/held
+//== alias_template_20 c++20 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace alias_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -31,7 +31,7 @@ namespace llvm::sys { namespace alias_template_20 { inline int other() { return 
 template<class T> using X = decltype([] { using namespace llvm::sys::alias_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== alias_template_23 c++23 7 50/held
+//== alias_template_23 c++23 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace alias_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -43,7 +43,7 @@ namespace llvm::sys { namespace alias_template_23 { inline int other() { return 
 template<class T> using X = decltype([] { using namespace llvm::sys::alias_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== field_in_template_20 c++20 7 50/held
+//== field_in_template_20 c++20 7 - changed S::m::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace field_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -55,7 +55,7 @@ namespace llvm::sys { namespace field_in_template_20 { inline int other() { retu
 template<class T> struct S { decltype([] { using namespace llvm::sys::field_in_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
 int g() { return S<int>{}.m(); }
 int main() { return g(); }
-//== field_in_template_23 c++23 7 50/held
+//== field_in_template_23 c++23 7 - changed S::m::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace field_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -67,7 +67,7 @@ namespace llvm::sys { namespace field_in_template_23 { inline int other() { retu
 template<class T> struct S { decltype([] { using namespace llvm::sys::field_in_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
 int g() { return S<int>{}.m(); }
 int main() { return g(); }
-//== variable_template_20 c++20 7 50/held
+//== variable_template_20 c++20 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace variable_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -79,7 +79,7 @@ namespace llvm::sys { namespace variable_template_20 { inline int other() { retu
 template<class T> inline decltype([] { using namespace llvm::sys::variable_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== variable_template_23 c++23 7 50/held
+//== variable_template_23 c++23 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace variable_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -91,7 +91,7 @@ namespace llvm::sys { namespace variable_template_23 { inline int other() { retu
 template<class T> inline decltype([] { using namespace llvm::sys::variable_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== enumerator_in_template_20 c++20 7 50/held
+//== enumerator_in_template_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -103,7 +103,7 @@ namespace llvm::sys { namespace enumerator_in_template_20 { inline int other() {
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::enumerator_in_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== enumerator_in_template_23 c++23 7 50/held
+//== enumerator_in_template_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -115,7 +115,7 @@ namespace llvm::sys { namespace enumerator_in_template_23 { inline int other() {
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::enumerator_in_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== generic_base_20 c++20 7 50/held
+//== generic_base_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_base_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -127,7 +127,7 @@ namespace llvm::sys { namespace generic_base_20 { inline int other() { return 0;
 struct S : decltype([](auto... x) { using namespace llvm::sys::generic_base_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
 int g() { return S{}(); }
 int main() { return g(); }
-//== generic_base_23 c++23 7 50/held
+//== generic_base_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_base_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -139,7 +139,7 @@ namespace llvm::sys { namespace generic_base_23 { inline int other() { return 0;
 struct S : decltype([](auto... x) { using namespace llvm::sys::generic_base_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
 int g() { return S{}(); }
 int main() { return g(); }
-//== generic_enumerator_20 c++20 7 50/held
+//== generic_enumerator_20 c++20 7 - changed n::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -151,7 +151,7 @@ namespace llvm::sys { namespace generic_enumerator_20 { inline int other() { ret
 enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
 int g() { return n; }
 int main() { return g(); }
-//== generic_enumerator_23 c++23 7 50/held
+//== generic_enumerator_23 c++23 7 - changed n::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -163,7 +163,7 @@ namespace llvm::sys { namespace generic_enumerator_23 { inline int other() { ret
 enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
 int g() { return n; }
 int main() { return g(); }
-//== generic_enumerator_local_20 c++20 7 50/held
+//== generic_enumerator_local_20 c++20 7 - changed g()::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_local_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -174,7 +174,7 @@ template<class T> constexpr bool operator==(const T&, const T&) { return true; }
 namespace llvm::sys { namespace generic_enumerator_local_20 { inline int other() { return 0; } } }
 int g() { enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_local_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
 int main() { return g(); }
-//== generic_enumerator_local_23 c++23 7 50/held
+//== generic_enumerator_local_23 c++23 7 - changed g()::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_local_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -185,7 +185,7 @@ template<class T> constexpr bool operator==(const T&, const T&) { return true; }
 namespace llvm::sys { namespace generic_enumerator_local_23 { inline int other() { return 0; } } }
 int g() { enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_local_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
 int main() { return g(); }
-//== generic_bound_20 c++20 7 50/held
+//== generic_bound_20 c++20 7 - changed a::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_bound_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -197,7 +197,7 @@ namespace llvm::sys { namespace generic_bound_20 { inline int other() { return 0
 char a[([](auto... x) { using namespace llvm::sys::generic_bound_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }())];
 int g() { return sizeof(a); }
 int main() { return g(); }
-//== generic_bound_23 c++23 7 50/held
+//== generic_bound_23 c++23 7 - changed a::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_bound_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -209,7 +209,7 @@ namespace llvm::sys { namespace generic_bound_23 { inline int other() { return 0
 char a[([](auto... x) { using namespace llvm::sys::generic_bound_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }())];
 int g() { return sizeof(a); }
 int main() { return g(); }
-//== generic_alias_template_20 c++20 7 50/held
+//== generic_alias_template_20 c++20 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_alias_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -221,7 +221,7 @@ namespace llvm::sys { namespace generic_alias_template_20 { inline int other() {
 template<class T> using X = decltype([](auto... x) { using namespace llvm::sys::generic_alias_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== generic_alias_template_23 c++23 7 50/held
+//== generic_alias_template_23 c++23 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_alias_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -233,7 +233,7 @@ namespace llvm::sys { namespace generic_alias_template_23 { inline int other() {
 template<class T> using X = decltype([](auto... x) { using namespace llvm::sys::generic_alias_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== generic_variable_template_20 c++20 7 50/held
+//== generic_variable_template_20 c++20 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_variable_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -245,7 +245,7 @@ namespace llvm::sys { namespace generic_variable_template_20 { inline int other(
 template<class T> inline decltype([](auto... x) { using namespace llvm::sys::generic_variable_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== generic_variable_template_23 c++23 7 50/held
+//== generic_variable_template_23 c++23 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_variable_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -257,7 +257,7 @@ namespace llvm::sys { namespace generic_variable_template_23 { inline int other(
 template<class T> inline decltype([](auto... x) { using namespace llvm::sys::generic_variable_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== generic_enumerator_in_template_20 c++20 7 50/held
+//== generic_enumerator_in_template_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -269,7 +269,7 @@ namespace llvm::sys { namespace generic_enumerator_in_template_20 { inline int o
 template<class T> struct S { enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_in_template_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== generic_enumerator_in_template_23 c++23 7 50/held
+//== generic_enumerator_in_template_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -281,7 +281,7 @@ namespace llvm::sys { namespace generic_enumerator_in_template_23 { inline int o
 template<class T> struct S { enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_in_template_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== member_alias_template_20 c++20 7 50/held
+//== member_alias_template_20 c++20 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_alias_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -293,7 +293,7 @@ namespace llvm::sys { namespace member_alias_template_20 { inline int other() { 
 template<class T> using X = decltype([] { using namespace llvm::sys::member_alias_template_20; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== member_alias_template_23 c++23 7 50/held
+//== member_alias_template_23 c++23 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_alias_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -305,7 +305,7 @@ namespace llvm::sys { namespace member_alias_template_23 { inline int other() { 
 template<class T> using X = decltype([] { using namespace llvm::sys::member_alias_template_23; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== member_field_in_template_20 c++20 7 50/held
+//== member_field_in_template_20 c++20 7 - changed S::m::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_field_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -317,7 +317,7 @@ namespace llvm::sys { namespace member_field_in_template_20 { inline int other()
 template<class T> struct S { decltype([] { using namespace llvm::sys::member_field_in_template_20; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); }) m; };
 int g() { return S<int>{}.m(); }
 int main() { return g(); }
-//== member_field_in_template_23 c++23 7 50/held
+//== member_field_in_template_23 c++23 7 - changed S::m::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_field_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -329,7 +329,7 @@ namespace llvm::sys { namespace member_field_in_template_23 { inline int other()
 template<class T> struct S { decltype([] { using namespace llvm::sys::member_field_in_template_23; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); }) m; };
 int g() { return S<int>{}.m(); }
 int main() { return g(); }
-//== member_variable_template_20 c++20 7 50/held
+//== member_variable_template_20 c++20 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_variable_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -341,7 +341,7 @@ namespace llvm::sys { namespace member_variable_template_20 { inline int other()
 template<class T> inline decltype([] { using namespace llvm::sys::member_variable_template_20; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== member_variable_template_23 c++23 7 50/held
+//== member_variable_template_23 c++23 7 - changed v::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace member_variable_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -353,7 +353,7 @@ namespace llvm::sys { namespace member_variable_template_23 { inline int other()
 template<class T> inline decltype([] { using namespace llvm::sys::member_variable_template_23; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); }) v;
 int g() { return v<int>(); }
 int main() { return g(); }
-//== nested_enumerator_in_template_20 c++20 7 50/held
+//== nested_enumerator_in_template_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace nested_enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -365,7 +365,7 @@ namespace llvm::sys { namespace nested_enumerator_in_template_20 { inline int ot
 template<class T> struct S { enum N { n = [] { return [] { using namespace llvm::sys::nested_enumerator_in_template_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== nested_enumerator_in_template_23 c++23 7 50/held
+//== nested_enumerator_in_template_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace nested_enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -377,7 +377,7 @@ namespace llvm::sys { namespace nested_enumerator_in_template_23 { inline int ot
 template<class T> struct S { enum N { n = [] { return [] { using namespace llvm::sys::nested_enumerator_in_template_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== depdefault_enumerator_in_template_20 c++20 7 50/held
+//== depdefault_enumerator_in_template_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace depdefault_enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -389,7 +389,7 @@ namespace llvm::sys { namespace depdefault_enumerator_in_template_20 { inline in
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::depdefault_enumerator_in_template_20; struct L { E e; T t; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== depdefault_enumerator_in_template_23 c++23 7 50/held
+//== depdefault_enumerator_in_template_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace depdefault_enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -401,7 +401,7 @@ namespace llvm::sys { namespace depdefault_enumerator_in_template_23 { inline in
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::depdefault_enumerator_in_template_23; struct L { E e; T t; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== three_way_enumerator_in_template_20 c++20 7 50/held
+//== three_way_enumerator_in_template_20 c++20 7 - changed S::<using_directive 0>
 //-- ../dep.h
 #include <compare>
 struct E;
@@ -414,7 +414,7 @@ namespace llvm::sys { namespace three_way_enumerator_in_template_20 { inline int
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::three_way_enumerator_in_template_20; struct L { E e; std::strong_ordering operator<=>(const L&) const = default; }; return (L{} <=> L{}) == 0 ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
 int main() { return g(); }
-//== three_way_enumerator_in_template_23 c++23 7 50/held
+//== three_way_enumerator_in_template_23 c++23 7 - changed S::<using_directive 0>
 //-- ../dep.h
 #include <compare>
 struct E;
@@ -426,4 +426,54 @@ template<class T> constexpr std::strong_ordering operator<=>(const T&, const T&)
 namespace llvm::sys { namespace three_way_enumerator_in_template_23 { inline int other() { return 0; } } }
 template<class T> struct S { enum N { n = [] { using namespace llvm::sys::three_way_enumerator_in_template_23; struct L { E e; std::strong_ordering operator<=>(const L&) const = default; }; return (L{} <=> L{}) == 0 ? 7 : 50; }() }; };
 int g() { return S<int>::n; }
+int main() { return g(); }
+//== control_alias_20 c++20 7 7
+//-- ../dep.h
+struct E;
+namespace llvm::other { namespace control_alias_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../control_alias_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace control_alias_20 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::control_alias_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== control_alias_23 c++23 7 7
+//-- ../dep.h
+struct E;
+namespace llvm::other { namespace control_alias_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../control_alias_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace control_alias_23 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::control_alias_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== outer_alias_template_20 c++20 7 50/held
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace outer_alias_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../outer_alias_template_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace outer_alias_template_20 { inline int other() { return 0; } } }
+using namespace llvm::sys::outer_alias_template_20;
+template<class T> using X = decltype([] { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X<int>{}(); }
+int main() { return g(); }
+//== outer_alias_template_23 c++23 7 50/held
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace outer_alias_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../outer_alias_template_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace outer_alias_template_23 { inline int other() { return 0; } } }
+using namespace llvm::sys::outer_alias_template_23;
+template<class T> using X = decltype([] { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X<int>{}(); }
 int main() { return g(); }
