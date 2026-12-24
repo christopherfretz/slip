@@ -35,6 +35,9 @@ const MODES: [(&str, &[&str], &str); 3] = [
 /// names that one, and `pick` is the other overload, 3. The ordinary mode publishes it. The
 /// engine and the site ladders publish nothing.
 ///
+/// `handler` is right: the judge refuses the image that moves the function, which then
+/// stays, and the rest is published.
+///
 /// Where the destination has no `E` the image is right, 5, and only the ordinary mode
 /// publishes it. In the other two that is a lost move: the function has no digest while
 /// such a class has no place in it (WP-652 is to give it one).
@@ -49,7 +52,8 @@ fn wp734_known_wrong_a_class_of_a_block_becomes_the_destinations_5_to_3_in_the_o
     let taken =
         ("namespace acme { struct E { char c[3]; }; }\n", "int pick(acme::E *) { return 3; }");
     let free = ("namespace acme { struct F { char c[3]; }; }\n", "");
-    let programs = FORMS.map(|(form, body)| (form, body, taken, 3));
+    let programs =
+        FORMS.map(|(form, body)| (form, body, taken, if form == "handler" { 5 } else { 3 }));
     let harmless = ("free", FORMS[0].1, free, 5);
     for (form, body, (dependency, overload), after) in programs.into_iter().chain([harmless]) {
         let source = format!(
@@ -72,6 +76,13 @@ fn wp734_known_wrong_a_class_of_a_block_becomes_the_destinations_5_to_3_in_the_o
                 if mode == "ordinary" {
                     assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
                     assert_eq!(values, [row(5), row(after)], "{tag}");
+                    // Refused where it moves, so it stays: a second round, with it as the pin.
+                    let refused = form == "handler";
+                    let ended = (get_u64(&summary, "rounds_run"), get_u64(&summary, "pins_added"));
+                    let expected = if refused { (Some(2), Some(1)) } else { (Some(1), Some(0)) };
+                    assert_eq!(ended, expected, "{tag}");
+                    let stays = patch.contains("namespace legacy { int f() {");
+                    assert_eq!(stays, refused, "{tag}: {patch}");
                 } else {
                     assert_eq!(patch, "", "{tag}");
                     // The ladders leave an image, which is the program as it was.
