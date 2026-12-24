@@ -52,7 +52,7 @@ use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
 
-/// `--observer-timeout` by default (§5.6).
+/// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
 
 /// How long after a worker is reaped the coordinator waits for its output
