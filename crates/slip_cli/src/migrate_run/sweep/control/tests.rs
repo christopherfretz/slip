@@ -11,6 +11,7 @@ use slip_model::editset::{Cause, Refusal, SetState};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::migrate::MigrateRule;
+use slip_model::migrate::body::{BodyUse, Delivery};
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
@@ -632,6 +633,55 @@ fn a_refuted_directive_is_not_remembered() {
     let mut p = projection();
     p.remember_refuted(&table, &BTreeSet::from([at(10)]));
     assert!(p.trace.ledger.refuted_edits.is_empty());
+}
+
+/// Nor is the opening of a namespace around a declaration, or a place where
+/// one is ended between two of them: that depends on what stays.
+#[test]
+fn a_refuted_opening_is_not_remembered() {
+    let root = |site| slip_reduce::fold::DeclarationRoot {
+        open: 0,
+        end: 90,
+        sites: BTreeSet::from([site]),
+        units: BTreeSet::from([ENTITY]),
+    };
+    let mut table = Physical::default();
+    let roots = vec![root((50, 56)), root((10, 16))];
+    table.roots.insert(b"/src/n.cpp".to_vec(), roots);
+    let mut p = projection();
+    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
+    assert!(p.trace.ledger.refuted_edits.is_empty());
+    assert!(
+        !proposals::opening(&table, &at(40))
+            && !proposals::opening(&table, &site(b"/src/other.cpp", 10, 16))
+    );
+    let slot =
+        |(side, rank)| Site::Insert(Insertion { path: b"/src/n.cpp".to_vec(), at: 17, side, rank });
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    assert!(
+        proposals::opening(&table, &slot((Side::Before, 0)))
+            && !proposals::opening(&table, &slot(PAIR_ORDER))
+    );
+    // A macro body can write the opening, and then it is no other name.
+    let mut row = BodyUse {
+        lo: 40,
+        hi: 46,
+        replacement: (30, 60),
+        name: "OPEN".into(),
+        invocation: b"/src/n.cpp".to_vec(),
+        offset: 70,
+        line: 1,
+        column: 1,
+        names: BTreeSet::new(),
+        delivery: Delivery::Qualifier,
+    };
+    let Site::Range(range) = at(40) else { unreachable!() };
+    for opens in [false, true] {
+        table.bodies.sites.entry(range.clone()).or_default().observations.insert(row.clone());
+        assert_eq!(proposals::opening(&table, &at(40)), opens);
+        row.delivery = Delivery::Opening(BTreeSet::from([ENTITY]));
+    }
 }
 
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor

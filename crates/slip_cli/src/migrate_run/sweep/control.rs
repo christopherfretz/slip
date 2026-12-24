@@ -193,8 +193,7 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(Vec::new());
         }
         let units = self.next_units(&c.judgment.evidence, ledger, true)?;
-        // Without any edit there is nothing to judge.
-        if self.project(c, &units)?.is_none_or(|image| image.unchanged) {
+        if self.project(c, &units)?.is_none() {
             return Ok(Vec::new());
         }
         self.p.trace.originals_tried = !units.is_empty();

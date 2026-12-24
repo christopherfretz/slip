@@ -10,7 +10,7 @@
 //! refused at its own place is not written again for a later plan of the run.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::{causes, same_value};
+use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -243,4 +243,54 @@ fn limit_a_right_edit_that_was_refused_for_another_one_is_given_up() {
         LOOK_STAYS,
     ];
     ends("cascade", &main, &files, 91, ("base_verified", 7, &stays, &[]));
+}
+
+/// The refused image also has an opening that nothing is wrong with, beside one
+/// of a function that another file defines for the new namespace. The next plan
+/// has it again, as the names that go with it: that function stays, and `other`
+/// moves.
+#[test]
+fn an_opening_that_was_refused_beside_a_refused_edit_is_in_the_next_plan() {
+    let main = "#include \"other.h\"\nnamespace legacy { inline int one() { return 7; } }\n\
+                int looked();\nint beside();\nint main() { \
+                return looked() + legacy::other(3) + legacy::one() + beside(); }\n";
+    let look =
+        format!("{LOOK}int looked() {{ return legacy::tok::look(legacy::tok::l_square); }}\n");
+    let mut files = beside_another(DEP).to_vec();
+    files.retain(|(path, _)| *path != "look.cpp");
+    files.extend([
+        ("look.cpp", &*look),
+        (
+            "beside.cpp",
+            "namespace acme { inline int one() { return 5; } }\n\
+             int beside() { return acme::one(); }\n",
+        ),
+    ]);
+    let stays = ["finding: legacy::one()", LOOK_STAYS];
+    ends("opening", main, &files, 106, ("refusal_free", 5, &stays, &["m.cpp", "other.h"]));
+}
+
+/// The type of `make` is in a declaration that stays, so `make` stays, and the
+/// report says why. That the original text of its namespace would also do is no
+/// reason to keep back what is beside it.
+#[test]
+fn a_declaration_that_stays_does_so_with_its_cause() {
+    let main = "#define UE(x) using FE::x;\n\
+                namespace legacy { inline auto make = [] { enum E { a = 7 }; return a; };\n\
+                using FE = decltype(make());\nint unrelated() { return 0; } }\n\
+                namespace legacy { UE(a) }\n\
+                namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
+                int main() { return legacy::g() + legacy::unrelated(); }\n";
+    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    // C++17 has no using-declaration for an enumerator of an enumeration.
+    for standard in &STANDARDS[1..] {
+        let root = test_root(&format!("original-text-cause-{standard}"));
+        let summary =
+            run_with_standard(&root, "40", main, policy, &[], &["--judged-control"], standard);
+        answered(&root, &summary, &["m.cpp: split"], "refusal_free", &["split: legacy::make"]);
+        assert_eq!(get_u64(&summary, "judge_rounds"), Some(3), "{standard}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("namespace acme {\n int unrelated()"), "{standard}: {patch}");
+        same_value(standard, &root, &summary, 7);
+    }
 }
