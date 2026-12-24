@@ -212,8 +212,10 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 
 /// The printer calls a function with a deduced return type, so the attempt that vanishes
 /// does not account for all that it looked up. The engine rejects the program for that
-/// open account in `kit.h`, and the ladders do not accept the reader. The directives and
-/// `sys::host` beside it are not the cause: without them it ends the same way.
+/// open account in `kit.h`. With the ladders the end is `base_verified`, because the gate
+/// rejects the reader for a definite finding and freezes it, so the base stands. The
+/// directives and `sys::host` beside it are not the cause: without them it ends the same
+/// way.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
     let gcc = both_gcc();
@@ -283,7 +285,7 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         let tag = format!("open-account-engine-{standard}");
         let (patch, _, summary, values) = migrated(&gcc, &tag, standard, ENGINE, &files);
         let reasons = rejected(&tag, &summary, &patch);
-        assert!(reasons.iter().all(|row| *row == ("unverified", "")), "{tag}: {reasons:?}");
+        assert!(reasons.iter().all(|row| *row == ("finding", "")), "{tag}: {reasons:?}");
         let control = wp463_ladders::report(&summary).get("judged_control").unwrap();
         let readers = wp463_ladders::rows(control.get("unpublished").unwrap(), "readers");
         let open = wp463_ladders::rows(&readers[0], "rows").iter().any(|row| {
@@ -296,7 +298,7 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         let tag = format!("open-account-ladders-{standard}");
         let (patch, _, summary, values) = migrated(&gcc, &tag, standard, LADDERS, &files);
         let stop = get_str(&summary, "stop_reason");
-        assert_eq!((stop, patch.as_str()), (Some("reader_not_accepted"), ""), "{tag}");
+        assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
         assert_eq!(values[0], row, "{tag}");
     }
 }

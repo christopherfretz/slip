@@ -854,7 +854,7 @@ After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
 tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
-`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 5 (WP-631;
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 6 (WP-609;
 `digest.md` §11).
 A unit's key is `digest.md` §3's, with the kinds and name forms of
 `digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
@@ -870,7 +870,7 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (5) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (6) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |

@@ -21,8 +21,10 @@
 //! gives the closures do not depend on their bodies.
 //!
 //! Verify must reject every swap. Verify keys a closure as `local(n)`
-//! under its owner and digests it in place in its owner's stream
-//! (digest §4.3), not by Kiln's closure key; where it cannot number a
+//! under its owner, not by Kiln's closure key, and digests it in place in
+//! its owner's stream or, where only an operand of the owner declares it
+//! (a written type, a `noexcept`, a default argument), as a unit of that
+//! name (digest §4.3, WP-611); where it cannot number a
 //! closure (a lambda-expression only a type holds, a class template's
 //! instantiated members) the key is indeterminate and verify fails
 //! closed: the twin is refused too, with indeterminate findings only, so
@@ -170,7 +172,7 @@ int use() { S<int> s; return g(s.f()); }
         std: "c++20",
         source: format!("{G}{source}"),
         twin: Twin::Indeterminate,
-        swap: &[("derived_changed", "S<int>::f()::<operands>")],
+        swap: &[("derived_changed", "S<int>::f()::local(0)")],
     });
 }
 
@@ -190,7 +192,7 @@ int use() { return n::v<int>; }
         twin: Twin::Indeterminate,
         swap: &[
             ("derived_changed", "n::v<int>::<definition>"),
-            ("derived_changed", "n::v<int>::<definition>::<operands>"),
+            ("derived_changed", "n::v<int>::local(1)"),
         ],
     });
 }
@@ -211,7 +213,7 @@ int use() { return s.x; }
         twin: Twin::Indeterminate,
         swap: &[
             ("derived_changed", "S<int>::x::<default_argument 0>"),
-            ("derived_changed", "S<int>::x::<default_argument 0>::<operands>"),
+            ("derived_changed", "S<int>::x::local(1)"),
         ],
     });
 }
@@ -254,7 +256,7 @@ int use() { return get(); }
 "
         .to_owned(),
         twin: Twin::Verified,
-        swap: &[("changed", "get()"), ("derived_changed", "get()::<operands>")],
+        swap: &[("changed", "get()"), ("derived_changed", "get()::local(2)")],
     });
 }
 
@@ -401,7 +403,7 @@ int use() { return get(); }
 "
             .to_owned(),
         twin: Twin::Verified,
-        swap: &[("changed", "get()"), ("derived_changed", "get()::<operands>")],
+        swap: &[("changed", "get()"), ("derived_changed", "get()::local(1)")],
     });
 }
 

@@ -143,7 +143,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
             "if-constexpr",
             [p, D, C].concat(),
             "template <class T> int f(T) { if constexpr (C<T>) return 1; else return 2; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
         (
             "overload",
@@ -155,7 +155,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
             "default-argument",
             [p, D, C].concat(),
             "template <class T> int f(T, int n = C<T> ? 1 : 2) { return n; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
         (
             "partial",
@@ -163,20 +163,20 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
             "template <class T, bool = C<T>> struct K { static constexpr int v = 1; };\n\
              template <class T> struct K<T, false> { static constexpr int v = 2; };\n\
              template <class T> int f(T) { return K<T>::v; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
         (
             "masked",
             [p, D, MASKED].concat(),
             "template <C T> int f(T) { return P<T> ? 1 : 2; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
         (
             "nested",
             [p, D, C].concat(),
             "template <class T> concept E = !C<T> || sizeof(T) == 1;\n\
              template <E T> int f(T) { return C<T> ? 1 : 2; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
         (
             "number",
@@ -185,7 +185,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
              template <class T> concept C = D<T> != 0;\n"
                 .to_owned(),
             "template <C T> int f(T) { return D<T>; }\n",
-            "reader_not_accepted",
+            "base_verified",
         ),
     ]
     .into_iter()
