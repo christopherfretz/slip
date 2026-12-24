@@ -1,6 +1,7 @@
 //! WP-489. Reuse a map for spelling choices only while the same units move.
 //! No ordinary retry or publication pin feeds back into planning. One refusal
-//! does: a mover whose opening is not written stays (`unwritten`).
+//! does: a mover with an opening that is not written beside one that is stays
+//! (`unwritten`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -1054,6 +1055,12 @@ impl Projection {
         table: &Physical,
         set: &EditSet,
     ) -> BTreeMap<Digest, Site> {
+        Self::openings(table, set).0
+    }
+
+    /// The units with an opening that these edits leave as it is, and those
+    /// with an opening that they write. A unit can be both.
+    fn openings(table: &Physical, set: &EditSet) -> (BTreeMap<Digest, Site>, BTreeSet<Digest>) {
         let path = |file: u64| set.files[file as usize].path.as_slice();
         let written: BTreeSet<_> = set
             .edits
@@ -1078,21 +1085,24 @@ impl Projection {
                 }
             }
         }
-        let mut unchanged = BTreeMap::new();
+        let (mut unchanged, mut moved) = (BTreeMap::new(), BTreeSet::new());
         for (file, roots) in &table.roots {
             for root in roots {
                 if root.sites.iter().any(|&(lo, hi)| written.contains(&(file.as_slice(), lo, hi))) {
+                    moved.extend(&root.units);
                     continue;
                 }
                 let (lo, hi) = root.sites.first().copied().unwrap_or((root.open, root.open));
                 for &key in &root.units {
-                    if !delivered.contains(&(file.as_slice(), root.open, key)) {
+                    if delivered.contains(&(file.as_slice(), root.open, key)) {
+                        moved.insert(key);
+                    } else {
                         unchanged.entry(key).or_insert_with(|| site(file, lo, hi));
                     }
                 }
             }
         }
-        unchanged
+        (unchanged, moved)
     }
 
     fn release_selected(&mut self, selected: &BTreeSet<Digest>) {

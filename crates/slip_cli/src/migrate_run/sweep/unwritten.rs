@@ -1,7 +1,9 @@
-//! WP-726. A mover whose own opening this plan does not write stays. Its
-//! declaration keeps the old name whatever the search selects, so an image
-//! that names it as moved is wrong before it is judged. That needs a new plan,
-//! as for a unit that stays after a rejection.
+//! WP-726. A mover stays if the first image writes one of its openings and not
+//! another: its class is declared in the new namespace and defined in the old
+//! one, say. That image is wrong before it is judged, and no step of the search
+//! writes a refused opening. It needs a new plan, as a unit does that stays
+//! after a rejection. A mover with no written opening needs none: the map that
+//! refused its opening has the old name at each use.
 use super::*;
 use crate::migrate_run::census::Follows;
 
@@ -44,8 +46,9 @@ impl Refusals {
 }
 
 impl Projection {
-    /// Pin each mover whose own opening the first image leaves as it is. False
-    /// if there is none, or if the fold refuses the plan in which they stay.
+    /// Pin each mover that the first image moves in one opening and leaves in
+    /// another. False if there is none, or if the fold refuses the plan in
+    /// which they stay.
     pub(super) fn keep_unwritten(
         &mut self,
         basis: &Basis<'_>,
@@ -59,8 +62,9 @@ impl Projection {
             return Ok(false);
         }
         let Ok((_, set, _)) = self.edits(basis, Some(first_id))? else { return Ok(false) };
-        let mut unwritten = Self::unchanged_declarations(table, &set);
-        unwritten.retain(|key, _| plan.mover_units.binary_search(key).is_ok());
+        let (mut unwritten, moved) = Self::openings(table, &set);
+        unwritten
+            .retain(|key, _| moved.contains(key) && plan.mover_units.binary_search(key).is_ok());
         if unwritten.is_empty() {
             return Ok(false);
         }
