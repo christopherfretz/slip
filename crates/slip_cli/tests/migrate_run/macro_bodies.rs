@@ -422,6 +422,55 @@ int main() { return legacy::moved() + other::legacy::both() + legacy::both() + l
     }
 }
 
+/// The smallest program of each reason, and the two limits that go with them: more
+/// passes lose a reason, and a name that `##` puts together is not listed.
+#[test]
+fn the_smallest_program_of_each_reason() {
+    let keeps =
+        "namespace legacy { inline int moved() { return 1; } inline int stays() { return 2; } }
+#define KEEPS legacy::stays()
+int main() { return legacy::moved() + KEEPS; }
+";
+    let open = "namespace legacy { inline int moved() { return 1; } }
+#define OPEN namespace legacy { inline int stays() { return 5; } }
+OPEN
+int main() { return legacy::moved() + legacy::stays(); }
+";
+    let paste = "namespace legacy { inline int moved() { return 1; } }
+int legacy_1 = 5;
+#define PASTE(x) legacy##x
+int main() { return legacy::moved() + PASTE(_1); }
+";
+    let glued =
+        "namespace legacy { inline int moved() { return 1; } inline int stays() { return 2; } }
+#define GLUED(a) a##acy::stays()
+int main() { return legacy::moved() + GLUED(leg); }
+";
+    let programs: [(&str, &str, &[&str]); 4] = [
+        ("keeps", keeps, &["m.cpp:2 KEEPS 1 stays legacy::stays()"]),
+        ("open", open, &["m.cpp:2 OPEN 1 opening_stays"]),
+        ("paste", paste, &["m.cpp:3 PASTE possibly 1 no_reason_recorded"]),
+        ("glued", glued, &[]),
+    ];
+    for (name, main, expected) in programs {
+        for (mode, options) in
+            [("engine", ENGINE), ("ladders", LADDERS), ("passes", PASSES), ("ordinary", &[])]
+        {
+            for standard in ["c++20", "c++23"] {
+                let tag = format!("least-{name}-{mode}");
+                // Nothing stays in this one, and a pin that names nothing is an error.
+                let policy = if name == "paste" { "" } else { STAY };
+                let run = listed(&tag, standard, options, policy, main, &[]);
+                let expected: &[_] = match (name, mode) {
+                    ("open", "passes") => &["m.cpp:2 OPEN 1 no_reason_recorded"],
+                    _ => expected,
+                };
+                assert_eq!(run.lines(), expected, "{tag} {standard}: {}", run.stdout);
+            }
+        }
+    }
+}
+
 /// A command reads the definition twice and opens a deeper namespace with the first one
 /// only. Its record of the expansions covers the first, so the body is not taken for
 /// that namespace's.
