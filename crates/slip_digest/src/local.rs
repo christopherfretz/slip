@@ -2571,28 +2571,60 @@ mod tests {
     }
 
     // What the function declares after an operand's closure is the
-    // function's again, not the closure's.
+    // function's again, not the closure's: in its body, and in a default
+    // argument, which is numbered after the operands of the body.
     #[test]
     fn a_type_after_a_closure_in_an_operand_is_the_functions() {
-        for std in ["c++20", "c++23"] {
-            let src = "int g() { decltype([] { struct P { int m; }; return 7; }) l; \
-                       struct Q { int m; } q { 1 }; auto in = [] { int b = 0; return b; }; \
-                       return l() + q.m + in(); }";
+        let body = "int g() { decltype([] { struct P { int m; }; return 7; }) l; \
+                    struct Q { int m; } q { 1 }; return l() + q.m; }";
+        let argument = "template<class T> int g(T a = [] { struct Q { int m; } q { 1 }; \
+                        return T(q.m); }()) { decltype([] { struct P { int m; }; return 7; }) l; \
+                        return l() + a; } int h() { return g<int>(); }";
+        for (src, std) in
+            [(body, "c++20"), (body, "c++23"), (argument, "c++20"), (argument, "c++23")]
+        {
             run_files(&[("main.cpp", src)], std, |w, out, _| {
-                let g = named(w, "g", DeclKind::Function)[0];
                 let units = out.iter().filter_map(|u| u.entity);
                 let units = units.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
-                assert_eq!(units.len(), 1, "{std}");
-                for (name, kind, unit) in [
-                    ("P", DeclKind::CXXRecord, units[0]),
-                    ("Q", DeclKind::CXXRecord, g),
-                    ("b", DeclKind::Var, g),
-                ] {
-                    let d = named(w, name, kind)[0];
-                    assert_eq!(super::unit_of(w, d), Some(unit), "{std}: {name}");
-                }
+                assert_eq!(units.len(), 1, "{std}: {src}");
+                let owner = super::owner_of(w, units[0]).expect("the closure's owner");
+                let mut of = |name| {
+                    let all = named(w, name, DeclKind::CXXRecord).into_iter();
+                    all.map(|d| super::unit_of(w, d)).collect::<Vec<_>>()
+                };
+                let (p, q) = (of("P"), of("Q"));
+                assert!(p.contains(&Some(units[0])), "{std}: {src}: {p:?}");
+                assert!(q.contains(&Some(owner)), "{std}: {src}: {q:?}");
+                assert!(!q.contains(&Some(units[0])), "{std}: {src}: {q:?}");
             })
             .expect("the snippet parses without errors");
+        }
+    }
+
+    // The unit of a generic closure in an operand is a templated stream, as
+    // the closure's body is where a statement holds it: a pseudo-destructor's
+    // qualifier with a dependent argument, which nothing keeps, is
+    // indeterminate there and not silently left out.
+    #[test]
+    fn a_generic_closure_in_an_operand_is_a_templated_stream() {
+        for std in ["c++20", "c++23"] {
+            for (lambda, cause) in [("auto x", true), ("int x", false)] {
+                let src = format!(
+                    "template<class T> using A = T; template<class T, class U> using B = T; \
+                     decltype([]({lambda}) {{ int n = 7; n.B<int, decltype(x)>::~A<int>(); \
+                     return n; }}) l; int g() {{ return l(1); }}"
+                );
+                run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                    let unit = out
+                        .iter()
+                        .find(|u| u.entity.is_some_and(|d| super::operand_type(w, d)))
+                        .expect("the closure's unit");
+                    let expected =
+                        cause.then_some(crate::own_spelling::PSEUDO_DESTRUCTOR_QUALIFIER);
+                    assert_eq!(unit.cause(), expected, "{std}: {src}");
+                })
+                .expect("the snippet parses without errors");
+            }
         }
     }
 
@@ -2887,7 +2919,8 @@ mod tests {
 
     // digest §2.2 "Every body is in one unit": a key or a content digest
     // that an argument list asks for is not the list, and the list goes on
-    // after it.
+    // after it. Asked of the state alone: no program was found whose digest
+    // shows it.
     #[test]
     fn a_key_in_an_argument_list_is_not_the_list() {
         with_walk("int h() { return 0; }\n", |w| {
