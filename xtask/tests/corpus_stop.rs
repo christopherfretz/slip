@@ -15,7 +15,6 @@ mod common;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -63,8 +62,7 @@ fn private_fifo(dir: &Path, tokens: usize) -> (PathBuf, File) {
 }
 
 fn write_exec(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(path, body).unwrap();
 }
 
 /// Stand-in clang++ driver that passes `corpus::judge` version + identity checks

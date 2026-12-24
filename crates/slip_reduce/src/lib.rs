@@ -265,7 +265,7 @@ fn pool(
     } else {
         std::thread::scope(|s| {
             for _ in 0..n {
-                s.spawn(work);
+                spawn(s, work);
             }
         });
     }
@@ -274,6 +274,13 @@ fn pool(
         (Some(e), None) => Err(e),
         (None, None) => Ok(()),
     }
+}
+
+/// `Scope::spawn` with a name, by which a process's reduce threads can be
+/// counted from outside.
+fn spawn<'s>(s: &'s std::thread::Scope<'s, '_>, work: impl FnOnce() + Send + 's) {
+    let named = std::thread::Builder::new().name("slip-reduce".to_owned());
+    named.spawn_scoped(s, work).expect("failed to spawn thread");
 }
 
 /// Snapshot of the first-pass window state reported to a test phase hook (WP-235).
@@ -455,7 +462,7 @@ fn first_pass(
     } else {
         std::thread::scope(|sc| {
             for _ in 0..n {
-                sc.spawn(work);
+                spawn(sc, work);
             }
         });
     }

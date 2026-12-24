@@ -253,7 +253,7 @@ runs, whatever the caller exports and whatever value it has.
 | recorded on the `host:` line | `PATH`, `RUSTC`, `SLIP_KILN_PIN` |
 | process basics | `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `NO_COLOR` |
 | cargo and rustup | `CARGO`, every `CARGO_*`, every `RUSTUP_*`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUST_BACKTRACE` |
-| scheduling and limits | `MAKEFLAGS`, `SLIP_JOBSERVER_FIFO`, `KILN_JOBSERVER_FIFO`, `SLIP_JOBS`, `SLIP_CI_JOBS`, `SLIP_CI_EST_RSS_KB`, `SLIP_TEST_RSS_CAP_KB`, `RUST_TEST_THREADS` |
+| scheduling and limits | `MAKEFLAGS`, `SLIP_JOBSERVER_FIFO`, `SLIP_JOBSERVER_STRICT`, `KILN_JOBSERVER_FIFO`, `SLIP_JOBS`, `SLIP_CI_JOBS`, `SLIP_CI_EST_RSS_KB`, `SLIP_TEST_RSS_CAP_KB`, `RUST_TEST_THREADS` |
 | can only add a failure | `SLIP_CI_REQUIRE_NO_SKIPS`, `SLIP_TEST_VOLUME` |
 | work directories | `SLIP_TEST_ROOT` |
 
@@ -962,6 +962,7 @@ list files is an error: exit status 1 with `xtask lint: <reason>`.
 | Crate | Used by | Why |
 |---|---|---|
 | `signal-hook` and its dependencies `libc`, `signal-hook-registry` | `slip_exec` (and `xtask` through it) | Returning jobserver tokens and killing children on `SIGINT`/`SIGTERM` (`spec/exec.md` §7). The handler's `unsafe` stays inside the dependency. |
+| `rustix` (safe functions only) and its dependencies `bitflags`, `linux-raw-sys` | `slip_exec` (and `xtask` through it) | `poll`, so that the thread that waits for a jobserver slot can be ended without losing one, and `open` with `O_NOCTTY` (`spec/exec.md` §3). The system calls' `unsafe` stays inside the dependency. |
 
 Kiln's own dependencies (reached through the `kiln` submodule's path
 dependencies) are allowed as Kiln's lock file lists them.
@@ -1229,7 +1230,7 @@ The line goes to standard output, the fifo's path as given or resolved
   error, exit 2.
 - **The fifo** is `--fifo`, else `slip_exec::jobserver::resolve_fifo`: the
   last `--jobserver-auth=` word of `MAKEFLAGS` if it is `fifo:<path>` (a
-  descriptor form names no fifo and falls through), else a non-empty
+  descriptor form names no path and falls through), else a non-empty
   `$SLIP_JOBSERVER_FIFO`, else `/run/slip/jobserver.fifo`. A `MAKEFLAGS`
   that is not UTF-8 is ignored, as `default_fifo` ignores it.
 - **`<n>`** is `--jobs`, else `$SLIP_JOBS`, else 8
@@ -1242,7 +1243,9 @@ The line goes to standard output, the fifo's path as given or resolved
   `slip_exec::jobserver::resolve_pool_size`, which trims and accepts 0.
 - **Checks before opening** (exit 1, `xtask jobserver: <path>: <what>`):
   `does not exist`; `is not a fifo` (symbolic links followed; a directory
-  or regular file is never opened); `cannot stat: <error>`. A failure of
+  or regular file is never opened); ``is a character device: its server
+  counts the slots, so ask the host's own status command`` (never opened);
+  `cannot stat: <error>`. A failure of
   `status` or `refill` itself is `cannot read the pool: <error>` or
   `cannot refill: <error>`.
 
@@ -1719,7 +1722,7 @@ checks, in order:
 
    The build environment starts empty and contains exactly `PATH`,
    `TMPDIR`, `PYTHONDONTWRITEBYTECODE=1`, `CLANG_NO_DEFAULT_CONFIG=1`
-   and, if the caller names a jobserver fifo, the single
+   and, if the caller names a jobserver make can use, the single
    `MAKEFLAGS=--jobserver-auth=fifo:<path>` word. `PATH` is the one used
    to find the tools. A non-absolute entry stops the command. `TMPDIR`
    is `rename/build-tmp`, removed afterwards. `CLANG_NO_DEFAULT_CONFIG=1`
@@ -1727,11 +1730,13 @@ checks, in order:
    build inherits only the fifo word of the caller's `MAKEFLAGS`. All
    other caller variables (`GNUMAKEFLAGS`, `MAKEFILES`, `CC`, `CXXFLAGS`,
    `CPATH`, `CCC_*`, …) and make flags (`n`, `i`, `t`, `k`, `-- VAR=value`,
-   …) are excluded. The fifo path must be absolute and name an existing
-   fifo. White space and the characters `$`, `\`, `'`, `"` and `#` are
-   rejected because make interprets them. An invalid fifo path stops
-   the command with exit 2. With no fifo word, `MAKEFLAGS` is absent and
-   `make` runs one job (`no jobserver fifo: make runs one job`). The build
+   …) are excluded. The path must be absolute. White space and the
+   characters `$`, `\`, `'`, `"` and `#` are rejected because make
+   interprets them. Such a path stops the command with exit 2. If the path
+   names neither a fifo nor a character device, or the word has another form,
+   a warning says so (`spec/exec.md` §3). Then, and with no such word,
+   `MAKEFLAGS` is absent and `make` runs one job
+   (`no jobserver fifo: make runs one job`). The build
    succeeds. §2 L10 describes the limits of this check.
 6. with `--build`, **back**: the inverse rename over the copy's database,
    with `--write`, leaves every file of the copy byte-identical to the
@@ -2781,7 +2786,10 @@ migration and compares them test by test (WP-399, generalising WP-364's
   The baseline's codemodel gives each test binary's and each
   `closure_targets` entry's link closure (§6.6.1); their union, less
   `excluded`, is the filtered database the migration runs on. The migration
-  runs beside the baseline's builds.
+  runs beside the baseline's builds, each of the two on a jobserver slot of
+  its own (`spec/exec.md` §3): the migration on the command's implicit one,
+  the baseline on one of the pool's, or once the migration has ended. Each
+  has children that run one job without taking a slot.
 - **Builds.** One target after another (`tests`, then `closure_targets`),
   `make -k --output-sync=target <T>`
   under `time -v`, with the caller's `MAKEFLAGS` jobserver and nothing
@@ -4178,7 +4186,9 @@ such tests prints which kind each root is, and fails in the same case.
   `--fifo` > `MAKEFLAGS` > `$SLIP_JOBSERVER_FIFO` (and the descriptor form
   falling through), the default resolved without opening it, `<n>` precedence, bad
   `<n>` from either source, a missing path, a regular file and a directory,
-  the usage errors, and the executable with the host's variables cleared.
+  a character device (refused with nothing taken), `SLIP_JOBSERVER_STRICT`
+  (`spec/exec.md` §3), the usage errors, and the executable with the host's
+  variables cleared.
 - `xtask/tests/perf.rs` — §7, over stores the test writes (plan, shards,
   run record built with `slip_model`), with golden output in
   `xtask/tests/golden/perf/`: path shapes, records disagreeing with their

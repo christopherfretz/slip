@@ -319,7 +319,8 @@ Experiment A shows it for a rename: 9 observers, all C files, openers
 What it means there: nothing about any comparison this run made. It is a statement about a
 configuration that is not in the compile database. The same class of fact is already
 reported and not refused: "note: verify.ownership.predefine_skipped_includes 21841 (...;
-not refused, a lower bound until Kiln WP-3865, limit (iii))".
+not refused, a lower bound until Kiln WP-3865, limit (iii))" (since WP-242 by
+what the inclusion names, `spec/landed/verify/WP-242.md`).
 
 Why a namespace rule is different: under a namespace rule a key's mapping depends on the
 part its file belongs to, so hidden content can change which entities the rule moves

@@ -23,6 +23,18 @@ fn verdict_with(
     tag: &str,
     name: &str,
     body: &str,
+    rest: (&str, &str),
+    kept: &str,
+) -> (String, u64) {
+    verdict_at("c++17", tag, name, body, rest, kept)
+}
+
+/// As `verdict_with`, at `standard`.
+fn verdict_at(
+    standard: &str,
+    tag: &str,
+    name: &str,
+    body: &str,
     (pre_rest, post_rest): (&str, &str),
     kept: &str,
 ) -> (String, u64) {
@@ -36,6 +48,8 @@ fn verdict_with(
     let path = f.write("s/m.cpp", &pre);
     f.write("post/m.cpp", &post);
     f.db(&["m.cpp"]);
+    let commands = std::fs::read_to_string(f.path("cdb.json")).unwrap();
+    f.write("cdb.json", &commands.replace("-std=c++17", &format!("-std={standard}")));
     let plan = f.parse();
     f.write(
         "move.txt",
@@ -82,12 +96,26 @@ fn wp557_plain_qualifier_uses_the_import() {
     assert_eq!(got, ("verified".to_owned(), 0));
 }
 
-/// In `t.legacy::Name::m()` the qualifier `legacy` says where `Name` is found.
+/// Limit (`spec/verify.md` §9.2). `t.legacy::Name::m()` finds the class through the
+/// import, and no compiler takes the file without it. But `legacy` is searched in the
+/// class of `t` first, at instantiation, and a class with a member `legacy` of its own
+/// never comes to the import. Kiln records no route for the names of such a qualifier
+/// since WP-5523, so nothing shows the use, and verify reports the used import as
+/// stale. Kiln's WP-5661 is to give the rows at instantiation. With the pin that has
+/// them the answer is `verified` and 0.
 #[test]
-fn wp557_name_after_a_namespace_in_a_member_access_uses_the_import() {
-    let body = "template <class T> struct D { int g(T t) { return t.legacy::Name::m(); } };";
-    let got = verdict("namespace", "Name", body, "", "legacy::D");
-    assert_eq!(got, ("verified".to_owned(), 0));
+fn wp557_name_after_a_namespace_in_a_member_access_is_reported_stale() {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (tag, access) in [("dot", "t."), ("arrow", "(&t)->")] {
+            let body = format!(
+                "template <class T> struct D {{ int g(T t) {{ \
+                 return {access}legacy::Name::m(); }} }};"
+            );
+            let tag = format!("namespace-{tag}-{standard}");
+            let got = verdict_at(standard, &tag, "Name", &body, ("", ""), "legacy::D");
+            assert_eq!(got, ("not_verified".to_owned(), 2), "{tag}");
+        }
+    }
 }
 
 /// `Name` is looked up in `T`'s class. The file compiles without the import,
@@ -180,4 +208,65 @@ fn wp557_imported_scoped_enumerator_is_used() {
          created legacy::<using ::acme::EC::x>\ncreated legacy::<shadow acme::EC::x>\n",
     );
     assert_eq!(both_forms(&f, &plan, &path, &pre, &post), ("verified".to_owned(), 0));
+}
+
+/// Why a used import that is reported stale must not simply be deleted. The
+/// dependency keeps the old namespace with a using-directive to `other`, and the
+/// object's class has both classes named `Base` as bases. With the import the
+/// program returns 4, as before the move. Without it `x.legacy::In::Base::m()`
+/// finds `other::Base` with no diagnostic, and the program returns 5.
+///
+/// The first answer is the limit above: at the pin with Kiln's WP-5661 it is
+/// `verified` and 0. The second is right and stays: verify finds the changed call.
+#[test]
+fn wp630_deleting_the_stale_import_can_change_a_value() {
+    let dep = "namespace other { struct Base { int m() { return 5; } }; }\n\
+               namespace legacy { namespace In { using namespace other; } }\n";
+    let source = |ns: &str, import: &str| {
+        format!(
+            "#include \"dep.h\"\n\
+             namespace {ns} {{ namespace In {{ struct Base {{ int m() {{ return 4; }} }}; }} }}\n\
+             {import}struct D : {ns}::In::Base, other::Base {{}};\n\
+             template <class T> int g(T x) {{ return x.legacy::In::Base::m(); }}\n\
+             int main() {{ return g(D{{}}); }}\n"
+        )
+    };
+    let import = "namespace legacy { namespace In { using ::acme::In::Base; } }\n";
+    let created = "created legacy::In::<using ::acme::In::Base>\n\
+                   created legacy::In::<shadow acme::In::Base>\n";
+    for standard in ["c++20", "c++23"] {
+        for (tag, import, created, value, want, kinds) in [
+            ("kept", import, created, 4, ("not_verified", 2), &[][..]),
+            ("deleted", "", "", 5, ("not_verified", 0), &["changed", "derived_changed"][..]),
+        ] {
+            let tag = format!("import-{tag}-{standard}");
+            let f = Fixture::new(&format!("wp630-{tag}"));
+            f.write("dep/dep.h", dep);
+            let include = format!("-I{}", Fixture::text(&f.path("dep")));
+            let (pre, post) = (source("legacy", ""), source("acme", import));
+            let path = f.write("s/m.cpp", &pre);
+            let image = f.write("post/m.cpp", &post);
+            for (file, value) in [(&path, 4), (&image, value)] {
+                let exe = f.path("program");
+                let mut link = oracle::oracle().link();
+                link.args([&format!("-std={standard}"), &include]).arg(file).arg("-o").arg(&exe);
+                let built = run_bounded(link);
+                assert_eq!(built.code(), Some(0), "{tag}: {built:?}");
+                let ran = run_bounded(proc::built(&exe));
+                assert_eq!(ran.code(), Some(value), "{tag}: {}", file.display());
+            }
+            f.db(&["m.cpp"]);
+            let commands = std::fs::read_to_string(f.path("cdb.json")).unwrap();
+            let flags = format!("-std={standard} {include}");
+            f.write("cdb.json", &commands.replace("-std=c++17", &flags));
+            let plan = f.parse();
+            f.write("move.txt", &format!("relocate legacy => :: acme\n{created}"));
+            let (verdict, stale) = both_forms(&f, &plan, &path, &pre, &post);
+            assert_eq!((verdict.as_str(), stale), want, "{tag}");
+            let report = json::parse(&std::fs::read(f.path("report.json")).unwrap()).unwrap();
+            let groups = get(&report, "findings.groups").as_array().unwrap();
+            let found: Vec<_> = groups.iter().map(|group| str_at(group, "kind")).collect();
+            assert_eq!(found, kinds, "{tag}");
+        }
+    }
 }

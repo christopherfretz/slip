@@ -302,6 +302,7 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
+    verify_cmd::push_declared_world(&mut worker.args, input.plan);
     let diagnostics = verify_cmd::diagnostic_dir(
         store,
         &mut worker.args,
@@ -352,6 +353,7 @@ fn verify(
     };
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
+    crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
@@ -400,21 +402,6 @@ fn fold_verify_observers(
         report.set_ownership_counters(peak.counters());
     }
     Ok(())
-}
-
-/// The threads the jobserver gives without waiting, at least one (as
-/// reduce takes them).
-fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
-    let mut held = Vec::new();
-    while held.len() < tokens.jobs() {
-        match tokens.try_acquire() {
-            Some(t) => held.push(t),
-            None => break,
-        }
-    }
-    let value = f(held.len().max(1));
-    drop(held);
-    value
 }
 
 /// Guard G1 (`spec/edits.md` §4.2; WP-174 I0), at the start of [`check`]:
@@ -505,7 +492,7 @@ fn scan(
     let set = input.set;
     let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
     let ext = extensions(input.options.residue_ext.as_deref());
-    let mut found = with_threads(input.tokens, |threads| {
+    let mut found = commands::with_threads(input.tokens, |threads| {
         residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
