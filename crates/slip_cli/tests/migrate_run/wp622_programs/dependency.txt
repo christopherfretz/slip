@@ -1,6 +1,7 @@
 === cb-constexpr-pick
 value 71
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
@@ -23,6 +24,7 @@ namespace legacy { int o() { return pick<N>(0); } }
 === cb-constexpr-pick-noblock
 value 71
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
@@ -45,6 +47,7 @@ namespace legacy { int o() { return pick<N>(0); } }
 === cb-constexpr-call
 value 74
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
@@ -65,6 +68,7 @@ namespace legacy { int o() { return look(N{4}); } }
 === cb-plain
 value 44
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C"  int hv(N); }
@@ -85,6 +89,7 @@ namespace legacy { int o() { return look(N{4}); } }
 === cb-inline-unused
 value 74
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C"  int hv(N); }
@@ -105,6 +110,8 @@ namespace legacy { int o() { return look(N{4}); } }
 === ch-constexpr-pick-block
 value 41
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -127,6 +134,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ch-constexpr-pick-header
 value 41
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -153,6 +162,7 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === ch-constexpr-pick-both
 value 11
 publishes ordinary
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -180,6 +190,8 @@ namespace legacy { extern "C" constexpr int hv(int a) { return a; } }
 === ch-constexpr-pick-own
 value 41
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -202,6 +214,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ch-constexpr-array
 value 44
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -222,6 +236,8 @@ namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ch-inline
 value 44
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -242,7 +258,7 @@ namespace legacy { int o() { return look(4); } }
 === ch-inline-both
 value 14
 publishes ordinary
-loss judged: the entity stays, and a macro of the dependency names it in a function that moves
+was_wrong judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -268,6 +284,8 @@ namespace legacy { extern "C" inline int hv(int a) { return a; } }
 === ch-plain-block
 value 14
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -288,6 +306,8 @@ namespace legacy { int o() { return look(4); } }
 === ck-pick-block
 value 71
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -311,6 +331,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick
 value 71
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -334,6 +356,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ck-array-block
 value 74
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -355,6 +379,8 @@ namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ck-array
 value 74
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -376,6 +402,8 @@ namespace legacy { int o() { return sizeof(char[look(4)]); } }
 === ck-inline-block
 value 74
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -397,6 +425,8 @@ namespace legacy { int o() { return look(4); } }
 === ck-inline
 value 74
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -418,6 +448,8 @@ namespace legacy { int o() { return look(4); } }
 === ck-plain-block
 value 44
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -439,6 +471,8 @@ namespace legacy { int o() { return look(4); } }
 === ck-plain
 value 44
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -460,6 +494,8 @@ namespace legacy { int o() { return look(4); } }
 === ck-pick-comment
 value 71
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -482,6 +518,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick-called
 value 31
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -505,6 +543,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ck-pick-own-look
 value 71
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -528,6 +568,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cu-adl-same-target
 value 71
 publishes ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; }
@@ -555,6 +596,7 @@ namespace legacy { int o() { return pick<N>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; }
@@ -581,6 +623,7 @@ namespace legacy { int o() { return pick<N>(0); } }
 === cu-adl-call
 value 75
 publishes ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; }
@@ -605,6 +648,7 @@ namespace legacy { int o() { return look(N{5}); } }
 === cu-adl-better
 value 75
 publishes ordinary
+never judged ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; }
@@ -630,6 +674,7 @@ namespace legacy { int o() { return look(N{5}); } }
 === cu-c-target
 value 71
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace other { extern "C" constexpr int hv(int); }
@@ -655,6 +700,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -679,6 +726,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -751,6 +800,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -775,6 +826,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -800,6 +853,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -824,6 +879,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 74
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C"  int hv(int); }
@@ -845,6 +902,8 @@ namespace legacy { int o() { return look(4); } }
 === cs-ns-alias
 value 71
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -868,6 +927,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-alias-refused
 value 41
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -914,6 +974,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 81
 publishes ladders
 fold_error ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -939,6 +1000,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -965,6 +1028,7 @@ value 71
 gcc 72
 publishes ladders
 fold_error ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace other { extern "C" constexpr int hv(int); }
@@ -989,6 +1053,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1013,6 +1079,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 41
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1036,6 +1104,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 51
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1060,6 +1130,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1085,6 +1157,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1131,6 +1205,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 51
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1154,6 +1230,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-refused
 value 71
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1179,6 +1257,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1203,6 +1283,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 41
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1226,6 +1308,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 51
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1250,6 +1334,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1296,6 +1382,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 51
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1320,6 +1408,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 51
 publishes ladders
 fold_error ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }

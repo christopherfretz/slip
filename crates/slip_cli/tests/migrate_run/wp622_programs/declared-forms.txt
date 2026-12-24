@@ -1,6 +1,7 @@
 === ref-25-35
 value 25
 publishes ladders ordinary
+never judged
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; extern "C" constexpr int hv(N); }
@@ -27,6 +28,8 @@ namespace legacy { int o() { return hv(N{10}); } int (*keep())(N) { return &hv; 
 === ref-41-42
 value 41
 publishes ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -49,6 +52,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ref-41-control
 value 14
 publishes ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C"  int hv(int); }
@@ -70,6 +75,8 @@ namespace legacy { int o() { return look(4); } }
 value 71
 publishes
 fold_error ordinary
+never judged
+was_wrong ladders
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -94,6 +101,8 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 74
 publishes
 fold_error ordinary
+never judged
+loss ladders: the definition stays with the dependency's declaration, and verify refuses the file whose macro names the function: the ladders keep the rest
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C"  int hv(int); }

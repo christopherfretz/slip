@@ -97,13 +97,15 @@ fn wp622_an_older_store_is_refused() {
 
 /// Which namespaces declare a C-linkage entity, before and after an edit, and
 /// what `slip verify` must say of it under C++17, C++20 and C++23:
-/// `verified`; `changed <entity>`, a finding of that entity; or `refused`, by
-/// `slip declare`, which cannot take the rule.
+/// `verified`; `changed <entity>`, a finding of that entity; `refused`, by
+/// `slip declare`, which cannot take the rule; or `incomplete`, no verdict
+/// because a group has no unit list.
 ///
 /// ```text
 /// === <name>
 /// want <answer>
-/// --- rule | pre | post | dep   (dep: a read-only header that a.cpp includes)
+/// --- rule | pre | post | dep | own   (dep: a read-only header, dep/d.h;
+///                                      own: an owned one, own.h)
 /// ```
 fn cases(text: &'static str) {
     let mut wrong = Vec::new();
@@ -112,7 +114,7 @@ fn cases(text: &'static str) {
         let (name, want) = parts.next().unwrap().trim().split_once("\nwant ").unwrap();
         let written = match want.strip_prefix("changed ") {
             Some(entity) => entity.contains(char::is_alphabetic),
-            None => ["verified", "refused"].contains(&want),
+            None => ["verified", "refused", "incomplete"].contains(&want),
         };
         assert!(written, "{name}: `want {want}` is no answer");
         let mut files: HashMap<&str, &str> = parts.map(|p| p.split_once('\n').unwrap()).collect();
@@ -120,6 +122,9 @@ fn cases(text: &'static str) {
             Fixture::new(&format!("wp622-{}", name.replace(|c: char| !c.is_alphanumeric(), "-")));
         if let Some(dep) = files.remove("dep") {
             f.both("dep/d.h", dep);
+        }
+        if let Some(own) = files.remove("own") {
+            f.both("own.h", own);
         }
         f.write("s/a.cpp", files["pre"]);
         f.write("post/a.cpp", files["post"]);
@@ -153,6 +158,9 @@ fn cases(text: &'static str) {
             match (out.last_line(), changed) {
                 ("verdict verified", None) => "verified".to_owned(),
                 ("verdict not verified", Some(changed)) => changed,
+                ("verdict incomplete", None) if out.stderr.contains("has no unit list") => {
+                    "incomplete".to_owned()
+                }
                 _ => format!("{out:?}"),
             }
         } else if out.stderr.contains(": refused: ") {
@@ -197,12 +205,31 @@ fn wp622_homes_under_rules_for_entities_only() {
     cases(include_str!("wp622_cases/entity_lines.txt"));
 }
 
-/// spec/verify.md §8: KNOWN WRONG, owned by Kiln WP-5811. `two::v[]` behind
-/// `one::v[3]` becomes `two::v[3]`, and `s<decltype(two::v)>` changes from 2
-/// to 1 with g++ and clang++. Kiln gives the second declaration the bound of
-/// the first although they are in two namespaces ([dcl.array]), so both
-/// images read alike. To be `changed one::v` when Kiln keeps them apart.
+/// spec/verify.md §8: KNOWN WRONG images that are accepted.
+///
+/// - Owned by Kiln WP-5811. `two::v[]` behind `one::v[3]` becomes `two::v[3]`,
+///   and `s<decltype(two::v)>` changes from 2 to 1 with g++ and clang++. Kiln
+///   gives the second declaration the bound of the first although they are in
+///   two namespaces ([dcl.array]), so both images read alike. To be
+///   `changed one::v` when Kiln keeps them apart.
+/// - Owned by WP-742, two images. The rules take members out of a namespace
+///   and put others into it, and a read-only header declares `w` there. The
+///   definition joins that declaration and the owned declaration leaves it.
+///   `p<int>(0)` stays 1 with clang++ 19 and changes from 2 to 1 with g++ 13
+///   and 14, at `-O0` and `-O2` in the three standards. To be
+///   `changed legacy::w(int)` and `changed legacy::v2::v2::w(int)`, as the
+///   image between them is, whose rule does not reach the namespace.
 #[test]
-fn wp622_a_bound_added_in_another_namespace_is_accepted() {
+fn wp622_known_wrong_images_are_accepted() {
     cases(include_str!("wp622_cases/known_wrong.txt"));
+}
+
+/// spec/verify.md §8: a KNOWN LIMIT, owned by WP-742. The file of the moved
+/// declaration equals the pre-image by the other reading of its
+/// using-directive only, so verify has no unit list of it to compare: the run
+/// ends `incomplete` where `changed w(int)` is due, as the second image has it.
+/// Both programs return 3 before and after with clang++ 19 and g++ 13 and 14.
+#[test]
+fn wp622_limit_a_finding_is_due_where_a_group_has_no_unit_list() {
+    cases(include_str!("wp622_cases/no_unit_list.txt"));
 }

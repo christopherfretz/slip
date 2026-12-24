@@ -455,8 +455,9 @@ pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let function = ast.decls.get(param).ctx().filter(|&f| ast.decls.function(f).is_some());
     let (Some(used), Some(function)) = (data.default_arg, function) else { return };
     // An instantiated declaration's is the `default_argument` unit's (§11.4).
-    // One at block scope has no such unit; today its file is indeterminate
-    // for that alone (`digest.instantiated.unheld`).
+    // One at block scope has no such unit, so its default is compared here;
+    // today its file is indeterminate for that alone
+    // (`digest.instantiated.unheld`).
     if !w.is_local_extern(function) && crate::decl_func::instantiated_decl(w, function) {
         return;
     }

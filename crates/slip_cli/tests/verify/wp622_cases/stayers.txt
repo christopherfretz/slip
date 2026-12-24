@@ -285,6 +285,23 @@ int main() { return legacy::m(); }
 namespace legacy { extern "C" int w(int a) { return a; } }
 namespace acme { int m() { return legacy::w(1); } }
 int main() { return acme::m(); }
+=== in an owned header that only a read-only one includes, no line, stays
+want verified
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+#include "../own.h"
+--- own
+namespace legacy { extern "C" int w(int a) { return a; } }
+--- pre
+#include "dep/d.h"
+namespace legacy { struct M {}; int g() { return w(3); } }
+int main() { return legacy::g(); }
+--- post
+#include "dep/d.h"
+namespace acme { struct M {}; int g() { return legacy::w(3); } }
+int main() { return acme::g(); }
 === declared in the target before, stays
 want verified
 --- rule

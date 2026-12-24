@@ -1,6 +1,7 @@
 === rq-c1b
 value 3
 publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
 --- dep/c.h
 #pragma once
 namespace legacy { extern "C" int cf(int); }
@@ -28,6 +29,7 @@ int main() { return k(); }
 === rq-c1b-alone
 value 3
 publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
 --- dep/c.h
 #pragma once
 namespace legacy { extern "C" int cf(int); }
@@ -39,6 +41,7 @@ int main() { return legacy::g(); }
 === n38-owned
 value 42
 publishes
+never judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct Dep {}; }
@@ -55,6 +58,7 @@ extern "C" int c_fn(int a) { return a + 40; }
 === n38-owned-def
 value 42
 publishes
+never judged ladders ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct Dep {}; }
@@ -82,6 +86,7 @@ int main() { return legacy::g() + legacy::m(); }
 === rqt-held
 value 0
 publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
 --- dep/dep.h
 namespace legacy { extern "C" int cf(int); }
 --- m.cpp
@@ -115,6 +120,7 @@ int main() { return legacy::g() + legacy::m(); }
 === rqt-held-v
 value 40
 publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
 --- dep/dep.h
 namespace legacy { extern "C" int cf(int); }
 --- m.cpp
@@ -126,6 +132,7 @@ int main() { return legacy::g(); }
 === rqt-held-c
 value 40
 publishes judged ladders
+loss ordinary: the definition stays with the dependency's declaration, and ordinary mode keeps the function that uses it in place, as before
 --- dep/dep.h
 namespace legacy { extern "C" constexpr int cf(int); }
 --- m.cpp
