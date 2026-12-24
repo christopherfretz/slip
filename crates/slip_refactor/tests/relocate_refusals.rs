@@ -711,6 +711,8 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
     for (from, to, parent) in [("outer::legacy", "outer::acme", "outer::"), ("legacy", "acme", "")]
     {
         let r = MigrateRule::parse(from, to).unwrap();
+        // A new root is written from the global namespace.
+        let target = if parent.is_empty() { format!("::{to}") } else { to.to_owned() };
         let (open, close) =
             if parent.is_empty() { ("", "") } else { ("namespace outer {\n", "}\n") };
         let alias = format!(
@@ -729,7 +731,7 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
             (
                 "alias",
                 vec![("a.cpp", alias.as_str())],
-                format!("namespace L = {parent}acme;\nnamespace M = L;\n"),
+                format!("namespace L = {target};\nnamespace M = L;\n"),
             ),
             (
                 "directive",
