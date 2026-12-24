@@ -1,0 +1,112 @@
+explicit-concept C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-concept C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-concept-int C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-concept-int C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-constraint C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-constraint C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-constraint-int C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-constraint-int C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction-int C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction-int C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-deduction-int C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+explicit-plain-call C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-plain-call C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-plain-call C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-plain-call-int C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-plain-call-int C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-plain-call-int C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->does not compile g++-14:7->does not compile
+    engine published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ladders published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+    ordinary published clang++-19:7 clang++-22:7 g++-13:does not compile g++-14:does not compile
+explicit-twin-constraint C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-constraint C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-deduction C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-deduction C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-deduction C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-plain-call C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-plain-call C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+explicit-twin-plain-call C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->7 g++-14:7->7
+    engine published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ladders published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7
+    ordinary published clang++-19:7 clang++-22:7 g++-13:7 g++-14:7

@@ -1,11 +1,15 @@
-# Nine programs whose value changes with GCC only
+# Programs whose value changes with GCC only
 
-`legacy::E` moves to `acme` in `m.cpp`; `d.h` is read-only and does not change. `acme` holds a
-function `hit` there. After the move `acme` is an associated namespace of `E`. `miss` finds
-nothing, before and after.
+`legacy` moves to `acme` in `m.cpp`; `d.h` is read-only and does not change.
 
-Clang 19 and 22 return 7 before and after the move. GCC 13 and 14 return another value after it.
-All programs compile without an error with all four compilers at C++17, C++20 and C++23.
+Clang 19 and 22 return 7 before and after the move. GCC 13 and 14 return another value after it,
+except for `explicit-twin-*`, which return 7 everywhere. `RESULTS.txt` holds the runs of families
+A and B, `RESULTS-C.txt` those of family C.
+They compile without an error with all four compilers, at C++17, C++20 and C++23, except
+`explicit-plain-call*` after the move with GCC. Those with a `requires` start at C++20.
+
+In families A and B `legacy::E` moves, and `acme` holds a function `hit`. After the move `acme` is
+an associated namespace of `E`. `miss` finds nothing, before and after.
 
 ## A. A lookup after an operand that failed: 7 -> 50 with GCC
 
@@ -30,7 +34,23 @@ constexpr function template at the end of the unit and finds it there. Clang ins
 use. Nothing fails before the lookup. `deleg-class` asks through a partial specialization on
 `decltype(void(hit(U())))`, `deleg-alias` through an alias template.
 
-## What the front end records (Kiln 93c1f65b63, C++20, image before the move)
+## C. A candidate that needs an explicit constructor: 7 -> 50 with GCC
+
+`k({}, x)` moves into `acme`, where the dependency has another `k`. Its parameter class `X` is
+reached from the list only by an explicit constructor. By [over.match.list]/1 and CWG 2856 that
+candidate counts, and the call is ambiguous. GCC does that. Clang drops the candidate and selects
+the program's own `k`.
+
+| Program | Where the call is | After the move with GCC |
+|---|---|---|
+| `explicit-constraint` | `if constexpr (requires { ... })` | 50 |
+| `explicit-concept` | a concept | 50 |
+| `explicit-deduction` | a trailing `decltype` | 50 |
+| `explicit-plain-call` | an ordinary call | does not compile |
+| `explicit-*-int` | the same four, with `{1}` in place of `{}` | the same |
+| `explicit-twin-*` | the same, and the dependency has no `k` | 7 |
+
+## What the front end records for A and B (Kiln 93c1f65b63, C++20, image before the move)
 
 Read from `-fkiln-dump-written-refs -fkiln-written-ref-keys -fkiln-verify-subst-failed`.
 `unaccounted` is 0 on every key of all nine.

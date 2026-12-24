@@ -3,6 +3,7 @@
 
   run.py                values with each compiler found
   run.py --slip <slip>  also what `slip migrate run --closed-world` publishes, in three modes
+  run.py --only <start of a name>
 """
 import json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); P = os.path.join(HERE, "programs")
@@ -24,8 +25,10 @@ def lay(top, name, post=False):
     text = open(f"{P}/{name}/m.cpp").read()
     open(top + "/own/m.cpp", "w").write(text.replace("legacy", "acme") if post else text)
 
-for name in sorted(os.listdir(P)):
-    for std in (17, 20, 23):
+ONLY = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
+for name in sorted(n for n in os.listdir(P) if n.startswith(ONLY)):
+    source = open(f"{P}/{name}/m.cpp").read()
+    for std in (20, 23) if "requires" in source else (17, 20, 23):
         with tempfile.TemporaryDirectory() as t:
             lay(t + "/a", name); lay(t + "/b", name, True)
             print(name, f"C++{std}", " ".join(f"{c}:{value(t + '/a', c, std)}->{value(t + '/b', c, std)}" for c in CC), flush=True)
