@@ -34,7 +34,7 @@ pub(super) fn script(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = write(dir, name, &format!("#!/bin/sh\n{text}\n"));
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     // A thread that forks meanwhile holds the file open for a moment.
-    let mut once = std::process::Command::new(&path);
+    let mut once = process::command(&path);
     once.arg("--version").stdout(std::process::Stdio::null());
     process::status_retry_etxtbsy(&mut once).unwrap();
     path

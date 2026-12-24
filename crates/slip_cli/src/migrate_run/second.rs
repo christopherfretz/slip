@@ -18,6 +18,7 @@ use slip_model::migrate::{
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase, Shard};
+use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
 use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
@@ -348,7 +349,7 @@ impl Second {
             }
             let main = path(&reader.observer.main.path);
             dirs.extend(main.parent().map(Path::to_owned));
-            dirs.extend(std::fs::canonicalize(path(&reader.observer.command.directory)).ok());
+            dirs.extend(real_path(&path(&reader.observer.command.directory)).ok());
             let own = inputs.iter().filter(|f| listed.iter().any(|l| f.starts_with(l)));
             dirs.extend(own.filter_map(|f| f.parent().map(Path::to_owned)));
         }
@@ -447,16 +448,15 @@ impl Images {
                 ("now", Value::Str(now.into())),
                 ("release", Value::Str(option.clone())),
             ]));
-            let mut line =
-                format!("not confirmed {}: {}; ", main_of(observer), doubt.refusal.text());
-            line += &if now == "refused" {
+            let end = if now == "refused" {
                 format!("nothing is published, {option} publishes it as it is")
             } else if held == 0 {
                 format!("{named} mover(s) that the difference names stay, now {now}")
             } else {
                 format!("its price: {} mover(s) held back, {option} releases them", named + held)
             };
-            lines.push(line);
+            let (main, why) = (main_of(observer), doubt.refusal.text());
+            lines.push(format!("not confirmed {main}: {why}; {end}"));
         }
         (Value::Array(rows), lines)
     }

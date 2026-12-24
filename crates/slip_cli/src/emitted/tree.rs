@@ -16,6 +16,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use slip_model::Command;
+use slip_spelling::real_path;
 
 use crate::image::{Next, path_part};
 
@@ -51,6 +52,7 @@ impl Tree {
             }
         }
         fs::create_dir_all(&root)?;
+        // canonicalize: Slip has just made this directory by this name
         let root = fs::canonicalize(root)?;
         let tree = Self { root, dirs: all, changed: changed.keys().cloned().collect() };
         for dir in &tree.dirs {
@@ -78,7 +80,7 @@ impl Tree {
                 continue;
             }
             let link = entry.file_type()?.is_symlink();
-            let target = link.then(|| fs::canonicalize(&path).ok()).flatten();
+            let target = link.then(|| real_path(&path).ok()).flatten();
             let target = target.and_then(|t| self.place(&t)).unwrap_or(path);
             symlink(target, to.join(entry.file_name()))?;
         }
@@ -103,7 +105,7 @@ impl Tree {
     pub fn line(&self, line: &Line) -> Line {
         let mut maps: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
         maps.insert(self.root.join(""), PathBuf::from("/"));
-        let here = fs::canonicalize(&line.directory).ok().and_then(|d| self.place(&d));
+        let here = real_path(&line.directory).ok().and_then(|d| self.place(&d));
         let directory = here.unwrap_or_else(|| line.directory.clone());
         if directory != line.directory {
             maps.insert(directory.join(""), line.directory.join(""));
@@ -155,9 +157,9 @@ impl Tree {
 /// compiler looks beside the name a file was opened by.
 fn settled(path: &Path) -> Option<PathBuf> {
     if path.is_dir() {
-        return fs::canonicalize(path).ok();
+        return real_path(path).ok();
     }
-    Some(fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?))
+    Some(real_path(path.parent()?).ok()?.join(path.file_name()?))
 }
 
 impl Drop for Tree {

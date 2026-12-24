@@ -9384,9 +9384,10 @@ fn wp480_iteration_rejected_verify_shard_with_errors_is_not_refused() {
 }
 
 /// WP-713, `spec/landed/migrate/WP-713.md` §8: the options reach the run, and
-/// a result with commands that were not compiled says so.
+/// a result with commands that were not compiled, or with a reader that is not
+/// confirmed, says so.
 #[test]
-fn wp713_a_run_with_commands_not_compiled_is_recorded_as_such() {
+fn wp713_a_run_with_an_exception_is_recorded_as_such() {
     let fx = target_fixture();
     let path = fx.stage.join("summary.json");
     let mut args = fixture_args(&fx, "1");
@@ -9405,9 +9406,11 @@ fn wp713_a_run_with_commands_not_compiled_is_recorded_as_such() {
     let cmd = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
     assert!(cmd.contains(" --compiler g++=/opt/g++ --allow-not-compiled icc"), "{cmd}");
     assert!(String::from_utf8(out).unwrap().contains("[NOT COMPILED: 2 commands, icc]"));
-    for path in [result_path(&fx.repo, "mini", "legacy", "acme"), history_path(&fx.repo, "mini")] {
-        assert_eq!(read_json(&path).get("not_compiled"), Some(&lines));
-    }
+    let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    assert_eq!(result.get("not_compiled"), Some(&lines));
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let last = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(last.get("not_compiled"), Some(&lines));
     // Status 5 is the stronger one, and the result has both lists.
     fs::write(fx.stage.join("migrate-exit"), "5").unwrap();
     assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err());

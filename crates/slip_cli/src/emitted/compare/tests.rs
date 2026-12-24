@@ -1,12 +1,15 @@
 //! `spec/landed/migrate/WP-713.md` §3 and §4 on texts written by hand, so
 //! that each of them differs in one thing.
 
+use std::fmt::Write as _;
+
 use slip_model::keys::KeyKind;
 
 use super::super::names::Entity;
 use super::*;
 
 /// What `c++filt` says of the few symbols used here.
+#[expect(clippy::unnecessary_wraps, reason = "as `compare` asks for it")]
 fn demangle(names: &[&str]) -> Result<Vec<String>, String> {
     let read = |name: &&str| {
         let Some((path, tail)) = name.strip_prefix("_ZN").and_then(|r| r.rsplit_once('E')) else {
@@ -51,7 +54,7 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Moved {
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {
-    let body: String = body.iter().map(|l| format!("\t{l}\n")).collect();
+    let body: String = body.iter().flat_map(|line| ["\t", line, "\n"]).collect();
     format!(
         "\t.text\n\t.globl\t{symbol}\n\t.type\t{symbol}, @function\n{symbol}:\n.LFB0:\n{body}\
          .LFE0:\n\t.size\t{symbol}, .-{symbol}\n"
@@ -127,7 +130,7 @@ fn wp713_overloads_are_told_apart_by_their_parameters() {
 }
 
 fn printing(function_name: &str, size: &str, text: &str, more: &str) -> String {
-    let body = [&format!("leaq\t.LC0(%rip), %rdi") as &str, size, more, "call\tputs"];
+    let body = ["leaq\t.LC0(%rip), %rdi", size, more, "call\tputs"];
     let body: Vec<&str> = body.into_iter().filter(|l| !l.is_empty()).collect();
     format!("{}{}", literal(".LC0", text), function(function_name, &body))
 }
@@ -258,7 +261,8 @@ fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
         let mut text = function(&format!("_ZN{space}1fEv"), &[&uses[0], &uses[1], "ret"]);
         for (label, own) in [(labels[0], "legacy"), (labels[1], "acme")] {
             if own == "legacy" || labels[0] != labels[1] {
-                text += &format!(
+                let _ = write!(
+                    text,
                     "\t.type\t{label},@object\n\t.section\t.rodata.str1.1,\"aMS\",@progbits,1\n\
                      {label}:\n\t.asciz\t\"{own}::f()\"\n"
                 );
@@ -334,7 +338,7 @@ fn wp713_two_local_objects_that_change_places_differ() {
     }
 }
 
-/// §3: g++ on AArch64 reaches objects by their distance from a place in the
+/// §3: g++ on `AArch64` reaches objects by their distance from a place in the
 /// section, so what stands there counts, in its order.
 #[test]
 fn wp713_a_place_in_a_section_is_what_stands_there() {
@@ -344,7 +348,7 @@ fn wp713_a_place_in_a_section_is_what_stands_there() {
         let mut text = function(&format!("_ZN{space}1fEv"), &use_it);
         text += "\t.data\n\t.set\t.LANCHOR0,. + 0\n";
         for (name, value) in objects {
-            text += &format!("_ZN{space}1{name}E:\n\t.word\t{value}\n");
+            let _ = writeln!(text, "_ZN{space}1{name}E:\n\t.word\t{value}");
         }
         text
     };
