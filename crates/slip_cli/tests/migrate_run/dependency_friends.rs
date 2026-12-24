@@ -427,6 +427,42 @@ int main() {{ return third::call(legacy::A{{}}, 0); }}
     }
 }
 
+/// Known limit: the friend is no reason for the class to stay, but a lookup from
+/// a third namespace is one. The engine refuses the image and publishes nothing.
+#[test]
+fn known_limit_a_lookup_from_a_third_namespace_leaves_the_engine_with_nothing() {
+    let dep = "namespace legacy {
+struct I { };
+template <class T> int g(T *) { return 7; }
+}
+namespace third {
+template <class T> auto call(T *t, int) -> decltype(g(t)) { return g(t); }
+template <class T> int call(T *, long) { return 9; }
+}
+";
+    let class = ("class", "class A { friend struct I; };", "A");
+    let template = ("template", "template <class Q> class A { friend struct I; };", "A<int>");
+    for (tag, class, name) in [class, template] {
+        let main = format!(
+            "#include \"dep/dep.h\"
+namespace legacy {{ {class} }}
+int main() {{ legacy::{name} a; return third::call(&a, 0); }}
+"
+        );
+        for standard in STANDARDS {
+            for options in MODES {
+                let tag = format!("lookup-{tag}");
+                let run = migrate(standard, &tag, dep, &main, &[], options);
+                if options == ENGINE {
+                    assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{tag} {standard}");
+                } else {
+                    assert_class_stays(&run, &tag);
+                }
+            }
+        }
+    }
+}
+
 /// Known limit: a C function has a second name at file scope, where the owned
 /// file defines it. The class stays, but the engine publishes nothing.
 #[test]

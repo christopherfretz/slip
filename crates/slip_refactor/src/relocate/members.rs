@@ -1778,6 +1778,7 @@ fn check_complete(
             continue;
         }
         let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        // Part of its class, and the entity stays whether it has a member row or not.
         if ast.decls.get(d).misc().friend() != FriendKind::None
             && super::declared_in_dependency(ast, sm, file_cache, e)
         {
