@@ -392,9 +392,8 @@ pub fn by_outcome_with_nominations(
     attempts: &[Digest],
     nominations: &[ClearedNomination],
 ) -> Result<ByOutcome, Refused> {
-    by_rules(findings, pre, post, relaxed, attempts, nominations).or_else(|why| {
-        equal_rows(findings, pre, post, nominations).ok_or(why)
-    })
+    by_rules(findings, pre, post, relaxed, attempts, nominations)
+        .or_else(|why| equal_rows(findings, pre, post, nominations).ok_or(why))
 }
 
 /// Like [`by_outcome`], with R1's pairs matched by the digest walk and

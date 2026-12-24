@@ -8,6 +8,7 @@ use super::{
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
+use crate::migrate_run::second::trial;
 use slip_model::migrate::UnitRef;
 
 type Units = BTreeMap<Digest, &'static str>;
@@ -48,6 +49,24 @@ impl Projection {
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
+        // THROWAWAY: what a stopped run would not write.
+        let cut = basis.tracks.iter().filter(|t| rejected.contains(&t.observer.0)).map(|t| {
+            let main = String::from_utf8_lossy(&t.main_path).into_owned();
+            json_obj(vec![
+                ("main", Value::Str(main)),
+                ("why", Value::Str(m.rows.cause(t.observer))),
+            ])
+        });
+        trial(
+            "rejected",
+            json_obj(vec![
+                ("verify_round", json_u64(m.verdict.verify_round)),
+                ("judgments_before", json_u64(judges)),
+                ("judgments", json_u64(result.judgments)),
+                ("movers", json_u64(movers.len() as u64)),
+                ("readers", Value::Array(cut.collect())),
+            ]),
+        );
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
         // The last stay takes all that the rejected readers read. Otherwise a
@@ -123,6 +142,14 @@ impl Projection {
         }
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
+        trial(
+            "stay",
+            json_obj(vec![
+                ("verify_round", json_u64(round)),
+                ("units", rows.clone()),
+                ("files", files.clone()),
+            ]),
+        );
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),

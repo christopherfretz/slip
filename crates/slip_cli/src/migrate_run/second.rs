@@ -151,6 +151,14 @@ fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
     Ok((blob.file, out))
 }
 
+/// THROWAWAY: one line of evidence at once, on the standard error.
+pub(super) fn trial(what: &str, value: Value) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |d| d.as_secs());
+    let text = slip_model::json::write_compact(&value).unwrap_or_default();
+    eprintln!("TRIAL {now} {what} {text}");
+}
+
 /// Why the comparison refuses a reader's image.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Refusal {
@@ -351,8 +359,26 @@ impl Second {
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
-            let (why, first) = (why.clone(), first.clone());
-            let refusal = Refusal { why, first, movers, unlisted, verify };
+            let refusal =
+                Refusal { why: why.clone(), first: first.clone(), movers, unlisted, verify };
+            trial(
+                "unconfirmed",
+                json_obj(vec![
+                    ("verify_round", json_u64(round)),
+                    (
+                        "main",
+                        Value::Str(
+                            main.map_or_else(String::new, |m| {
+                                String::from_utf8_lossy(m).into_owned()
+                            }),
+                        ),
+                    ),
+                    ("why", Value::Str(why.clone())),
+                    ("first", first.clone().map_or(Value::Null, Value::Str)),
+                    ("names", Value::Array(names.iter().cloned().map(Value::Str).collect())),
+                    ("named_movers", json_u64(refusal.movers.len() as u64)),
+                ]),
+            );
             images
                 .doubts
                 .entry(*observer)
@@ -361,6 +387,18 @@ impl Second {
             verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
             verdict.emitted.insert(*observer, refusal);
         }
+        let equal = answers.values().filter(|a| matches!(a, Answer::Same(_))).count();
+        trial(
+            "compared",
+            json_obj(vec![
+                ("verify_round", json_u64(round)),
+                ("movers", json_u64(movers.len() as u64)),
+                ("changed_files", json_u64(changed.len() as u64)),
+                ("asked", json_u64(readers.len() as u64)),
+                ("equal", json_u64(equal as u64)),
+                ("refused", json_u64((answers.len() - equal) as u64)),
+            ]),
+        );
         let asked = readers.iter().map(|r| r.observer.id);
         images.add(id, basis.selection.len(), asked, answers);
         Ok(())
