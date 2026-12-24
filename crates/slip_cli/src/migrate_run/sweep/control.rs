@@ -211,6 +211,8 @@ impl Engine<'_, '_> {
     }
 
     fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+        #[cfg(test)]
+        audit::start();
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
         let result = protocol::run(self, first, readers, self.budget)?;
         #[cfg(test)]
