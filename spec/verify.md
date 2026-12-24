@@ -62,11 +62,16 @@ everywhere and never summed; `verified` keeps its meaning.
 
 A closed-world plan declares that its observers include every translation
 unit that can include or import the run's owned files (`migrate.md` §1.1).
+A plan built from a database declares it unless `--open-world` is given.
 Verify uses that declaration only if the full stored observer set is
 selected and can participate in comparison. A plan exclusion for a
 compilation, an omitted observer or an observer that cannot be compared
 withholds the closed-world exemptions for the run. The report gives the
-declared premise and its availability.
+declared premise and its availability, and the `world` line names a command
+that was not selected or was left out of the plan (§9.4). In the closed
+world a run in which a selected observer could not be compared is `not
+verified` (status 1); in the open world it is `incomplete` (status 4), if
+nothing else is wrong with it (§7).
 
 The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
@@ -79,7 +84,8 @@ the premise as ineffective.
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
 what that unit does, with no error from a compiler and no finding here.
-Two forms are known, both tested
+Neither `--open-world` nor the judging engine sees it: the change is
+published with every combination of them. Two forms are known, both tested
 (`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
 `known_limit`):
 
@@ -671,7 +677,7 @@ is a **dependency entity** if
   bring in owned code. What a skipped inclusion directive there would name
   decides, not what skipped the group: a group that holds one (an `#embed`
   too) of an owned or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
-  the run declares its closed world (`spec/landed/verify/WP-242.md`). A
+  the closed world holds (`migrate.md` §1.1, `spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
   group is **not refused**; the answer is wrong where the dependency's
@@ -6741,7 +6747,27 @@ difference in a selection row remains a finding.
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`. Every report gives the
-booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
+booleans `closed_world`, `closed_world_effective` and `strict_patterns`, and
+then `world`: `"closed"` when the plan declares the closed world, left no
+command out and the run selected every observer, otherwise `"open"`. Where the
+declared world does not hold, the members say why:
+
+```
+"world_not_selected": { "count": <n>, "of": <n observers of the plan>, "first": <main file> }
+"world_left_out": { "file": <path>, "why": <reason> }      the first one, in the order of the plan
+```
+
+A plan with commands of another language (`migrate.md` §1.1) adds, in either
+world:
+
+```
+"other_languages": [ { "language": "Fortran", "count": <n>, "first": <file>,
+                       "preprocessed": <how many of them>,
+                       "first_preprocessed": <file, when there is one> } ]
+```
+
+The text has the line `world: …` of `migrate.md` §1.1 after the line
+`closed_world …`. `slip rename` and `slip check` print it after `tier …`.
 When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue,
 whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.

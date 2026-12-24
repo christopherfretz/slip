@@ -31,22 +31,92 @@ In JSON:
 
 ### 1.1 The closed-world premise
 
-`slip plan --closed-world` and `slip migrate run --db ... --closed-world`
-record the operator's declaration that every translation unit that can
-include or import the run's owned files is among the plan's observers.
-The stored plan identifies that exact observer set. Using an existing
-`--plan` inherits its declaration. Neither selecting a subset of observers
-nor opening a previous plan adds the premise. Verify uses it only with
-complete coverage of the stored observer set (`spec/verify.md` §1).
+**The contract.** Slip answers for the builds your compilation database
+shows. A build it does not show (another `-D`, another include order) is
+outside the answer. `--open-world` also refuses the changes where Slip can
+see that such a build could differ.
 
-The plan, migration and verification reports state the premise. Verify also
-reports whether it could use the premise for the requested selection. The
-LLVM corpus targets that provide a whole slice declare the premise on the
+So a plan built from `--db` declares the closed world: every translation unit
+that can include or import the run's owned files is among the plan's
+observers. That holds for every command that takes `--db` (`plan`, `parse`,
+`map`, `rename`, `migrate survey` and `migrate run`). `--open-world` leaves the
+declaration out. `--closed-world` says what is the default and is accepted;
+the two together are an error. The premise is part of the stored plan and of
+its id (`spec/model.md` §7), so a store holds the plans of both worlds of one
+database apart. `--plan` inherits what the plan says, and neither option can
+stand beside it. A plan stored without the declaration, as every one written
+before this default is unless it was asked for, stays an open-world plan.
+
+**When it holds.** The declaration speaks of the commands of the database, so
+a run in which one of them is missing cannot answer for them:
+
+- A command that the plan left out (`spec/model.md` §7: any reason but
+  `not_a_compile`, and `other_language` below) is a build nobody reads.
+- So is a command that the run did not select (`--only`, `--limit`).
+
+In both cases the checks of the open world apply to the skipped inclusions
+of read-only files (`spec/landed/verify/WP-242.md`) and verify withholds its
+closed-world exemptions (`spec/verify.md` §1.1). It is never silent. Every
+text with a verdict has one line, and every such JSON report the members of
+`spec/verify.md` §9.4:
+
+```
+world: closed
+world: open
+world: open; <n> of <n> command(s) of the database not selected, the first <main file>
+world: open; the command of <file> left out (<reason>)
+```
+
+The third and the fourth can stand in one line, in that order.
+
+**Commands beside the run.** A Fortran source holds no C++ name. Its command
+(`other_language`, `spec/cdb.md` §6.3) neither opens the world nor makes
+`slip plan` exit 1, and an owned file that it names is no `closure_gap`,
+unless another command that is left out compiles that file too. That holds
+for both worlds. Preprocessed Fortran can include C headers, so it is beside
+the run only in a plan that declares the closed world; without the
+declaration it is a command that is left out, like any other. The commands are
+counted, once in every text and report that gives the world, not one by one:
+
+```
+<n> Fortran command(s) not read, the first <file>
+<n> preprocessed Fortran command(s) among them; they can include C headers; the first <file>
+```
+
+A limit: a header that preprocessed Fortran includes is not read for it. What
+the change edits there is C++ (behind `__cplusplus`, or a macro body), so a
+Fortran source sees it only if it tests or expands such a macro.
+
+An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
-The premise changes verify's comparison and its outcome tier. Raw facts,
-the fold, the stay set and the edits use the same rules.
+The premise changes verify's comparison, its outcome tier and its answer to a
+skipped inclusion. Raw facts, the fold, the stay set and the edits use the
+same rules. What the closed world lets through is still listed.
+
+**Limits.** Each of these is a build that the database does not show, and it
+changes under both settings: the change is published in the closed world and
+with `--open-world`, by the ordinary mode and by the judging engine, at C++17
+and later. No check sees it.
+
+- An outside unit adds an overload to the old namespace and calls it by the
+  namespace of an argument's type. After the move that type leads elsewhere,
+  and the unit goes from 50 to 7.
+- An outside unit instantiates a template of the run with a type that selects
+  an overload by the length of a stringized argument. The name in that
+  argument is shorter after the move, and the unit goes from 24 to 22.
+
+Both are tested
+(`wp526_a_unit_outside_the_set_can_change_known_limit`; `spec/verify.md`
+§1.1).
+
+One answer is stricter in the closed world than it need be. A changed template
+that no unit of the run instantiates has no comparison behind it, so
+`slip verify` accepts the unit by its outcome only and exits 1
+(`spec/verify.md` §9.3), although the closed world says that nobody else
+instantiates it, and the open world accepts the same place in a main file.
+`migrate run` publishes the change.
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -3193,6 +3263,8 @@ lookup into shard section 41 (`consulted`):
      `real_path`, excluding `MissingFile` entries) belongs to an observed
      configuration and cannot be waived as unobserved; it falls through to
      item 3 and refuses.
+     A file that only commands beside the run compile (§1.1) is not in this
+     check.
   2. Unread owned headers (`.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.H`, `.def`)
      not under `--unobserved`: counted and listed in `summary.json`
      (`unread_owned_headers`, `unread_owned_headers_count`), without refusing
@@ -3354,8 +3426,9 @@ runs, in order, stopping at the first failure:
   basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
   by the runs); a failure is a map **error**, never a refusal.
 
-**Placement assumptions.** A closed-world corpus target may opt into
-`--placement-assumptions` for its complete compilation database. Placement
+**Placement assumptions.** A corpus target whose plan declares the closed
+world may opt into `--placement-assumptions` for its complete compilation
+database. Placement
 assumptions are enabled only when the plan is closed-world, has at least one
 observer, every observer is selected, every observer's round-0 survey status is
 `Ok`, and no excluded database entry leaves the placement population incomplete
@@ -3444,8 +3517,8 @@ when some command admitted it on A8 and either refused it on fleet scope or
 admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
-database is the configuration set (the closed-world opt-in, every command
-selected and parsed), C2 every command answered (no answer, a record gap,
+database is the configuration set (`--placement-assumptions` on a closed-world plan, every
+command selected and parsed), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
 never "not live"), C3 only Kiln's liveness decides which commands carry the
 obligation, and C4 every command in which the position is live in some

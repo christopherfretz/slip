@@ -1315,12 +1315,18 @@ to the store (opened shared) and prints, on standard output:
 ```
 plan <plan id>
 observers <n>
-closed_world true              only when the plan declares the premise
+closed_world true              unless `--open-world` is given
 excluded <reason> <n>          one line per reason of spec/model.md §7, in its order, zeros included
+                               (`other_language` only when there are any)
+<n> Fortran command(s) not read, the first <file>
+<n> preprocessed Fortran command(s) among them; they can include C headers; the first <file>
+                               each only when there are any
 ```
 
-`--closed-world` records the operator's coverage declaration in the plan
-(`spec/migrate.md` §1.1). The plan ID covers it.
+The plan declares that the databases show every build there is
+(`spec/migrate.md` §1.1), and its ID covers the declaration. `--open-world`
+leaves it out; `--closed-world` is accepted and says what holds without it.
+Both together are a usage error.
 
 Main files are hashed on as many threads as CPU tokens can be had without
 waiting (§3: the implicit token, then pool tokens while one is idle), at
@@ -1345,7 +1351,9 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   both Kiln identities). `parse` prints `closed_world true` after the plan
   ID when the stored plan declares the premise.
 - `--db …`: the plan is built and published as by `plan`, with the same
-  output, and then parsed. Exactly one of `--plan` and `--db` is given.
+  output, and then parsed. `--open-world` and `--closed-world` are those of
+  `plan`; beside `--plan`, which carries its own declaration, they are a
+  usage error. Exactly one of `--plan` and `--db` is given.
 - `--only` keeps the observers whose main file path contains the substring
   (any of them, if repeated), bytes against bytes: the path is the real
   path spelled on disk (`edits.md` §2.1, "One spelling"), so the filter
@@ -1487,7 +1495,7 @@ output.
 | Status | Meaning |
 |---|---|
 | 0 | The command did what was asked and has nothing to report. For `parse`: every selected observer's shard has status `ok`. For `verify`: the run is verified. |
-| 1 | Completed with findings. For `parse`: at least one shard is not `ok`. For `plan`: at least one entry was excluded for a reason other than `not_a_compile`. For `parse --db`: either. For `verify`: the run is not verified. For `declare`: a line of the text is in error. |
+| 1 | Completed with findings. For `parse`: at least one shard is not `ok`. For `plan`: at least one entry was excluded for a reason other than `not_a_compile`, and is no command beside the run (`spec/migrate.md` §1.1). For `parse --db`: either. For `verify`: the run is not verified. For `declare`: a line of the text is in error. |
 | 2 | Usage error (unknown command or option, missing or malformed argument, duplicate or missing configuration names). One line on standard error, then the usage text. |
 | 3 | Input error: a database, plan, store or container that cannot be read or is invalid, an image that is refused, or a busy store. One line on standard error: `slip: <what>: <why>`. |
 | 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). |
