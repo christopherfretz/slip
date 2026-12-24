@@ -437,3 +437,22 @@ int main() {{ return legacy::q(); }}\n"
         same_value(standard, &root, &summary, 40);
     }
 }
+
+/// A STATED LIMIT, not wanted behaviour. The report names the template that
+/// stays `legacy::f`, which does not say which overload that is. As a line of
+/// the policy the same text is every overload: `f(A)` stays by it as well, `A`
+/// cannot move away from that, and nothing is published. The run without the
+/// line moves both.
+#[test]
+fn wp702_limit_a_reported_name_in_the_policy_keeps_every_overload() {
+    let main = "namespace legacy { struct A {}; }
+namespace legacy { template <class T> int f(T) { return 4; } }
+namespace legacy { template <class T> int call(T x) { return f(x); } }
+namespace legacy { inline int f(A) { return 9; } }
+int main() { return legacy::call(legacy::A{}); }\n";
+    let program = |name, policy| Program { name, policy, main, files: &[] };
+    let alone = program("limit-alone", "stay legacy::call\n");
+    check(&alone, &["lookup_apart: legacy::f"], 2, 9);
+    let copied = program("limit-copied", "stay legacy::call\nstay legacy::f\n");
+    check(&copied, &["lookup_apart: legacy::A"], 0, 9);
+}

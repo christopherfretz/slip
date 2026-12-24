@@ -1077,7 +1077,7 @@ int main() { return hv(legacy::N{3})-3; }",
         first: Row("finding"),
         then: Then {
             stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: legacy::N"],
+            stays: &["lookup_apart: legacy::N"],
             value: 0,
         },
     },
