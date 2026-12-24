@@ -471,8 +471,9 @@ section says.
 - **Strict.** With `SLIP_JOBSERVER_STRICT` set (not empty, not `0`), such a
   jobserver is an error instead. `slip` and `cargo xtask` open the path once
   to find out, before any work, and exit with status 3 and 1. The internal
-  worker (§5), which has no jobserver, and the `cargo xtask` commands that run
-  no jobs (`help`, `jobserver`) do not look.
+  worker (§5), which has no jobserver, does not look, nor do the `cargo xtask`
+  commands that run no jobs: `help`, `jobserver`, and the internal `ci-env`
+  and `fscheck-reader`, which are children of a command that has looked.
 - **A jobserver that fails later**: end of file or `EIO` (the server ended,
   or hung the terminal up), or any other error of a read or a write. One
   warning. Nothing is read any more. The jobs that run finish. A new job
@@ -1232,9 +1233,10 @@ first ends the process at once, after killing the children and returning the
 tokens. The process ends at the latest 15 s after the first signal. No write
 to standard error on these paths may panic or block the exit.
 
-`SIGKILL` cannot be handled: tokens held are lost (restore with
-`cargo xtask jobserver refill`) and the store keeps a stale lock and `tmp/`
-entries (its own and its workers'), which the next run clears (§2).
+`SIGKILL` cannot be handled: tokens held are lost (those of a fifo are
+restored with `cargo xtask jobserver refill`; behind a character device they
+are the server's to restore, §3 "Inspection") and the store keeps a stale lock
+and `tmp/` entries (its own and its workers'), which the next run clears (§2).
 
 A worker does not handle signals; it dies with its process group.
 
