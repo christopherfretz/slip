@@ -116,6 +116,41 @@ fn wp713_a_mangled_name_is_renamed_only_where_that_is_exact() {
     }
 }
 
+/// The symbol of a function template of a test library that `c++filt` does not
+/// read, for its return type is written with a parameter. `7__cxx11` and the
+/// length behind it read like a length of 1112, which would cover every name
+/// that follows. No length begins inside a name.
+#[test]
+fn wp713_a_name_behind_a_string_of_the_library_is_renamed() {
+    let symbol = |name: &str| {
+        format!(
+            "_ZN7testing8internal11MatcherBaseIRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIc\
+             EEEE19MatchAndExplainImplINSA_11ValuePolicyINS0_9EqMatcherIN{name}EEELb0EEEEEDTcldtcl\
+             srT_3Getfp_E15MatchAndExplainfp0_clptfp1_L_ZNS_19MatchResultListener6streamEvEEEERKSA_\
+             S9_PSJ_"
+        )
+    };
+    let map = map();
+    assert_eq!(renamed(&map, &symbol("3old3lib5Moves")), Ok(symbol("4new_3lib5Moves")));
+    // What stays, what the map does not have, and one of each.
+    assert_eq!(renamed(&map, &symbol("3old3lib5Stays")), Ok(symbol("3old3lib5Stays")));
+    for name in ["3old3lib5Other", "3old3lib5MovesEN3old3lib5Stays"] {
+        assert_eq!(renamed(&map, &symbol(name)), Err(vec![symbol(name)]));
+    }
+    // The same text inside a longer name, and one that ends in it: the length
+    // is that of a name which has the root in it.
+    let inner = "7__cxx1112basic_stringN3old3lib5MovesE";
+    let within = format!("_Z1gN{}x{inner}E_?", inner.len() + 1);
+    let long = format!("N3old3lib5MovesE{}", "x".repeat(1112 - 16));
+    for symbol in [within, format!("_ZN7a7__cxx1112{long}E_?")] {
+        assert_eq!(renamed(&map, &symbol), Err(vec![symbol.clone()]));
+    }
+    // Two strings, and a name in an inline namespace of the library.
+    let two =
+        |name: &str| format!("_Z1gNSt7__cxx1112basic_stringIcEENSt7__cxx114listIN{name}EEE_?");
+    assert_eq!(renamed(&map, &two("3old3lib5Moves")), Ok(two("4new_3lib5Moves")));
+}
+
 /// A symbol of `std::pair` as clang writes it for C++20. The shortened names
 /// in it stand for the root, for the class or for what is not renamed. The
 /// class has a constructor that is no unit; what holds it says where it goes.

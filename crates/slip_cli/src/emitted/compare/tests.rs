@@ -498,3 +498,25 @@ fn wp713_the_length_of_a_text_counts_its_escapes_once() {
         assert_eq!(length(text), n, "{text}");
     }
 }
+
+/// §2: a symbol that is not read, with a name behind a string of the library.
+/// What moved is followed. What stayed is not, so the function of the new name
+/// that the image calls there is another one.
+#[test]
+fn wp713_a_name_behind_a_string_in_an_unread_symbol_is_compared() {
+    let map = map(&["legacy::Moves"], &["legacy::Stays", "legacy::main()"]);
+    let calls = |name: &str| {
+        let callee = format!("_Z1gNSt7__cxx1112basic_stringIcEEN{name}E");
+        function("main", &[&format!("call\t{callee}"), "ret"])
+    };
+    let verdict = |a: &str, b: &str| compare(&calls(a), &calls(b), &map, demangle).unwrap().verdict;
+    assert_eq!(verdict("6legacy5Moves", "4acme5Moves"), Verdict::Equal);
+    assert_eq!(verdict("6legacy5Stays", "6legacy5Stays"), Verdict::Equal);
+    for (a, b) in [
+        ("6legacy5Stays", "4acme5Stays"),
+        ("6legacy5Moves", "6legacy5Moves"),
+        ("6legacy5Moves", "4acme5Stays"),
+    ] {
+        assert!(matches!(verdict(a, b), Verdict::Differs { .. }), "{a} {b}");
+    }
+}
