@@ -602,7 +602,7 @@ pub(super) fn no_session_offer(
         writable(ask, &replacement).map_err(|w| no("writable", format!("{w:?}"))).ok()?;
         Some(replacement)
     };
-    let dir = std::path::Path::new("/build/755-scratch/offers");
+    let dir = std::path::Path::new("target/offers");
     let narrow = group != "refused" && dir.join("narrow").exists();
     let write = if waits && !narrow { path() } else { None };
     if let Ok(mut log) =
