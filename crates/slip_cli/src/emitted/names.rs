@@ -37,6 +37,17 @@ fn followed(kind: KeyKind) -> bool {
     )
 }
 
+fn is_template(kind: KeyKind) -> bool {
+    matches!(
+        kind,
+        KeyKind::FunctionTemplate
+            | KeyKind::ClassTemplate
+            | KeyKind::PartialSpecialisation
+            | KeyKind::VariableTemplate
+            | KeyKind::AliasTemplate
+    )
+}
+
 /// Whether the entities of one name moved: some did, some did not.
 #[derive(Clone, Copy, Debug, Default)]
 struct Sides {
@@ -62,6 +73,8 @@ pub(crate) struct Moved {
     from: String,
     to: String,
     names: BTreeMap<String, Sides>,
+    /// The templates of `names` alone: only one of them has arguments.
+    templates: BTreeMap<String, Sides>,
     /// By path and parameters, for a name of which some overloads moved.
     overloads: BTreeMap<(String, String), Sides>,
     /// By last word, whatever the kind; empty for what has no name.
@@ -293,6 +306,7 @@ impl Moved {
             }
         }
         let mut names: BTreeMap<String, Sides> = BTreeMap::new();
+        let mut templates: BTreeMap<String, Sides> = BTreeMap::new();
         let mut overloads: BTreeMap<(String, String), Sides> = BTreeMap::new();
         for e in &rows {
             let mut moved = e.moved;
@@ -303,6 +317,9 @@ impl Moved {
                 moved = classes.get(class).and_then(|c| c.only()) == Some(true);
             }
             names.entry(e.path.to_owned()).or_default().add(moved);
+            if is_template(e.kind) {
+                templates.entry(e.path.to_owned()).or_default().add(moved);
+            }
             let last = e.path.rsplit("::").next().unwrap_or(e.path);
             if let Some(at) = e.display.rfind(&format!("{last}("))
                 && let Some(params) = parameters(&e.display[at + last.len()..])
@@ -315,7 +332,7 @@ impl Moved {
             word.moved |= sides.moved;
             word.stayed |= sides.stayed;
         }
-        Self { from: from.to_owned(), to: to.to_owned(), names, overloads, words }
+        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, words }
     }
 
     /// Whether the entity that `text` begins with moved; `None`: the map
@@ -334,6 +351,10 @@ impl Moved {
             name.push_str(&plain(&text[start..end]));
             let Some(sides) = self.names.get(&name) else { continue };
             if let Some(moved) = sides.only() {
+                return Some((name, moved));
+            }
+            if text[end..].starts_with('<') {
+                let moved = self.templates.get(&name).and_then(|sides| sides.only())?;
                 return Some((name, moved));
             }
             let list = parameters(&text[end..])?;
