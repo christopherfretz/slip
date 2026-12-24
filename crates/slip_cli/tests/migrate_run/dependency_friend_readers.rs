@@ -33,11 +33,10 @@ fn header(ahead: &str, friends: &str) -> String {
     )
 }
 
-/// Checks the program at each standard, with `a.h` first in `files`.
+/// Checks the program in each mode at C++23, with `a.h` first in `files`. The tests
+/// that move every form of friend run at each standard: no end depends on it.
 fn check(tag: &str, dep: &str, main: &str, files: Files<'_>, ends: [End; 3]) {
-    for standard in STANDARDS {
-        check_main(standard, tag, dep, main, files, ends);
-    }
+    check_main("c++23", tag, dep, main, files, ends);
 }
 
 /// Each form of friend, with four readers: the definition before the header and
