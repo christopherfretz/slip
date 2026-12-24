@@ -199,6 +199,26 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
     }
 }
 
+/// Runs `f` with the number of threads it may use: one for each token of
+/// `tokens` that can be had without waiting, at least one
+/// (`spec/exec.md` §3). The tokens go back when `f` ends, however it ends.
+pub(crate) fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
+    let mut held = Vec::new();
+    while held.len() < tokens.jobs() {
+        match tokens.try_acquire() {
+            Some(t) => held.push(t),
+            None => break,
+        }
+    }
+    f(held.len().max(1))
+}
+
+/// [`with_threads`] for a reduce of `migrate run`, which without `-j` uses
+/// one thread.
+pub(crate) fn with_reduce_threads<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
+    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), f)
+}
+
 // ----- plan (§8.1) ------------------------------------------------------------
 
 fn plan(a: &PlanArgs, out: &mut dyn Write, _err: &mut dyn Write) -> Result<u8> {
@@ -751,4 +771,30 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
         ("resource_dir".to_owned(), json::Value::Str(tc.resource_dir.clone())),
         ("search".to_owned(), search),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_threads;
+    use slip_exec::jobserver::Pool;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    /// `spec/exec.md` §3: `-j` threads only where the jobserver gives a
+    /// token for each, and every token is back however the work ends.
+    #[test]
+    fn threads_are_the_tokens_held() {
+        let pool = |flags: &str| Pool::from_makeflags(flags).with_jobs(8);
+        // No jobserver, and one with slots without end: `-j` is the bound.
+        assert_eq!(with_threads(&pool(""), |n| n), 8);
+        assert_eq!(with_threads(&pool("--jobserver-auth=fifo:/dev/zero"), |n| n), 8);
+        // One that cannot be used: the implicit token alone.
+        let one = pool("--jobserver-auth=3,4");
+        assert_eq!(with_threads(&one, |n| (n, one.try_acquire().is_none())), (1, true));
+        assert!(catch_unwind(AssertUnwindSafe(|| with_threads(&one, |_| panic!("work")))).is_err());
+        assert!(one.try_acquire().is_some(), "the token of the work that panicked");
+        // Nothing left: the caller's own thread, which waits for no one.
+        let held = one.acquire();
+        assert_eq!(with_threads(&one, |n| n), 1);
+        drop(held);
+    }
 }

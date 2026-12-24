@@ -109,12 +109,17 @@ impl Project {
         }
     }
 
+    /// The records of the runs in the store.
+    fn records(&self) -> Vec<RunRecord> {
+        let plans = std::fs::read_dir(self.dir.join("store/runs")).unwrap().flatten();
+        let runs = plans.flat_map(|plan| std::fs::read_dir(plan.path()).unwrap().flatten());
+        let read = |run: std::fs::DirEntry| std::fs::read(run.path()).unwrap();
+        runs.map(|run| RunRecord::from_bytes(&read(run)).unwrap()).collect()
+    }
+
     /// The record of the one run in the store.
     fn record(&self) -> RunRecord {
-        let runs = std::fs::read_dir(self.dir.join("store/runs")).unwrap();
-        let plan = runs.flatten().next().expect("a run").path();
-        let run = std::fs::read_dir(plan).unwrap().flatten().next().unwrap().path();
-        RunRecord::from_bytes(&std::fs::read(run).unwrap()).unwrap()
+        self.records().pop().expect("a run")
     }
 
     /// The most jobs at once, and how many completed.
@@ -165,6 +170,16 @@ impl Slip {
         }
         pids.retain(|pid| !gone(pid));
         pids
+    }
+
+    /// The ids of its reduce threads. The main thread is none, though it
+    /// reduces when there would be only one.
+    fn reduce_threads(&self) -> Vec<String> {
+        let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).unwrap().flatten();
+        let reduces = |task: &std::fs::DirEntry| {
+            std::fs::read_to_string(task.path().join("comm")).is_ok_and(|n| n == "slip-reduce\n")
+        };
+        tasks.filter(reduces).map(|task| task.file_name().into_string().unwrap()).collect()
     }
 
     /// Field `n` of `/proc/<pid>/stat` (numbered from 1, as proc(5) does).
@@ -494,4 +509,79 @@ finally:
     assert_eq!(said, "stopped by SIGTTIN\nexit 0\n", "{stderr}");
     project.assert_parsed(2, "after it was continued");
     assert_eq!(server.drain(), server.all());
+}
+
+/// §3 "Threads of the process's own": `migrate run -j 8` beside a server of 2
+/// slots, in the ordinary mode and under the judged control. Its workers
+/// and the threads of its reduces are never more than 3 at once, every slot
+/// is back, and the patch is the one of a run without `-j`, which reduces
+/// on one thread. A reduce has work for a thread per 64 units, so for 4
+/// here.
+#[test]
+fn reduce_threads_of_a_migration_hold_slots() {
+    const UNITS: usize = 193;
+    let dir = scratch("reduce");
+    std::thread::scope(|s| {
+        for (mode, option) in [("ordinary", None), ("judged", Some("--judged-control"))] {
+            let dir = &dir;
+            s.spawn(move || {
+                let root = dir.join(mode);
+                std::fs::create_dir(&root).unwrap();
+                let mut server = SlotServer::start(Form::Fifo, 2, &root);
+                let mut patches = Vec::new();
+                for jobs in [Some("8"), None] {
+                    let project =
+                        Project::new(&root, jobs.map_or("plain", |_| "jobs"), UNITS, false);
+                    let common = "namespace legacy {\ninline int f() { return 0; }\n}\n";
+                    std::fs::write(project.dir.join("common.h"), common).unwrap();
+                    for i in 0..UNITS {
+                        let text = format!(
+                            "#include \"common.h\"\nnamespace legacy {{\nint g{i}() {{ return f(); }}\n}}\n"
+                        );
+                        std::fs::write(project.dir.join(format!("u{i}.cpp")), text).unwrap();
+                    }
+                    let mut slip = proc::program(SLIP);
+                    slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
+                    slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
+                    slip.args(["--patch", "final.patch", "--summary", "summary.json"]);
+                    slip.args(["--relative-to", "."]);
+                    slip.args(option);
+                    slip.args(jobs.map(|n| ["-j", n]).into_iter().flatten());
+                    slip.current_dir(&project.dir)
+                        .env("SLIP_HARNESS", "1")
+                        .env("MAKEFLAGS", server.makeflags())
+                        .env_remove("CARGO_MAKEFLAGS")
+                        .env_remove("SLIP_JOBSERVER_STRICT")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::piped());
+                    let mut slip = Slip::start(slip);
+                    let mut threads = 0;
+                    wait_until("the migration", || {
+                        let before = slip.reduce_threads();
+                        let workers = slip.workers();
+                        if slip.reduce_threads().iter().any(|t| before.contains(t)) {
+                            assert_eq!(workers, [""; 0], "{mode}: jobs beside a reduce");
+                        }
+                        threads = threads.max(before.len());
+                        slip.0.try_wait().unwrap().is_some()
+                    });
+                    let (status, stderr) = slip.end();
+                    assert!(status.success(), "{mode}: {status} {stderr}");
+                    assert_eq!(warnings(&stderr), [""; 0]);
+                    // On one thread it is the main thread that reduces.
+                    let want = jobs.map_or(0..=0, |_| 2..=3);
+                    assert!(want.contains(&threads), "{mode} -j {jobs:?}: {threads} threads");
+                    for record in project.records() {
+                        assert!(record.run.workers_max <= 3, "{mode}: {:?}", record.run);
+                    }
+                    assert_eq!(server.count().held, 0, "{mode} -j {jobs:?}");
+                    patches.push(std::fs::read(project.dir.join("final.patch")).unwrap());
+                }
+                assert_eq!(server.drain(), server.all(), "{mode}");
+                assert!(patches[0].starts_with(b"--- "), "{mode}: nothing moved");
+                assert!(patches[0] == patches[1], "{mode}: the patch depends on `-j`");
+            });
+        }
+    });
 }

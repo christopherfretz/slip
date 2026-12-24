@@ -450,6 +450,12 @@ section says.
   holds one pool byte for as long as it runs.
 - **`-j N`** is an upper bound on concurrent jobs (default: the number of
   cores available to the process). The pool can only lower it.
+- **Threads of the process's own** are jobs too. Work that a command does on
+  several threads itself (hashing main files, reading map shards, reduce) takes
+  the tokens that can be had without waiting, at most `-j` of them, and
+  uses one thread for each, at least one. They go back when that work ends.
+  `migrate run` without `-j` reduces on one thread. No result depends on the
+  number of threads.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
   a job killed by a cap or a timeout.
 - **No jobserver announced** (no `MAKEFLAGS`, or none of the words above):
@@ -2225,7 +2231,9 @@ to standard output, exiting with status 0.
   exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
   slots are held; a server that ends during a run; an unusable jobserver,
   plain and strict; other character devices; the controlling terminal, and
-  the `SIGTTIN` of a background process group.
+  the `SIGTTIN` of a background process group; the threads and jobs of
+  `migrate run`, ordinary and under the judged control, with `-j 8` beside 2
+  slots, and its patch with and without `-j`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero

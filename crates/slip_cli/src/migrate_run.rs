@@ -1037,7 +1037,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .map(|(id, _)| *id)
             .chain(rollback.readers.iter().copied())
             .collect();
-        let threads = a.run.jobs.unwrap_or(1).max(1);
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
@@ -1057,7 +1056,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 round,
                 &sel_indices,
                 (transform_id, &transform),
-                threads,
+                &a.run,
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
@@ -1418,17 +1417,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             break;
         }
-        let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
-            &store,
-            plan_id,
-            &plan,
-            round,
-            &sel_indices,
-            (transform_id, &transform),
-            threads,
-            None,
-            Some(&withheld),
-        )
+        let (mut edit_set_id, mut edit_set, _) = commands::with_reduce_threads(&a.run, |threads| {
+            reduce_round_with_residue(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &sel_indices,
+                (transform_id, &transform),
+                threads,
+                None,
+                Some(&withheld),
+            )
+        })
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
@@ -1611,22 +1612,25 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);
-                let (id, candidate, _) = reduce_round_with_residue(
-                    &store,
-                    plan_id,
-                    &plan,
-                    round,
-                    &sel_indices,
-                    (transform_id, &transform),
-                    threads,
-                    Some(&ResidueOptions {
-                        budget,
-                        readers: &readers,
-                        expected: &proposals.expected,
-                        dropped: &proposals.dropped,
-                    }),
-                    Some(&withheld),
-                )
+                let residue = ResidueOptions {
+                    budget,
+                    readers: &readers,
+                    expected: &proposals.expected,
+                    dropped: &proposals.dropped,
+                };
+                let (id, candidate, _) = commands::with_reduce_threads(&a.run, |threads| {
+                    reduce_round_with_residue(
+                        &store,
+                        plan_id,
+                        &plan,
+                        round,
+                        &sel_indices,
+                        (transform_id, &transform),
+                        threads,
+                        Some(&residue),
+                        Some(&withheld),
+                    )
+                })
                 .map_err(crate::transform::failure)?;
                 if candidate.residue.is_empty() {
                     "pin_none".to_owned()
