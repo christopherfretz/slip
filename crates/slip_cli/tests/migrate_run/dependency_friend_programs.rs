@@ -107,6 +107,21 @@ fn a_befriended_c_function_defined_in_another_file_reads_the_member() {
     }
 }
 
+/// No file of the run defines the befriended C function: it is in a library.
+/// Owned code calls it, so its declaration is a reason to stay, and the entity
+/// needs its ownership row even though it has C language linkage (WP-622).
+#[test]
+fn a_befriended_c_function_of_a_library_keeps_its_declaration() {
+    let dep = "namespace legacy { extern \"C\" int atoi(const char *); }\n";
+    let main = "namespace legacy { class A { friend int atoi(const char *); int v = 7; }; }
+int main() { return sizeof(legacy::A) ? legacy::atoi(\"7\") : 0; }
+";
+    for standard in STANDARDS {
+        let ends = [Moves("friend int legacy::atoi(const char *);"); 3];
+        check(standard, "c-library", dep, main, &[], ends);
+    }
+}
+
 /// The friend reads the member, from a class template and as a function that
 /// returns a class of the dependency. `friend struct I<int>;` befriends one
 /// specialization.
