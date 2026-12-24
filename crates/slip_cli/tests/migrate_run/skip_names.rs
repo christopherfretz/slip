@@ -2,7 +2,8 @@
 //! once per `(test, compiler)` even across repeated lookups and multiple tests
 //! in one binary, checks the version filter on both versioned and plain `g++`,
 //! and looks up both GCC 13 and GCC 14 across every lookup site.
-use super::{case_scratch::Scratch, proc};
+use super::{case_scratch::Scratch, oracle, proc};
+use std::path::Path;
 
 const TEST: &str = "wp476_a_second_pass_names_what_the_first_moved";
 const SECOND_TEST: &str = "wp476_two_banks_after_withdrawal_rechecks";
@@ -34,18 +35,18 @@ fn lines_without(full_test: &str, name: &str) -> Vec<String> {
 }
 
 /// The missing-GCC lines of `tests` where the GCC names on PATH are `gcc` only.
-fn missing_gcc_lines(tests: &[&str], gcc: &[(&str, &str)]) -> Vec<String> {
+fn missing_gcc_lines(tests: &[&str], gcc: &[(&str, &Path)]) -> Vec<String> {
     let s = Scratch::in_test_root_or_temp("gcc-lookup").unwrap();
     let bin = s.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    for (as_name, target) in gcc {
+        let _ = std::os::unix::fs::symlink(target, bin.join(as_name));
+    }
     for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap()) {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         for entry in entries.flatten() {
             let file = entry.file_name();
             let name = file.to_string_lossy();
-            for (as_name, _) in gcc.iter().filter(|(_, real)| *real == name) {
-                let _ = std::os::unix::fs::symlink(entry.path(), bin.join(as_name));
-            }
             if name != "g++" && name != "g++-13" && name != "g++-14" && !bin.join(&file).exists() {
                 let _ = std::os::unix::fs::symlink(entry.path(), bin.join(&file));
             }
@@ -88,22 +89,31 @@ fn each_gcc_version_is_looked_up_once_per_test() {
 
 #[test]
 fn a_plain_gxx_of_version_14_is_not_gcc_13() {
+    let Some(gcc14) = oracle::find_gcc_major("a_plain_gxx_of_version_14_is_not_gcc_13", 14) else {
+        return;
+    };
     let first = format!("wp476_passes::{TEST}");
-    let got = missing_gcc_lines(&[&first], &[("g++", "g++-14")]);
+    let got = missing_gcc_lines(&[&first], &[("g++", gcc14.path())]);
     assert_eq!(got, [format!("{first} 13")]);
 }
 
 #[test]
 fn a_plain_gxx_of_version_13_is_gcc_13() {
+    let Some(gcc13) = oracle::find_gcc_major("a_plain_gxx_of_version_13_is_gcc_13", 13) else {
+        return;
+    };
     let first = format!("wp476_passes::{TEST}");
-    let got = missing_gcc_lines(&[&first], &[("g++", "g++-13")]);
+    let got = missing_gcc_lines(&[&first], &[("g++", gcc13.path())]);
     assert_eq!(got, [format!("{first} 14")]);
 }
 
 #[test]
 fn a_name_with_another_version_is_not_taken() {
+    let Some(gcc14) = oracle::find_gcc_major("a_name_with_another_version_is_not_taken", 14) else {
+        return;
+    };
     let first = format!("wp476_passes::{TEST}");
-    let got = missing_gcc_lines(&[&first], &[("g++-13", "g++-14"), ("g++-14", "g++-14")]);
+    let got = missing_gcc_lines(&[&first], &[("g++-13", gcc14.path()), ("g++-14", gcc14.path())]);
     assert_eq!(got, [format!("{first} 13")]);
 }
 
@@ -111,8 +121,15 @@ fn a_name_with_another_version_is_not_taken() {
 fn two_tests_of_one_binary_each_print_their_line() {
     let first = format!("wp476_passes::{TEST}");
     let second = format!("wp476_passes::{SECOND_TEST}");
-    let got = missing_gcc_lines(&[&first, &second], &[("g++-14", "g++-14")]);
-    assert_eq!(got, [format!("{first} 13"), format!("{second} 13")]);
+    let got = missing_gcc_lines(&[&first, &second], &[]);
+    let mut want = vec![
+        format!("{first} 13"),
+        format!("{first} 14"),
+        format!("{second} 13"),
+        format!("{second} 14"),
+    ];
+    want.sort();
+    assert_eq!(got, want);
 }
 
 #[test]

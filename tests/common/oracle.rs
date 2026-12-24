@@ -229,9 +229,18 @@ pub fn find_gcc_major(test: &str, major: u32) -> Option<Subject> {
     found
 }
 
+/// Finds GCC 13 and GCC 14 as a `(gcc13, gcc14)` pair, reporting a canonical
+/// skip line naming `test` and `g++-<major>` for each absent version. This is
+/// the single canonical list of GCC majors checked by value tests.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC versions")]
+pub fn find_gcc_pair(test: &str) -> (Option<Subject>, Option<Subject>) {
+    (find_gcc_major(test, 13), find_gcc_major(test, 14))
+}
+
 /// Finds every GCC version checked by value tests (`g++-13` and `g++-14`),
 /// reporting a canonical skip line for each absent version.
 #[allow(dead_code, reason = "only tests with GCC halves look up GCC versions")]
 pub fn find_gcc_versions(test: &str) -> Vec<Subject> {
-    [13, 14].into_iter().filter_map(|major| find_gcc_major(test, major)).collect()
+    let (gcc13, gcc14) = find_gcc_pair(test);
+    [gcc13, gcc14].into_iter().flatten().collect()
 }

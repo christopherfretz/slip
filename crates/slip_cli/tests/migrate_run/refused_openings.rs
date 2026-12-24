@@ -6,7 +6,7 @@
 //!
 //! No published image here is wrong. The modes that publish nothing, or less
 //! than they could, are STATED LIMITS and not wanted behaviour.
-use super::built::{gcc, with_linker};
+use super::built::{gccs, with_linker};
 use super::*;
 
 /// The oldest and the newest standard in use: no program here has a form that a
@@ -210,7 +210,7 @@ fn run(
     files: &Files,
     standard: &str,
     options: &[&str],
-    gcc: Option<&oracle::Subject>,
+    gcc_compilers: &[oracle::Subject],
 ) -> Ran {
     let root = test_root(&format!("refused-opening-{tag}-{standard}{}", options.concat()));
     let (src, dep) = (root.join("src"), root.join("dep"));
@@ -247,7 +247,8 @@ fn run(
         fs::write(image.join(name), post.as_ref().unwrap_or(text)).unwrap();
     }
     for dir in [&src, &image] {
-        let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.map(with_linker));
+        let compilers =
+            std::iter::once(oracle::oracle().link()).chain(gcc_compilers.iter().map(with_linker));
         for mut compiler in compilers {
             let program = ran.root.join("prog");
             compiler.arg(format!("-std={standard}")).arg(&include).arg(dir.join("m.cpp"));
@@ -268,10 +269,10 @@ type End = (&'static str, &'static [&'static str]);
 /// The ladders end with the sources. The ordinary mode keeps every mover of
 /// `a.h` in its second round and publishes `ordinary`, if there is anything.
 fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2], ordinary: End) {
-    let gcc = gcc("the value of an image beside a refused opening");
+    let gcc_compilers = gccs("the value of an image beside a refused opening");
     for standard in STANDARDS {
         let options = |mode: &[&'static str]| [mode, extra].concat();
-        let engine = run(tag, files, standard, &options(ENGINE), gcc.as_ref());
+        let engine = run(tag, files, standard, &options(ENGINE), &gcc_compilers);
         assert_eq!(engine.stop(), "rejected", "{tag} {standard}");
         assert_eq!(engine.published(files), [""; 0], "{tag} {standard}");
         assert_eq!(engine.refused(), ["a.h"], "{tag} {standard}");
@@ -280,21 +281,21 @@ fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2], o
         let text = engine.text(first, file).unwrap();
         assert!(text.contains(names), "{tag} {standard}: {text}");
 
-        let ladders = run(tag, files, standard, &options(LADDERS), gcc.as_ref());
+        let ladders = run(tag, files, standard, &options(LADDERS), &gcc_compilers);
         assert_eq!(ladders.stop(), "base_verified", "{tag} {standard}");
         assert_eq!(ladders.published(files), [""; 0], "{tag} {standard}");
 
-        let plain = run(tag, files, standard, &options(ORDINARY), gcc.as_ref());
+        let plain = run(tag, files, standard, &options(ORDINARY), &gcc_compilers);
         assert_eq!((plain.stop(), &plain.published(files)[..]), ordinary, "{tag} {standard}");
     }
 }
 
 /// Every mode publishes these files, and `a` is the new text of `a.h`.
 fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str], a: Option<&str>) {
-    let gcc = gcc("the value of an image with a split opening");
+    let gcc_compilers = gccs("the value of an image with a split opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS, ORDINARY] {
-            let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_ref());
+            let run = run(tag, files, standard, &[mode, extra].concat(), &gcc_compilers);
             assert_eq!(run.stop(), "refusal_free", "{tag} {standard} {mode:?}");
             assert_eq!(run.published(files), changed, "{tag} {standard} {mode:?}");
             let overlay = get_str(&run.summary, "overlay").unwrap();
@@ -423,12 +424,12 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
     let first = old
         .replace("namespace legacy", "namespace acme")
         .replace("public Fn", "public ::legacy::Fn");
-    let gcc = gcc("a program with a macro argument read in two scopes");
+    let gcc_compilers = gccs("a program with a macro argument read in two scopes");
     for standard in STANDARDS {
         for (mode, stop) in
             [(ENGINE, "rejected"), (LADDERS, "base_verified"), (ORDINARY, "refusal_free")]
         {
-            let run = run("argument", &files, standard, mode, gcc.as_ref());
+            let run = run("argument", &files, standard, mode, &gcc_compilers);
             assert_eq!(run.stop(), stop, "{standard} {mode:?}");
             assert_eq!(run.published(&files), [""; 0], "{standard} {mode:?}");
             if mode == ENGINE {

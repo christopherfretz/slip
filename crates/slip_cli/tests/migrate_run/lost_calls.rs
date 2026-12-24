@@ -13,7 +13,7 @@
 //! row. The owner is WP-609. When its gate counts the row, that expectation
 //! changes.
 
-use super::built::{gcc_major, with_linker};
+use super::built::{gcc_pair, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
@@ -378,8 +378,7 @@ fn start_up_order_with_gcc13_error(
 ) {
     // Prints a canonical skip line where GCC 13 or GCC 14 is not installed.
     let label = format!("the order at start-up ({tag})");
-    let gcc13 = gcc_major(&label, 13);
-    let gcc14 = gcc_major(&label, 14);
+    let (gcc13, gcc14) = gcc_pair(&label);
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
         for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {

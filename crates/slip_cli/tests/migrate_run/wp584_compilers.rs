@@ -11,7 +11,7 @@
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
 //! the compilers agree are lost with them. WP-613 is to bring them back.
-use super::built::{gcc_major, gccs, with_linker};
+use super::built::{gcc_pair, gccs, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -98,8 +98,7 @@ fn assert_build_fails_with(
 /// GCC 13 rejects the generic lambda in the array bound on both pre and post
 /// images; that rejection is asserted explicitly while GCC 14 checks values.
 fn limit(tag: &str, main: &str) {
-    let gcc13 = gcc_major("the two-compiler limit", 13);
-    let gcc14 = gcc_major("the two-compiler limit", 14);
+    let (gcc13, gcc14) = gcc_pair("the two-compiler limit");
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
         let main = &main.replace("LIST", list);
         let dep = |name: &str| {
@@ -220,8 +219,7 @@ int main() { return legacy::g(); }
 /// twin through, look here at what happens to the program.
 #[test]
 fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
-    let gcc13 = gcc_major("the two-compiler limit in the moving namespace", 13);
-    let gcc14 = gcc_major("the two-compiler limit in the moving namespace", 14);
+    let (gcc13, gcc14) = gcc_pair("the two-compiler limit in the moving namespace");
     for (name, by_gcc) in [("k", 50), ("other", 7)] {
         let dep = format!(
             "struct X {{ explicit constexpr X() {{}} }};\nstruct Y {{ }};\n\

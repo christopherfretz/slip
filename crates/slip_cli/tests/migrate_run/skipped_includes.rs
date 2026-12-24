@@ -109,17 +109,12 @@ fn values(
         let oracle = oracle::oracle();
         if link { oracle.link() } else { oracle.compile() }
     };
-    let gxx = oracle::find_subject(&["g++-14", "g++"]).filter(|_| !clang_only);
-    let gxx = gxx.as_ref().map(|gxx| {
-        move |_| {
-            let mut c = gxx.command();
-            // It starts the assembler and the linker by name.
-            c.env("PATH", std::env::var_os("PATH").unwrap());
-            c
-        }
-    });
+    let gcc_compilers = if clang_only { Vec::new() } else { built::gccs("skipped_includes") };
     let mut out = vec![value(root, src, units, std, &clang)];
-    out.extend(gxx.map(|gxx| value(root, src, units, std, &gxx)));
+    for gxx in &gcc_compilers {
+        let runner = move |_: bool| built::with_linker(gxx);
+        out.push(value(root, src, units, std, &runner));
+    }
     out
 }
 

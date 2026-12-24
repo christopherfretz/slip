@@ -14,11 +14,12 @@ pub fn gccs(what: &str) -> Vec<oracle::Subject> {
     oracle::find_gcc_versions(what)
 }
 
-/// GCC of a specific major version (`13` or `14`), reporting a canonical skip
-/// line naming `what` and `g++-<major>` when absent.
+/// GCC 13 and GCC 14 as a `(gcc13, gcc14)` pair from the single canonical list,
+/// reporting a canonical skip line naming `what` and `g++-<major>` for each
+/// absent version.
 #[allow(dead_code, reason = "only tests asserting per-major GCC behaviour call this")]
-pub fn gcc_major(what: &str, major: u32) -> Option<oracle::Subject> {
-    oracle::find_gcc_major(what, major)
+pub fn gcc_pair(what: &str) -> (Option<oracle::Subject>, Option<oracle::Subject>) {
+    oracle::find_gcc_pair(what)
 }
 
 /// GCC looks for the linker on `PATH`.

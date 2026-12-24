@@ -1,10 +1,9 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
-use super::built::{gcc, with_linker};
+use super::built::{gccs, with_linker};
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::*;
-use std::io::Write as _;
 
 /// The judged engine and the site ladders move a name `legacy::In::Base` after `.` or `->`
 /// when the class is a known base of the object, although the object's type is
@@ -276,15 +275,9 @@ fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
     }
 }
 
-/// GCC 13, if the host has it, and GCC 14.
+/// GCC 13 and GCC 14, reporting canonical counted skip lines when absent.
 pub(super) fn both_gcc() -> Vec<oracle::Subject> {
-    let gcc13 = oracle::find_subject(&["g++-13"]);
-    if gcc13.is_none() {
-        // The test harness does not capture a direct write.
-        let said = "\nskipped: g++-13: not on PATH\n";
-        std::io::stderr().write_all(said.as_bytes()).unwrap();
-    }
-    gcc13.into_iter().chain(gcc("a qualifier after a member access")).collect()
+    gccs("a qualifier after a member access")
 }
 
 /// The class behind the dependent base has a member class with the name of a namespace,

@@ -249,15 +249,17 @@ fn check_skip_name() {
             }
         }
     }
-    let out = proc::program(env::current_exe().unwrap())
-        .env("PATH", &bin)
-        .arg("wp463_gate_complete")
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stdout));
-    let want = "wp463_gate_complete: skipped: missing compiler g++-13";
-    assert!(said.lines().any(|l| l.contains(want)), "expected `{want}` in stderr:\n{said}");
+    for mode in ["wp463_gate_complete", "wp463_gate_stay", "wp463_gate_missing"] {
+        let out = proc::program(env::current_exe().unwrap())
+            .env("PATH", &bin)
+            .arg(mode)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {said}{}", String::from_utf8_lossy(&out.stdout));
+        let want = format!("{mode}: skipped: missing compiler g++-13");
+        assert!(said.lines().any(|l| l.contains(&want)), "expected `{want}` in stderr:\n{said}");
+    }
 }
 
 fn check(mode: &str) {
