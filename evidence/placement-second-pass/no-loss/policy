@@ -1,0 +1,3 @@
+stay legacy::(anonymous namespace)::stay()
+stay legacy::guarded()
+stay legacy::later_hold()
