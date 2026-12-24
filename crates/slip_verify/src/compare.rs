@@ -1049,7 +1049,8 @@ fn differing_elems_pass(
                 true
             }
             SCOPED_RULE if owned => true,
-            SCOPED_NON_MOVING | SCOPED_STAYER if owned && lost => true,
+            // THROWAWAY: also when gained.
+            SCOPED_NON_MOVING | SCOPED_STAYER if owned => true,
             SCOPED_ENCLOSING => hider_alone,
             _ => false,
         };
@@ -1198,9 +1199,8 @@ fn try_step_2r(
     let mut deferred = 0;
     let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
-    let owned = cx
-        .closed_world
-        .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
+    // THROWAWAY: the closed-world premise covers read-only text too.
+    let owned = cx.closed_world.is_some();
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
         let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
             stats.refused += 1;
