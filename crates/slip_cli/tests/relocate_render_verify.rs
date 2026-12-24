@@ -1758,7 +1758,7 @@ const C1_PRE: &str = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\"
 /// into `acme`. clang 19: a dependency's `legacy::f(1.5)` returns 1 before and 0 after
 /// (`probes/clang.txt` of re-check d), nothing diagnosed. Fix round 3 wrote no line for
 /// the C-linkage key and verify accepted it. Now the harness writes `stayer @<key>` for
-/// it, `slip declare` covers it with itself and verify finds it in `acme` (WP-622):
+/// it, `slip declare` covers it with itself and verify finds that it moved (WP-622):
 /// rejected, with the planner's own keys (no policy line is given to the hook).
 #[test]
 fn planner_c_linkage_stayer_moved_is_rejected() {
@@ -1778,8 +1778,8 @@ fn planner_c_linkage_stayer_moved_is_rejected() {
     let r = rejected(verify_cli::verify_image(&work, &img));
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
     assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
-    let moved: Vec<&String> = r.lines.iter().filter(|l| l.contains("acme::f(double)")).collect();
-    assert!(!moved.is_empty(), "{}\n{declared}", r.text);
+    let changed = "finding changed 1 legacy::f(double)";
+    assert!(r.lines.iter().any(|l| l == changed), "{}\n{declared}", r.text);
     assert!(r.lines.iter().all(|l| !l.starts_with("kept unfit ")), "{}", r.text);
     assert_eq!(r.lines.last().map(String::as_str), Some("verdict not_verified"), "{}", r.text);
     // The right image (both stay, `m` moves) is accepted.
