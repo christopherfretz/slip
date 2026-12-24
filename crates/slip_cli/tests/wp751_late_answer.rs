@@ -100,7 +100,47 @@ int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }\n",
     ),
 ];
 
-const CASES: [(&str, fn()); 6] = [
+/// The program of `wp250_unparsable_reader_is_frozen_and_the_rest_publishes`.
+/// The gate is the first to see that `main.cpp` does not parse in the image:
+/// no edit can reach the name in the read-only `use.h`.
+const GATE: [(&str, &str); 6] = [
+    (
+        "dep/ro.h",
+        "#pragma once
+namespace legacy {
+template <class T> struct Expected { T value; };
+namespace remarks { struct P { int v; }; Expected<P> make(); }
+}\n",
+    ),
+    ("dep/use.h", "#pragma once\ninline int use_it() { return remarks::moved_remark(); }\n"),
+    (
+        "api.h",
+        "#pragma once
+namespace legacy { namespace remarks { inline int moved_remark() { return 4; } } }\n",
+    ),
+    (
+        "tools.h",
+        "#pragma once\nnamespace legacy { namespace tools { inline int tool() { return 2; } } }\n",
+    ),
+    (
+        "main.cpp",
+        "#include \"dep/ro.h\"
+#include \"api.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+#include \"dep/use.h\"
+Expected<P> remarks::make() { return Expected<P>{P{3}}; }
+int main() { return (::legacy::remarks::make().value.v == 3 && use_it() == 4) ? 0 : 1; }\n",
+    ),
+    (
+        "other.cpp",
+        "#include \"api.h\"
+#include \"tools.h\"
+int z() { return legacy::tools::tool() + legacy::remarks::moved_remark(); }\n",
+    ),
+];
+
+const CASES: [(&str, fn()); 7] = [
     ("wp751_a_late_answer_leaves_the_run_as_it_was", late),
     ("wp751_engine_names_the_evidence_it_lost", || {
         // The first image's reader, refused, and the last gate's, accepted.
@@ -115,6 +155,9 @@ const CASES: [(&str, fn()); 6] = [
     }),
     ("wp751_ordinary_judge_names_the_evidence_it_lost", || {
         lost(&ORDINARY, &JUDGE, &[(1, false)]);
+    }),
+    ("wp751_ordinary_gate_names_the_evidence_it_lost", || {
+        lost(&ORDINARY, &GATE, &[(1, false)]);
     }),
     ("wp751_evidence_that_a_worker_could_not_write_is_lost", unwritten),
 ];
@@ -222,7 +265,7 @@ fn migrate(
     let root =
         case_scratch::Scratch::in_test_root_or_temp("wp751").unwrap().canonicalized().unwrap();
     let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(src.join("dep")).unwrap();
     for (name, text) in files {
         fs::write(src.join(name), text).unwrap();
     }
@@ -245,6 +288,8 @@ fn migrate(
         .arg(root.join("compile_commands.json"))
         .arg("--owned")
         .arg(&src)
+        .arg("--readonly")
+        .arg(src.join("dep"))
         .arg("--relative-to")
         .arg(&src)
         .arg("--store")
