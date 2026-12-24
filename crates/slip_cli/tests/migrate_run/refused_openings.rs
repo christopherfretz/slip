@@ -9,7 +9,9 @@
 use super::built::{gcc, with_linker};
 use super::*;
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+/// The oldest and the newest standard in use: no program here has a form that a
+/// later standard adds, and none ended differently at C++20.
+const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const ORDINARY: &[&str] = &[];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
 const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];

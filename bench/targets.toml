@@ -414,7 +414,11 @@ generated = [
 tier = "nightly"
 state = "planned"
 
-[ir.dependency-stays]             # B2 on a larger target: only LLVM's IR library migrates
+# B2 on a larger target: only LLVM's IR library migrates. The harness runs `slip`
+# with `--placement-assumptions`, and the target's figures are counted with it:
+# 2 openings that hold a mover and a stayer cannot be split. Without the flag
+# they are 81 (docs/wp/WP-724.md).
+[ir.dependency-stays]
 base = "lib-ir-slice"
 readonly = [
     "src/llvm",
