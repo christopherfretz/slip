@@ -4,7 +4,6 @@
 //! took the using-declarations for the dependency's and refused each reader.
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
-use super::*;
 
 /// The three ways to run, the engine first.
 const MODES: [(&str, &str, &[&str]); 3] = [
