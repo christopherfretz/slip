@@ -84,6 +84,8 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     s.flags(FlagWord::new().bit(*inline));
     s.count(defaults.len());
     for &(i, d) in defaults {
+        // The count says as much: every parameter after one with a default
+        // argument has one too ([dcl.fct.default]/4).
         s.uv(i as u64);
         match ast.decls.lexical_ctx(d) {
             Some(class) => w.write_ref(s, class),
@@ -157,6 +159,9 @@ fn read(
     for i in 0..carried.first().map_or(0, |&d| params(w, d).len()) {
         // Kiln copies a default to the later declarations, and a second one
         // is ill-formed: the earliest declaration that has it gives it.
+        // A declaration that is neither made nor carried is a friend in a
+        // pattern. No well-formed program gives a default there: such a
+        // friend has to be the only declaration ([dcl.fct.default]/4).
         let first = chain
             .iter()
             .rev()

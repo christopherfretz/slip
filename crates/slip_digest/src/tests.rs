@@ -1217,6 +1217,65 @@ fn a_friend_that_the_unit_reads_adds_nothing() {
     )));
 }
 
+/// The row says which parameter gets an attribute.
+#[test]
+fn the_row_says_which_parameter_gets_an_attribute() {
+    let of = |a: &str, b: &str| {
+        let src = format!(
+            "void g(int *, int *); template <class T> struct K {{ \
+             friend void g(int *a {a}, int *b {b}); }}; K<int> k;"
+        );
+        caused(&src, "g(int *, int *)", &[])
+    };
+    let nonnull = "__attribute__((nonnull))";
+    assert_ne!(of(nonnull, ""), of("", nonnull));
+}
+
+/// Two instantiations declare `g`, and its unit reads both friends: the default
+/// argument of the second one is not added.
+#[test]
+fn the_default_of_a_friend_that_the_unit_reads_is_not_added() {
+    let src = "template <class T> struct J { friend void g(int); }; J<int> j; \
+               template <class T> struct K { friend void g(int = 1) { } }; K<int> k;";
+    with_walk(src, |w| {
+        let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function)
+            .into_iter()
+            .find(|&d| crate::units::made_by_another(w, d));
+        let g = w.entity(g.expect("a friend that K<int> makes"));
+        assert!(w.chain(g).len() > 1);
+        let mut s = crate::stream::Stream::scratch();
+        crate::added::write(w, &mut s, g);
+        assert!(s.as_bytes().is_empty());
+    });
+}
+
+/// The attributes are compared before the unit writes any: what the comparison
+/// reads is no name-derived string and no reached expression of the unit.
+#[test]
+fn comparing_attributes_leaves_nothing_in_the_unit() {
+    let read = |attribute: &str| {
+        let src = format!(
+            "{attribute} void g(int); template <class T> struct K {{ \
+             friend {attribute} void g(int); }}; K<int> k;"
+        );
+        with_walk(&src, |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            let g = w.entity(g[0]);
+            w.reach = Some(crate::reach::ReachBits::new(w.ast.exprs.len()));
+            let outer = w.names_start();
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            assert!(s.as_bytes().is_empty(), "{attribute}");
+            let names = w.names_end(outer);
+            (names, w.reach.as_ref().map(crate::reach::ReachBits::reached_count))
+        })
+    };
+    for argument in ["__builtin_FUNCTION()", "sizeof(int) + 1"] {
+        let attribute = format!("__attribute__((annotate(\"a\", {argument})))");
+        assert_eq!(read(&attribute), (None, Some(0)), "{argument}");
+    }
+}
+
 /// A block-scope declaration in the body of a generic lambda is made when the
 /// call operator is instantiated. One that an explicit instantiation makes is
 /// written: every image that has the directive has it.

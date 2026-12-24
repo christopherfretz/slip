@@ -854,7 +854,12 @@ fn param_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId, p: DeclId) -> Vec<AttrNo
 /// has (§1.7 "The row `added`", WP-696), each with its bytes, ascending.
 /// Each element is a function declaration, and it or a parameter of it.
 /// `inherited` copies are read as [`param_nodes`] does: a carrier that was
-/// written in source can have one from a made declaration before it.
+/// written in source can have one from a made declaration before it. The
+/// copies that it reads of an instantiated declaration change nothing: each
+/// is of an earlier declaration in `made` or `carried`, whose own node is
+/// read. That holds while Kiln links no friend to a block-scope declaration
+/// before it (WP-5751). With the link, an instantiated carrier can have a
+/// copy from a made declaration, and [`own_nodes`] is the reader to use.
 pub(crate) fn added_nodes(
     w: &mut Walk<'_>,
     s: &mut Stream,

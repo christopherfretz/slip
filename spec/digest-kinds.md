@@ -342,12 +342,14 @@ attribute `constructor`. The row holds what such declarations add.
 The declarations *made* are, of a function or function template `e`, those
 instantiated outside their class (digest §2.2) and the block-scope
 `extern` declarations of instantiated functions, but for those that the
-unit reads. The *carriers* are the declarations the unit reads
-(`Walk::redecls`). So a declaration that the unit reads adds nothing, and
-any other that an instantiation made can: where only friends of
-instantiated classes declare `e`, the unit reads these friends, and a
-block-scope declaration still adds. There is no row when no declaration is
-made, or when nothing is added. Else `tag 1539`, then
+unit reads. The call operator of a generic lambda is such a function when
+Kiln records it as an implicit instantiation. The *carriers* are the
+declarations the unit reads (`Walk::redecls`). So a declaration that the
+unit reads adds nothing, and any other that an instantiation made can:
+where only friends of instantiated classes declare `e`, the unit reads
+these friends, and a block-scope declaration still adds. There is no row
+when no declaration is made, or when nothing is added. Else `tag 1539`,
+then
 
 1. the attributes of the made declarations that no carrier has: `count`,
    then `record AttrNode` for each. For a function template they are those
@@ -373,9 +375,9 @@ friend adds nothing when a declaration before it gave the default, and it
 does when a later one has the default from the friend. In the same way an
 `inherited` attribute of a carrier written in source is not the carrier's.
 
-What is read is what Kiln records on the declarations of `e`'s chain. Two
-cases are not there, so the row does not have them and an image with them
-compares equal (known wrong, both pinned in
+What is read is what Kiln records on the declarations of `e`'s chain, and
+`e` is a function or a function template. The row does not have four cases,
+and an image with them compares equal (known wrong, all pinned in
 `slip_cli/tests/migrate_run/one_image_addition.rs`):
 
 - a friend that names a specialisation (`friend __attribute__((constructor))
@@ -384,7 +386,18 @@ compares equal (known wrong, both pinned in
   Owner: WP-711;
 - a friend that comes after a block-scope declaration of the function: Kiln
   does not link the two, clang++ 19 and 22 do, and each is an entity of its
-  own that lacks what the other says. Owner: Kiln WP-5751.
+  own that lacks what the other says. That is an attribute of either one, or
+  the definition: a friend that defines a `constexpr` function changes what
+  `__builtin_constant_p` gives in the instantiated body that declared it.
+  Owner: the front end's redeclaration link (Kiln WP-5751), in review there;
+  the tests turn at the pin move that brings it;
+- a friend that a local class in the body of a generic lambda declares. What
+  is instantiated outside its class (digest §2.2) is read from the kind of the
+  class and its contexts, and local entities have none, so the friend does not
+  count as made. g++ 13 and 14 act on its `constructor`. Owner: WP-711;
+- a variable: what an instantiated block-scope declaration adds to one
+  (`extern __attribute__((weak)) int var;`, or an `asm` label) is in no
+  unit. clang++ 19 and 22 act on both. Owner: WP-711.
 
 Kiln does not copy `visibility` to an instantiated friend, as clang does
 not, and neither clang++ 19 nor g++ 13 and 14 give the symbol the

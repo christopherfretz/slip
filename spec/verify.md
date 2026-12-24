@@ -2252,11 +2252,18 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
      headers of libstdc++ 13 and 14, in C++17, C++20 and C++23 and with the
      macros of clang 19 and 22, had the same findings with and without the
      row. That says nothing about other code.
-   - *Known wrong*: two additions are in no unit, so such an image is
-     accepted (`digest-kinds.md` §1.7 "The row `added`"): the attributes of
-     a friend that names a specialisation (WP-711), and those that a friend
-     and an earlier block-scope declaration of the function have, one and
-     not the other (the front end does not link the two, Kiln WP-5751).
+   - *Known wrong*: four additions are in no unit, so such an image is
+     accepted in every mode (`digest-kinds.md` §1.7 "The row `added`"): the
+     attributes of a friend that names a specialisation (WP-711); what one of
+     a friend and an earlier block-scope declaration of the function has and
+     the other has not, an attribute or the definition (the front end does
+     not link the two; the link, Kiln WP-5751, is in review there, and the
+     tests turn at the pin move that brings it); the attributes of a friend
+     of a local class in a generic lambda (WP-711); and what a block-scope
+     declaration adds to a variable, `weak` or an `asm` label (WP-711). Where
+     the body that declares the function is no template, the engine and the
+     site ladders refuse the image for a collision, and the ordinary mode
+     accepts it.
    - *Later*: the record of what a compiler emits for a function (WP-711)
      will include what an instantiated block-scope declaration adds. That
      part of this rule is retired there.

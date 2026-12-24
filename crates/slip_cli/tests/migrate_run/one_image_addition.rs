@@ -17,10 +17,11 @@ use crate::built::{gcc, with_linker};
 type Values = [Option<i32>; 2];
 const SEVEN: Values = [Some(7), Some(7)];
 
-/// The value of `main` with each compiler, `None` where it does not compile.
-fn run_each(root: &Path, standard: &str, main: &Path) -> Vec<Option<i32>> {
+/// The value of `main` with each compiler at optimisation level `level`,
+/// `None` where it does not compile.
+fn run_each(root: &Path, standard: &str, level: &str, main: &Path) -> Vec<Option<i32>> {
     let value = |mut compiler: std::process::Command| {
-        compiler.arg(format!("-std={standard}")).args(["-O2", "-w", "-I"]).arg(root.join("src"));
+        compiler.arg(format!("-std={standard}")).args([level, "-w", "-I"]).arg(root.join("src"));
         let out = compiler
             .arg(main)
             .args(second(root))
@@ -81,7 +82,7 @@ fn refused(
             continue;
         }
         for (main, [clang, gcc]) in [(root.join("src/m.cpp"), before), (image, after)] {
-            let values = run_each(&root, standard, &main);
+            let values = run_each(&root, standard, "-O2", &main);
             assert_eq!(values[0], clang, "{at}: Clang");
             assert!(values[1..].iter().all(|&value| value == gcc), "{at}: {values:?}");
         }
@@ -227,19 +228,43 @@ template <class T> struct K { template <class U> friend __attribute__((cold)) in
     }
 }
 
-/// Every mode publishes `p`, which has these values before and after.
+/// Every mode publishes `p`, which has these values before and after at `-O2`.
 fn known_wrong(p: &Program, before: Values, after: Values) {
-    for (mode, options, _) in [ENGINE, LADDERS, ORDINARY] {
-        for standard in STANDARDS {
+    known_wrong_at(p, &STANDARDS, [None; 2], &[("-O2", before, after)]);
+}
+
+/// `p` has these values before and after the move at each optimisation level.
+/// `stops` are those of the engine and of the ladders, `None` where the mode
+/// publishes the wrong image; the ordinary mode does. A mode that no longer
+/// publishes it fails here: the text of the pin is then out of date.
+fn known_wrong_at(
+    p: &Program,
+    standards: &[&'static str],
+    [engine, ladders]: [Option<&'static str>; 2],
+    levels: &[(&str, Values, Values)],
+) {
+    for ((mode, options, _), stop) in [(ENGINE, engine), (LADDERS, ladders), (ORDINARY, None)] {
+        for &standard in standards {
             let at = format!("one-image-{}-{mode}-{standard}", p.name);
             let (root, summary) = migrate(p, &at, standard, options);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-            for (main, [clang, gcc]) in
-                [(root.join("src/m.cpp"), before), (published(&root), after)]
-            {
-                let values = run_each(&root, standard, &main);
-                assert_eq!(values[0], clang, "{at}: Clang");
-                assert!(values[1..].iter().all(|&value| value == gcc), "{at}: {values:?}");
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let found = get_str(&summary, "stop_reason");
+            assert_eq!(
+                (found, !patch.is_empty()),
+                (Some(stop.unwrap_or("refusal_free")), stop.is_none()),
+                "{at}: the pinned stop and whether the known wrong image is published"
+            );
+            if stop.is_some() {
+                continue;
+            }
+            let image = published(&root);
+            for &(level, before, after) in levels {
+                for (main, [clang, gcc]) in [(&root.join("src/m.cpp"), before), (&image, after)] {
+                    let values = run_each(&root, standard, level, main);
+                    assert_eq!(values[0], clang, "{at}: Clang {level}");
+                    let equal = values[1..].iter().all(|&value| value == gcc);
+                    assert!(equal, "{at}: {level} {values:?}");
+                }
             }
         }
     }
@@ -300,6 +325,128 @@ return n == 9 ? 7 : 50 + 0 * s; }\n";
     known_wrong(&of("order-const-friend", CONST, ""), fifty, seven);
     known_wrong(&lost("order-const-lost", CONST), fifty, seven);
     right(&[of("order-plain", "", ""), lost("order-plain-lost", "")]);
+}
+
+/// KNOWN WRONG, owner: the front end's redeclaration link, in review there;
+/// this test turns at the pin move that brings it. An instantiated body
+/// declares `flag`, and the friend that completing `K<int>` makes defines it.
+/// The front end does not link the two, so no unit says that the body sees a
+/// definition after the move, and `__builtin_constant_p` reads one.
+///
+/// Values before and after the move. Clang 19 and 22 give 7 and 50 at `-O0`
+/// and `-O2` for every form. g++ 13 and 14 do for the generic lambda at `-O2`
+/// only, and give 7 and 7 at `-O0` and for the other forms. When the move
+/// takes the friend away, Clang gives 7 and 50, and g++ 50 and 50.
+#[test]
+fn a_friend_that_defines_what_an_instantiated_body_declared_is_published_and_known_wrong() {
+    const BODY: &str =
+        "{ constexpr int flag(Tag); return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }";
+    let of = |name, run: &str| {
+        let dep = format!(
+            "struct Tag {{ }};\n{run}\n\
+             template <class T> struct K {{ friend constexpr int flag(Tag) {{ return 1; }} }};\n"
+        );
+        program(name, &dep, "int main() { return run(1); }\n")
+    };
+    let used = "constexpr int y = sizeof(run(1));";
+    let function = format!("template <class U> auto run(U) {BODY}\n{used}");
+    let clang = [Some(50), Some(7)];
+    let every = [("-O0", SEVEN, clang), ("-O2", SEVEN, clang)];
+    for (name, run) in [
+        ("define-function", function.clone()),
+        (
+            "define-member",
+            format!(
+                "template <class U> struct R {{ static auto go() {BODY} }};
+constexpr int y = sizeof(R<int>::go());
+inline int run(int) {{ return R<int>::go(); }}"
+            ),
+        ),
+        (
+            "define-local-class",
+            format!(
+                "template <class U> auto run(U) {{
+  struct L {{ static int go() {BODY} }};
+  return L::go();
+}}
+{used}"
+            ),
+        ),
+    ] {
+        known_wrong_at(&of(name, &run), &STANDARDS, [None; 2], &every);
+    }
+    // C++17 has no such function.
+    let p = of("define-abbreviated", &format!("auto run(auto) {BODY}\n{used}"));
+    known_wrong_at(&p, &STANDARDS[1..], [None; 2], &every);
+    let lambda = format!("inline constexpr auto run = [](auto) {BODY};\n{used}");
+    let levels = [("-O0", SEVEN, clang), ("-O2", SEVEN, [Some(50); 2])];
+    known_wrong_at(&of("define-lambda", &lambda), &STANDARDS, [None; 2], &levels);
+    // The engine and the ladders refuse a function that is no template: two
+    // units of one image have the key of `flag`.
+    let plain = format!("inline int run(int) {BODY}");
+    let stops = [Some("rejected"), Some("reader_not_accepted")];
+    known_wrong_at(&of("define-inline", &plain), &STANDARDS, stops, &every);
+    // The candidate goes when `legacy` does, and the definition with it.
+    let mut lost = of("define-lost", &function.replace("50 : 7", "7 : 50"));
+    lost.dep = lost.dep.replace("namespace acme {", "namespace acme { }\nnamespace legacy {");
+    let (before, after) = ([Some(7), Some(50)], [Some(50); 2]);
+    known_wrong_at(&lost, &STANDARDS, [None; 2], &[("-O0", before, after), ("-O2", before, after)]);
+    // The value does not depend on the definition.
+    let asks = "__builtin_constant_p(flag(Tag{})) ? 50 : 7";
+    right(&[of("define-right", &function.replace(asks, "int(sizeof(flag(Tag{}))) + 3"))]);
+}
+
+/// KNOWN WRONG, owner WP-711. A local class in the body of a generic lambda
+/// has a friend with `constructor`, and only the lost candidate calls the
+/// lambda. The class is a local entity, which has no effective kind of its
+/// own, so the friend does not count as made by the lambda's instantiation.
+/// g++ 13 and 14 give 7 before and 50 after the move, Clang 19 and 22 give 7
+/// on both sides, at `-O2`.
+#[test]
+fn an_attribute_of_a_friend_in_a_generic_lambda_is_published_and_known_wrong() {
+    let of = |name, attribute: &str| {
+        let dep = format!(
+            "inline int n = 7;
+int probe();
+inline constexpr auto l = [](auto) {{
+  int probe();
+  struct S {{ friend {attribute} int probe(); }};
+  return 1;
+}};
+template <class T> struct K {{ char c[sizeof(l(T()))]; }};\n"
+        );
+        program(name, &dep, STARTED)
+    };
+    let p = of("lambda-local-friend", "__attribute__((constructor))");
+    known_wrong(&p, SEVEN, [Some(7), Some(50)]);
+    right(&[of("lambda-local-plain", "")]);
+}
+
+/// KNOWN WRONG, owner WP-711. The row `added` is of functions only: what an
+/// instantiated block-scope declaration says of a variable is in no unit. At
+/// `-O2` Clang 19 and 22 give 7 before and 50 after the move, g++ 13 and 14
+/// give 7 on both sides.
+#[test]
+fn an_addition_to_a_variable_is_published_and_known_wrong() {
+    let of = |name, declaration: &str, main: &str| {
+        let dep = format!(
+            "template <class T> struct K {{
+  template <class U> static auto go() {{ extern {declaration}; return 1; }}
+  char c[sizeof(go<T>())];
+}};\n"
+        );
+        program(name, &dep, &format!("extern int var;\n{main}"))
+    };
+    let (asks, reads) = ("int main() { return &var ? 7 : 50; }\n", "int main() { return var; }\n");
+    let second = "int var = 7;\nint other = 50;\n";
+    let defined = |p| Program { second: Some(second), ..p };
+    let clang = [Some(50), Some(7)];
+    // Nothing defines `var`: a weak one has no address.
+    let weak = of("variable-weak", "__attribute__((weak)) int var", asks);
+    known_wrong(&weak, SEVEN, clang);
+    let label = of("variable-label", "int var asm(\"other\")", reads);
+    known_wrong(&defined(label), SEVEN, clang);
+    right(&[defined(of("variable-plain", "int var", reads))]);
 }
 
 /// A friend with a default argument has to be the only declaration of the
