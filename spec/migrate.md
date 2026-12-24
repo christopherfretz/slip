@@ -4928,8 +4928,8 @@ error and never one reading's text (WP-375):
   never edited beside one that edits, are `refuse(uses_disagree)` pinned by
   the union over the readings (rules 1 and 4), noted `tier_clash <macro>`
   and counted `m4.rq.t1.tier_clash`. `--site-ladders` and
-  `--judged-control` try the one rooted text there
-  (`spec/landed/migrate/WP-727.md`).
+  `--judged-control` can try the one rooted text there
+  (`spec/landed/migrate/WP-727.md` has the conditions).
 - At a tier-0 site (a file included twice as code, in two lookup contexts),
   `replace`s with the same pieces are one claim; `replace`s that differ are
   one `refuse(uses_disagree)`, pinned by the union of their pins, `votes`

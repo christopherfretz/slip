@@ -268,6 +268,25 @@ fn an_argument_that_names_a_mover_gets_the_rooted_text() {
     }
 }
 
+/// The first use needs no path, and a later one does.
+#[test]
+fn an_argument_whose_first_use_needs_no_path_gets_the_rooted_text() {
+    let files = with(
+        program("", "legacy::outer(u)->v == 3"),
+        "a.h",
+        GET,
+        "#define GET(C, V) auto C::get() -> V * { V *p = this; return p; } \\
+inline V *outer(C &c) { V *p = &c; return p; }",
+    );
+    for standard in STANDARDS {
+        for options in [ENGINE, LADDERS] {
+            let run = migrate(standard, "first-use", &files, options);
+            assert_writes(&run, standard, &["inline GET(User, ::legacy::Value)"]);
+            assert_eq!(rooted(&run), (1, 1));
+        }
+    }
+}
+
 /// Where all uses take one shorter text, that text is written as before.
 #[test]
 fn uses_that_agree_keep_the_shorter_text() {
@@ -315,6 +334,71 @@ fn a_stringized_argument_is_not_offered_the_rooted_text() {
             let [(classes, 0)] = &sites[..] else { panic!("{tag}: {sites:?}") };
             assert!(classes.contains(&"uses_disagree"), "{tag}: {classes:?}");
         }
+    }
+}
+
+/// The `#` stands in a macro that gets the argument from the first one: alone,
+/// as one of several arguments, or as part of a list. Each text that reaches a
+/// `#` counts, in this reader and in another one.
+#[test]
+fn an_argument_that_is_passed_on_to_a_string_is_not_offered_the_rooted_text() {
+    const BOX: &str = "template <class T> struct Box { typedef T type; };";
+    let macros = "#define TEXT(x) #x\n#define SV(...) #__VA_ARGS__\n";
+    let cases = [
+        ("alone", "Value", "TEXT(V)", 6),
+        ("first-of-a-list", "Value", "SV(V, C)", 12),
+        ("last-of-a-list", "Value", "SV(C, V)", 12),
+        ("longer", "Box<Value>::type", "#V", 17),
+        ("longer-passed-on", "Box<Value>::type", "TEXT(V)", 17),
+    ];
+    for (tag, argument, string, size) in cases {
+        let text = format!("inline int text() {{ return sizeof({string}); }}");
+        let same = program(&text, &format!("legacy::text() == {size}"));
+        let either =
+            format!("#ifdef LOUD\n#define GET(C, V) int unused(); {text}\n#else\n{GET}\n#endif\n");
+        let mut other = with(program("", &format!("second() == {size}")), "a.h", GET, &either);
+        other = with(other, "m.cpp", "int main", "int second();\nint main");
+        let second = "#define LOUD\n#include \"u.h\"\nint second() { return legacy::text(); }\n";
+        other.push(("n.cpp", second.into()));
+        for (reader, files) in [("same", same), ("other", other)] {
+            let files =
+                with(files, "a.h", "#pragma once\n", &format!("#pragma once\n{macros}{BOX}\n"));
+            let files = with(files, "u.h", "GET(User, Value)", &format!("GET(User, {argument})"));
+            assert_refused(&format!("passed-{tag}-{reader}"), &files, 0);
+        }
+    }
+}
+
+/// Two arguments of one invocation are stringized as a list, and the one that
+/// stands between them in the file is not.
+#[test]
+fn an_argument_between_two_stringized_ones_gets_the_rooted_text() {
+    const BETWEEN: &str = "#define SV(...) #__VA_ARGS__
+#define GET(C, V, D) V *C::get() { V *p = this; return p; } \\
+inline int text() { return sizeof(SV(C, D)); }";
+    let files = with(program("", "legacy::text() == 8"), "a.h", GET, BETWEEN);
+    let files = with(files, "u.h", "GET(User, Value)", "GET(User, Value, 1)");
+    for standard in STANDARDS {
+        for options in [ENGINE, LADDERS] {
+            let run = migrate(standard, "between", &files, options);
+            assert_writes(&run, standard, &["inline GET(User, ::legacy::Value, 1)"]);
+            assert_eq!(rooted(&run), (1, 1));
+        }
+    }
+}
+
+/// Kiln records no text of an argument that `__VA_OPT__` delivers, so nothing
+/// is offered.
+#[test]
+fn an_argument_that_va_opt_delivers_is_not_offered_the_rooted_text() {
+    let list = "#define GET(C, ...) __VA_OPT__(__VA_ARGS__) *C::get() \\
+{ __VA_ARGS__ *p = this; return p; }";
+    let inside = with(program("", "true"), "a.h", GET, list);
+    let via = format!("{GET}\n#define VIA(V, C, ...) __VA_OPT__(GET(C, V))");
+    let via = with(program("", "true"), "a.h", GET, &via);
+    let via = with(via, "u.h", "GET(User, Value)", "VIA(Value, User, 1)");
+    for (tag, files) in [("inside", inside), ("via", via)] {
+        assert_refused(&format!("va-opt-{tag}"), &files, 0);
     }
 }
 
@@ -426,7 +510,32 @@ inline TWIN(Second, Value)
     }
 }
 
-/// Places where a path cannot stand, or where it would join the name before it.
+/// In one use the name is a value. The rooted text is offered, and the image
+/// does not compile.
+#[test]
+fn an_argument_that_names_a_value_in_one_use_is_not_published() {
+    let values = [
+        ("local", "struct Twin { int g() { int Value = 4; return V + 1; } };"),
+        (
+            "template",
+            "struct Twin { template <int Value> int h() { return V + 1; } int g() { return h<4>(); } };",
+        ),
+        ("enumerator", "struct Twin { enum { Value = 4 }; int g() { return V + 1; } };"),
+    ];
+    for (tag, twin) in values {
+        let files = program(twin, "legacy::Twin().g() == 5");
+        for run in assert_refused(&format!("value-{tag}"), &files, 1) {
+            let reason = format!("{:?}", get_field(report(&run.summary), "judged_control"));
+            assert!(reason.contains("not_parsed"), "{tag}: {reason}");
+        }
+    }
+}
+
+/// Places where a path cannot stand: the name that a declarator declares, a
+/// label, a name after a qualifier or `~`, and a name that a path would join to
+/// the type before it (`int ::legacy::Value::m()`). No text is offered. The
+/// record of each place rules it out before the image is compared, and the
+/// uses disagree, or the longer text crosses a token of another reading.
 #[test]
 fn a_use_that_takes_no_path_holds_the_argument() {
     let places = [
@@ -457,7 +566,12 @@ fn a_use_that_takes_no_path_holds_the_argument() {
         ("destructor", "inline int f() { V *q = new V(); q->~V(); return 5; }", "legacy::f() == 5"),
     ];
     for (tag, more, test) in places {
-        assert_refused(&format!("place-{tag}"), &program(more, test), 0);
+        let class = if tag == "after-a-type" { "crossing" } else { "uses_disagree" };
+        for run in assert_refused(&format!("place-{tag}"), &program(more, test), 0) {
+            let sites = sites(&run, class);
+            let [(classes, 0)] = &sites[..] else { panic!("{tag}: {sites:?}") };
+            assert_eq!(classes, &[class], "{tag}");
+        }
     }
 }
 
