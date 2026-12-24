@@ -4664,21 +4664,51 @@ judges each shape and rejects it
 
 The check reads no relocations and no debug information.
 
-**Named limit: a requalified dependent operand can change another
-template's mangling (Kiln WP-4464).** clang uniques structurally equal
-dependent types per translation unit, and the first spelling wins the
-mangling. Requalifying `Y::g` in one template's `decltype(Y::g(T{}))` as
-`legacy::Y::g` can therefore change another template's symbol, one that
-writes the same type later, in that translation unit only. The result is an
-ODR split when another translation unit instantiates that template too.
-verify judges bindings, not manglings, so it does not see the split. The
-product refuses these shapes today (`refuse(spell_rejected)` at the `Y::g`
-site, `rq_wp4464_dependent_operand_refused`) only because Kiln records no
-found entity for an unresolved call. If Kiln records one, that refusal
-goes, and nothing in Slip would reject the split. The harness's link check
-fails closed on the shape
-(`rq_link_oracle_wp4464_first_spelling_fails_closed`). Removal: Kiln
-WP-4464 (the spelling the mangler used for each dependent operand).
+**Known wrong result: a respelled dependent operand can split another
+template's symbol (Kiln WP-4464).** One unit reads `has.h`, which names
+`detail::Info<X>::value` in a type, and `k.h`, whose function template
+`kas` has the same type in its signature. Another unit reads `k.h` alone. A
+run that respells the name in `has.h` only gives `kas<int>` one symbol in
+the first unit and another one in the second. A local static of `kas` is
+then there twice, or an instantiation that only the other unit has is not
+found at link. Every mode publishes that image: `slip verify` compares
+bindings, not symbols, and each binding is the same as before.
+
+This is what was seen, with clang++ 19 and 22 at C++17, C++20 and C++23.
+With g++ 13 and 14 each of these programs keeps one symbol and its value.
+
+- The name in `has.h` is respelled because `has` stays and `Info` moves (a
+  policy, or in the ordinary mode a macro of a read-only file), or because
+  `has` moves away from a read-only library that has `Info` and `kas`.
+- `has.h` can have the type anywhere: in a signature, a function body, an
+  alias template, the type of a member or of a variable template, a base.
+- In the signature of `kas` the operand is an expression that depends on a
+  template parameter: a static member, also through a member template or an
+  alias to the class, a variable template or a concept; the same inside
+  `sizeof`, `noexcept(...)` or `requires { ... }`; the callee in a `decltype`
+  if it is a static member, a template or overloaded. It is wrong as a
+  template argument, an array bound, the exception specification of a
+  parameter's type and the type of a template parameter.
+- These keep one symbol: a type (`Info<X> *`, `typename Info<X>::type`, also
+  inside `requires { ... }`), the callee in a `decltype` if it is one
+  function that is no template, a constrained parameter, a requires-clause,
+  an alias template that is the whole type, and what is no part of the
+  symbol (the function's own `noexcept`, a default template argument, the
+  body, the type of a variable).
+- With `k.h` before `has.h` in the first unit, nothing splits.
+
+The reading that fits these results: Clang writes such an operand as the
+source spells it, equal types are one type in a unit, and the spelling that
+comes first names every function with that type. A requires-clause is
+written as spelled too, but no two templates were seen to share one. The
+tests are those of `migrate_run/split_symbols.rs`. No refusal guards against
+this. The planner alone refuses one shape, an unresolved call
+(`rq_wp4464_dependent_operand_refused`, `spell_rejected`: Kiln records no
+found entity for it), but `slip migrate run` finds the name in the image, and
+publishes the two programs of that test, wrong. The harness's link check fails
+closed on a split (`rq_link_oracle_wp4464_first_spelling_fails_closed`), but
+it is test code. Removal: open. Kiln WP-4464 asks for the spelling that the
+symbol has for each dependent operand.
 
 ### 11.5 Admissibility and the written identifiers
 

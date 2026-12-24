@@ -14708,7 +14708,9 @@ fn rq_link_oracle_wp4464_first_spelling_fails_closed() {
 /// wins), and `sig2`'s static local would split between `a.cpp` and `m.cpp` (exit
 /// 0 → 1). verify judges bindings, not manglings. The engine refuses the `Y::g`
 /// site today (`spell_rejected`) only because Kiln records no found entity for the
-/// unresolved call; pinned so that the day it records one, this test says so:
+/// unresolved call; pinned so that the day it records one, this test says so.
+/// This is the planner alone: `slip migrate run` publishes both programs, wrong
+/// (`known_wrong_the_shape_that_the_planner_refuses_is_published`).
 /// - `static_split`: `Y::g` an overload set;
 /// - `tmpl_g`: `Y::g` a single function template.
 ///
