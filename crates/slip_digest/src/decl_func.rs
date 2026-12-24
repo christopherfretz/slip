@@ -675,6 +675,9 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
     // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`), not
     // written (§11.9) and held here, for the variable's type and the units of
     // its class decide it.
+    // Asking `holder` would decide the same: where it is not `def`, `init` is
+    // already `None` outside the definition class, and in it the declarations
+    // are all in source or all made, for an explicit specialisation is not in it.
     let made = crate::templ::made_by_instantiation(w, def);
     let written = !made || crate::demand::pattern_has_init(w, e);
     if let Some(x) = init {
