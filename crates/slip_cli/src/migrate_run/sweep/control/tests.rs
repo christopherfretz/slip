@@ -168,9 +168,9 @@ fn with_engine_over<R>(
     })
 }
 
-/// Runs `test` on the set without an edit of one source, whose image is that
+/// Runs `check` on the set without an edit of one source, whose image is that
 /// source, and says how an image declares what stays.
-fn with_no_edit<R>(tag: &str, test: impl FnOnce(&Basis<'_>, &Declare<'_>) -> R) -> R {
+fn with_no_edit<R>(tag: &str, check: impl FnOnce(&Basis<'_>, &Declare<'_>) -> R) -> R {
     let rule = Rule {
         parent: Parent::Root,
         kind: KeyKind::Namespace,
@@ -208,7 +208,7 @@ fn with_no_edit<R>(tag: &str, test: impl FnOnce(&Basis<'_>, &Declare<'_>) -> R) 
             observers: 0,
             first: vec![],
         }];
-        test(&Basis { ordinary: &ordinary, ..*basis }, &kept)
+        check(&Basis { ordinary: &ordinary, ..*basis }, &kept)
     })
 }
 
