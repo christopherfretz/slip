@@ -582,6 +582,22 @@ fn a_skipped_include_of_an_owned_header_stops_the_change() {
     }
 }
 
+// Two readers of the library's header: one row, and it counts both.
+#[test]
+fn a_skipped_include_that_refuses_two_readers_counts_both() {
+    let own = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+               int legacy::size(int v) { return v + 3; }\n";
+    let program = library(NAMES_OWNED).with("code/own/own.cpp", own);
+    program.every("two-readers", &[], |what, did| {
+        assert!(did.after.is_none(), "{what}: {}", did.patch);
+        let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");
+        assert_eq!(get_u64(row, "observers"), Some(2), "{what}: {}", did.text);
+        assert!(did.text.contains("/code/own/own.h in 2 observer(s) (first "), "{}", did.text);
+        let said = did.summary.get("skipped_includes").unwrap();
+        assert_eq!(get_u64(said, "refused_observers"), Some(2), "{what}");
+    });
+}
+
 /// The owned header behind a macro.
 const MACRO_OPERAND: &str =
     "#if DEP_USES_OWN\n#define DEP_OWN \"own/own.h\"\n#include DEP_OWN\n#endif\n";
@@ -1386,8 +1402,9 @@ fn a_reader_that_takes_the_include_has_no_row() {
     });
 }
 
-// A malformed operand names no file in any build, and the front end's record
-// tells it from a macro: it stops nothing.
+// These operands name no file in any build, and the front end's record tells
+// them from a macro: malformed, and they stop nothing. Another operand of that
+// kind does name one: `known_wrong_a_header_name_that_a_macro_closes_is_not_judged`.
 #[test]
 fn a_malformed_operand_stops_nothing() {
     let flags: [&[&str]; 2] = [&["-DDEP_EXTRA=0"]; 2];
@@ -1398,6 +1415,24 @@ fn a_malformed_operand_stops_nothing() {
             assert_eq!(did.summary.get("skipped_includes"), None, "{what}");
         });
     }
+}
+
+// Known limit (`spec/landed/verify/WP-242.md` §6): with no `>` on the line, a
+// build that enters the group expands `GT` and reads the owned header. The front
+// end records the operand as malformed. Published, wrong, and not listed in the
+// summary, under a closed world neither.
+#[test]
+fn known_wrong_a_header_name_that_a_macro_closes_is_not_judged() {
+    let skipped = "#define GT own/own.h>\n#if DEP_USES_OWN\n#include <GT\n#endif\n";
+    let not_said = |what: &str, did: &Did| {
+        did.is_published(what, (7, 44));
+        assert_eq!(did.summary.get("skipped_includes"), None, "{what}: {}", did.text);
+    };
+    for flags in [&[][..], &["-DDEP_USES_OWN=0"]] {
+        let program = Program { flags: [flags; 2], ..library(skipped) };
+        program.full().every("macro-closes", &[], not_said);
+    }
+    library(skipped).every("macro-closes-closed", &["--closed-world"], not_said);
 }
 
 // The same header, where another reader of the run enters it: what it holds is
@@ -1414,21 +1449,22 @@ fn a_header_that_another_reader_enters_is_not_listed_as_unread() {
         });
 }
 
-// Known limit (`spec/landed/verify/WP-242.md`): a read-only header that no
+// Known limit (`spec/landed/verify/WP-242.md` §6): a read-only header that no
 // reader enters and that includes owned code. Published, wrong, with the
-// header named in the summary.
+// header named in the summary, whether a command names the macro or not.
 #[test]
 fn known_wrong_an_unread_header_that_includes_owned_code_is_only_counted() {
-    library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
-        .with("dep/more.h", "#include \"own/own.h\"\n")
-        .full()
-        .every("unread", &[], |what, did| {
+    for flags in [&[][..], &["-DDEP_USES_OWN=0"]] {
+        let program = library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
+            .with("dep/more.h", "#include \"own/own.h\"\n");
+        Program { flags: [flags; 2], ..program }.full().every("unread", &[], |what, did| {
             did.is_published(what, (7, 44));
             let said = did.summary.get("skipped_includes").unwrap();
             let files = said.get("unread_files").and_then(Value::as_array).unwrap();
             let [Value::Str(file)] = files else { panic!("{files:?}") };
             assert!(file.ends_with("/dep/more.h"), "{what}: {file}");
         });
+    }
 }
 
 /// A library whose header calls the owned `g(int)` in the configuration
@@ -1505,5 +1541,116 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
             let row = did.only(what, at, "\"../code/b.h\"", "/code/b.h");
             assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
         });
+    }
+}
+
+/// `slip` stage by stage on the program of [`NAMES_OWNED`], in one store. The
+/// rename does not converge, so nothing is published.
+struct Staged {
+    store: String,
+    plan: String,
+}
+
+impl Staged {
+    fn slip(&self, args: &[&str]) -> (i32, String, String) {
+        run_slip_env(&os(&[args, &["--store", &self.store]].concat()), None)
+    }
+
+    /// `slip check` of round 1 of `legacy::size` to `length`. With `lacks`,
+    /// the database has an entry for that file, which is not there.
+    fn check(name: &str, lacks: Option<&str>, options: &[&str]) -> (Staged, String) {
+        let root = test_root(name);
+        let src = root.join("src");
+        let own = [("code/own/own.h", OWN_H.to_owned()), ("code/own/own.cpp", OWN_CPP.to_owned())];
+        for (file, text) in own.iter().chain(&library(NAMES_OWNED).files) {
+            fs::create_dir_all(src.join(file).parent().unwrap()).unwrap();
+            fs::write(src.join(file), text).unwrap();
+        }
+        let at = src.to_str().unwrap();
+        let compiler = oracle::oracle().as_command_word().to_str().unwrap();
+        let entries: Vec<String> = ["code/m.cpp", "code/own/own.cpp"]
+            .into_iter()
+            .chain(lacks)
+            .map(|file| {
+                format!(
+                    "{{\"directory\": \"{at}\", \"file\": \"{at}/{file}\", \"arguments\": \
+                     [\"{compiler}\", \"-std=c++20\", \"-I{at}/code\", \"-I{at}\", \"-c\", \
+                     \"{at}/{file}\"]}}"
+                )
+            })
+            .collect();
+        let db = root.join("compile_commands.json");
+        fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
+        let store = root.join("store").to_str().unwrap().to_owned();
+        let mut run = Staged { store, plan: String::new() };
+        let plan = ["plan", "--db", db.to_str().unwrap()];
+        run.plan = word(&run.slip(&[&plan, options].concat()), "plan");
+        let (code, dep) = (format!("{at}/code"), format!("{at}/dep"));
+        let mapped = run.slip(&[
+            "map",
+            "--plan",
+            &run.plan,
+            "--from",
+            "legacy::size",
+            "--to",
+            "length",
+            "--owned",
+            &code,
+            "--readonly",
+            &dep,
+            "-j1",
+        ]);
+        assert_eq!(mapped.0, 0, "{mapped:?}");
+        let round = ["--plan", &run.plan, "--round", "1"];
+        let edits = word(&run.slip(&[&["reduce"][..], &round].concat()), "edits");
+        let check = [&["check"][..], &round, &["--edits", &edits, "-j1"]].concat();
+        let (_, out, err) = run.slip(&check);
+        let said = format!("{out}\n{err}");
+        (run, said)
+    }
+}
+
+/// The word after `key` on the line that starts with it.
+fn word(said: &(i32, String, String), key: &str) -> String {
+    let line =
+        said.1.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_else(|| panic!("{said:?}"));
+    line.split_whitespace().next().unwrap().to_owned()
+}
+
+// `slip check` answers as `slip migrate run` does
+// (`a_closed_world_with_a_compile_left_out_does_not_hold`): it does not ask for
+// the declaration that the user has made.
+#[test]
+fn check_names_the_compile_that_keeps_a_closed_world_from_holding() {
+    let ask = "declare the closed world";
+    let lacks = Some("code/none.cpp");
+    let (_, said) = Staged::check("check-left-out", lacks, &["--closed-world"]);
+    assert!(said.contains("skipped include \"own/own.h\" at "), "{said}");
+    let why = "does not hold: the run leaves out the compile of ";
+    let line = said.lines().find(|l| l.contains(why)).unwrap_or_else(|| panic!("{said}"));
+    assert!(line.contains("/code/none.cpp ("), "{line}");
+    assert!(!said.contains(ask), "{said}");
+    // Without the declaration it is asked for.
+    let (_, said) = Staged::check("check-open", lacks, &[]);
+    assert!(said.contains(ask) && !said.contains(why), "{said}");
+}
+
+// The replay of a reader's walk has the skipped includes that the stored walk
+// had, refused or under a declared closed world: else its digest differs and the
+// command fails.
+#[test]
+fn units_diff_replays_a_reader_that_a_skipped_include_refuses() {
+    for (options, answer) in
+        [(&[][..], ": refused"), (&["--closed-world"], ": closed world declared")]
+    {
+        let (run, said) = Staged::check("units-diff", None, options);
+        let row = said.lines().find(|l| l.contains("skipped include \"own/own.h\" at "));
+        assert!(row.is_some_and(|l| l.ends_with(answer)), "{said}");
+        let units = ["units", "--plan", &run.plan, "--only", "m.cpp", "--fields"];
+        let listed = run.slip(&units).1;
+        let order = listed.lines().find(|l| l.contains("\torder\t")).unwrap();
+        let key = order.split('\t').nth(1).unwrap();
+        let diff = run.slip(&[&units[..], &["--diff", key, "--round", "1"]].concat());
+        assert_eq!(diff.0, 0, "{answer}: {diff:?}");
     }
 }
