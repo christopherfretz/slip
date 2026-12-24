@@ -207,7 +207,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         (main, other)
     };
     let breaks = "oth::equal(&a, &b)";
-    let changes = "oth::iter_swap(&a, &b)";
+    let swap = "oth::iter_swap(&a, &b)";
     let run = |tag, swap, equal, then| {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
@@ -219,7 +219,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
     let all = format!("{of_b}; {changed} that m.cpp reads: {REST}");
     let stays = ["diagnostic: legacy::eq()", &own, &all];
-    let both = run("blind-changed", changes, breaks, ("base_verified", &stays[..]));
+    let both = run("blind-changed", swap, breaks, ("base_verified", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: unverified: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
@@ -241,7 +241,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let all =
         format!("{}; {changed} that m.cpp reads: {REST}", of_b.replace("legacy::Arg'", "Arg'"));
     let stays = [&*own, &*all];
-    let alone = run("changed-only", changes, "a == b", ("base_verified", &stays[..]));
+    let alone = run("changed-only", swap, "a == b", ("base_verified", &stays[..]));
     assert_eq!(rejection(alone.why()), ["m.cpp: unverified: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));

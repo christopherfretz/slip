@@ -102,8 +102,9 @@ namespace legacy { constexpr int only() { return 1; } struct Only { int v = 1; i
 
 /// `count` functions that each use a macro whose name is lost, and one more.
 fn functions(count: usize) -> String {
-    let each: String = (0..count).map(|i| format!("int f{i}() {{ return K(); }}\n")).collect();
-    let sum: String = (0..count).map(|i| format!("legacy::f{i}() + ")).collect();
+    let each: Vec<_> = (0..count).map(|i| format!("int f{i}() {{ return K(); }}\n")).collect();
+    let sum: Vec<_> = (0..count).map(|i| format!("legacy::f{i}() + ")).collect();
+    let (each, sum) = (each.concat(), sum.concat());
     format!(
         "#include \"dep/dep.h\"\nnamespace legacy {{\n{each}int unrelated() {{ return 2; }}\n}}\n\
          int main() {{ return {sum}legacy::unrelated(); }}\n"

@@ -796,8 +796,8 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             let budget = spent.to_string();
             let run = migrate_limited(&budget, &flags, &tag, main, &extra, stay, JUDGED);
             assert_eq!(run.stop(), "budget_exhausted", "{name}");
-            let last = control(&run.summary).get("unpublished").unwrap();
-            assert_eq!(rejection(last), [lost], "{name}");
+            let why = control(&run.summary).get("unpublished").unwrap();
+            assert_eq!(rejection(why), [lost], "{name}");
             let sites = rows(report(&run.summary), "sites").iter();
             let at = |s: &&Value| {
                 get_str(s, "path").unwrap().ends_with("/t.h") && get_u64(s, "lo") == Some(directive)
