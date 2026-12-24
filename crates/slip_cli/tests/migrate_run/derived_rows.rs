@@ -17,8 +17,9 @@
 //! (`spec/landed/migrate/WP-477.md`). The rest of the line is why the program
 //! is kept, see [`Run::why`]: the first image of it that verify rejected, by
 //! the kind of the row and its unit, `<ordinary> || <ladders>` where the two
-//! modes differ. The engine's row is not compared, only that it is a finding. A program that something else refuses is so not taken for a
-//! proof of the gate. `//stay` lines are its lines of the policy,
+//! modes differ. The engine's row is not compared, only that it is a finding.
+//! A program that something else refuses is so not taken for a proof of the
+//! gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
 //! begins each file of a program that has several. A file `../<name>` is
 //! outside the owned tree: the migration reads it and may not edit it.
@@ -28,6 +29,11 @@
 //! each. Every program is in a namespace of its own name, has files of its
 //! own and is judged alone, so that one reader's rejection cannot hide
 //! another's wrong image.
+//!
+//! The ordinary mode runs every program at its own standard. The site ladders
+//! and the judged engine run at C++23 alone, see [`at_one_standard`]: of a
+//! program that is there at several standards the line of C++23 is compared,
+//! and the ends that its other lines have for these two modes are not.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -40,8 +46,9 @@ use super::*;
 
 use super::wp463_ladders::{report, rows};
 
-/// The standard of the engine's run.
-const ENGINE: &str = "c++23";
+/// The standard at which the site ladders and the judged engine run: the one
+/// that code moved by this tool is built with.
+const ONE_STANDARD: &str = "c++23";
 
 /// The exit value of a program; `None` when it does not link.
 type Exit = Option<i32>;
@@ -372,17 +379,18 @@ fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
-/// The programs that the engine runs, all at one standard: those of C++23, and
-/// those that no other program of the fixture repeats at C++23.
-fn of_the_engine<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
+/// The programs that the site ladders and the engine run, all at one standard:
+/// those of C++23, and those that no other program of the fixture repeats at
+/// C++23.
+fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     let base = |p: &Program<'a>| {
         ["_17", "_20", "_23"].iter().find_map(|end| p.name.strip_suffix(end)).unwrap_or(p.name)
     };
-    let at_23: Vec<_> = programs.iter().filter(|p| p.standard == ENGINE).map(base).collect();
+    let there: Vec<_> = programs.iter().filter(|p| p.standard == ONE_STANDARD).map(base).collect();
     let mut all = programs.to_vec();
-    all.retain(|p| p.standard == ENGINE || !at_23.contains(&base(p)));
+    all.retain(|p| p.standard == ONE_STANDARD || !there.contains(&base(p)));
     for p in &mut all {
-        p.standard = ENGINE;
+        p.standard = ONE_STANDARD;
     }
     all
 }
@@ -397,14 +405,15 @@ fn of_the_engine<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
-    check_with(tag, &programs, &of_the_engine(&programs), right);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
-/// As [`check`], with the programs of the engine's run.
+/// As [`check`], with the programs of the runs with site ladders and with the
+/// engine.
 fn check_with(
     tag: &str,
     programs: &[Program<'_>],
-    of_the_engine: &[Program<'_>],
+    judged: &[Program<'_>],
     right: impl Fn(&Program<'_>) -> bool,
 ) {
     let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
@@ -431,10 +440,15 @@ fn check_with(
     }
     compare(0, &run, all.iter().copied().zip(run.published(&all)).collect());
 
-    let mut left = all;
+    let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
         let flags = ["--site-ladders", "--judge-rounds", "20"];
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
+        if again == 0 {
+            for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
+                assert_eq!(exit, Some(p.before), "{tag}: {} before, {}", p.name, p.standard);
+            }
+        }
         let Some(unaccepted) = run.unaccepted() else {
             compare(1, &run, left.iter().copied().zip(run.published(&left)).collect());
             break;
@@ -450,14 +464,9 @@ fn check_with(
         }
     }
 
-    let mut left: Vec<_> = of_the_engine.iter().collect();
+    let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
         let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
-        if again == 0 {
-            for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
-                assert_eq!(exit, Some(p.before), "{tag}: {} before the move, {ENGINE}", p.name);
-            }
-        }
         let rejected = run.rejected_by_the_engine();
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());

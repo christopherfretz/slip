@@ -3,7 +3,8 @@
 //! `g` causes to be defined, or defines it under another name or in another
 //! section. The program sees that and returns another value. No row of verify
 //! says so, and every mode publishes the image: the ordinary one, the site
-//! ladders and the judged engine, at C++17, C++20 and C++23.
+//! ladders and the judged engine, at C++17, C++20 and C++23. One form has a row
+//! and only the ordinary mode publishes it.
 //!
 //! Owner: WP-711, which compares the definitions of both images. The programs
 //! are wrong with Clang 19. GCC 13 and GCC 14 join no such declaration with
@@ -178,8 +179,37 @@ fn a_friend_that_a_plain_body_names_is_refused_in_every_mode() {
     }
 }
 
+/// The same friend with an array of variable length in its body, which is not
+/// recorded completely. This form has a row: the ordinary mode publishes 50 for
+/// 7 and names the reader as not verified, the site ladders and the judged
+/// engine publish nothing. The same on main before WP-609.
+#[test]
+fn known_wrong_such_a_friend_that_is_not_recorded_is_published_by_the_ordinary_mode() {
+    let entity = format!(
+        "template <class U> int ask() {{ {WEAK} }}\nint before() {{ return ask<int>(); }}\n\
+         template <class T> struct Set {{ friend int hook(int) {{ {VLA} return 50; }} }};"
+    );
+    let dep = CANDIDATE.replace("@ENTITY@", &entity).replace("@USE@", "(void)sizeof(Set<T>)");
+    let main = format!("{CHOSEN}int main() {{ legacy::h(legacy::S()); return before(); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("no-row-vla-{mode}"), standard, options, &dep, &main);
+            let ordinary = mode == "ordinary";
+            assert_eq!(end.exits, (7, ordinary.then_some(50)), "{mode} {standard}");
+            if ordinary {
+                let named = end.gate.get("published_not_verified").and_then(Value::as_array);
+                assert_eq!(named.map(<[_]>::len), Some(1), "{standard}");
+            }
+        }
+        let tag = format!("wp609-no-row-vla-engine-{standard}");
+        let run = migrate_at(standard, &tag, &main, &[("dep/d.h", &dep)], "", JUDGED.1, None);
+        assert_eq!((run.code, &run.patch[..]), (7, ""), "{tag}");
+    }
+}
+
 /// A definition that follows takes the assembler label or the section over from
-/// a declaration at block scope, where `g` is instantiated before it.
+/// a declaration at block scope, where `g` is instantiated before it. Main
+/// publishes each of them in the three modes too.
 #[test]
 fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_mode() {
     let label = "extern \"C\" __attribute__((weak)) int hook;\n@MAIN@return &hook ? hook : 7; }";
@@ -190,6 +220,11 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_
                    @MAIN@return &start ? 50 : 7; }";
     let fifty = "k = [] { static int n = 50; return n; }();";
     let section_of_k = "extern int k() __attribute__((section(\"zork\")))";
+    // A friend declaration comes between the two, so the front end does not
+    // join them. Without it the image is refused.
+    let befriended = "struct Set { friend int k(); }; int k() { return 50; }";
+    let function = "extern \"C\" __attribute__((weak)) int hook();\n\
+                    @MAIN@return hook ? hook() : 7; }";
     for (name, declared, defined, main) in [
         ("label", "extern int k __asm__(\"hook\")", "int k = 50;", label),
         (
@@ -201,7 +236,9 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_
         ("label-dynamic", "extern int k __asm__(\"hook\")", &format!("int {fifty}"), label),
         ("label-dependent", "extern typename I<T>::type k __asm__(\"hook\")", "int k = 50;", label),
         ("label-old-name", "extern int k __asm__(\"hook\")", "int k = 50;", old),
+        ("label-friend", "extern int k() __asm__(\"hook\")", befriended, function),
         ("section", section_of_k, "int k() { return 50; }", section),
+        ("section-variable", &section_of_k.replace("k()", "k"), "int k = 50;", section),
     ] {
         let int = "template <class T> struct I { using type = int; };";
         let main = main.replace("@MAIN@", "int main() { legacy::e(); ");
@@ -214,7 +251,8 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_
             ),
             two: false,
             clang: [7, 50],
-            gcc: Some([7, 7]),
+            // GCC does not compile a section of a variable at block scope.
+            gcc: (name != "section-variable").then_some([7, 7]),
         };
         is_published(&p, &ALL_MODES, &STANDARDS);
     }

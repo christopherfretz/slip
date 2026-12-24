@@ -903,29 +903,80 @@ fn a_missing_directive_of_a_declared_destination_is_refused() {
     }
 }
 
-/// Before the move and after it the program returns 7, because `g` only names a
-/// function that is defined nowhere: `constructor` says nothing of it. Refused
-/// by the first forms of WP-609. Where a definition follows, it inherits the
-/// attribute in one image only, and no mode publishes that image.
+/// The read-only header whose `g` declares `zk` at block scope with an attribute.
+fn declares_with(attribute: &str, entity: &str) -> String {
+    let user = format!("extern void zk() __attribute__(({attribute}))");
+    CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", &user)
+}
+
+/// `zk` is defined further down and inherits the attribute, in one image only:
+/// 7 before the move and 50 after it. Clang joins the two also where a friend
+/// declaration comes between them or is the definition. The front end does
+/// not, so the declaration marks `g` without a definition. With GCC the
+/// function has the attribute in both images, and the value is 50 in both.
 #[test]
-fn an_attribute_of_a_block_scope_declaration_counts_only_with_a_definition() {
-    let user = "extern void zk() __attribute__((constructor))";
-    let dep = CANDIDATE.replace("@ENTITY@", "").replace("@USE@", user);
-    let extra = [("dep/d.h", &dep[..])];
+fn an_attribute_of_a_block_scope_declaration_is_refused_in_every_mode() {
+    let sets_n = "@ENTITY@ }\nint main() { legacy::e(); return n; }";
+    let sets_n = format!("int n = 7;\nnamespace acme {{ {sets_n}");
+    let exits = "namespace acme { @ENTITY@ }\nint main() { legacy::e(); return 7; }";
+    let befriended = "struct Set { friend void zk(); };";
+    let stop = "extern \"C\" void _exit(int);";
+    for (name, attribute, entity, rest) in [
+        ("later", "constructor", "void zk() { n = 50; }", &sets_n[..]),
+        ("friend", "constructor", &format!("{befriended} void zk() {{ n = 50; }}"), &sets_n),
+        (
+            "friend-definition",
+            "constructor",
+            "struct Set { friend void zk() { n = 50; } };",
+            &sets_n,
+        ),
+        ("destructor", "destructor", &format!("{befriended} void zk() {{ _exit(50); }}"), exits),
+    ] {
+        let dep = declares_with(attribute, stop);
+        let rest = rest.replace("@ENTITY@", entity);
+        let main = format!(
+            "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n{rest}\n"
+        );
+        let extra = [("dep/d.h", &dep[..])];
+        for standard in STANDARDS {
+            for (mode, options) in ALL_MODES {
+                let tag = format!("wp609-attribute-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
+                assert_eq!((run.code, &run.patch[..]), (7, ""), "{tag}");
+            }
+        }
+    }
+}
+
+/// Three right moves, 7 and 7, that are lost until WP-711 compares the
+/// definitions of both images. The function that `g` declares with an attribute
+/// is defined nowhere, in another file, or by a friend declaration of a class
+/// template: that definition does not have the attribute. The front end finds
+/// none for the declaration, as for the wrong programs above. The site ladders
+/// and the judged engine refused all three before WP-609 too; the ordinary
+/// mode published them.
+#[test]
+fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
+    let dep = declares_with("constructor", "");
     let undefined = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
-    let defined = format!(
+    let other = "int n = 1;\nnamespace acme { void zk() { n = 2; } }\n";
+    let friend = format!(
         "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n\
-         int n = 7;\nnamespace acme {{ void zk() {{ n = 50; }} }}\n\
-         int main() {{ legacy::e(); return n; }}\n"
+         int n = 7;\nnamespace acme {{\n\
+         template <class T> struct Set {{ friend void zk() {{ n = 50; }} }};\n\
+         template struct Set<int>; }}\nint main() {{ legacy::e(); return n; }}\n"
     );
-    for standard in STANDARDS {
-        for (mode, options) in ALL_MODES {
-            for (name, main, moves) in
-                [("undefined", &undefined, true), ("defined", &defined, false)]
-            {
+    for (name, main, other) in [
+        ("nowhere", &undefined, None),
+        ("another-file", &undefined, Some(("o.cpp", other))),
+        ("friend-of-a-template", &friend, None),
+    ] {
+        let extra: Vec<_> = [("dep/d.h", &dep[..])].into_iter().chain(other).collect();
+        for standard in STANDARDS {
+            for (mode, options) in ALL_MODES {
                 let tag = format!("wp609-attribute-{name}-{mode}-{standard}");
                 let run = migrate_at(standard, &tag, main, &extra, "", options, None);
-                assert_eq!((run.code, !run.patch.is_empty()), (7, moves), "{tag}");
+                assert_eq!((run.code, &run.patch[..]), (7, ""), "{tag}");
             }
         }
     }
