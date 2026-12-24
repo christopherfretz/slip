@@ -1,25 +1,25 @@
 //! The programs of a migration run, built with Clang and with GCC.
-use std::{fs, io::Write as _, path::Path, path::PathBuf, process::Command};
+use std::{fs, path::Path, path::PathBuf, process::Command};
 
 use slip_exec::store::{Access, Object, Store};
 use slip_model::{Digest, Overlay, json::Value};
 
 use crate::{oracle, proc};
 
-/// GCC 14, or `None` with a message that the test harness does not capture.
-/// The gate has the compiler (`SLIP_REQUIRE_ALL=1`), so it fails there.
-pub fn gcc(what: &str) -> Option<oracle::Subject> {
-    let found = oracle::find_subject(&["g++-14", "g++"]).filter(|gcc| {
-        let out = gcc.command().arg("-dumpversion").output().unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some("14")
-    });
-    if found.is_none() {
-        let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
-        let said = format!("\n*** SKIPPED: {what}, the GCC half. No g++ 14 on PATH. ***\n");
-        std::io::stderr().write_all(said.as_bytes()).unwrap();
-    }
-    found
+/// GCC 13 and GCC 14 subjects available on `PATH`, reporting a canonical skip
+/// line naming `what` and the compiler for each absent version. Local runs
+/// without one still pass and count the skip; hosted gate runs set
+/// `SLIP_CI_REQUIRE_NO_SKIPS` so a missing `g++-13` or `g++-14` is an error.
+pub fn gccs(what: &str) -> Vec<oracle::Subject> {
+    oracle::find_gcc_versions(what)
+}
+
+/// GCC 13 and GCC 14 as a `(gcc13, gcc14)` pair from the single canonical list,
+/// reporting a canonical skip line naming `what` and `g++-<major>` for each
+/// absent version.
+#[allow(dead_code, reason = "only tests asserting per-major GCC behaviour call this")]
+pub fn gcc_pair(what: &str) -> (Option<oracle::Subject>, Option<oracle::Subject>) {
+    oracle::find_gcc_pair(what)
 }
 
 /// GCC looks for the linker on `PATH`.
@@ -29,9 +29,23 @@ pub fn with_linker(gcc: &oracle::Subject) -> Command {
     command
 }
 
-/// Builds the sources and the published image with Clang and with GCC. The
-/// program returns `value` in each: ten times its own `main` plus `calls`.
+/// Builds the sources and the published image with Clang and with GCC 13/14.
+/// The program returns `value` in each: ten times its own `main` plus `calls`.
+#[allow(dead_code, reason = "harness=false binaries call same_value_for with their test name")]
 pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value: i32) {
+    same_value_for("same_value", root, overlay, units, calls, value);
+}
+
+/// [`same_value`] naming `caller` explicitly when called from a
+/// `harness = false` test binary running on the `main` thread.
+pub fn same_value_for(
+    caller: &str,
+    root: &Path,
+    overlay: &str,
+    units: &[&str],
+    calls: &str,
+    value: i32,
+) {
     let src = root.join("src");
     let image = root.join("built");
     fs::create_dir(&image).unwrap();
@@ -56,10 +70,11 @@ pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value
         "#undef main\nint program();\n{used}\nint main() {{ return program() * 10 + {calls}; }}\n"
     );
     fs::write(&driver, text).unwrap();
-    let second = gcc("the value of a published image");
+    let second = gccs(caller);
     for dir in [&src, &image] {
-        let gcc = second.as_ref().map(with_linker);
-        for mut compiler in std::iter::once(oracle::oracle().link()).chain(gcc) {
+        for mut compiler in
+            std::iter::once(oracle::oracle().link()).chain(second.iter().map(with_linker))
+        {
             compiler.args(["-std=c++20", "-w", "-Dmain=program"]).arg(&driver);
             compiler.args(units.iter().map(|unit| dir.join(unit)));
             let out = compiler.arg("-o").arg(root.join("prog")).output().unwrap();

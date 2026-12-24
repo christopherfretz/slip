@@ -34,10 +34,14 @@ tests are specified in `spec/pitfalls.md` §1.
    build-order requirements such as the `slip` binary in `verify_cli_part2` —
    fail or become `ERROR` under `SLIP_REQUIRE_ALL=1` rather than skipping.
    Host properties (volume case folding, mount trust such as `/dev/shm` and
-   `/tmp`, uid 0) and the fixed item-7 clang AST dump-size limit stay `SKIP`,
-   are always surfaced in the gate log, and are counted in the `skips:` summary
-   (where `--require-no-skips <reason>` / `SLIP_CI_REQUIRE_NO_SKIPS` can fail
-   the gate on any named reason). `ci` removes `SLIP_REQUIRE_ALL` from the
+   `/tmp`, uid 0), the fixed item-7 clang AST dump-size limit, and optional
+   test compilers (`g++-13`, `g++-14`, `clang++-22` and other candidates looked
+   up on `PATH` by tests) stay `SKIP`, are always surfaced in the gate log
+   (one `<test>: skipped: missing compiler <compiler>` line per test and
+   absent compiler), and are counted in the `skips:` summary (where
+   `--require-no-skips <reason>` / `SLIP_CI_REQUIRE_NO_SKIPS` can fail the
+   gate on any named reason; hosted `test` and `kiln` jobs enforce this for
+   `g++-13`, `g++-14` and `clang++-19`). `ci` removes `SLIP_REQUIRE_ALL` from the
    environment of the `transform` and `clang-lint` steps, whatever the
    caller exports, because `transform`'s `require:`
    directive only checks host properties (`case-insensitive`), while
@@ -769,7 +773,8 @@ so a group per branch would leave a push to `main` between two others
 without a verdict. (A re-run of the same commit shares its group.) Each job checks out with the
 `kiln` submodule and without keeping the token (`persist-credentials:
 false`), runs the setup action `.github/actions/slip-ci` (the packages
-`preflight` requires, the Rust toolchain `rust-toolchain.toml` names,
+`preflight` requires plus `g++-13` for the GCC 13 value-test half, the Rust
+toolchain `rust-toolchain.toml` names,
 lld-19 through `RUSTFLAGS`) and one slice of the gate through
 `.github/scripts/gate-slice.sh`, unconditionally (no `if:`, no
 `continue-on-error`, no `shell:` and nothing after the script on its
@@ -871,7 +876,11 @@ attribute (`chattr +F`), links `target/tmp/folding` to it (the tests'
 folding root, as `scripts/env.sh` links it on the development host) and
 checks that it folds; those jobs set `SLIP_CI_REQUIRE_NO_SKIPS="no volume
 that folds here"`, so a test that still skips for want of one fails the
-gate. Each job's `timeout-minutes` is about three times its measured
+gate. `.github/scripts/gate-slice.sh` holds the single list of required test
+compilers (`REQUIRED_TEST_COMPILERS=(g++-13 g++-14 clang++-19)`) and appends
+`missing compiler <name>` for each entry to `SLIP_CI_REQUIRE_NO_SKIPS` on the
+`test` and `kiln` slices, so a missing required compiler fails the hosted gate
+while local runs without it still pass with counted skips. Each job's `timeout-minutes` is about three times its measured
 length. No build cache yet: Kiln is a path dependency inside the
 workspace, which `Swatinem/rust-cache` never caches, and a restored
 workspace build is rebuilt anyway (a fresh checkout's modification
@@ -1501,7 +1510,9 @@ off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 `SLIP_REQUIRE_ALL=1` on every `test`, `kiln`, and doc-test (`--doc`) run to
 enforce gate prerequisites (the tools and headers `preflight` checks, plus
 build-order requirements such as the `slip` binary in `verify_cli_part2`).
-Host properties (volume case folding, mount trust, uid 0) and the fixed
+Host properties (volume case folding, mount trust, uid 0), optional test
+compilers (subject to `SLIP_CI_REQUIRE_NO_SKIPS` and the hosted gate's
+required-compiler check in `.github/scripts/gate-slice.sh`), and the fixed
 item-7 dump-size limit stay `SKIP` and are surfaced and counted in the
 `skips:` summary. `cargo xtask ci` deliberately removes `SLIP_REQUIRE_ALL`
 from the environment of `transform` and `clang-lint`, whatever the caller

@@ -265,7 +265,8 @@ impl Compiler {
         if oracle::names_oracle(name) {
             return Some(Self::Oracle(oracle::oracle()));
         }
-        oracle::find_subject(&[name]).map(Self::Subject)
+        oracle::find_optional_subject("s2_1_6_examples_under_another_compiler", name)
+            .map(Self::Subject)
     }
 
     fn path(&self) -> &Path {
@@ -304,7 +305,9 @@ fn suitable_compilers(scratch: &Path) -> Vec<(&'static str, Compiler, String)> {
     let mut seen = Vec::new();
     let mut found = Vec::new();
     for name in COMPILERS {
-        let Some(compiler) = Compiler::find(name) else { continue };
+        let Some(compiler) = Compiler::find(name) else {
+            continue;
+        };
         let real =
             std::fs::canonicalize(compiler.path()).unwrap_or_else(|_| compiler.path().to_owned());
         if seen.contains(&real) {
@@ -597,4 +600,53 @@ fn wp283_link_oracle_ignores_path_ld() {
     let mut child = run_header_child("wp283_link_oracle_ignores_path_ld");
     child.env(CHILD, scratch.0.path()).env("PATH", path);
     assert_child_passed(child);
+}
+
+/// Every absent compiler in `COMPILERS` emits one canonical skip line naming
+/// the test and compiler so the gate's `skips:` summary counts it.
+#[test]
+fn each_absent_compiler_is_a_counted_skip() {
+    let s = Scratch::new("header-skips");
+    let bin = s.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    // Only the oracle and plain g++ (when present on PATH): every other
+    // candidate is absent.
+    for name in ["clang++-19", "g++", "ld", "as"] {
+        if let Some(real) = std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.exists())
+        {
+            std::os::unix::fs::symlink(real, bin.join(name)).unwrap();
+        }
+    }
+    let out = proc::program(std::env::current_exe().unwrap())
+        .env("PATH", &bin)
+        .args(["s2_1_6_examples_under_another_compiler", "--exact"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let expected = [
+        "g++",
+        "g++-14",
+        "g++-15",
+        "g++-16",
+        "clang++",
+        "clang++-19",
+        "clang++-20",
+        "clang++-21",
+        "clang++-22",
+    ];
+    for name in expected {
+        assert!(COMPILERS.contains(&name), "COMPILERS must include {name}");
+    }
+    let silent: Vec<_> = COMPILERS
+        .iter()
+        .filter(|name| !bin.join(name).exists())
+        .filter(|name| {
+            let suffix =
+                format!("s2_1_6_examples_under_another_compiler: skipped: missing compiler {name}");
+            said.lines().filter(|l| l.ends_with(&suffix)).count() != 1
+        })
+        .collect();
+    assert!(silent.is_empty(), "expected one counted skip line for {silent:?}:\n{said}");
 }

@@ -442,10 +442,7 @@ fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
          template<class T> int pick(...) {{ return 2; }}\n\
          int main() {{ return pick<legacy::N>(0); }}\n"
     );
-    let gcc = oracle::find_subject(&["g++", "g++-14"]);
-    if gcc.is_none() {
-        eprintln!("SKIP wp571_known_wrong GCC half: no g++ on PATH");
-    }
+    let gccs = built::gccs("wp571_known_wrong_constexpr_overload");
     for standard in ["c++17", "c++20", "c++23"] {
         for (mode, options, published) in [("ordinary", &[][..], 1), ("ladders", LADDERS, 2)] {
             let tag = format!("wp571-constexpr-overload-{standard}-{mode}");
@@ -461,26 +458,40 @@ fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
                 let gate = get_field(last, "publication").unwrap();
                 assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");
             }
-            let Some(gcc) = &gcc else { continue };
-            let returned = || {
+            if gccs.is_empty() {
+                continue;
+            }
+            let returned = |gcc: &oracle::Subject| {
                 let program = run.root.join("gcc-prog");
-                let mut build = gcc.command();
-                // The driver looks for the linker on PATH.
-                build.env("PATH", std::env::var_os("PATH").unwrap()).env("TMPDIR", &*run.root);
+                let mut build = built::with_linker(gcc);
+                build.env("TMPDIR", &*run.root);
                 build.arg(format!("-std={standard}")).arg("-w");
                 build.arg(run.root.join("src/m.cpp")).arg("-o").arg(&program);
                 let out = build.output().unwrap();
-                assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
+                assert!(
+                    out.status.success(),
+                    "{tag} ({}): {}",
+                    gcc.path().display(),
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 proc::program(program).status().unwrap().code().unwrap()
             };
-            let before = returned();
+            let befores: Vec<i32> = gccs.iter().map(&returned).collect();
             if !run.patch.is_empty() {
                 let mut patch = proc::tool("patch");
                 patch.args(["-s", "-p0", "-d"]).arg(run.root.join("src"));
                 let status = patch.arg("-i").arg(run.root.join("final.patch")).status();
                 assert!(status.unwrap().success(), "{tag}: {}", run.patch);
             }
-            assert_eq!((before, returned()), (1, published), "{tag}: {}", run.patch);
+            for (gcc, before) in gccs.iter().zip(befores) {
+                assert_eq!(
+                    (before, returned(gcc)),
+                    (1, published),
+                    "{tag} ({}): {}",
+                    gcc.path().display(),
+                    run.patch
+                );
+            }
         }
     }
 }

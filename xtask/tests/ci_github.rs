@@ -655,6 +655,91 @@ fn the_test_and_kiln_jobs_have_a_volume_that_folds_case() {
     assert!(support.contains("skipped: no volume that folds here"));
 }
 
+/// Hosted setup installs `g++-13` and logs its version, and `gate-slice.sh`
+/// holds the single list of required test compilers and enforces them via
+/// `SLIP_CI_REQUIRE_NO_SKIPS` on the `test` and `kiln` slices (and not on
+/// non-test slices).
+#[test]
+fn hosted_gate_installs_gxx13_and_forbids_missing_required_compilers() {
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    let joined = action.replace("\\\n", " ");
+    let install = joined
+        .lines()
+        .find(|l| l.trim_start().starts_with("apt-get install"))
+        .expect("slip-ci action must contain an apt-get install command");
+    assert!(
+        install.split_whitespace().any(|w| w == "g++-13"),
+        "apt-get install command must install g++-13:\n{install}"
+    );
+    assert!(
+        action.contains("g++-13 --version | head -1"),
+        "slip-ci action must log g++-13 --version:\n{action}"
+    );
+    let oracle = std::fs::read_to_string(repo().join("tests/common/oracle.rs")).unwrap();
+    assert!(oracle.contains(": skipped: missing compiler "));
+
+    let slice = std::fs::read_to_string(repo().join(".github/scripts/gate-slice.sh")).unwrap();
+    assert_eq!(
+        slice.matches("REQUIRED_TEST_COMPILERS=").count(),
+        1,
+        "required compiler list must live in one place in gate-slice.sh"
+    );
+
+    // Run gate-slice.sh with a stand-in `cargo` that dumps SLIP_CI_REQUIRE_NO_SKIPS
+    // and simulates a missing-g++-13 skip failure when the rule forbids it.
+    let f = Fixture::new("gate-required-compilers");
+    executable(
+        &f,
+        "bin/cargo",
+        "#!/bin/sh\n\
+         printf 'ENV=%s\\n' \"${SLIP_CI_REQUIRE_NO_SKIPS-}\"\n\
+         echo 'preflight: ok (0.0s)'\n\
+         case \";${SLIP_CI_REQUIRE_NO_SKIPS-};\" in\n\
+           *'missing compiler g++-13'*) echo 'skips: 1 total'; echo '  1x missing compiler g++-13'; echo 'ci: FAILED (skips)'; exit 1 ;;\n\
+         esac\n\
+         echo 'lint: ok (0.1s)'\n\
+         echo 'ci: ok'\n",
+    );
+    for (job_name, args, preset) in [
+        ("test", &["--step", "preflight", "--step", "test"][..], Some("no volume that folds here")),
+        (
+            "kiln-1",
+            &["--step", "preflight", "--step", "kiln", "--shard", "1/4"][..],
+            Some("no volume that folds here"),
+        ),
+        ("kiln-2", &["--step", "preflight", "--step", "kiln", "--shard", "2/4"][..], None),
+    ] {
+        let mut cmd = workflow_script(Command::new("bash"), f.root(), path_with(&f.path("bin")));
+        if let Some(val) = preset {
+            cmd.env("SLIP_CI_REQUIRE_NO_SKIPS", val);
+        }
+        let out = cmd
+            .arg(repo().join(".github/scripts/gate-slice.sh"))
+            .arg(job_name)
+            .args(args)
+            .output()
+            .unwrap();
+        let code = out.status.code().unwrap_or(-1);
+        let log = std::fs::read_to_string(f.path(".build/ci-out/gate.log")).unwrap();
+        assert_eq!(code, 1, "{job_name} must fail when g++-13 is missing:\n{log}");
+        if let Some(val) = preset {
+            assert!(log.contains(val), "{job_name}: missing `{val}` in:\n{log}");
+        }
+        for needle in
+            ["missing compiler g++-13", "missing compiler g++-14", "missing compiler clang++-19"]
+        {
+            assert!(log.contains(needle), "{job_name}: missing `{needle}` in:\n{log}");
+        }
+    }
+    let mut sh_lint = Command::new("bash");
+    sh_lint.env_remove("SLIP_CI_REQUIRE_NO_SKIPS");
+    let (code, _) = run_gate_slice(&f, "lint", &["--step", "preflight", "--step", "lint"], sh_lint);
+    let log = std::fs::read_to_string(f.path(".build/ci-out/gate.log")).unwrap();
+    assert_eq!(code, 0, "non-test slice must not add test compiler skip rules:\n{log}");
+    assert!(log.contains("ENV=\n"), "{log}");
+}
+
 /// Third-party actions are pinned by commit and the image by digest; the
 /// toolchain is rust-toolchain.toml's alone (review FU).
 #[test]

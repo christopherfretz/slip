@@ -29,9 +29,10 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 14] = [
+const CASES: [(&str, &str); 15] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
+    ("wp530_skip_line_names_the_test", "skip_name"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
     ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
     ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
@@ -74,6 +75,7 @@ fn main() -> ExitCode {
                 "audit" => check_audit(),
                 "disagree" => check_fault("1", "reader_retry_disagreed"),
                 "no_difference" => check_fault("2", "regression_without_difference"),
+                "skip_name" => check_skip_name(),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -445,6 +447,30 @@ fn run_files(
     (root, stderr)
 }
 
+fn check_skip_name() {
+    let s = case_scratch::Scratch::in_test_root_or_temp("wp530-skip-name").unwrap();
+    let bin = s.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    for dir in env::split_paths(&env::var_os("PATH").unwrap()) {
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let file = entry.file_name();
+            if file != "g++-13" && file != "g++" && !bin.join(&file).exists() {
+                let _ = std::os::unix::fs::symlink(entry.path(), bin.join(&file));
+            }
+        }
+    }
+    let out = proc::program(env::current_exe().unwrap())
+        .env("PATH", &bin)
+        .arg("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stdout));
+    let want = "wp530_second_frame_rebuild_carries_or_refuses_the_forwarder: skipped: missing compiler g++-13";
+    assert!(said.lines().any(|l| l.contains(want)), "expected `{want}` in stderr:\n{said}");
+}
+
 fn check(mode: &str) {
     let root = run_case(mode);
     let summary = summary(&root);
@@ -538,6 +564,13 @@ fn check(mode: &str) {
     if mode == "rebuild" {
         assert!(rows(&summary, "replays").is_empty());
         verify(&root, &summary);
-        built::same_value(&root, field(&summary, "overlay"), &["m.cpp", "b.cpp"], "sum()", 3);
+        built::same_value_for(
+            "wp530_second_frame_rebuild_carries_or_refuses_the_forwarder",
+            &root,
+            field(&summary, "overlay"),
+            &["m.cpp", "b.cpp"],
+            "sum()",
+            3,
+        );
     }
 }

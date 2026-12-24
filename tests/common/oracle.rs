@@ -1,11 +1,12 @@
 //! Commands for the Clang oracle identified by the gate and for other
 //! compilers that are themselves subjects of a test.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The Clang driver selected on PATH and its resolved installation.
 #[derive(Debug)]
@@ -167,4 +168,79 @@ pub fn find_subject_on(path: Option<&OsStr>, names: &[&str]) -> Option<Subject> 
     let program = names.iter().find_map(|name| find_on(path, name))?;
     refuse_oracle_path(&program);
     Some(Subject(program))
+}
+
+/// Writes at most one uncaptured skip line per `(test, compiler)` in the
+/// canonical `<test>: skipped: missing compiler <compiler>` form counted by the
+/// gate's skip summary and enforced by `SLIP_CI_REQUIRE_NO_SKIPS`. Uses the
+/// active libtest thread name so the line names the test itself, falling back
+/// to `fallback` when invoked on an unnamed or `main` thread.
+#[allow(dead_code, reason = "only tests with optional compilers report skips")]
+pub fn report_missing_compiler(fallback: &str, compiler: &str) {
+    use std::io::Write as _;
+    static REPORTED: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
+    let test = std::thread::current()
+        .name()
+        .filter(|name| !name.is_empty() && *name != "main")
+        .unwrap_or(fallback)
+        .to_owned();
+    let seen = REPORTED.get_or_init(|| Mutex::new(BTreeSet::new()));
+    let newly_reported = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((test.clone(), compiler.to_owned()));
+    if newly_reported {
+        let line = format!("{test}: skipped: missing compiler {compiler}\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+}
+
+/// Finds an optional compiler subject by name, reporting a canonical skip line
+/// naming `test` and `compiler` when absent.
+#[allow(dead_code, reason = "only tests with optional compilers look up subjects")]
+pub fn find_optional_subject(test: &str, compiler: &str) -> Option<Subject> {
+    let found = find_subject(&[compiler]);
+    if found.is_none() {
+        report_missing_compiler(test, compiler);
+    }
+    found
+}
+
+/// Finds GCC of major version `major` (`g++-<major>` or `g++` whose
+/// `-dumpversion` starts with `<major>`), reporting a canonical skip line
+/// naming `test` and `g++-<major>` when absent.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC majors")]
+pub fn find_gcc_major(test: &str, major: u32) -> Option<Subject> {
+    let versioned = format!("g++-{major}");
+    let want = major.to_string();
+    let matches_major = |subject: &Subject| {
+        subject.command().arg("-dumpversion").output().ok().is_some_and(|out| {
+            out.status.success()
+                && String::from_utf8_lossy(&out.stdout).trim().split('.').next()
+                    == Some(want.as_str())
+        })
+    };
+    let found = find_subject(&[versioned.as_str()])
+        .filter(&matches_major)
+        .or_else(|| find_subject(&["g++"]).filter(&matches_major));
+    if found.is_none() {
+        report_missing_compiler(test, &versioned);
+    }
+    found
+}
+
+/// Finds GCC 13 and GCC 14 as a `(gcc13, gcc14)` pair, reporting a canonical
+/// skip line naming `test` and `g++-<major>` for each absent version. This is
+/// the single canonical list of GCC majors checked by value tests.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC versions")]
+pub fn find_gcc_pair(test: &str) -> (Option<Subject>, Option<Subject>) {
+    (find_gcc_major(test, 13), find_gcc_major(test, 14))
+}
+
+/// Finds every GCC version checked by value tests (`g++-13` and `g++-14`),
+/// reporting a canonical skip line for each absent version.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC versions")]
+pub fn find_gcc_versions(test: &str) -> Vec<Subject> {
+    let (gcc13, gcc14) = find_gcc_pair(test);
+    [gcc13, gcc14].into_iter().flatten().collect()
 }

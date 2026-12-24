@@ -13,7 +13,7 @@
 //! row. The owner is WP-609. When its gate counts the row, that expectation
 //! changes.
 
-use super::built::{gcc, with_linker};
+use super::built::{gcc_pair, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
@@ -366,8 +366,19 @@ int g() { return legacy::add(legacy::T{0}); }
 /// expectations round. `by_clang` is the value of the image with Clang. With
 /// GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
-    // Prints that GCC's half is skipped where GCC 14 is not installed.
-    let gcc = gcc(&format!("the order at start-up ({tag})"));
+    start_up_order_with_gcc13_error(tag, dep, main, by_clang, None);
+}
+
+fn start_up_order_with_gcc13_error(
+    tag: &str,
+    dep: &str,
+    main: &str,
+    by_clang: i32,
+    gcc13_err: Option<&str>,
+) {
+    // Prints a canonical skip line where GCC 13 or GCC 14 is not installed.
+    let label = format!("the order at start-up ({tag})");
+    let (gcc13, gcc14) = gcc_pair(&label);
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
         for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
@@ -382,9 +393,28 @@ fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
             for (file, clang, by_gcc) in files {
                 let value = code_at(standard, &root, oracle::oracle().link(), &file);
                 assert_eq!(value, Some(clang), "{at}, Clang");
-                if let Some(gcc) = &gcc {
+                if let Some(gcc) = &gcc13 {
+                    if let Some(needle) = gcc13_err {
+                        let mut cmd = with_linker(gcc);
+                        cmd.arg(format!("-std={standard}"))
+                            .arg("-w")
+                            .arg("-I")
+                            .arg(root.join("src"));
+                        let out = cmd.arg(&file).arg("-o").arg(root.join("prog")).output().unwrap();
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        assert!(
+                            !out.status.success() && stderr.contains(needle),
+                            "{at}, g++-13 expected error `{needle}`, status={:?}, stderr={stderr}",
+                            out.status
+                        );
+                    } else {
+                        let value = code_at(standard, &root, with_linker(gcc), &file);
+                        assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.path().display());
+                    }
+                }
+                if let Some(gcc) = &gcc14 {
                     let value = code_at(standard, &root, with_linker(gcc), &file);
-                    assert_eq!(value, Some(by_gcc), "{at}, GCC");
+                    assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.path().display());
                 }
             }
         }
@@ -430,9 +460,7 @@ template <class T> struct K { char c[sizeof(touch<T>())]; };
     variable_order("template", variables, ["v<int>", "v<long>"]);
 }
 
-/// After the move, the call of `hit` has to look into `K<int>`, and that
-/// instantiates `template` for the type `early`.
-fn attribute_order(tag: &str, [early, template, main]: [&str; 3], by_clang: i32) {
+fn attribute_sources(early: &str, template: &str, main: &str) -> (String, String) {
     let dep = format!(
         "#pragma once
 template <class T, class U> struct Second {{ using type = U; }};
@@ -448,6 +476,13 @@ namespace legacy {{ struct E : B {{ int v; }}; }}
 int x = hit(legacy::E{{}}) * 0;
 {main}"
     );
+    (dep, main)
+}
+
+/// After the move, the call of `hit` has to look into `K<int>`, and that
+/// instantiates `template` for the type `early`.
+fn attribute_order(tag: &str, [early, template, main]: [&str; 3], by_clang: i32) {
+    let (dep, main) = attribute_sources(early, template, main);
     start_up_order(tag, &dep, &main, by_clang);
 }
 
@@ -482,6 +517,10 @@ int main() { return 0; }
 }
 
 /// Clang 19 leaves the objects of the section where they were. GCC 14 does not.
+/// GCC 13 does not emit section `regset` for the template static member, so
+/// both unmigrated and migrated programs fail to link (`__start_regset`); that
+/// rejection is asserted explicitly so a GCC 13 build that starts accepting it
+/// fails the test.
 #[test]
 fn known_wrong_an_object_in_a_named_section_changes_its_place_with_gcc() {
     let template = "template <class T> struct St {
@@ -496,5 +535,6 @@ int *second = &St<long>::v;
 int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
-    attribute_order("section", ["long", template, main], 7);
+    let (dep, main) = attribute_sources("long", template, main);
+    start_up_order_with_gcc13_error("section", &dep, &main, 7, Some("__start_regset"));
 }

@@ -207,6 +207,7 @@ fn main() -> ExitCode {
         "gate_complete",
         "gate_stay",
         "gate_missing",
+        "gate_skip_name",
         "private",
         "missing_placement",
         "shared",
@@ -224,11 +225,41 @@ fn main() -> ExitCode {
         if args.iter().any(|a| a == "--list") {
             println!("wp463_{mode}: test");
         } else if !args.iter().any(|a| a == "--ignored") {
-            check(mode);
+            if mode == "gate_skip_name" {
+                check_skip_name();
+            } else {
+                check(mode);
+            }
             println!("test wp463_{mode} ... ok");
         }
     }
     ExitCode::SUCCESS
+}
+
+fn check_skip_name() {
+    let s = scratch::Scratch::in_test_root_or_temp("wp463-skip-name").unwrap();
+    let bin = s.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    for dir in env::split_paths(&env::var_os("PATH").unwrap()) {
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let file = entry.file_name();
+            if file != "g++-13" && file != "g++" && !bin.join(&file).exists() {
+                let _ = std::os::unix::fs::symlink(entry.path(), bin.join(&file));
+            }
+        }
+    }
+    for mode in ["wp463_gate_complete", "wp463_gate_stay", "wp463_gate_missing"] {
+        let out = proc::program(env::current_exe().unwrap())
+            .env("PATH", &bin)
+            .arg(mode)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {said}{}", String::from_utf8_lossy(&out.stdout));
+        let want = format!("{mode}: skipped: missing compiler g++-13");
+        assert!(said.lines().any(|l| l.contains(&want)), "expected `{want}` in stderr:\n{said}");
+    }
 }
 
 fn check(mode: &str) {
@@ -297,7 +328,7 @@ fn check(mode: &str) {
     if gate {
         assert_gate(mode, &result, &patch);
         let image = result.get("overlay").unwrap().as_str().unwrap();
-        built::same_value(&root, image, &units, "program()", 44);
+        built::same_value_for(&format!("wp463_{mode}"), &root, image, &units, "program()", 44);
     } else {
         assert_outcome(mode, definition, &result, &patch);
     }

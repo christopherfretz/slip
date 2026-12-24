@@ -264,19 +264,64 @@ fn wp631_the_values_with_clang() {
 /// The rename that only g++ builds to another value.
 #[test]
 fn wp631_the_value_that_only_gcc_changes() {
-    let Some(gcc) = oracle::find_subject(&["g++", "g++-14"]) else {
-        eprintln!("SKIP wp631_the_value_that_only_gcc_changes: no g++ on PATH");
-        return;
-    };
+    let gccs = oracle::find_gcc_versions("wp631_the_value_that_only_gcc_changes");
     let mut programs = wrong();
     programs.retain(|p| p.clang.0 == p.clang.1);
     assert_eq!(programs.len(), 1);
-    exits(&programs, || linking(&gcc), |p| p.gcc);
+    for gcc in &gccs {
+        exits(&programs, || linking(gcc), |p| p.gcc);
+    }
+}
+
+/// Real PATH trial: when `g++-13` or `g++-14` (and fallback `g++`) is removed
+/// from `PATH`, the test still passes locally and prints one canonical skip
+/// line naming the test and compiler (`<test>: skipped: missing compiler <cc>`).
+#[test]
+fn missing_gcc_versions_on_path_print_canonical_skip_lines() {
+    for compiler in ["g++-13", "g++-14"] {
+        let dir =
+            crate::case_scratch::Scratch::in_test_root_or_temp(&format!("wp631-no-{compiler}"))
+                .unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        if let Some(path) = std::env::var_os("PATH") {
+            for entry_dir in std::env::split_paths(&path) {
+                let Ok(entries) = std::fs::read_dir(entry_dir) else { continue };
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if name == compiler || name == "g++" {
+                        continue;
+                    }
+                    let dst = bin.join(&name);
+                    if !dst.exists() {
+                        let _ = std::os::unix::fs::symlink(entry.path(), &dst);
+                    }
+                }
+            }
+        }
+        let out = proc::program(std::env::current_exe().unwrap())
+            .env("PATH", &bin)
+            .args(["wp631::wp631_the_value_that_only_gcc_changes", "--exact"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compiler}: stdout={stdout}\nstderr={stderr}");
+        let suffix = format!(": skipped: missing compiler {compiler}");
+        let lines: Vec<_> = stderr.lines().filter(|l| l.ends_with(&suffix)).collect();
+        assert!(
+            lines.len() == 1 && lines[0].contains("wp631_the_value_that_only_gcc_changes"),
+            "{compiler}: expected one canonical skip line on stderr:\nlines={lines:?}\nstdout={stdout}\nstderr={stderr}"
+        );
+    }
 }
 
 #[test]
-#[ignore = "needs g++-14; run after a change of a program"]
+#[ignore = "needs g++-13/g++-14; run after a change of a program"]
 fn wp631_the_values_with_gcc() {
-    let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14 on PATH");
-    exits(&all(), || linking(&gcc), |p| p.gcc);
+    let gccs = oracle::find_gcc_versions("wp631_the_values_with_gcc");
+    assert!(!gccs.is_empty(), "g++-13 or g++-14 on PATH");
+    for gcc in &gccs {
+        exits(&all(), || linking(gcc), |p| p.gcc);
+    }
 }

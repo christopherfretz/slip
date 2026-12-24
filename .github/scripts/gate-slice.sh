@@ -29,6 +29,19 @@
 set -euo pipefail
 job="$1"
 shift
+# Required test compilers enforced on the `test` and `kiln` slices (one list,
+# appended to SLIP_CI_REQUIRE_NO_SKIPS so a missing compiler fails the hosted
+# gate instead of skipping silently while local runs without them still pass).
+REQUIRED_TEST_COMPILERS=(g++-13 g++-14 clang++-19)
+for arg in "$@"; do
+  if [ "$arg" = "test" ] || [ "$arg" = "kiln" ]; then
+    for compiler in "${REQUIRED_TEST_COMPILERS[@]}"; do
+      SLIP_CI_REQUIRE_NO_SKIPS="${SLIP_CI_REQUIRE_NO_SKIPS:+${SLIP_CI_REQUIRE_NO_SKIPS}; }missing compiler ${compiler}"
+    done
+    export SLIP_CI_REQUIRE_NO_SKIPS
+    break
+  fi
+done
 out=.build/ci-out
 mkdir -p "$out"
 start="$(date +%s.%N)"

@@ -1,7 +1,7 @@
 //! WP-584. Where a run of the judged control ends: at the gate that it shares
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
-use super::built::{gcc, judged_texts, with_linker};
+use super::built::{gccs, judged_texts, with_linker};
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at};
@@ -62,11 +62,11 @@ fn values(standard: &str, run: &Run, overlay: &str, sources: i32, image: i32) {
     for unit in ["m.cpp", "b.cpp"].into_iter().filter(|unit| !changed.join(unit).exists()) {
         fs::copy(src.join(unit), changed.join(unit)).unwrap();
     }
-    let gcc = gcc("the overload of a macro site");
+    let gccs = gccs("the overload of a macro site");
     for (dir, value) in [(&src, sources), (&changed, image)] {
         let all = dir.join("all.cpp");
         fs::write(&all, "#include \"m.cpp\"\n#include \"b.cpp\"\n").unwrap();
-        for compiler in [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker)) {
+        for compiler in [oracle::oracle().link()].into_iter().chain(gccs.iter().map(with_linker)) {
             assert_eq!(code_at(standard, &run.root, compiler, &all), Some(value), "{standard}");
         }
     }

@@ -442,27 +442,25 @@ fn a_unit_that_does_not_change_keeps_the_finding_in_the_tree_form() {
 /// g++ too.
 #[test]
 fn the_exits_of_the_right_programs_with_clang() {
-    exits("friend-exits-lost", &[lost().into()], None);
+    exits("friend-exits-lost", &[lost().into()], &[]);
 }
 
-/// The first wrong program of each table, with both compilers.
+/// The first wrong program of each table, with clang and GCC 13/14.
 #[test]
 fn the_exits_of_a_wrong_program_of_each_table() {
-    let gcc = oracle::find_subject(&["g++", "g++-14"]);
-    if gcc.is_none() {
-        eprintln!("SKIP the_exits_of_a_wrong_program_of_each_table, g++ half: no g++ on PATH");
-    }
+    let gccs = oracle::find_gcc_versions("the_exits_of_a_wrong_program_of_each_table");
     let tables =
         [calls(), one_sided(), checks::programs(), initializers::programs(), shapes::refused()];
     let first = |table: Vec<Program>| vec![table.into_iter().find(|p| !p.right()).unwrap()];
-    exits("friend-exits-wrong", &tables.map(first), gcc.as_ref());
+    exits("friend-exits-wrong", &tables.map(first), &gccs);
 }
 
-/// The exits written here, with both compilers at every standard.
+/// The exits written here, with clang and GCC 13/14 at every standard.
 #[test]
-#[ignore = "needs g++-14; run after a change of a program"]
+#[ignore = "needs g++-13/g++-14; run after a change of a program"]
 fn the_exits_are_those_of_the_table() {
-    let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14 on PATH");
+    let gccs = oracle::find_gcc_versions("the_exits_are_those_of_the_table");
+    assert!(!gccs.is_empty(), "g++-13 or g++-14 on PATH");
     let all = [
         calls(),
         one_sided(),
@@ -472,30 +470,32 @@ fn the_exits_are_those_of_the_table() {
         shapes::refused(),
         shapes::accepted(),
     ];
-    exits("friend-exits", &all, Some(&gcc));
+    exits("friend-exits", &all, &gccs);
 }
 
-/// Compiles and runs both images of each program, with clang and with `gcc`.
-fn exits(name: &str, all: &[Vec<Program>], gcc: Option<&oracle::Subject>) {
+/// Compiles and runs both images of each program, with clang and with each GCC.
+fn exits(name: &str, all: &[Vec<Program>], gccs: &[oracle::Subject]) {
     let f = Fixture::new(name);
     let mut wrong = Vec::new();
     for p in all.iter().flatten() {
         for std in p.standards {
-            for (compiler, want) in [("clang++", p.clang), ("g++", p.gcc)] {
-                if compiler == "g++" && gcc.is_none() {
-                    continue;
-                }
+            let mut compilers: Vec<(String, Option<&oracle::Subject>, (u8, u8))> =
+                vec![("clang++".to_owned(), None, p.clang)];
+            for gcc in gccs {
+                compilers.push((gcc.path().display().to_string(), Some(gcc), p.gcc));
+            }
+            for (compiler, subject, want) in compilers {
                 let run = |image: &str| {
                     let source = f.write("m.cpp", &format!("{}{image}", p.dep));
                     let exe = f.path("m");
-                    let mut c = match compiler {
+                    let mut c = match subject {
                         // g++ finds the linker by PATH.
-                        "g++" => {
-                            let mut c = gcc.unwrap().command();
+                        Some(gcc) => {
+                            let mut c = gcc.command();
                             c.env("PATH", std::env::var_os("PATH").unwrap());
                             c
                         }
-                        _ => oracle::oracle().link(),
+                        None => oracle::oracle().link(),
                     };
                     c.env("TMPDIR", f.path(""));
                     c.args([&format!("-std={std}"), "-w", "-o"]).arg(&exe).arg(source);

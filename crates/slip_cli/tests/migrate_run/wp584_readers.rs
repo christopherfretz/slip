@@ -1,7 +1,7 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
-use super::built::{gcc, with_linker};
+use super::built::{gccs, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
@@ -329,13 +329,13 @@ fn wp584_an_enumerator_by_a_using_declaration_is_published() {
         ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
         ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
     ];
-    let gcc = gcc("an enumerator by a using-declaration");
+    let gcc_compilers = gccs("an enumerator by a using-declaration");
     for (name, declared, used) in programs {
         let main =
             format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
         let run = judge(name, &main, &[]);
         run.published();
-        if let Some(gcc) = &gcc {
+        for gcc in &gcc_compilers {
             for file in [run.root.join("src/m.cpp"), published(&run.root)] {
                 let code = code_at(STANDARD, &run.root, with_linker(gcc), &file);
                 assert_eq!(code, Some(7), "{name}: {}", file.display());

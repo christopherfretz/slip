@@ -3,19 +3,12 @@
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
-use std::io::Write as _;
 
 const EMPTY_BASE: &str = "template <class T> struct A {};\n";
 
 /// Clang 22, if the host has it. The judge is Clang 19.
 fn clang22() -> Option<oracle::Subject> {
-    let found = oracle::find_subject(&["clang++-22"]);
-    if found.is_none() {
-        // The test harness does not capture a direct write.
-        let said = "\nskipped: clang++-22: not on PATH\n";
-        std::io::stderr().write_all(said.as_bytes()).unwrap();
-    }
-    found
+    oracle::find_optional_subject("a qualifier after a member access", "clang++-22")
 }
 
 /// The published image of a program whose object is reached through a data member of a

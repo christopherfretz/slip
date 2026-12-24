@@ -18,18 +18,20 @@ runs:
         # clang-19 (clang++-19, clang-19), lld-19 (the linker below),
         # llvm-19 (llvm-config for Kiln's toolchain selection),
         # libc++-19-dev and libc++abi-19-dev, build-essential (gcc, g++ and
-        # libstdc++'s headers, make), patch, coreutils (df), git, python3,
-        # cmake, ninja-build, pkg-config; plus procps and time (the job's
-        # resource record) and e2fsprogs and mount (the volume that folds
+        # libstdc++'s headers, make), g++-13 (the GCC 13 value-test compiler
+        # alongside Debian trixie's g++-14), patch, coreutils (df), git,
+        # python3, cmake, ninja-build, pkg-config; plus procps and time (the
+        # job's resource record) and e2fsprogs and mount (the volume that folds
         # case, .github/scripts/folding-volume.sh).
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
-          ca-certificates curl git build-essential pkg-config patch coreutils \
+          ca-certificates curl git build-essential g++-13 pkg-config patch coreutils \
           python3 cmake ninja-build procps time \
           clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev e2fsprogs mount >/dev/null
         clang++-19 --version | head -1
         g++ --version | head -1
+        g++-13 --version | head -1
         cmake --version | head -1
     # The checkout and the kiln submodule were written by the runner's
     # user; the container runs as root, and git refuses a repository owned
