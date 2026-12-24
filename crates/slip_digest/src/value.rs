@@ -269,10 +269,17 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
                 s.uv(u64::from(alignment));
                 write_reflected_type(w, s, q);
             }
+            // The entity is a specialization's own declaration, so its key
+            // says which template it is of.
+            ReflectedEntity::Entity { entity, template: _ } => {
+                s.tag(value_kind::REFLECTION);
+                w.write_type(s, ty);
+                s.uv(u64::from(alignment)).uv(3);
+                w.write_ref(s, entity);
+            }
             // Any other reflection is unsupported (§12). The tag keeps the
             // stream well formed.
-            ReflectedEntity::Entity { .. }
-            | ReflectedEntity::Part { .. }
+            ReflectedEntity::Part { .. }
             | ReflectedEntity::Value(_)
             | ReflectedEntity::Object(_)
             | ReflectedEntity::MemberSpec(_)
@@ -305,16 +312,28 @@ pub(crate) fn write_reflected_type(w: &mut Walk<'_>, s: &mut Stream, q: QualType
     }
 }
 
-/// A `CXXReflectExpr` that names a type: the reflected type, or, while it
+/// A `CXXReflectExpr`: the reflected type or declaration, or, while a type
 /// is dependent, the written one with the alias `Ast::type_entity` gives.
 /// Every other operand is unsupported (§12).
 pub(crate) fn write_reflect_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
     if let Some(id) = ast.exprs.reflect_value(e) {
-        if let ReflectedEntity::Type(q) = ast.reflected_entity(id) {
-            s.uv(1);
-            write_reflected_type(w, s, q);
-            return;
+        match ast.reflected_entity(id) {
+            ReflectedEntity::Type(q) => {
+                s.uv(1);
+                write_reflected_type(w, s, q);
+                return;
+            }
+            ReflectedEntity::Entity { entity, template: _ } => {
+                s.uv(3);
+                w.write_ref(s, entity);
+                return;
+            }
+            ReflectedEntity::Part { .. }
+            | ReflectedEntity::Value(_)
+            | ReflectedEntity::Object(_)
+            | ReflectedEntity::MemberSpec(_)
+            | ReflectedEntity::Null => {}
         }
     } else if ast.exprs.reflect_dependent_name(e).is_none()
         && let Reflectee::Type(q) = ast.exprs.reflect_operand(e)
