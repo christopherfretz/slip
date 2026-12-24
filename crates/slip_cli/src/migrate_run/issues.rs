@@ -106,6 +106,16 @@ impl Issue {
         Value::Object(fields)
     }
 
+    /// What a written name denoted before the edits, if it denotes another
+    /// declaration in the image.
+    pub fn named(&self) -> Option<Digest> {
+        let other = self.evidence.get("why").and_then(Value::as_str) == Some("denotes_other");
+        match self.source {
+            Source::Spelling { key, .. } if other => Some(key),
+            _ => None,
+        }
+    }
+
     /// A declaration which is not itself a namespace unit may name its
     /// unique recorded owner. Never take every subject of an opening.
     pub fn attribute(&mut self, fold: &FoldOutput, overlay: &Overlay, set: &super::EditSet) {

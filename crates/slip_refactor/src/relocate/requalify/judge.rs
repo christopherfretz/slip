@@ -44,14 +44,18 @@ pub struct JudgeSite {
     pub candidates: Vec<JudgeCandidate>,
 }
 
-/// The rooted spelling of a site whose claim renames the written qualifier.
-/// The judged search tries it once the image refutes the claim there. No
-/// binding is promised, so there is none to check: the image alone decides.
+/// A spelling that the judged search tries once the image refutes the claim
+/// at a site: the rooted one where the claim renames the written qualifier, or
+/// the full name of what a kept name found. No binding is promised, so there is
+/// none to check: the image alone decides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NextRung {
     pub file: FileRef,
     pub lo: u32,
     pub hi: u32,
+    pub rung: JudgeRung,
+    /// The claim keeps the name as written.
+    pub kept: bool,
     pub text: Vec<u8>,
 }
 
@@ -153,6 +157,17 @@ impl Offer {
             .collect();
         Self { start: JudgeRung::Keep, candidates }
     }
+
+    /// The spellings from the global namespace, without the one that is
+    /// `written` already.
+    pub(super) fn full_names(&self, written: &[u8]) -> Vec<(JudgeRung, Vec<u8>)> {
+        let full = self.candidates.iter().filter(|c| c.rung >= JudgeRung::Full);
+        full.filter_map(|c| match &c.action {
+            JudgeAction::Replace(text) if text != written => Some((c.rung, text.clone())),
+            _ => None,
+        })
+        .collect()
+    }
 }
 
 #[cfg(test)]
@@ -187,5 +202,31 @@ mod tests {
         });
         assert_eq!(offer.start, JudgeRung::Full);
         assert_eq!(offer.candidates, [full, rooted]);
+    }
+
+    #[test]
+    fn the_full_names_leave_out_what_is_written_and_what_is_relative() {
+        let expected =
+            ExpectedBinding { key: Digest([1; 32]), requirement: Requirement::Role(Role::Expr) };
+        let candidate = |rung, action| JudgeCandidate {
+            rung,
+            action,
+            expected,
+            check: JudgeCertificate::Post(PostReason::UnrootedFull),
+        };
+        let write = |rung, text: &str| candidate(rung, JudgeAction::Replace(text.into()));
+        let offer = Offer {
+            start: JudgeRung::Keep,
+            candidates: vec![
+                candidate(JudgeRung::Keep, JudgeAction::Keep),
+                write(JudgeRung::Relative, "f"),
+                write(JudgeRung::Full, "a::f"),
+                write(JudgeRung::Rooted, "::a::f"),
+            ],
+        };
+        let [full, rooted] =
+            [(JudgeRung::Full, "a::f"), (JudgeRung::Rooted, "::a::f")].map(|(r, t)| (r, t.into()));
+        assert_eq!(offer.full_names(b"f"), [full, rooted.clone()]);
+        assert_eq!(offer.full_names(b"a::f"), [rooted]);
     }
 }

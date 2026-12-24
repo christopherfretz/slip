@@ -106,6 +106,8 @@ struct Entry {
     candidates: BTreeMap<Rung, u32>,
     subjects: BTreeSet<Digest>,
     reasons: BTreeSet<Reason>,
+    /// A reader proposes another text than the original.
+    written: bool,
 }
 
 /// Collects proposals in any observer order, keeping one copy of a rung.
@@ -180,6 +182,17 @@ impl Proposals {
     }
 
     pub fn add(&mut self, proposal: Proposal) {
+        let writes = !proposal.rungs.is_empty();
+        self.put(proposal).written |= writes;
+    }
+
+    /// Texts for a name that its reader keeps. The original bytes come before
+    /// them, unless a reader refuses the site or proposes another text.
+    pub fn add_after_original(&mut self, proposal: Proposal) {
+        self.put(proposal);
+    }
+
+    fn put(&mut self, proposal: Proposal) -> &mut Entry {
         let Proposal { site, rungs, subjects, unit } = proposal;
         if !unit.is_empty() {
             self.tie(std::iter::once(&site).chain(&unit));
@@ -189,6 +202,7 @@ impl Proposals {
         for (rank, rung) in rungs {
             entry.candidates.entry(rung).and_modify(|r| *r = (*r).min(rank)).or_insert(rank);
         }
+        entry
     }
 
     /// A reader's refusal can make another reader's keep alternatives
@@ -303,8 +317,11 @@ impl Proposals {
         let mut unwritable = BTreeMap::new();
         let mut units: BTreeMap<Digest, Vec<Site>> = BTreeMap::new();
         for (site, entry) in self.entries {
-            let Entry { mut candidates, subjects, reasons } = entry;
-            let Base { rank, start } = base(&site, &reasons);
+            let Entry { mut candidates, subjects, reasons, written } = entry;
+            let Base { mut rank, start } = base(&site, &reasons);
+            if !written && reasons.is_empty() && !candidates.is_empty() {
+                rank = 0;
+            }
             candidates.insert(Rung::Base, rank);
             let mut rungs: Vec<_> = candidates.into_iter().map(|(r, p)| (p, r)).collect();
             rungs.sort_unstable_by(|(pa, a), (pb, b)| {

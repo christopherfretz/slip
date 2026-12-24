@@ -97,7 +97,7 @@ namespace legacy { int y() { return p() + k() - 8; } }\n",
     },
     Program {
         name: "read-only-function",
-        main: "#include \"dep/dep.h\"\nnamespace ext { inline int a() { return 4; } }
+        main: "#include \"dep/dep.h\"\nnamespace ext { inline namespace v { inline int a() { return 4; } } }
 namespace legacy { int u() { return ext::a(); } }\n// apart\n// apart
 namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
@@ -109,7 +109,7 @@ int main() { return legacy::u() + legacy::k(); }\n",
     Program {
         name: "read-only-enum",
         main: "#include \"dep/dep.h\"
-namespace ext { enum E { a = 4 }; }
+namespace ext { inline namespace v { enum E { a = 4 }; } }
 namespace legacy { int u() { return static_cast<int>(ext::a); } }\n// apart\n// apart
 namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
