@@ -2328,7 +2328,13 @@ fn after(homes: &[(&[Option<u8>], bool)]) -> PlacedEntity {
         stands_for: ns.iter().map(|n| n.map(key)).collect(),
         defines,
     });
-    PlacedEntity { key: key(1), class: Declared, file: b"a.h".to_vec(), homes: homes.collect() }
+    PlacedEntity {
+        key: key(1),
+        class: Declared,
+        file: b"a.h".to_vec(),
+        homes: homes.collect(),
+        told: true,
+    }
 }
 
 /// spec/verify.md §4.6: one length, and at each position a namespace the
@@ -2361,6 +2367,34 @@ fn s4_6_an_entity_without_a_list_is_a_global_one() {
     for homes in [&[(&[Some(1)][..], true)][..], &[(&[None], false), (&[Some(1)], true)]] {
         assert_eq!(homes_differ(&[], &[after(homes)]).len(), 1);
     }
+}
+
+/// spec/verify.md §4.6: without a line for a namespace or the entity, one
+/// that has one home before and one after may have moved. A second home on
+/// either side is compared as ever.
+#[test]
+fn s4_6_an_entity_that_no_line_speaks_of_may_move() {
+    let (one, two) = (Some(1), Some(2));
+    let agrees = |pre: &[CEntity], homes: &[(&[Option<u8>], bool)], told| {
+        homes_differ(pre, &[PlacedEntity { told, ..after(homes) }]).is_empty()
+    };
+    let single = [before(&[(one, true)])];
+    for (pre, to) in [(&single[..], two), (&single, None), (&[], two)] {
+        assert!(agrees(pre, &[(&[to], true)], false));
+        assert!(!agrees(pre, &[(&[to], true)], true));
+        // A namespace without a determinate key, and a second one.
+        assert!(!agrees(pre, &[(&[], true)], false));
+        assert!(!agrees(pre, &[(&[to], true), (&[Some(3)], false)], false));
+    }
+    assert!(!agrees(&single, &[(&[two], false)], false));
+    let unkeyed = CHome { namespace: Some(slip_model::Digest([0; 32])), defines: true };
+    let unkeyed = [CEntity { key: key(1), homes: vec![unkeyed] }];
+    assert!(!agrees(&unkeyed, &[(&[two], true)], false));
+    let pair = [before(&[(one, true), (two, false)])];
+    assert!(agrees(&pair, &[(&[one], true), (&[two], false)], false));
+    assert!(!agrees(&pair, &[(&[one], true)], false));
+    assert!(!agrees(&pair, &[(&[Some(3)], true), (&[two], false)], false));
+    assert!(!agrees(&pair, &[(&[two], true), (&[one], false)], false));
 }
 
 /// spec/verify.md §4.6: the finding has the entity's key and file, is one

@@ -184,6 +184,7 @@ fn c_homes_of_a_walk() {
             .iter()
             .map(|&(s, defines)| PlacedHome { stands_for: s.to_vec(), defines })
             .collect(),
+        told: false,
     };
     let global = placed(d(1), &[(&[None], true)]);
     assert_eq!(section(std::slice::from_ref(&global)), None);

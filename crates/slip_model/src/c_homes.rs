@@ -44,6 +44,9 @@ pub struct PlacedEntity {
     pub class: GroupClass,
     pub file: Vec<u8>,
     pub homes: Vec<PlacedHome>,
+    /// The declaration says where the entity is declared: it has a rule for
+    /// a namespace, or a line for the entity.
+    pub told: bool,
 }
 
 /// The `c_homes` section of an image digested without rules, whose homes

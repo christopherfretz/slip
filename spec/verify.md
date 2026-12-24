@@ -3587,6 +3587,11 @@ for, and both or neither hold the definition. An entity without a list in
 the map shard agrees when every home of the post-image stands for the global
 namespace. A home without a determinate key stands for nothing.
 
+One entity may move without a rule that says so: where the declaration has no
+rule for a namespace and no line for the entity (a rule or a stayer), and one
+namespace declares it before and one after, only the definition is compared,
+because no second declaration exists for a name to find instead of the first.
+
 An entity of the pre-image whose lists do not agree is a `changed` finding
 with its key and file, and with neither digest: the two units may be equal.
 A `changed` finding of its digest is kept as it is, one per key. No line of

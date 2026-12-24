@@ -2165,7 +2165,7 @@ fn run_decided<R>(
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
     // After the counting, which its keys are no use for.
-    let c_homes = crate::c_homes::collect(&mut w, &written, counting.as_ref());
+    let c_homes = crate::c_homes::collect(&mut w, &written, counting.as_ref(), kept);
     let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
