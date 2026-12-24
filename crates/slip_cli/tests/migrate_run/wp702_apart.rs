@@ -46,7 +46,7 @@ pub(super) fn check(program: &Program, stays: &[&str], movers: u64, value: i32) 
 type Case =
     (&'static str, &'static str, &'static str, &'static str, &'static [&'static str], u64, i32);
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     // An operator call.
     (
         "operator",
@@ -298,6 +298,25 @@ inline int beside() { return 3; }
         &[],
         3,
         63,
+    ),
+    // The lookup of a function that stays is broken as well, and a qualified
+    // name in the macro cures it. That image is accepted, so `take` moves.
+    (
+        "accepted",
+        "#define SEND(E) take(E)
+namespace legacy {
+struct Arg { int v; };
+inline int take(const Arg &a) { return a.v; }
+inline int beside() { return 3; }
+}
+",
+        "namespace legacy { inline int inside() { return SEND(Arg{2}); } }
+int main() { return legacy::inside() * 10 + legacy::beside(); }
+",
+        "stay legacy::inside\nstay legacy::Arg\n",
+        &[],
+        2,
+        23,
     ),
 ];
 
