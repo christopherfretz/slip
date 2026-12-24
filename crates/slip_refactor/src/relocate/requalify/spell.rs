@@ -413,7 +413,7 @@ pub(super) fn split_lookup_spelling(
             }
             answer => answer.map(|prefix| (prefix, false)),
         }
-        .map_err(|_| R::MacroSplitKilnRefused)?;
+        .map_err(|e| { t757(&format!("  kiln {e:?}")); R::MacroSplitKilnRefused })?;
     let symbols = ask.unit.ast().symbols();
     let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
     let candidate = BuiltSpelling::certified(
@@ -499,6 +499,38 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         return None;
     }
     exact_binding(ask, keys)
+}
+
+pub(super) fn x757(c: char) -> bool {
+    std::env::var("X757").is_ok_and(|v| v.contains(c))
+}
+
+/// Throwaway: the binding of a namespace-level name whose terminal is a dependent member.
+fn anchor_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+    if !x757('a') || ask.anchor == ask.terminal {
+        return None;
+    }
+    let row = ask.unit.ast().written_refs.get(ask.anchor);
+    if row.flags & INCOMPLETE_BINDING != 0 {
+        return None;
+    }
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    let anchor = anchor_piece(ask, keys, false).ok()?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
+    match anchor.piece {
+        Piece::Spelled { key, .. } => {
+            Some(ExpectedBinding { key, requirement: Requirement::Role(row.role) })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn t757(text: &str) {
+    use std::io::Write as _;
+    if let Some(p) = std::env::var_os("T757") {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
+        writeln!(f, "{text}").unwrap();
+    }
 }
 
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
@@ -588,6 +620,10 @@ pub(super) fn refused_spellings(
     why: Why,
 ) -> Option<super::judge::Offer> {
     let refs = &ask.unit.ast().written_refs;
+    {
+        let (a, t) = (refs.get(ask.anchor), refs.get(ask.terminal));
+        t757(&format!("refused_spellings site {:?} tier {:?} head {} why {:?} anchor {:?} role {:?} flags {:#x} terminal {:?} role {:?} flags {:#x}", ask.site, ask.tier, ask.head, why, ask.anchor, a.role, a.flags, ask.terminal, t.role, t.flags));
+    }
     if ask.tier != Tier::File
         || ask.head
         || [ask.anchor, ask.terminal]
@@ -596,7 +632,9 @@ pub(super) fn refused_spellings(
     {
         return None;
     }
-    let expected = exact_binding(ask, keys)?;
+    let expected = exact_binding(ask, keys).or_else(|| anchor_binding(ask, keys));
+    t757(&format!("  exact_binding {}", expected.is_some()));
+    let expected = expected?;
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     if components.len() != ask.qualifiers.len() + 1 {
         return None;
@@ -614,7 +652,9 @@ pub(super) fn refused_spellings(
             spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
             check: SpellingCheck::Post { expected, reason },
         };
-        spellings.push((rung, checked(ask, candidate)));
+        let got = checked(ask, candidate);
+        t757(&format!("  offer {rung:?} {:?}", got.as_ref().map(|c| match &c.spelling { Spelled::Replace(r) => r.bytes().map(|b| String::from_utf8_lossy(&b).into_owned()), _ => None })));
+        spellings.push((rung, got));
     };
     if let Ok((lead, path)) = reroot(ask, global) {
         add(JudgeRung::Reroot, lead, path);
@@ -1989,6 +2029,7 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
+    t757(&format!("admit_moved {:?} -> {result:?} expected {expected:?}", image.iter().map(|&s| ast.symbols().as_str(s)).collect::<Vec<_>>()));
     let child_opening = |opening: DeclId| match rehome.as_slice() {
         [(child, _)] => ast.primary_context(opening) == ast.primary_context(*child),
         _ => false,

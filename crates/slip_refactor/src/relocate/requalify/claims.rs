@@ -688,12 +688,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
                 let planned = spell::spell(ask, keys, rung, side, view);
                 retry_split_lookup(planned, ask.site, notes, || {
+                    spell::t757(&format!("  retry {:?} split_site {} session {}", ask.site, spell::split_lookup_site(ask), match retained_session(false) { Ok(None) => "none".to_owned(), Ok(Some(Ok(_))) => "yes".into(), Ok(Some(Err(e))) => format!("refused {e:?}"), Err(e) => format!("err {e}") }));
                     if spell::split_lookup_site(ask)
                         && let Some(Ok(session)) = retained_session(false)?
                     {
-                        return Ok(
-                            spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
-                        );
+                        let r = spell::split_lookup_spelling(ask, keys, session, judge_enabled);
+                        spell::t757(&format!("  split_lookup_spelling -> {:?}", r.as_ref().map(|_| ())));
+                        return Ok(r.ok());
                     }
                     if ask.terminal == ask.anchor
                         && ast.written_refs.get(ask.terminal).role == RefRole::UsingDirective
