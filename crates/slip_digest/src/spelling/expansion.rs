@@ -8,10 +8,9 @@ use slip_model::keys::{Key, Name, Parent};
 use slip_model::overlay::Overlay;
 
 use super::{
-    Body, Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, KeyKind, Loc,
-    MarkableEdit, ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, def_bodies,
-    expected_defs, expected_expansions, ranges, takes_part, text_is_bytes, whole_written_range,
-    written,
+    Body, Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, Loc, MarkableEdit,
+    ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, def_bodies, expected_defs,
+    expected_expansions, ranges, takes_part, text_is_bytes, whole_written_range, written,
 };
 use crate::relax_str::RelaxSide;
 
@@ -178,6 +177,9 @@ fn anchors(
         let (file, start) = sm.offset_of(spelling)?;
         let (end_file, end) = sm.offset_of(unit.token_end(spelling)?)?;
         let path = (input.subject_path)(file);
+        // Kiln ends a token in the file it starts in and after its start, so
+        // the first two refuse only a location that names no token. A file
+        // without a path fails the whole walk of a job (`map::with_input`).
         if end_file != file
             || start >= end
             || !text_is_bytes(sm, file)
@@ -235,6 +237,8 @@ fn image(
 ) -> ExpansionClaims {
     let unit = check.unit;
     let input = check.input;
+    // The jobs parse with both records if a body has an edit. Without them
+    // there are no names to read, and no call answers.
     if edits.is_empty()
         || !written::recorded(unit)
         || !std::ptr::eq(unit.ast(), input.ast)
@@ -246,13 +250,13 @@ fn image(
     let mut by_end = HashMap::<_, Vec<_>>::new();
     for m in edits {
         let (lo, hi) = m.range(side);
-        if !m.file.is_empty() && lo < hi {
-            by_end.entry((m.file.as_slice(), hi)).or_default().push((lo, m));
-        }
+        by_end.entry((m.file.as_slice(), hi)).or_default().push((lo, m));
     }
     let mut paths = HashMap::new();
     let mut answers = HashMap::new();
     let mut observe = |span, role, reference: Option<&written::WrittenRef>| {
+        // `slip_kiln` leaves out the two roles that do not take part. Rule 1
+        // asks all the same, so that a new role is decided in one place.
         if !takes_part(role) {
             return;
         }
@@ -270,6 +274,10 @@ fn image(
                 continue;
             };
             let origin = written::origin(unit, r.referent);
+            // Kiln gives a range the tier of a body only if both its ends are
+            // written in one replacement list. The last token of the whole
+            // name is `span`, so the file and the end then agree. A name
+            // written in two definitions has another tier or no range.
             if role != Role::Expr
                 || !matches!(
                     input.ast.decls.get(origin).kind(),
@@ -286,9 +294,9 @@ fn image(
                 continue;
             }
             answer.participates = true;
-            if let Some(exp) = body_ref(unit, r, false).and_then(|b| b.exp)
-                && text_is_bytes(input.sm, fr.file)
-            {
+            // Kiln names an expansion for a token of a body. Without one the
+            // record is broken, and the call must not get lost.
+            if let Some(exp) = body_ref(unit, r, false).and_then(|b| b.exp) {
                 answer.rows.entry(exp).or_default().push(origin);
             } else {
                 answer.invalid = true;
@@ -325,10 +333,9 @@ fn image(
 // A reader may call only a sibling overload of the sampled witness. Prove
 // that witness is a real declaration of the same name and owner in this
 // parse. Never infer membership from a spelling or the selected key alone.
+// The callers have asked for the kind of the declaration.
 fn function(key: &Key) -> bool {
-    matches!(key.kind, KeyKind::Function | KeyKind::FunctionTemplate)
-        && matches!(key.name, Name::Identifier(_))
-        && matches!(key.parent, Parent::Root | Parent::Unit(_))
+    matches!(key.name, Name::Identifier(_)) && matches!(key.parent, Parent::Root | Parent::Unit(_))
 }
 
 fn witness(check: &mut Check<'_, '_>, origin: DeclId, family: &Key, want: Digest) -> bool {
@@ -386,6 +393,8 @@ fn selections(
             }
             if overlay.is_some() {
                 let k = check.keys.key(origin).map_err(|_| at.failure("unknown family", None))?;
+                // The calls end at the same bytes, so their names are equal.
+                // A family is a name and an owner, and both are asked.
                 if !function(&k)
                     || family
                         .as_ref()
@@ -397,6 +406,7 @@ fn selections(
                     );
                 }
                 family.get_or_insert((k, origin));
+                // Saves the search of `witness`, which would find this one.
                 sampled |= key == m.key;
             }
         }
