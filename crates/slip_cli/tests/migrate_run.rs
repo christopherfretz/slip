@@ -3436,6 +3436,8 @@ mod using_enum;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
+#[path = "migrate_run/header_included_twice.rs"]
+mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
