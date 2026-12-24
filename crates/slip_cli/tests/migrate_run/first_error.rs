@@ -233,6 +233,8 @@ fn waits_for_wp756_a_list_in_a_file_holds_back_all() {
     program.check();
 }
 
+const PICK: &str = "diagnostic: legacy::pick(legacy::Kind)";
+
 /// Lists that must not be written for one of their uses: a value of the image
 /// would change, or a name would find another class. Each is judged, and no
 /// image is published in which it does.
@@ -258,6 +260,17 @@ LIST(ROW)
             List::Own.each("inline int call##C(Box<C> b) { return id##C() + b.p->n; }")
         ),
     );
+    // The enumerators and the cases of a `switch` are the rows of the list.
+    let switch = |case: &str| {
+        let [kinds, cases] = ["K##C,", case].map(|row| List::Own.each(row));
+        let rest = format!(
+            "{COUNT}enum Kind {{\n{kinds}KEnd }};
+inline int pick(Kind k) {{ switch (k) {{\n{cases}default: return 0; }} }}\n"
+        );
+        List::Own.header("", ALIAS, &rest)
+    };
+    let [pasted, scoped] =
+        ["case K##C: return 30 + C().n;", "case Kind::K##C: return 30 + C().n;"].map(switch);
     // The list is in the old and in the new namespace.
     let both = format!(
         "{}namespace acme {{\n{}}}\n",
@@ -277,11 +290,32 @@ LIST(ROW)
     let taken = "diagnostic: no matching function for call to 'count': all that m.cpp reads: \
                  legacy::TempLeaf; legacy::TempNode; legacy::apart(); \
                  legacy::count(legacy::Box<legacy::Node>, legacy::Box<legacy::Leaf>)";
+    let kinds_left = "diagnostic: use of undeclared identifier 'KNode': all that m.cpp reads: \
+                      legacy::Kind; legacy::apart(); \
+                      legacy::count(legacy::Box<legacy::Node>, legacy::Box<legacy::Leaf>)";
     for (name, dep, header, first, value, stays, moved) in [
         ("read-only", read_only, &from_dep, "", 20, &[ALIASES][..], [2, 2]),
         ("both", "", &both, "acme::Node().n + ", 25, &[ALIASES], [2, 2]),
         ("string", "", &string, "legacy::sizeNode({&n}) + ", 26, &[ALIASES, sizes], [2, 2]),
         ("paste", "", &paste, "legacy::callNode({&n}) + ", 24, &[ALIASES, calls, ids_left], [0, 0]),
+        (
+            "switch",
+            "",
+            &pasted,
+            "legacy::pick(legacy::KLeaf) + ",
+            52,
+            &[ALIASES, PICK, kinds_left],
+            [0, 0],
+        ),
+        (
+            "switch-scoped",
+            "",
+            &scoped,
+            "legacy::pick(legacy::KLeaf) + ",
+            52,
+            &[ALIASES, PICK],
+            [3, 3],
+        ),
         ("taken", same, &plain, "", 20, &[taken], [0, 0]),
         ("taken-one", one, &plain, "", 20, &[ALIASES], [2, 0]),
     ] {
