@@ -1986,6 +1986,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `--max-rounds`;
   - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
+  - **Selection in judged modes.** A judged run (`--judged-control` or
+    `--site-ladders`) requires every command of the compilation database (or
+    `--plan`) to be selected, because an unselected command may read an owned
+    file. When `--only` or `--limit` leaves any command out, `migrate run`
+    stops before the round-0 survey with exit status `2`, names the count of
+    unselected commands and the first one, tells the caller to pass the whole
+    database without `--only` (or `--limit`) and choose what may change with
+    `--owned`, and writes `stop_reason: "incomplete_verification"` with
+    `rounds_run: 0` (never `verify_rejected` and never a `0 judgment(s)`
+    verdict) in the summary. Complete selections written with `--only` matching
+    every command, multiple `--db` files, duplicate commands for one file, or
+    `--owned` alone proceed as usual.
 
   The target registry can supply an inherited integer `residue_budget`,
   including explicit zero. An absent budget leaves the flag omitted and

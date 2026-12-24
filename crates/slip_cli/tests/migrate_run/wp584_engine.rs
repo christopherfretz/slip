@@ -2,7 +2,7 @@
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
 use super::built::{gcc, judged_texts, with_linker};
-use super::wp438_judge::{run_configured, run_with_standard};
+use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp584_compilers::code_at;
@@ -215,30 +215,66 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
 }
 
 /// `b.cpp` is in the database and not in the run, so nothing is known of it.
-/// The search does not start.
+/// The run stops before the survey with exit status 2.
 #[test]
 fn wp584_a_run_without_every_reader_judges_nothing() {
     let root = test_root("wp584-only");
-    let main = "namespace legacy { int k() { return 7; } }\nint main() { return legacy::k(); }\n";
-    let options = ["--judged-control", "--only", "m.cpp"];
-    let summary = run_configured(&root, "", main, "", &[], &options, |db| {
-        let out = root.join("out");
-        fs::create_dir(&out).unwrap();
-        fs::write(out.join("b.cpp"), "int g() { return 0; }\n").unwrap();
-        let raw = fs::read_to_string(db).unwrap();
-        let src = root.join("src/m.cpp");
-        let entry = raw.trim().trim_matches(['[', ']']);
-        let other = entry.replace(src.to_str().unwrap(), out.join("b.cpp").to_str().unwrap());
-        assert_ne!(entry, other);
-        fs::write(db, format!("[{entry},{other}]")).unwrap();
-    });
+    let src = root.join("src");
+    let out = root.join("out");
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&out).unwrap();
+    fs::write(
+        src.join("m.cpp"),
+        "namespace legacy { int k() { return 7; } }\nint main() { return legacy::k(); }\n",
+    )
+    .unwrap();
+    fs::write(out.join("b.cpp"), "int g() { return 0; }\n").unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let raw = fs::read_to_string(&db).unwrap();
+    let entry = raw.trim().trim_matches(['[', ']']);
+    let other =
+        entry.replace(src.join("m.cpp").to_str().unwrap(), out.join("b.cpp").to_str().unwrap());
+    assert_ne!(entry, other);
+    fs::write(&db, format!("[{entry},{other}]")).unwrap();
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judged-control",
+        "--only",
+        "m.cpp",
+    ]);
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 2, "stdout={stdout}\nstderr={stderr}");
+    assert!(stderr.contains("incomplete_verification"), "{stderr}");
+    assert!(stderr.contains("1 of 2 command(s) of the database not selected"), "{stderr}");
+    assert!(stderr.contains("b.cpp"), "{stderr}");
+    assert!(!stdout.contains("0 judgment(s)"), "{stdout}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
-    let c = control(&summary);
-    assert_eq!(get_str(c, "why"), Some("incomplete_verification"));
-    assert_eq!(get_u64(c, "judgments"), Some(0));
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(0));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    let text = fs::read_to_string(root.join("stdout")).unwrap();
-    assert!(text.contains("no image: incomplete_verification\n"), "{text}");
+    assert!(!root.join("final.patch").exists());
+    let shards = root.join("store/shards");
+    assert!(
+        !shards.exists() || fs::read_dir(&shards).unwrap().next().is_none(),
+        "no survey shard may be written on partial selection"
+    );
 }
 
 /// On these programs both searches converge. They publish the same bytes, so
