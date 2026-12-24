@@ -2728,6 +2728,83 @@ the difference the unit is on both sides and differs
 (`crates/slip_digest/tests/differ/_/resolved-spec-observed-both-sides`,
 `resolved-spec-addr-deferred`, `resolved-spec-addr-deferred-dtor-member`).
 
+**Known wrong: where the compilers differ.** A stated limit. Verify judges by
+the front end's reading, which follows Clang. GCC also looks a name up where
+Clang does not: behind an operand that failed, and at the end of the unit,
+where it instantiates a function that Clang instantiated at its first use. A
+function that only such a lookup finds can change a value with GCC alone, and
+no unit records that lookup. If a failed attempt has a row that names the
+namespace of a class that moves, and a read-only file opens the destination of
+that class, the attempt differs for that reason alone (`digest.md` §2.5) and
+refuses the image, unless the selection it fed is shown unchanged (below).
+Otherwise nothing refuses the image, also when one attempt holds the whole of
+the lookup.
+
+The known forms are in the table, all of them constructed programs. In each a
+read-only file declares the function. But for the last three rows, Clang 19
+keeps the value 7, and GCC 13 and GCC 14 change it as the table says. The value
+changes for one of three reasons:
+
+- *trying*: the check has the same answer, but to try a candidate has an effect
+  of its own. It instantiates the class of the parameter, and that defines a
+  friend function, or starts a static member whose initializer has a side
+  effect. Without that device the value stays with every compiler.
+- *check*: the check itself has another answer with GCC, and nothing else is
+  needed.
+- *list*: the check has another answer with GCC, but not for a name: both
+  compilers find the function. `{}` reaches the class of its parameter only by
+  an explicit constructor. GCC counts that candidate and finds the call
+  ambiguous ([over.match.list]/1, CWG 2856), and Clang drops it.
+
+| The function | The lookup | GCC | Reason | Published by | Program |
+|---|---|---|---|---|---|
+| in the namespace the class leaves, and nothing opens the destination | behind an operand that failed | 50, 7 | trying | every mode | `source` |
+| the same, declared behind the use | at the end of the unit | 9, 7 | check | every mode | `source_late` |
+| in the destination of a second `relocate` line, and nothing opens that of the first | behind an operand that failed | 7, 50 | trying | no mode: a run takes one pair of names | `second_opened` |
+| in the destination, declared before the use | at the end of the unit, for a class of another namespace that is incomplete at the use. The unit completes it behind the use, with a base that moves, and only then the destination is an associated namespace | 7, 9 | check | every mode | `other_class` |
+| in the destination, declared behind the use | at the end of the unit, in the return type of a function template that is tried | 7, 9 | check | every mode | `deduction` |
+| the same | at the end of the unit, in a `requires` expression of a function body | 7, 9 | check | every mode | `requires` |
+| the same | at the end of the unit, in an attempt that another one asks for: a partial specialisation, an alias template | 7, 9 | check | every mode | `later_class`, `later_alias` |
+| in the destination | behind an operand that failed in an attempt of its own: an alias template, also with the lookup in a call of a function template, a default argument of a class template | 7, 50 | trying | every mode | `alias`, `alias_and_call`, `class_default` |
+| the same | behind an operand that failed, in a deduction: a return type, an array bound, a default template argument, a `noexcept` in a parameter's type | 7, 50 | trying | every mode | `return_type`, `array_bound`, `template_default`, `noexcept` |
+| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | behind an operand that failed | 7, 50 | trying | every mode | `ordinary_lookup` |
+| in the destination, with a function of the moving namespace beside it | none that the compilers do differently | 7, 50 | list | every mode | `explicit_constraint`, `explicit_deduction` |
+| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | no mode | `ordinary_lookup_start` |
+| in the namespace the class leaves | the same | 50, 7, and so Clang | trying | no mode | `source_start` |
+| in the destination, declared before the use | none that the compilers do differently: the checks of `deduction`, `requires`, `later_class` and `later_alias` | 7, 9, and so Clang | check | no mode | `deduction_first` and so on |
+
+"Every mode" is the ordinary one, the site ladders and the judged engine. An
+inventory of the associated namespaces does not show the two forms of ordinary
+lookup. Verify refuses the last three rows with a definite finding, so no mode
+publishes them (`migrate.md`, the publication gate): in two of them one image
+only defines the static member (`derived_only_post`, `derived_only_pre`).
+
+The ordinary mode alone publishes one more form, as *published, not verified*. In
+a `requires` clause or a concept, an operand names something undeclared, and the
+lookup is behind it. Such a row is always indeterminate
+(`substitution/row-unresolved`), so no finding decides. A read-only file declares
+the function in the destination. GCC tries it, 7 and 50, and Clang does not. The
+ladders and the engine publish nothing there (`requires_clause`, `concept`).
+
+A `constexpr` variable can have two values without a move and without a lookup
+that fails. A function template has `static constexpr int s =
+__builtin_constant_p(f());`, and `f` is a `constexpr` function that the unit
+defines behind the first use of the template. Clang 19 and 22 give 1, and so
+the front end; GCC 13 and 14 give 0, and GCC 16.1 is reported to do so. Nothing
+in the digest says that the compilers disagree, and an image with the same units
+is verified. If a move makes the name find such an `f`, the units differ and
+verify refuses the image (`two_values`, `two_values_moved`).
+
+The programs are in `slip_cli`'s `tests/common/failed_lookup.rs`, and a module
+`failed_lookup` of `verify` and of `migrate_run` pins them
+(`known_wrong_gcc_looks_a_name_up_where_clang_does_not*`,
+`a_trial_with_a_side_effect_is_not_published`,
+`a_check_that_flips_with_every_compiler_is_not_published`,
+`known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide`,
+`a_constant_that_asks_for_a_later_definition_has_two_values`,
+and for `second_opened`
+`a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
+
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 
@@ -5504,6 +5581,16 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   `known_lost_right_programs_with_a_directive_into_an_opened_namespace`,
   `wp611_known_loss_a_directive_into_a_namespace_that_a_dependency_opens`,
   `rules/views/b1-block-scope`.)
+
+- **A failed lookup in a namespace that a dependency also opens** (WP-753). A
+  right image is refused if a failed substitution looks a name up in the
+  namespaces of a class that moves and a read-only file opens its destination,
+  whatever that file declares there (`digest.md` §2.5), unless §4 step 3 shows
+  the selection unchanged. Since WP-609 the ordinary mode does not publish such
+  an image either, unless the row is indeterminate and what is recorded of it is
+  the same. Many wrong images are refused for this reason only, so a rule that
+  accepts the right ones must tell them apart (`slip_cli` `verify` and
+  `migrate_run`, `failed_lookup`).
 
 - **A function that is indeterminate for another reason** (WP-602), such as
   one with an array of variable bound (`VariableArray`). Verify answers
