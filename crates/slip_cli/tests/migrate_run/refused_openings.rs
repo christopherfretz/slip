@@ -70,12 +70,12 @@ fn includes(after_table: bool) -> String {
 
 /// The published `a.h`: its opening is split round `stays`, and what stood
 /// before and after it is in the new namespace.
-fn split(after_table: bool, [before, stays, after]: [&str; 3]) -> Option<String> {
+fn split(after_table: bool, [before, stays, after]: [&str; 3]) -> String {
     let (includes, stays) = (includes(after_table), stays.trim_end());
-    Some(format!(
+    format!(
         "{includes}namespace acme {{\n{before}}} namespace legacy {{ {stays} }} \
          namespace acme {{\n{after}}}\n"
-    ))
+    )
 }
 
 /// `a.h` holds `body` in one opening. `after_table` puts the table before it.
@@ -290,7 +290,7 @@ fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2], o
 }
 
 /// Every mode publishes these files, and `a` is the new text of `a.h`.
-fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str], a: Option<String>) {
+fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str], a: Option<&str>) {
     let gcc = gcc("the value of an image with a split opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS, ORDINARY] {
@@ -298,7 +298,7 @@ fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str], a: Opti
             assert_eq!(run.stop(), "refusal_free", "{tag} {standard} {mode:?}");
             assert_eq!(run.published(files), changed, "{tag} {standard} {mode:?}");
             let overlay = get_str(&run.summary, "overlay").unwrap();
-            assert_eq!(run.text(overlay, "a.h"), a, "{tag} {standard} {mode:?}");
+            assert_eq!(run.text(overlay, "a.h").as_deref(), a, "{tag} {standard} {mode:?}");
         }
     }
 }
@@ -313,11 +313,17 @@ const ALL: [&str; 4] = ["a.h", "b.h", "c.h", "m.cpp"];
 fn an_opening_is_split_round_each_kind_of_stayer() {
     let a = |parts| split(false, parts);
     let (declared, special) = ([FN, MASK].concat(), [MASK, SPECIAL].concat());
-    published("split-declared", &used(&declared, false), &[], &ALL, a(["", FN, MASK]));
-    published("split-special", &used(&special, false), &[], &ALL, a([MASK, SPECIALIZED, ""]));
+    published("split-declared", &used(&declared, false), &[], &ALL, Some(&a(["", FN, MASK])));
+    published(
+        "split-special",
+        &used(&special, false),
+        &[],
+        &ALL,
+        Some(&a([MASK, SPECIALIZED, ""])),
+    );
     let tied = [TIED, FN].concat();
     let files = used(&[&tied, MASK].concat(), false);
-    published("split-friend", &files, &[], &ALL, a(["", &tied, MASK]));
+    published("split-friend", &files, &[], &ALL, Some(&a(["", &tied, MASK])));
 }
 
 /// The table before the opening makes Kiln refuse the cut
@@ -349,7 +355,7 @@ fn the_placement_assumptions_allow_the_cut_after_a_table() {
         ("assumed-special", [MASK, SPECIAL], a([MASK, SPECIALIZED, ""])),
         ("assumed-macro", [MASK, wrap], a([MASK, wrap, ""])),
     ] {
-        published(tag, &used(&body.concat(), true), &[ASSUME], &all, a);
+        published(tag, &used(&body.concat(), true), &[ASSUME], &all, Some(&a));
     }
 }
 
@@ -375,7 +381,8 @@ fn limit_a_class_that_only_a_friend_declaration_names_ends_the_search() {
     }
     let stays = ["class Ghost;\n", &tied, FN].concat();
     let declared = used(&[&stays, MASK].concat(), false);
-    published("friend-declared", &declared, &[], &ALL, split(false, ["", &stays, MASK]));
+    let a = split(false, ["", &stays, MASK]);
+    published("friend-declared", &declared, &[], &ALL, Some(&a));
 }
 
 /// The opening of `m.cpp` holds no stayer and is renamed, while the class whose
