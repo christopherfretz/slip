@@ -393,7 +393,7 @@ pub(crate) fn chosen_range(
             claims.iter().position(|(stance, _, v)| {
                 *stance == Stance::Refuse
                     && v.tiers & !tiers::T0 == tiers::T1
-                    && v.notes.iter().any(|n| n.starts_with(b"stringized "))
+                    && (v.notes.iter().any(|n| n.starts_with(b"stringized ")) || disagreed(v))
             })
         })
         .or_else(|| {
@@ -411,6 +411,13 @@ pub(crate) fn chosen_range(
     out.edits.push((pieces.clone(), val.subjects.clone()));
     out.outcome = Outcome::Live { pieces: pieces.clone(), val };
     Ok(out)
+}
+
+/// Whether some reader refused because the uses of the argument disagree. Its
+/// rooted text can be offered. The merged reason is only the least one.
+fn disagreed(val: &ClaimVal) -> bool {
+    val.reason == Reason::UsesDisagree
+        || val.pins.as_ref().is_some_and(|(_, reasons)| reasons.contains(&Reason::UsesDisagree))
 }
 
 pub(crate) fn chosen_insert(

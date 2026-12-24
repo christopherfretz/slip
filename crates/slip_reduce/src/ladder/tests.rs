@@ -517,6 +517,26 @@ fn wp603_a_second_spelling_of_an_argument_inherits_the_record_of_the_first() {
     assert!(choose(&ladders, Stance::Replace, tiers::T2).is_err());
     assert!(choose(&ladders, Stance::Refuse, tiers::T1).is_err());
     assert!(choose(&ladders, Stance::Keep, tiers::T1).is_err());
+
+    // The uses of the argument disagreed in one reader. Another one refused it
+    // for a reason that comes first.
+    let refused = |tiers, reason, all: &[Reason]| {
+        let val = ClaimVal { reason, pins: Some((vec![], all.to_vec())), ..row(tiers) };
+        chosen_range(ladders.sites.get(&at), vec![(Stance::Refuse, vec![], val)])
+    };
+    let (disagree, other) = (Reason::UsesDisagree, Reason::MacroBody);
+    for seen in [tiers::T1, tiers::T0 | tiers::T1] {
+        for (reason, all) in [(disagree, &[disagree][..]), (other, &[other, disagree])] {
+            let out = refused(seen, reason, all).unwrap();
+            let Outcome::Live { val, .. } = out.outcome else { panic!() };
+            assert_eq!(
+                (val.tiers, val.macro_site, val.reason),
+                (seen, Some(invocation.clone()), Reason::None)
+            );
+        }
+        assert!(refused(seen, other, &[other]).is_err());
+    }
+    assert!(refused(tiers::T2, disagree, &[disagree]).is_err());
 }
 
 #[test]
