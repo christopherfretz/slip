@@ -173,7 +173,7 @@ fn words(commands: &[&str]) -> Vec<Vec<String>> {
 
 /// `gcc` compiles it as C, with no `-std`.
 fn is_c(file: &str) -> bool {
-    file.ends_with(".c")
+    Path::new(file).extension().is_some_and(|e| e == "c")
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -197,6 +197,38 @@ impl Program<'_> {
         self.files.retain(|(f, _)| *f != file);
         self.files.push((file, text.to_owned()));
         self
+    }
+
+    /// The entries of the compilation database, for the sources in `at`.
+    fn entries<'u>(
+        &self,
+        at: &str,
+        std: &str,
+        units: impl Iterator<Item = &'u (&'u str, &'u [&'u str])>,
+    ) -> Vec<String> {
+        let entry = |file: &str, argv: Vec<String>| {
+            let argv: Vec<_> = argv.iter().map(|w| format!("\"{}\"", w.replace('@', at))).collect();
+            let argv = argv.join(", ");
+            format!("{{\"directory\": \"{at}\", \"file\": \"{file}\", \"arguments\": [{argv}]}}")
+        };
+        let read = units.filter(|(file, _)| self.listed || !file.starts_with("dep/"));
+        let read = read.map(|(file, flags)| {
+            let mut argv = if is_c(file) {
+                vec!["gcc".to_owned()]
+            } else {
+                let compiler = oracle::oracle().as_command_word().to_str().unwrap();
+                vec![compiler.to_owned(), format!("-std={std}")]
+            };
+            argv.extend(["-I@/code".to_owned(), "-I@".to_owned()]);
+            argv.extend(flags.iter().map(|&flag| flag.to_owned()));
+            argv.extend(["-c".to_owned(), format!("@/{file}")]);
+            entry(&format!("{at}/{file}"), argv)
+        });
+        let unread = self
+            .unread
+            .iter()
+            .map(|argv| entry(&argv.last().unwrap().replace('@', at), argv.clone()));
+        read.chain(unread).collect()
     }
 
     /// Migrates `legacy` to `acme` once.
@@ -224,37 +256,7 @@ impl Program<'_> {
             }
         }
         let second = self.other_listed.then_some(other_units[0]);
-        let word = |s: &str| format!("\"{s}\"");
-        let entries: Vec<String> = units
-            .iter()
-            .filter(|(file, _)| self.listed || !file.starts_with("dep/"))
-            .chain(&second)
-            .map(|(file, flags)| {
-                let at = src.to_str().unwrap();
-                let compiler = oracle::oracle().as_command_word().to_str().unwrap();
-                let mut argv = if is_c(file) {
-                    vec![word("gcc")]
-                } else {
-                    vec![word(compiler), word(&format!("-std={std}"))]
-                };
-                argv.extend([word(&format!("-I{at}/code")), word(&format!("-I{at}"))]);
-                argv.extend(flags.iter().map(|f| word(&f.replace('@', at))));
-                argv.extend([word("-c"), word(&format!("{at}/{file}"))]);
-                format!(
-                    "{{\"directory\": \"{at}\", \"file\": \"{at}/{file}\", \"arguments\": [{}]}}",
-                    argv.join(", ")
-                )
-            })
-            .chain(self.unread.iter().map(|argv| {
-                let at = src.to_str().unwrap();
-                let argv: Vec<String> = argv.iter().map(|w| word(&w.replace('@', at))).collect();
-                format!(
-                    "{{\"directory\": \"{at}\", \"file\": {}, \"arguments\": [{}]}}",
-                    argv.last().unwrap(),
-                    argv.join(", ")
-                )
-            }))
-            .collect();
+        let entries = self.entries(src.to_str().unwrap(), std, units.iter().chain(&second));
         let db = root.join("compile_commands.json");
         fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
         let both = |src: &Path| {
