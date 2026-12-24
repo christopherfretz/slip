@@ -238,6 +238,29 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
     }
 }
 
+/// Only the judged control has the rule. The ordinary run publishes and counts
+/// the reader as not verified, and the ladder loop publishes nothing.
+#[test]
+fn wp623_the_other_modes_do_not_accept_an_unedited_reader() {
+    let b = format!("{UNDECIDED}int other() {{ return 0; }}\n");
+    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+    let modes: [(&[&str], &str); 2] = [
+        (&["--closed-world"], "refusal_free"),
+        (&["--site-ladders", "--closed-world"], "reader_not_accepted"),
+    ];
+    for standard in ALL {
+        for (options, stop) in modes {
+            let root = test_root(&format!("wp623-modes-{stop}-{standard}"));
+            let program = Program { files: &files, ..Program::default() };
+            let summary = run_program(&root, standard, program, options);
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard}");
+            let round = &rows(&summary, "rounds")[0];
+            let publication = get_field(round, "publication").unwrap();
+            assert_eq!(get_u64(publication, "unverified"), Some(1), "{stop} {standard}");
+        }
+    }
+}
+
 /// `m.cpp`, which no edit reaches, has an undecided part of each kind that
 /// the search met. `apart.cpp` moves. The control has a part that verify
 /// decides.
