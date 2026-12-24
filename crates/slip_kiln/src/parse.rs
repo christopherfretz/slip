@@ -89,6 +89,12 @@ pub struct ParseOptions<'a> {
     /// read no discard marks leave this `false` (`Some(false)`); a pass
     /// that reads them sets `true` (`Some(true)`).
     pub discard_marks: bool,
+    /// Record how each static variable starts (Kiln
+    /// `FrontEndOptions::static_init_facts`, Kiln `spec/ast.md` §25). It
+    /// changes the bits of a variable, so the digest of such a parse is not
+    /// that of an ordinary one: never set it on a parse whose digest is
+    /// stored or compared (`spec/landed/exec/WP-651.md`).
+    pub start_up: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -677,6 +683,22 @@ impl<'r> Unit<'r> {
     /// predefines, the command line's macros, a lazy buffer never read).
     pub fn real_path(&self, file: FileId) -> Option<&'r [u8]> {
         self.input_for_file(file).map(|input| input.path.as_slice())
+    }
+
+    /// The real path of a file Kiln only identified
+    /// (`FileOrigin::Identified`: a skipped `#include` names it, or an
+    /// `#embed`, whose bytes are in the token stream; it is no input); `None`
+    /// for any other buffer.
+    ///
+    /// # Errors
+    ///
+    /// The path no longer resolves.
+    pub fn identified_path(&self, file: FileId) -> Option<Result<Vec<u8>, String>> {
+        if self.sm.file_origin(file) != FileOrigin::Identified {
+            return None;
+        }
+        let dir = self.sm.work_dir().dir().unwrap_or(Path::new("."));
+        Some(real_path(dir, self.sm.file_name(file)).map(|(path, _)| path))
     }
 
     pub(crate) fn input_for_file(&self, file: FileId) -> Option<&'r FileRef> {
@@ -1360,7 +1382,12 @@ fn parse_observer_hooked<R: Send>(
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
         let inclusions = fe.pp.record().map(|rec| {
-            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
+            let mut inc =
+                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+            if let Some(log) = fe.lookups {
+                inc.search_origins.clone_from(&log.list_origins);
+            }
+            inc
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let unit = Unit {
@@ -1664,6 +1691,7 @@ fn fe_options(
     fe.decl_extents = rec.decl_extents;
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
+    fe.static_init_facts = options.start_up;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;

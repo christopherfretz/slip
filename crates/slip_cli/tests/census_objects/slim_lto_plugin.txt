@@ -1,0 +1,8 @@
+$ gcc-nm-13 --defined-only slim_lto.o
+00000000 T _Z1uv
+00000000 W _ZGVN1XIiE1mE
+00000000 W _ZN1XIiE1mE
+$ gcc-nm-13 --defined-only slim_lto.o | c++filt
+00000000 T u()
+00000000 W guard variable for X<int>::m
+00000000 W X<int>::m

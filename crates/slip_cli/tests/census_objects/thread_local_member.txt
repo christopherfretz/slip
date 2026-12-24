@@ -1,0 +1,14 @@
+$ nm --defined-only thread_local_member.o
+0000000000000040 T _Z1uv
+0000000000000000 u _ZGVN1XIiE1mE
+0000000000000000 u _ZN1XIiE1mE
+0000000000000000 W _ZTHN1XIiE1mE
+0000000000000000 b __tls_guard
+0000000000000000 t __tls_init
+$ nm --defined-only thread_local_member.o | c++filt
+0000000000000040 T u()
+0000000000000000 u guard variable for X<int>::m
+0000000000000000 u X<int>::m
+0000000000000000 W TLS init function for X<int>::m
+0000000000000000 b __tls_guard
+0000000000000000 t __tls_init

@@ -48,7 +48,9 @@ fn excluded(t: &TempDir, args: &[&str]) -> Reason {
 /// Normalising the result again returns it unchanged (§5 "Result").
 fn assert_idempotent(directory: &str, n: &Normalised, file: &str) {
     let again = normalise(directory, &argv(n), file).expect("re-normalise");
-    assert_eq!(again, *n, "normalisation is not idempotent");
+    let of = |n: &Normalised| (n.command.clone(), n.main.clone());
+    assert_eq!(of(&again), of(n), "normalisation is not idempotent");
+    assert_eq!(again.output, None, "a kept argument names an output");
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +244,28 @@ fn s5_step3_removed_joined() {
             ["clang++", "-Wall", "main.cpp"],
             "{option}"
         );
+    }
+}
+
+/// §5 "Result": the output is no part of the command, and is told beside it.
+#[test]
+fn s5_the_output_is_told_as_spelled() {
+    let t = fixture();
+    t.write("args.rsp", "-o 'from a file.o'");
+    for (args, expected) in [
+        (&["-o", "main.o"][..], Some("main.o")),
+        (&["-omain.o"], Some("main.o")),
+        (&["--output=../o/main.o"], Some("../o/main.o")),
+        (&["-o", "first.o", "-Wall", "-olast.o"], Some("last.o")),
+        (&["-olast.o", "-o", "", "--output="], Some("last.o")),
+        (&["@args.rsp"], Some("from a file.o")),
+        // The value of another option.
+        (&["-MF", "-o", "-I", "-ox"], None),
+        (&["-MTmain.o"], None),
+        (&[], None),
+    ] {
+        let all = [&["clang++"][..], args, &["main.cpp"]].concat();
+        assert_eq!(ok(&t, &all, "main.cpp").output.as_deref(), expected, "{args:?}");
     }
 }
 
