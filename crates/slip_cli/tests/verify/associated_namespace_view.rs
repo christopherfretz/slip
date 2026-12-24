@@ -1092,3 +1092,45 @@ struct Any {{ template <class T> constexpr Any(const T &) {{ }} }};
     }
     assert!(accepted.is_empty(), "{accepted:#?}");
 }
+
+/// Passes. A function template that a using-declaration brings behind the
+/// lookup: the only test that needs function templates counted.
+#[test]
+fn zz_a_using_declaration_of_a_function_template_is_refused() {
+    let dep = format!(
+        "#ifndef SECOND\n{PRELUDE}{CHECK}
+template <class T> constexpr int f(T) {{ return X<T>::v; }}
+#else\nnamespace more {{ template <class U> int hit(U); }}
+namespace acme {{ using more::hit; }}\n#endif\n"
+    );
+    let source = "namespace legacy { struct E { int v; }; }
+int run() { return f(legacy::E{}); }\n#define SECOND
+#include \"dep/using_template.h\"\nint main() { return run(); }\n";
+    for standard in ["c++17", "c++20", "c++23"] {
+        let f = Fixture::new(&format!("zz-associated-using-template-{standard}"));
+        let program = [moved("using_template", dep.clone(), source.to_owned(), Wrong(9))];
+        let said = verdicts(&f, &program, standard, "");
+        assert_eq!(said, ["derived_changed 1"], "{standard}");
+    }
+}
+
+/// RIGHT IMAGES that are refused: `acme` has no function and no function
+/// template as a member, only a class that has one.
+#[test]
+fn zz_a_member_template_of_a_class_is_no_function_of_the_namespace() {
+    let programs = [
+        ("member", "struct Y { int get(); };"),
+        ("member_template", "struct Y { template <class U> int get(U); };"),
+        ("constructor_template", "struct Y { template <class U> Y(const U &); };"),
+    ]
+    .map(|(name, class)| {
+        let dep = format!("{PRELUDE}namespace acme {{ {class} }}\n{CHECK}");
+        let e = "namespace legacy { struct E { int v; }; }\n";
+        moved(name, dep, checked(e, "legacy::E"), Same)
+    });
+    for standard in ["c++17", "c++20", "c++23"] {
+        let f = Fixture::new(&format!("zz-associated-member-template-{standard}"));
+        let said = verdicts(&f, &programs, standard, "");
+        assert!(said.iter().all(|v| v == "verified"), "{standard}: {said:?}");
+    }
+}
