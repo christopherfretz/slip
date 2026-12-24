@@ -807,10 +807,13 @@ fn a_template_outside_that_finds_more_is_refused() {
 
 /// Images that no row stops: the strings are a stated limit of verify; in the
 /// templates the front end selects another function than the compilers, in
-/// more places than these programs have.
+/// more places than these programs have; the default argument of a second
+/// declaration with C linkage is in no unit (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
     check("documented", include_str!("derived_rows/documented_strings.txt"), changed);
     let fixture = include_str!("derived_rows/comparisons_in_templates.txt");
     check("templates", fixture, changed_without_ladders);
+    let fixture = include_str!("derived_rows/c_linkage_defaults.txt");
+    check("c-linkage", fixture, changed_without_ladders);
 }
