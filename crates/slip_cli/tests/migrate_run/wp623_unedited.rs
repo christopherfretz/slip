@@ -740,3 +740,6 @@ fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
         }
     }
 }
+
+#[path = "zz_623r2.rs"]
+mod zz_623r2;
