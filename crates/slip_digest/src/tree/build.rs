@@ -3656,6 +3656,15 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         s.uv(0).indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
                     }
                 }
+                let chosen = crate::expr_misc::chosen_default(self.w, e);
+                s.opt(chosen.is_some());
+                if let Some(default) = chosen {
+                    children.push(BuildTask::Expr {
+                        e: default,
+                        keep_paren: false,
+                        decayed: false,
+                    });
+                }
                 crate::expr_misc::default_use_names(self.w, &mut s, e);
             }
             ExprKind::CXXDefaultInitExpr => {

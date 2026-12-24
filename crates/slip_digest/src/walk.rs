@@ -607,6 +607,10 @@ pub(crate) struct Walk<'a> {
     /// use"), by the default's `ExprId`: it does not depend on the use,
     /// so each default is walked once (`expr_misc::reach_default`).
     pub default_reach: FastMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
+    /// Whether a use of a function's default argument says which one it is,
+    /// by the function's first declaration and the parameter's position
+    /// (`expr_misc::several_defaults`).
+    pub several_defaults: FastMap<(DeclId, u16), bool>,
     /// [`Walk::const_memo`] for the content digests computed with
     /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
     pub const_memo_by_value: FastMap<u32, (Hashed, u32)>,
@@ -1066,6 +1070,7 @@ impl<'a> Walk<'a> {
             by_value: 0,
             in_constant: 0,
             default_reach: FastMap::default(),
+            several_defaults: FastMap::default(),
             const_memo_by_value: FastMap::default(),
             rule_use: None,
             names: None,

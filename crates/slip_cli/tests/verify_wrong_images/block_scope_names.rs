@@ -14,7 +14,7 @@ use super::{Run, case_scratch::Scratch, common, oracle, path_str, proc, run};
 #[path = "../common/block_scope_closures.rs"]
 mod closures;
 
-const MOVES: &str = "relocate llvm::sys => llvm :: msys\n";
+pub(super) const MOVES: &str = "relocate llvm::sys => llvm :: msys\n";
 
 /// Kinds of declaration: `@` is the namespace as written. The second text is
 /// what a finding says the declaration refers to, after the namespace.
@@ -65,7 +65,7 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     (names, text)
 }
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// The standards of program `i` of a test with many programs: C++23 is for the
 /// first one alone.
@@ -76,16 +76,24 @@ fn first_at_23<'a>(i: usize, standards: &'a [&'a str]) -> impl Iterator<Item = &
 /// How a program is compiled: its standard, and what the read-only header
 /// `dep.h` of a dependency holds, if there is one.
 #[derive(Clone, Copy)]
-struct In<'a> {
-    standard: &'a str,
-    dep: &'a str,
+pub(super) struct In<'a> {
+    pub(super) standard: &'a str,
+    pub(super) dep: &'a str,
 }
 
 const CXX20: In<'static> = In { standard: "c++20", dep: "" };
 
 impl In<'_> {
     /// Both images compile, then `slip` judges the second.
-    fn image(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+    pub(super) fn image(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+        let (result, work) = self.judged(tag, rule, pre, post);
+        assert!(result.refused.is_empty() && result.declare_error.is_none(), "{tag}: {result:?}");
+        let report = json::parse(&fs::read(work.join("rep.json")).unwrap()).unwrap();
+        (result, report)
+    }
+
+    /// As [`In::image`], where `slip` may be unable to read the second image.
+    pub(super) fn judged(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Scratch) {
         let tag = &format!("{tag}-{}", self.standard);
         let work = Scratch::from_root(common::work_root, &format!("block-scope-names-{tag}"))
             .unwrap()
@@ -109,12 +117,10 @@ impl In<'_> {
         fs::write(work.join("rule"), rule).unwrap();
         fs::write(work.join("std"), self.standard).unwrap();
         let result = run(path_str(&work), &work);
-        assert!(result.refused.is_empty() && result.declare_error.is_none(), "{tag}: {result:?}");
-        let report = json::parse(&fs::read(work.join("rep.json")).unwrap()).unwrap();
-        (result, report)
+        (result, work)
     }
 
-    fn accepted(self, tag: &str, rule: &str, pre: &str, post: &str) {
+    pub(super) fn accepted(self, tag: &str, rule: &str, pre: &str, post: &str) {
         let (result, _) = self.image(tag, rule, pre, post);
         assert!(
             result.accepted() && result.findings.is_empty(),
@@ -124,7 +130,7 @@ impl In<'_> {
     }
 
     /// Rejected in both tiers, by exactly these findings.
-    fn rejected(
+    pub(super) fn rejected(
         self,
         tag: &str,
         rule: &str,
@@ -139,7 +145,7 @@ impl In<'_> {
     }
 
     /// Clang's value of a program.
-    fn value(self, tag: &str, text: &str) -> i32 {
+    pub(super) fn value(self, tag: &str, text: &str) -> i32 {
         let dir =
             Scratch::from_root(common::work_root, &format!("block-scope-value-{tag}")).unwrap();
         let (file, program) = (dir.join("a.cpp"), dir.join("a"));

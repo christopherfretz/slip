@@ -453,6 +453,8 @@ read_elsewhere sema_resolved_lookup differ/_/backref-range-inside (B) main.cpp:5
 read_elsewhere sema_resolved_lookup differ/_/backref-range-inside (B) main.cpp:5:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (A) main.cpp:26:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (B) main.cpp:24:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-arg-in-an-instantiation (A) main.cpp:12:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-arg-in-an-instantiation (B) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (A) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (B) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using (A) main.cpp:25:30 UnresolvedLookupExpr
@@ -1807,6 +1809,16 @@ read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (A) main.cpp:11:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (A) main.cpp:11:25 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (A) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (A) main.cpp:9:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (B) main.cpp:11:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (B) main.cpp:11:25 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-made-by-an-instantiation (B) main.cpp:9:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-merged-is-one (A) main.cpp:8:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-arg-merged-is-one (B) main.cpp:8:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (A) main.cpp:21:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (B) main.cpp:21:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (A) main.cpp:23:30 UnresolvedLookupExpr

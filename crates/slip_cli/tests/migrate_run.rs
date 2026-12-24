@@ -3438,6 +3438,8 @@ mod lost_calls;
 
 #[path = "migrate_run/argument_texts.rs"]
 mod argument_texts;
+#[path = "migrate_run/default_lambdas.rs"]
+mod default_lambdas;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 

@@ -3895,6 +3895,29 @@ Rules the rows refer to:
   (`ParamData` `default_arg`, `FieldData` `init`). The use writes its own
   node and, when Kiln rebuilt the initialiser for the use, the rebuilt
   expression (`ColdExprData` `default_arg_rewritten`).
+  A function can have several default arguments for one parameter: a
+  declaration in a block has its own, and so has the declaration of one
+  function with C language linkage in another namespace
+  ([dcl.fct.default]/4). A use then also writes the default argument of
+  the declaration the call names, in place, after the row of `a`: `child?`,
+  absent where the function has one default. It is written in full, and no
+  back-reference joins its nodes with the nodes around it (digest §4.3):
+  a stream that holds the declaration has written the same expression
+  already. "Several" counts the distinct
+  `default_arg` expressions that Kiln records along the redeclaration
+  chain: a later declaration in the same scope holds the expression of the
+  earlier one and adds none. A declaration that an instantiation made, and
+  a default that Kiln instantiates at its first use
+  (`flags-default-arg-pending`), are not counted: the pattern is, and the
+  answer is the same whatever else the translation unit instantiates. Two
+  images in which the counts differ (one, and more than one) give a use
+  different digests, even where the call takes the same default.
+  Known limit: a closure type is a local entity, named by its number in the
+  function around it, and a function's numbering walks only the default
+  that the function's own unit writes. So a lambda-expression in another
+  default has no name, and a unit with a use that takes this default is
+  indeterminate in every image (`undeclared_local`). The judge then refuses
+  the whole reader, also where the edit does not touch the call.
 - **Opaque values.** An `OpaqueValueExpr` stands for the value of its
   source, which is evaluated once elsewhere. The walk numbers sources from
   0 in the order it first reaches them through an `OpaqueValueExpr` of the
@@ -4159,7 +4182,7 @@ Rules the rows refer to:
 | `CXXInheritedCtorInitExpr.aux-kind` | flag | in | enum ConstructionKind | bits 0-1 |
 | `CXXInheritedCtorInitExpr.aux-virtual-base` | flag | in | bit | bit 2 |
 | `CXXInheritedCtorInitExpr.a` | entity | in | ref | the inherited constructor |
-| `CXXDefaultArgExpr.a` | entity | in | uv | the parameter, by its position (`ParamData` `index`). The callee or constructor of the enclosing call names the function; the default is that of the declaration name lookup found at the call (`kiln_sema` expr.rs:6189), which a block-scope redeclaration with defaults of its own is, and that declaration writes it (in its unit, or for a block-scope redeclaration where `local::write_decl` meets it) |
+| `CXXDefaultArgExpr.a` | entity | in | uv | the parameter, by its position (`ParamData` `index`). The callee or constructor of the enclosing call names the function; the default is that of the declaration name lookup found at the call (`kiln_sema` expr.rs:6189), which a block-scope redeclaration with defaults of its own is, and that declaration writes it (in its unit, or for a block-scope redeclaration where `local::write_decl` meets it). Then `child?`: that default, where several declarations of the function give the parameter one of their own ("Shared nodes") |
 | `CXXDefaultArgExpr.b` | bookkeeping | out | - | the context of the use, which follows from where the expression is |
 | `CXXDefaultInitExpr.aux` | bookkeeping | out | - | always 1 |
 | `CXXDefaultInitExpr.a` | entity | in | ref | the field |

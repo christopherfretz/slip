@@ -16,6 +16,7 @@ use slip_exec::worker::{Job, Post, PostImage, Task};
 use slip_model::declared::Declared;
 use slip_model::digests::tu_digest;
 use slip_model::formats::content_id;
+use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::transform::Ownership;
 use slip_model::verdict::{FindingKind, VerdictKind};
@@ -682,6 +683,32 @@ fn s5_2_pre_shard_altered_fails_the_job() {
     std::fs::write(&path, phase.to_bytes()).unwrap();
     let e = tree.verify_with(&o, &tree.params(Declared::none())).unwrap_err();
     assert!(e.contains(&format!("is for observer {} Verify round 0", o.id)), "{e}");
+}
+
+// A store of an older digest scheme (`spec/digest.md` §11): its digests do
+// not say which default argument a call takes (WP-727), so the image is not
+// compared with them, although its text is the same.
+#[test]
+fn s5_2_pre_shard_of_an_older_scheme_fails_the_job() {
+    let tree = Tree::new("older-scheme", &[("a.cpp", "int f(int = 1);\nint a = f();\n")]);
+    let o = tree.observer();
+    let m = tree.map(&o);
+    let path = tree.store.shard_path(&Digest([7; 32]), Phase::Map, 0, &o.id);
+    assert_eq!(kind(&tree.verify(&o)), VerdictKind::Verified);
+    // In the shard the scheme stands before the digest of the unit.
+    let digests = m.digests.as_ref().unwrap();
+    let bytes = m.to_bytes();
+    let at = bytes.windows(32).position(|w| w == digests.tu.0).unwrap() - 1;
+    assert_eq!(u64::from(bytes[at]), digests.scheme);
+    for scheme in [4, 5, 16] {
+        // The file is sound: its last 32 bytes are the digest of the others.
+        let mut older = bytes[..bytes.len() - 32].to_vec();
+        older[at] = scheme;
+        older.extend_from_slice(&content_digest(&older).0);
+        std::fs::write(&path, older).unwrap();
+        let e = tree.verify_with(&o, &tree.params(Declared::none())).unwrap_err();
+        assert!(e.contains("unknown digest scheme"), "{scheme}: {e}");
+    }
 }
 
 // §5.3 G1: the post-image read a file of the subject by an absolute path.

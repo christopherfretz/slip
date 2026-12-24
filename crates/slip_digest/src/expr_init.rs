@@ -418,9 +418,17 @@ fn inherited_ctor_init_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, o
 /// `CXXDefaultArgExpr`: `a`, the parameter by its position (`ParamData`
 /// `index`); its function is the callee or constructor of the enclosing
 /// call, written there. The default argument itself is the function's
-/// (§7 "Shared nodes"); `b`, the context of the use, is `out`.
+/// (§7 "Shared nodes"), and is written here too when the function has more
+/// than one for that parameter (`expr_misc::chosen_default`), with the
+/// expression state put aside: a declaration in a block has written its own
+/// default in this stream already, and one with the same default in another
+/// scope has not. `b`, the context of the use, is `out`.
 pub(crate) fn cxx_default_arg_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     run(w, s, e, default_arg_rows);
+    let chosen = crate::expr_misc::chosen_default(w, e);
+    let saved = w.take_expr_state();
+    crate::expr::child_opt(w, s, chosen);
+    w.unit.expr = saved;
     crate::expr_misc::default_use_names(w, s, e);
 }
 

@@ -17,7 +17,7 @@ const DEP: &str = "#pragma once\nnamespace legacy {\nclass Value;\n}\n";
 /// The argument `V` at namespace scope and in the body of a member of `C`.
 const GET: &str = "#define GET(C, V) V *C::get() { V *p = this; return p; }";
 
-type Files = Vec<(&'static str, String)>;
+pub(super) type Files = Vec<(&'static str, String)>;
 
 /// `GET(User, Value)` with `more` after the member that it defines. Each
 /// program returns 7 if `test` holds.
@@ -75,7 +75,7 @@ fn migrate(standard: &str, tag: &str, files: &Files, options: &[&str]) -> Run {
 }
 
 /// `files` as published.
-fn image(run: &Run, files: &Files) -> Files {
+pub(super) fn image(run: &Run, files: &Files) -> Files {
     let src = run.root.join("src");
     let vfs = json::parse(&fs::read(run.root.join("vfs.json")).unwrap()).unwrap();
     let mut written = BTreeMap::new();
@@ -109,7 +109,7 @@ fn returns(mut compiler: Command, root: &Path, standard: &str, files: &Files) ->
 }
 
 /// With GCC 13, where the host has it, and with `g++`. Both must agree.
-fn by_gcc(root: &Path, standard: &str, files: &Files) -> i32 {
+pub(super) fn by_gcc(root: &Path, standard: &str, files: &Files) -> i32 {
     let thirteen = oracle::find_subject(&["g++-13"]).map(|gcc| {
         let mut gcc = gcc.command();
         gcc.env("PATH", std::env::var_os("PATH").unwrap());
@@ -408,5 +408,68 @@ fn a_use_that_takes_no_path_holds_the_argument() {
     ];
     for (tag, more, test) in places {
         assert_refused(&format!("place-{tag}"), &program(more, test), &["c++23"]);
+    }
+}
+
+/// One use calls the function through a declaration in a block, which has a
+/// default argument of its own. The rooted text names the same function and
+/// takes the default of the declaration in the namespace, so the image would
+/// build with every compiler and give another value. Where both declarations
+/// give the same default, the text is published. Without the declaration in the
+/// block the uses agree.
+#[test]
+fn an_argument_that_takes_the_default_of_a_block_declaration_is_not_published() {
+    let files = |block: &str, value: i32| -> Files {
+        let a = format!(
+            "#pragma once\n#include \"dep/dep.h\"
+namespace legacy {{ inline int pick(int a, int b = 1) {{ return a + b; }} }}
+namespace legacy {{
+#define CALL(F) inline int b() {{ {block} return F(1); }}
+#include \"ops.def\"
+#undef CALL
+}}
+"
+        );
+        let main = format!(
+            "#include \"a.h\"
+namespace legacy {{
+#define CALL(F) int a() {{ return F(1); }}
+#include \"ops.def\"
+#undef CALL
+}}
+int main() {{ return legacy::a() == 2 && legacy::b() == {value} ? 7 : 9; }}\n"
+        );
+        vec![
+            ("dep/dep.h", "#pragma once\nnamespace legacy { int a(); }\n".into()),
+            ("ops.def", "CALL(pick)\n".into()),
+            ("a.h", a),
+            ("m.cpp", main),
+        ]
+    };
+    let own = files("int pick(int, int = 5);", 6);
+    for run in assert_refused("block-default", &own, &STANDARDS) {
+        assert_eq!(rooted(&run), (1, 0));
+        let reason = format!("{:?}", get_field(report(&run.summary), "judged_control"));
+        assert!(reason.contains("Changed"), "{reason}");
+    }
+    for standard in STANDARDS {
+        let run = migrate(standard, "block-default-ordinary", &own, ORDINARY);
+        assert_eq!(run.patch, "", "{:?}", run.summary);
+        for options in [ENGINE, LADDERS] {
+            for (tag, block, counts) in [
+                ("same-block-default", "int pick(int, int = 1);", (1, 1)),
+                ("no-block-default", "", (0, 0)),
+            ] {
+                let run = migrate(standard, tag, &files(block, 2), options);
+                assert_writes(&run, standard, &["CALL(::acme::pick)"]);
+                assert_eq!(rooted(&run), counts, "{tag}");
+            }
+        }
+    }
+    let wrong = with(own, "ops.def", "pick", "::legacy::pick");
+    let root = test_root("argument-texts-wrong-block-default");
+    for standard in STANDARDS {
+        assert_eq!(by_gcc(&root, standard, &wrong), 9);
+        assert_eq!(returns(oracle::oracle().link(), &root, standard, &wrong), 9);
     }
 }

@@ -2262,6 +2262,10 @@ unit in which no node is reached twice is what it is without the rule.
   `backref`. A requires-expression inside a key is also written in
   profile mode (it numbers its own parameters), so its nodes are not
   counted either.
+- The default argument that a use writes (`digest-kinds.md` §7 "Shared
+  nodes") is walked with this state and the numbering of
+  opaque values put aside: its nodes are counted, and a back-reference
+  joins them only with each other.
 - A back-reference names a node of its own stream only. A type digest, a
   key, a discriminator, a content digest, a unit and each element of a
   `*sorted` list (encoded alone before the list is sorted) is a stream
@@ -2372,6 +2376,9 @@ rules common to all:
 - A use of a default argument writes which parameter's it is, by
   position, and not the expression: that is in the unit of the function
   (or, in an instantiation, in the default argument's own unit, §2.2).
+  Where several declarations of the function give the parameter a default
+  of its own, the use writes the expression too (`digest-kinds.md` §7
+  "Shared nodes"): the position does not say which one the call takes.
 - Stored results are written: the value of a type trait, of `noexcept(e)`,
   of a concept check or a requires-expression, of `sizeof...`, of
   `offsetof`.
@@ -3386,7 +3393,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  17; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3879,6 +3886,14 @@ and a reader must not take that for "none", so it refuses the older number
 and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
+
+WP-727 adds to every use of a default argument which one it takes, where the
+function has several (`digest-kinds.md` §7 "Shared nodes"), and moves
+`scheme` to **17**. It closes a wrong equal: two images in which a call takes the
+default arguments of different declarations of one function compared equal.
+An image recorded under an older scheme does not say which default a call
+takes, so a reader refuses the older number and the image is digested
+again. (6 to 16 were given to changes developed beside this one.)
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
