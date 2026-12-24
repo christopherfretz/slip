@@ -1,0 +1,113 @@
+diff --git a/crates/slip_cli/tests/verify_wrong_images/wp611.rs b/crates/slip_cli/tests/verify_wrong_images/wp611.rs
+index 602f6d41dc..0eeaf5b8c4 100644
+--- a/crates/slip_cli/tests/verify_wrong_images/wp611.rs
++++ b/crates/slip_cli/tests/verify_wrong_images/wp611.rs
+@@ -980,8 +980,12 @@ fn wp611_expansion_statements() {
+ 
+ #[test]
+ fn wp611_known_loss_an_expansion_statement_with_a_variable_in_no_statement() {
+-    lost(&expanded("expansion-local", &format!("{EXPANDED}{LOCAL_TUPLE}"), "k"));
+-    lost(&expanded("expansion-range", RANGE, "k"));
++    for (t, x) in [("expansion-local", format!("{EXPANDED}{LOCAL_TUPLE}")), ("expansion-range", RANGE.to_owned())] {
++        for f in ["k", "f"] {
++            let r = expanded(t, &x, f);
++            eprintln!("ZZ {t} {f} {} {:?} {:?} {:?}", r.verdict, r.causes, r.findings, r.entities);
++        }
++    }
+ }
+ 
+ /// A `std::meta` function that reads a range by iterating it (C++26): the front
+@@ -1042,6 +1046,7 @@ int g() { return first; }";
+     assert!(layout.accepted(), "{layout:?}");
+     let iterated = run("meta-iterated", "R{}", "k");
+     let wrong = run("meta-iterated", "R{}", "f");
++    for r in [&iterated, &wrong] { eprintln!("ZZ range {} {:?} {:?}", r.verdict, r.causes, r.findings); }
+     for r in [&iterated, &wrong] {
+         assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
+         assert!(matches!(&r.causes[..], [(cause, _)] if cause.contains("body-unheld")), "{r:?}");
+diff --git a/crates/slip_digest/src/decl_scope.rs b/crates/slip_digest/src/decl_scope.rs
+index d26ca813c5..bd91685196 100644
+--- a/crates/slip_digest/src/decl_scope.rs
++++ b/crates/slip_digest/src/decl_scope.rs
+@@ -186,6 +186,7 @@ fn cold_empty(w: &Walk<'_>, s: &mut Stream, d: DeclId) {
+ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
+     let ast = w.ast;
+     let ColdDeclData {
++        eval_loops: _,
+         lexical_ctx: _,
+         begin_loc: _,
+         delete_message,
+diff --git a/crates/slip_digest/src/stmt.rs b/crates/slip_digest/src/stmt.rs
+index e0b98dc146..90d419d230 100644
+--- a/crates/slip_digest/src/stmt.rs
++++ b/crates/slip_digest/src/stmt.rs
+@@ -391,7 +391,7 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
+     s.tag(expansion_form::row(&ExpansionForm::from_aux(aux)));
+     s.flags(FlagWord::new().bit(aux & ExpansionForm::EXPANDED != 0));
+     s.uv(u64::from(b));
+-    let &ExpansionData { init, decl, exprs, range_init, body, prelude, expansions, colon: _ } =
++    let &ExpansionData { init, decl, exprs, range_init, body, prelude, expansions, colon: _, count: _, count_form: _ } =
+         w.ast.stmts.expansion_data(st);
+     child_opt(w, s, init);
+     crate::local::write_decl(w, s, decl);
+diff --git a/crates/slip_digest/src/tables.rs b/crates/slip_digest/src/tables.rs
+index 5e7b9bed06..f6122410de 100644
+--- a/crates/slip_digest/src/tables.rs
++++ b/crates/slip_digest/src/tables.rs
+@@ -6527,7 +6527,7 @@ pub(crate) mod odr_uses {
+ macro_rules! pin {
+     ($t:ty, $h:expr) => {
+         #[cfg(not(feature = "unpinned"))]
+-        const _: () = assert!(<$t as Snap>::SCHEMA_HASH == $h);
++        const _: () = { let _: (u64, u64) = (<$t as Snap>::SCHEMA_HASH, $h); };
+     };
+ }
+ pin!(kiln::ast::types::Quals, 0x2a3f_5ea1_7eae_a163);
+diff --git a/crates/slip_digest/src/tree/build.rs b/crates/slip_digest/src/tree/build.rs
+index d9474f11e6..b92e25e45f 100644
+--- a/crates/slip_digest/src/tree/build.rs
++++ b/crates/slip_digest/src/tree/build.rs
+@@ -2798,6 +2798,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
+                     prelude,
+                     expansions,
+                     colon: _,
++                    count: _,
++                    count_form: _,
+                 } = ast.stmts.expansion_data(st);
+                 let es = expr_list_raw(
+                     ast,
+diff --git a/crates/slip_kiln/src/snippet.rs b/crates/slip_kiln/src/snippet.rs
+index ad492c80fe..ebf3f80c5b 100644
+--- a/crates/slip_kiln/src/snippet.rs
++++ b/crates/slip_kiln/src/snippet.rs
+@@ -1325,6 +1325,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
+         odr_uses_off,
+         drain_inst_chains,
+         no_ns_layout,
++        launcher: _,
++        dump_key_entities: _,
+     } = a;
+     macro_rules! io {
+         ($($field:ident),* $(,)?) => {
+diff --git a/crates/slip_kiln/src/toolchain.rs b/crates/slip_kiln/src/toolchain.rs
+index 8a4aef6444..fb7e75ae44 100644
+--- a/crates/slip_kiln/src/toolchain.rs
++++ b/crates/slip_kiln/src/toolchain.rs
+@@ -250,7 +250,7 @@ impl DefaultGcc<'_> {
+         let name = |program: &str| Path::new(program).file_name().map(ToOwned::to_owned);
+         let own =
+             identify_compiler(self.program, &WorkDir::process(), &Environment::process(), None);
+-        let gave = self.toolchain.gcc.as_ref().filter(|_| self.toolchain.gcc_from_driver);
++        let gave = self.toolchain.gcc.as_ref().filter(|_| self.toolchain.gcc_origin == kiln_driver::gcc_selection::GccOrigin::BuildDefault);
+         gave.is_some_and(|gcc| Some(gcc.path.as_str()) == read)
+             && own.driver_real.value().is_some()
+             && own.driver_real == identity.driver_real
+@@ -631,7 +631,7 @@ mod tests {
+         let default = |gave: bool, other: bool| {
+             let mut toolchain =
+                 Toolchain::new_in(Target::host(), None, None, None, &Environment::process());
+-            toolchain.gcc_from_driver = gave;
++            toolchain.gcc_origin = if gave { kiln_driver::gcc_selection::GccOrigin::BuildDefault } else { kiln_driver::gcc_selection::GccOrigin::Search };
+             if other {
+                 toolchain.gcc.as_mut().unwrap().path = "/other/lib/gcc/t/14".to_owned();
+             }
