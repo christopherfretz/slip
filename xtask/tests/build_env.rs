@@ -111,7 +111,7 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
                 .envs(vars)
                 .env("PATH", &path)
                 .env(CHILD, phase),
-        );
+        )
     };
     child("configure", &hostile);
     for flags in ["n", "i", "t", "--ignore-errors", "-- CXX_FLAGS=-DINJECTED"] {
@@ -133,6 +133,25 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
         child("proj-ok", &vars);
         // make has returned the slot.
         server.wait_held(0);
+    }
+    // `spec/exec.md` §3: a jobserver that is announced and cannot be used
+    // gives one warning, and make runs one job.
+    let plain = f.path("extra.mk");
+    let neither = "it is neither a fifo nor a character device";
+    for (word, reason) in [
+        (
+            "--jobserver-auth=3,4".to_owned(),
+            "the descriptor form is not supported, only `fifo:<path>`",
+        ),
+        (format!("--jobserver-auth=fifo:{}", plain.display()), neither),
+    ] {
+        std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
+        let vars = BTreeMap::from([("MAKEFLAGS".into(), format!(" -j4 {word}").into())]);
+        let out = child("proj-ok", &vars);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let said = format!("cannot use the jobserver `{word}` of MAKEFLAGS: {reason}; running");
+        assert_eq!(stderr.matches("cannot use the jobserver").count(), 1, "{stderr}");
+        assert!(stderr.contains(&said), "{stderr}");
     }
 }
 

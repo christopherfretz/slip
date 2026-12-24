@@ -18,7 +18,9 @@ mod slot_server;
 use slip_model::{End, RunRecord};
 use slot_server::{FORMS, Form, SlotServer};
 use std::cell::RefCell;
+use std::ffi::{OsStr, OsString};
 use std::io::Read as _;
+use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -77,7 +79,7 @@ impl Project {
     }
 
     /// `slip parse -j <jobs>` with `makeflags`.
-    fn parse(&self, jobs: usize, makeflags: &str) -> Command {
+    fn parse(&self, jobs: usize, makeflags: impl AsRef<OsStr>) -> Command {
         let mut slip = proc::program(SLIP);
         slip.args(["parse", "--db", "cdb.json", "--store", "store", "-j", &jobs.to_string()]);
         slip.current_dir(&self.dir)
@@ -372,7 +374,8 @@ fn server_that_ends_during_a_run() {
 /// §3 "An announced jobserver that cannot be used": one warning with the
 /// word and the reason, and one job at a time although `-j 4` allows more.
 /// With `SLIP_JOBSERVER_STRICT` the same is an error before any work.
-/// Without the word, `-j` bounds the run and nothing is said.
+/// Without the word, `-j` bounds the run and nothing is said. A `MAKEFLAGS`
+/// that is not UTF-8 announces its jobserver all the same.
 #[test]
 fn unusable_jobserver_runs_one_job_or_is_an_error_when_strict() {
     let dir = scratch("unusable");
@@ -384,9 +387,13 @@ fn unusable_jobserver_runs_one_job_or_is_an_error_when_strict() {
         ("--jobserver-fds=3,4".to_owned(), "the descriptor form is not supported"),
         (format!("--jobserver-auth=fifo:{}", plain.display()), not_a_fifo),
         (format!("--jobserver-auth=fifo:{}/none", dir.display()), "No such file or directory"),
+        (format!("--jobserver-auth=fifo:{}/\u{fffd}", dir.display()), "No such file or directory"),
     ];
     for (i, (word, reason)) in cases.iter().enumerate() {
-        let makeflags = format!(" -j4 {word}");
+        // The byte 0xff, which a message shows as U+FFFD.
+        let mut makeflags = format!(" -j4 {}", word.trim_end_matches('\u{fffd}')).into_bytes();
+        makeflags.extend(word.ends_with('\u{fffd}').then_some(0xff));
+        let makeflags = OsString::from_vec(makeflags);
         let project = Project::new(dir.path(), &format!("p{i}"), 3, false);
         let mut strict = project.parse(4, &makeflags);
         strict.env("SLIP_JOBSERVER_STRICT", "1");
