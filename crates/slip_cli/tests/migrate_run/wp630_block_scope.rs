@@ -69,14 +69,27 @@ fn wp630_a_qualifier_through_a_block_scope_alias_moves() {
     }
 }
 
-/// A using-declaration of a class template in the block. It moves, and the name found
-/// through it stays as written.
+/// A using-declaration in the block, of a class, a typedef, a type alias, an alias
+/// template and a class template. It moves, and the name found through it stays as
+/// written.
 #[test]
 fn wp630_a_qualifier_through_a_block_scope_using_declaration_moves() {
-    let namespaces = format!("namespace legacy {{\n{TYPES}}}\n");
-    let body = "using legacy::TB;\nreturn @TB<int>::m();";
-    for (carrier, source) in programs(&namespaces, "legacy::TB<int>", body) {
-        moves(&format!("using-{carrier}"), BOTH, &source, "", 4, "using acme::TB;");
+    let namespaces = format!(
+        "namespace legacy {{\n{TYPES}typedef B Def;\nusing Al = B;\n\
+         template <class T> using AT = TB<T>;\n}}\n"
+    );
+    for (name, base, written) in [
+        ("B", "legacy::B", "B"),
+        ("Def", "legacy::B", "Def"),
+        ("Al", "legacy::B", "Al"),
+        ("AT", "legacy::TB<int>", "AT<int>"),
+        ("TB", "legacy::TB<int>", "TB<int>"),
+    ] {
+        let body = format!("using legacy::{name};\nreturn @{written}::m();");
+        for (carrier, source) in programs(&namespaces, base, &body) {
+            let moved = format!("using acme::{name};");
+            moves(&format!("using-{name}-{carrier}"), BOTH, &source, "", 4, &moved);
+        }
     }
 }
 

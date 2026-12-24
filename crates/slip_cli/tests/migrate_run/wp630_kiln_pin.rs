@@ -2,6 +2,7 @@
 //! Kiln pin to `301d44dbb8`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
 use super::wp463_ladders::{report, rows};
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 /// One run over `a.cpp`: its patch, verify's report and the summary. Clang and GCC
@@ -409,6 +410,83 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
                     panic!("{tag}: {summary:?}")
                 };
                 assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{tag}");
+            }
+        }
+    }
+}
+
+/// The same loss by two more routes, for a user `u` that stays and names the enumerator
+/// without a qualifier. The unrelated `k` of its file stays too, and it moved at the pin
+/// before, where the name was held.
+/// - `using enum E;`, and the destination has an `a` (Kiln WP-5587). Without one
+///   everything moves (`wp580_a_user_that_stays_names_the_moved_declaration`).
+/// - A using-directive beside `u` for the namespace that has the declaration (Kiln
+///   WP-5578). Nothing collides here. A variable in place of the enumerator ends this way
+///   at both pins, and with the directive in a block of its own everything moves.
+///
+/// The engine rejects the first at both pins and publishes the second at both. With
+/// `--site-ladders` `k` moves in all of them, as before. Each published image returns 4
+/// as the source does, with g++ 13, g++ 14 and clang++ 19.
+#[test]
+fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
+    let using = "enum class E { a = 4 }; using enum E;";
+    let inner = "enum class E { a = 4 }; namespace x { using enum E; }";
+    let written = "enum class E { a = 4 }; namespace x { using E::a; }";
+    let variable = "namespace x { inline constexpr int a = 4; }";
+    let user = "int u() { return static_cast<int>(a); }";
+    let beside = format!("using namespace x; {user}");
+    let apart = format!("using namespace x; }}\n// apart\n// apart\nnamespace legacy {{ {user}");
+    let has_variable = "namespace acme { inline constexpr int a = 5; }\n";
+    let has_function = "namespace acme { int a(); }\n";
+    let k = "namespace acme { int k() { return 0; } }";
+    let conflict = "target of using declaration conflicts with declaration already in scope";
+    let gcc = both_gcc();
+    let right = vec![vec![4; gcc.len() + 1]; 2];
+    for (name, declared, user, dependency, ordinary, engine) in [
+        ("variable", using, user, has_variable, false, false),
+        ("function", using, user, has_function, false, false),
+        ("directive", inner, &beside, "", false, true),
+        ("directive-written", written, &beside, "", false, true),
+        ("directive-plain", variable, &beside, "", false, true),
+        ("directive-apart", inner, &apart, "", true, true),
+    ] {
+        let source = format!(
+            "#include \"dep/dep.h\"\nnamespace legacy {{ {declared} }}\n// apart\n// apart\n\
+             namespace legacy {{ {user} }}\n// apart\n// apart\n\
+             namespace legacy {{ int k() {{ return 0; }} }}\n\
+             int main() {{ return legacy::u() + legacy::k(); }}\n"
+        );
+        for standard in ["c++20", "c++23"] {
+            for (mode, options, moves) in [
+                ("ordinary", &[][..], ordinary),
+                ("ladders", LADDERS, true),
+                ("engine", ENGINE, engine),
+            ] {
+                let tag = format!("staying-{name}-{standard}-{mode}");
+                let policies = test_root(&format!("wp630-policy-{tag}"));
+                let policy = policies.join("policy");
+                fs::write(&policy, "stay legacy::u\n").unwrap();
+                let options = [&["--policy", policy.to_str().unwrap()], options].concat();
+                let (patch, report, summary, values) =
+                    migrated_with(&gcc, &tag, standard, &options, &source, dependency);
+                assert_eq!(values, right[..values.len()], "{tag}");
+                if moves {
+                    assert_eq!(values.len(), 2, "{tag}: {summary:?}");
+                    assert!(patch.contains(k), "{tag}: {patch}");
+                    if mode != "ladders" {
+                        assert!(patch.contains("(::acme::x::a)"), "{tag}: {patch}");
+                        wp343_verified(&tag, &report, &patch);
+                    }
+                } else if mode == "engine" {
+                    let rows = rejected(&tag, &summary, &patch);
+                    assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
+                } else {
+                    assert_eq!(patch, "", "{tag}");
+                    let [frozen] = rows(&summary, "frozen_observers") else {
+                        panic!("{tag}: {summary:?}")
+                    };
+                    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{tag}");
+                }
             }
         }
     }

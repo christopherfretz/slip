@@ -276,22 +276,36 @@ fn wp630_definition_only_routes_offer_and_never_certify() {
 }
 
 /// WP-630. A record can be complete and ambiguous (Kiln's `DefOnlyRoutes::ambiguous`):
-/// two using-directives find a class template each, both are listed, and the unit is
-/// ill-formed. Such a record names no declaration, and the judge gets nothing to try.
-/// Without the second directive it does. A run never comes so far, since the fold accepts
-/// no unit with an error. C++20.
+/// two using-directives, or two inline namespaces, find a class template each, both are
+/// listed, and the unit is ill-formed. Such a record names no declaration, and the judge
+/// gets nothing to try. Without the second one it does. A run never comes so far, since
+/// the fold accepts no unit with an error. C++20.
 #[test]
 fn wp630_an_ambiguous_definition_only_record_gives_no_proposal() {
-    const SOURCE: &str = "namespace legacy {\n\
-                          namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
-                          namespace b { template <class> struct TB { int m() { return 2; } }; }\n\
-                          using namespace a;\n#ifdef BOTH\nusing namespace b;\n#endif\n}\n\
-                          template <class T> struct A {};\n\
-                          template <class T> struct C : A<T>, legacy::a::TB<int> {\n\
-                          int g() { return this->legacy::TB<int>::m(); }\n};\n";
+    const DIRECTIVES: &str = "namespace legacy {\n\
+                              namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
+                              namespace b { template <class> struct TB { int m() { return 2; } }; }\n\
+                              using namespace a;\n#ifdef BOTH\nusing namespace b;\n#endif\n}\n";
+    const INLINE: &str = "namespace legacy {\n\
+                          inline namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
+                          #ifdef BOTH\ninline\n#endif\n\
+                          namespace b { template <class> struct TB { int m() { return 2; } }; }\n}\n";
+    for (name, namespaces) in
+        [("wp630-ambiguous-directives", DIRECTIVES), ("wp630-ambiguous-inline", INLINE)]
+    {
+        ambiguous_record(name, namespaces);
+    }
+}
+
+fn ambiguous_record(name: &str, namespaces: &str) {
+    let source = format!(
+        "{namespaces}template <class T> struct A {{}};\n\
+         template <class T> struct C : A<T>, legacy::a::TB<int> {{\n\
+         int g() {{ return this->legacy::TB<int>::m(); }}\n}};\n"
+    );
     let c = Case {
-        name: "wp630-ambiguous-record",
-        files: &[("a.cpp", SOURCE)],
+        name,
+        files: &[("a.cpp", &source)],
         readonly: None,
         policy: "",
         mains: &["a.cpp"],
@@ -303,7 +317,7 @@ fn wp630_an_ambiguous_definition_only_record_gives_no_proposal() {
         whole: false,
         decline: &[],
     };
-    let at = u32::try_from(SOURCE.find("legacy::TB<int>::m").unwrap()).unwrap();
+    let at = u32::try_from(source.find("legacy::TB<int>::m").unwrap()).unwrap();
     for (arguments, record, offered) in [
         (&[][..], "dependent-base/yes", true),
         (&["-DBOTH"], "dependent-base/yes complete-ambiguous", false),
@@ -314,10 +328,10 @@ fn wp630_an_ambiguous_definition_only_record_gives_no_proposal() {
             .iter()
             .filter_map(|row| Some((row.text.as_str(), row.facts.split_once(" only=")?.1)))
             .collect();
-        assert_eq!(records, [("legacy", "dependent-base/yes"), ("legacy::TB", record)]);
+        assert_eq!(records, [("legacy", "dependent-base/yes"), ("legacy::TB", record)], "{name}");
         let claims = seen.claims.unwrap();
         let site = claims.judge_sites.iter().find(|s| s.lo == at);
-        assert_eq!(site.is_some(), offered, "{arguments:?}: {:#?}", claims.judge_sites);
+        assert_eq!(site.is_some(), offered, "{name}: {arguments:?}: {:#?}", claims.judge_sites);
     }
 }
 
