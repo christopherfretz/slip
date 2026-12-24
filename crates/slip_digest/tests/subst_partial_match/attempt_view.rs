@@ -29,6 +29,8 @@ enum Recorded {
     NoTable,
     /// An empty list for the namespace.
     EmptyList,
+    /// The class too, but no set of lookup routes.
+    NoRoutes,
 }
 
 /// The program with a second failed match, on the primary template, whose
@@ -83,11 +85,16 @@ fn add_attempt(ast: &mut Ast, recorded: Recorded) {
     assert_eq!(set.namespace_bringers(0), set.classes(), "the class brings it");
     let (ns, classes, enums) = ([*ns], set.classes(), set.enums());
     let set = match recorded {
-        Recorded::Bringers => AdlSet::with_bringers(&ns, classes, enums, &[classes]),
+        Recorded::Bringers | Recorded::NoRoutes => {
+            AdlSet::with_bringers(&ns, classes, enums, &[classes])
+        }
         Recorded::NoTable => AdlSet::new(&ns, classes, enums),
         Recorded::EmptyList => AdlSet::with_bringers(&ns, classes, enums, &[&[]]),
     };
     row.adl = Some(refs.intern_adl(set));
+    if recorded == Recorded::NoRoutes {
+        row.routes = None;
+    }
     let primary = ast
         .decls
         .ids()
@@ -119,7 +126,9 @@ fn add_attempt(ast: &mut Ast, recorded: Recorded) {
 #[test]
 fn a_namespace_without_a_recorded_class_keeps_its_own_view() {
     for (opens, opening) in OPENS {
-        for recorded in [Recorded::Bringers, Recorded::NoTable, Recorded::EmptyList] {
+        for recorded in
+            [Recorded::Bringers, Recorded::NoTable, Recorded::EmptyList, Recorded::NoRoutes]
+        {
             let pre = image(opening, "n", &RuleTable::empty(), recorded);
             let pair = compare(&pre, &image(opening, "m", &relocate_rule(), recorded));
             if recorded == Recorded::Bringers || !opens {
