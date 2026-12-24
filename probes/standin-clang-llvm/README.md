@@ -43,3 +43,19 @@ Tool: `f68faad24d40` (`ca66409262a2` + PR #466 `bf5772a6d6e4`, Kiln `a6a2e9248ab
 - **`expected namespace name` (`43`):** `lanai_cpp.diff`, line 18 of image (`src/clang/lib/Basic/Targets/Lanai.cpp` and sibling `Targets/*.cpp`):
   `using namespace clang::targets;`
   Every declaration in `namespace clang::targets` moved to `namespace llvm::targets`, so `clang::targets` is no longer declared as a namespace.
+
+## Addendum: S6 Pin Attribution & jr=4 Changed Classification
+
+- `s6_pins_29.tsv`: exact cause and place for all 29 `S6` pins in `stay-explain.3`:
+  - **25 of 29** were pinned BEFORE `jr=1` (at `map_round=1`, `unwritten_openings`, `stay_not_honoured (whole_opening)`) on 10 `namespace clang {` openings (`Diagnostic.h:45`, `HeaderSearch.h:42`, `TargetInfo.h:50`, `DiagnosticOptions.h:24`, `DiagnosticIDs.h:23`, `SourceLocation.h:32`, `LiteralSupport.h:26`, `SourceMgrAdapter.h:23`, `ModuleMap.h:37`, `OpenCLOptions.h:20`, `IdentifierTable.h:39`), NOT by `Changed` findings in `llvm/ADT`.
+  - **4 of 29** were unit-pinned at `jr=2`:
+    - `clang::TargetOptions`: `diagnostic` (`redefinition of 'TargetOptions'`, `TargetOptions.h:26` vs `llvm/Target/TargetOptions.h`)
+    - `clang::isASCII(char)`: `diagnostic` (`redefinition of 'isASCII'`, `llvm/ADT/StringExtras.h` vs `clang/Basic/CharInfo.h`; also `ownership_merge`)
+    - `clang::StringSizerHelper`: `finding` (`Changed`, `AllDiagnostics.h:31`, `declarations`)
+    - `clang::CustomizableOptional`: `finding` (`Changed`, `CustomizableOptional.h:76`, `CXXThisExpr`)
+- `stay_explain_1.tsv`: initial pre-judgment stay closure (`stay-explain.1`: 1 `S2` seed `clang::PreprocessedEntity` via `operator new`/`operator delete` -> 27 `S7` friend-chain classes + 6 `adl_reach_lost`), which populated those 10 openings before `map_round=1` `unwritten_openings` pinned the 25 co-occupant movers as `S6`.
+- `jr4_changed_classification.tsv`: wire-byte classification of all 2,122 `Changed` findings (157 unique keys) in `jr=4`:
+  - `found_set_grew_only`: **2,076 rows (153 keys)** — all old candidates preserved, zero other byte differences.
+  - `found_set_lost_candidate`: **26 rows (2 keys)** — `Diagnostic.h:1347` and `Diagnostic.h:1359` (`DB << V` / `DB << std::move(V)` in staying `clang::DiagnosticBuilder::operator<<`; `count` 2 -> 1, lost one moved `operator<<`, tail byte-identical).
+  - `enclosing_template_decls_rollup`: **20 rows (2 keys)** — `llvm/ADT/PointerIntPair.h:167` (`PointerIntPairInfo`, 19 rows, 2/7 member hashes changed) and `clang/Basic/AllDiagnostics.h:31` (`StringSizerHelper`, 1 row, 1/2 decl hashes changed); secondary rollup of body found-set growth.
+  - Resolved callee or type changed: **0 rows (0 keys)**.
