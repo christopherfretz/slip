@@ -721,6 +721,21 @@ fn a_directive_in_a_lambda_in_a_type_rejects() {
     check("directives", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
 }
 
+/// The array bound beside the directive is a constant in one image only, so the
+/// lambda's own row is incomplete and rejects nothing. The row of what the
+/// directive names does.
+#[test]
+fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
+    let fixture = include_str!("derived_rows/directives_beside_bounds.txt");
+    check("bounds", fixture, |p| {
+        let unpublished = |after: &After| matches!(after, After::Kept | After::Held);
+        if p.name.contains("_same_") {
+            return passed(p);
+        }
+        p.after[0] == After::Kept && p.after.iter().all(unpublished)
+    });
+}
+
 /// `digest/body-unheld` alone does not reject (`spec/digest.md` §2.2). The body
 /// of a failed attempt is in no unit; other rows stop what it changes.
 #[test]

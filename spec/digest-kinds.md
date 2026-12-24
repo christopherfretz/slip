@@ -8129,7 +8129,11 @@ in the stream it stands in. That stream does not always decide: the finding
 of an indeterminate unit is `indeterminate` whatever else differs in it, and
 a closure in a type, a template argument or a `noexcept` is in no stream of
 its unit, or only in that of the operand unit. There the declaration has a
-**nominee unit** (WP-602). A unit that is not derived has one for
+**nominee unit** (WP-602). A closure that is a derived unit of its own
+(`digest.md` §4.3 "A local type in an operand", WP-611) has none, and what
+stands in it counts here as held by the unit that declares the closure: the
+closure's own finding is `derived_indeterminate` where an image makes it
+indeterminate, which rejects nothing. A unit that is not derived has one for
 
 - each such declaration it holds, if it is indeterminate;
 - each such declaration its stream did not meet, if it is determinate.

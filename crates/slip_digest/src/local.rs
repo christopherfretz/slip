@@ -865,6 +865,20 @@ pub(crate) fn operand_type(w: &Walk<'_>, t: DeclId) -> bool {
     operand_home(w, t).is_some_and(|u| u == w.ast.first(t))
 }
 
+/// The unit that holds the declaration `d`, or where that is an operand's
+/// local type ([`operand_type`]), a derived unit, the unit that declares it.
+pub(crate) fn declaring_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
+    let mut u = crate::units::holding_unit(w, d)?;
+    for _ in 0..CHAIN_LIMIT {
+        if !operand_type(w, u) {
+            return Some(u);
+        }
+        let owner = owner_of(w, u).ok()?;
+        u = crate::units::holding_unit(w, owner)?;
+    }
+    None
+}
+
 /// The state of the unit of `e` before its stream, in both of its
 /// writings: `e` holds it, and an operand's local type ([`operand_type`]),
 /// which is a closure, leaves what [`local_type`] and [`lambda_expr`] leave
