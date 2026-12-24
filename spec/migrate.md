@@ -73,8 +73,13 @@ A run that selects part of the database judges nothing in the judged modes
 (`--site-ladders`, `--judged-control`), in either world: it publishes nothing
 and stops with `verify_rejected` or `incomplete_verification`
 (`spec/landed/migrate/WP-584.md` §2). What it reports as not moved is then no
-measure of the open world. To judge a part, give a database that holds only
-its commands.
+measure of the open world. An `--owned` file that no selected command reads
+is a `closure_gap` and exits 2 (§9).
+
+**How to change a part.** Hand over the whole database and choose the part
+with `--owned`. Do not filter the database: the closed world then speaks for
+the commands that are left, a user of a moved name in another command is not
+seen, and it no longer compiles after the change.
 
 **Commands beside the run.** A Fortran source holds no C++ name. Its command
 (`other_language`, `spec/cdb.md` §6.3) neither opens the world nor makes
