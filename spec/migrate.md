@@ -81,8 +81,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=36`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `30..=31` and `>= 37`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=29`, `32..=36` and `40`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `30..=31`, `37..=39` and `>= 41`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -914,6 +914,15 @@ lexical class. The fold carries these edges in the same worklist and reports
 `PhysicalFriend` when the edge adds a stay. The kind 4 row lets older folds keep
 the same pair together. A reader that predates stay reason code 9 refuses a
 basis using that reason.
+
+Kind 40 (`FACT_KIND_PATH_FRIENDS`, WP-739) uses the same payload for the subset
+of kind 4 edges in that file's blob that only friend declarations write whose
+name can take the path of its namespace. Before pass 4 the fold drops an edge if
+every blob that has it annotates it and any observer has a declaration of the
+entity in a read-only file: the entity stays (S1), and the class need not. A
+blob without kind 40 annotates nothing, so its edges hold. A fold that predates
+kind 40 ignores it and keeps the pair together. An annotation without its kind 4
+edge in the same blob is a bad blob.
 
 *Version rule (fix round 8).* The block-scope tie is a new use of the
 existing `PrimaryLink`, and the `is_unit` and anonymous-union changes are in

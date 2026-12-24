@@ -1,4 +1,5 @@
-//! Template primaries raw fact writer (`FACT_KIND_PRIMARIES`, S7).
+//! Template primaries raw fact writer (`FACT_KIND_PRIMARIES`, S7), and its
+//! annotation `FACT_KIND_PATH_FRIENDS`.
 //!
 //! Records every link from an explicit or partial specialisation, explicit
 //! instantiation, or written deduction guide to its primary template (and to
@@ -10,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_model::migrate::{MigrateRule, PrimariesFact, PrimaryLink};
+use slip_model::migrate::{FactRow, MigrateRule, PrimariesFact, PrimaryLink};
 
 use super::{
     FileCache, FriendTies, NsCache, deduction_guide_template, is_synthetic_or_invalid,
@@ -24,7 +25,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &FriendTies,
-) -> BTreeMap<Vec<u8>, PrimariesFact> {
+) -> BTreeMap<Vec<u8>, Vec<FactRow>> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut by_file: BTreeMap<Vec<u8>, BTreeSet<PrimaryLink>> = BTreeMap::new();
@@ -104,11 +105,22 @@ pub(super) fn collect(
         }
     }
 
-    let mut out = BTreeMap::new();
-    for (file, links) in by_file {
-        if !links.is_empty() {
-            out.insert(file, PrimariesFact { links: links.into_iter().collect() });
+    // A link that anything else in the file writes too is not annotated.
+    let mut path_friends: BTreeMap<Vec<u8>, BTreeSet<PrimaryLink>> = BTreeMap::new();
+    for (friend, class, file) in &ties.path_links {
+        let link = PrimaryLink { dependent: *friend, primary: *class };
+        if by_file.entry(file.clone()).or_default().insert(link) {
+            path_friends.entry(file.clone()).or_default().insert(link);
         }
+    }
+
+    let fact = |links: BTreeSet<_>| PrimariesFact { links: links.into_iter().collect() };
+    let mut out = BTreeMap::<_, Vec<_>>::new();
+    for (file, links) in by_file {
+        out.entry(file).or_default().push(fact(links).into_row());
+    }
+    for (file, links) in path_friends {
+        out.entry(file).or_default().push(fact(links).into_path_friends_row());
     }
     out
 }

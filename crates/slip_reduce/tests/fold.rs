@@ -487,6 +487,120 @@ fn wp304_physical_friend_annotation_requires_the_link_in_the_same_blob() {
     ));
 }
 
+/// What a reader of the friend's file writes beside the link of kind 4.
+#[derive(Clone, Copy)]
+struct PathReader {
+    /// It has the dependency's declaration of the friend.
+    dependency: bool,
+    /// It annotates the link (kind 40).
+    path: bool,
+}
+
+/// The reasons why the class stays with its friend, over `readers`.
+fn class_with_a_path_friend(readers: &[PathReader]) -> Option<Vec<StayReason>> {
+    let (class, friend) = (d(1), d(2));
+    let entity = |key, kind, dependency, name: &str| OwnershipEntry {
+        key,
+        kind,
+        dependency,
+        rebuilt_opening: false,
+        is_unit: true,
+        unit: None,
+        designator: None,
+        designator_known: true,
+        name: name.to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let link = PrimariesFact { links: vec![PrimaryLink { dependent: friend, primary: class }] };
+    let mut store = BTreeMap::new();
+    let mut items = Vec::new();
+    for (at, reader) in (0x10..).zip(readers) {
+        let entities = vec![
+            entity(class, KeyKind::Class, false, "legacy::Text"),
+            entity(friend, KeyKind::ClassTemplate, reader.dependency, "legacy::Storage"),
+        ];
+        let mut rows = vec![
+            OwnershipFact { entities, local: Vec::new() }.into_row(),
+            members_row(&[class, friend]),
+            link.into_row(),
+        ];
+        if reader.path {
+            rows.push(link.into_path_friends_row());
+        }
+        let blob = put_blob(&mut store, &FactBlob::new(b"/src/text.h".to_vec(), rows));
+        items.push((d(at), Some(make_shard(d(at), true, vec![blob]))));
+    }
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let out = fold(&VecShards { items }, &store, &NoFiles, &mut opts).unwrap();
+    if readers.iter().any(|reader| reader.dependency) {
+        assert_eq!(out.stay_set.get(&friend), Some(&[StayReason::S1Dependency][..]));
+    }
+    out.stay_set.get(&class).map(<[_]>::to_vec)
+}
+
+/// The class moves if every reader annotates the link and any reader has the
+/// dependency's declaration, in either order of the two.
+#[test]
+fn wp739_every_reader_must_be_able_to_write_the_path() {
+    let reader = |dependency, path| PathReader { dependency, path };
+    let stays = Some(vec![StayReason::S7Primary]);
+    for (one, two, class) in [
+        (reader(true, true), reader(false, true), None),
+        (reader(true, true), reader(false, false), stays.clone()),
+        (reader(true, false), reader(false, true), stays.clone()),
+        (reader(true, true), reader(true, false), stays),
+        (reader(false, true), reader(false, true), None),
+    ] {
+        assert_eq!(class_with_a_path_friend(&[one, two]), class);
+        assert_eq!(class_with_a_path_friend(&[two, one]), class);
+    }
+}
+
+/// A store written before kind 40 has the link without the annotation: the
+/// class stays, as it did.
+#[test]
+fn wp739_a_store_without_the_annotation_keeps_the_class() {
+    let old = PathReader { dependency: true, path: false };
+    let stays = Some(vec![StayReason::S7Primary]);
+    assert_eq!(class_with_a_path_friend(&[old]), stays);
+    assert_eq!(class_with_a_path_friend(&[old, PathReader { dependency: false, ..old }]), stays);
+}
+
+/// Without a dependency's declaration the link holds: a friend that stays for
+/// another reason keeps its class, whatever the annotation says.
+#[test]
+fn wp739_an_owned_friend_that_stays_keeps_its_class() {
+    let (class, friend) = (d(1), d(2));
+    let link = PrimariesFact { links: vec![PrimaryLink { dependent: friend, primary: class }] };
+    let mut store = BTreeMap::new();
+    let rows = vec![members_row(&[class, friend]), link.into_row(), link.into_path_friends_row()];
+    let blob = put_blob(&mut store, &FactBlob::new(b"/src/text.h".to_vec(), rows));
+    let items = vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))];
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.pins = vec![friend];
+    let out = fold(&VecShards { items }, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&class), Some(&[StayReason::S7Primary][..]));
+}
+
+#[test]
+fn wp739_a_path_annotation_requires_the_link_in_the_same_blob() {
+    let mut store = BTreeMap::new();
+    let link = PrimariesFact { links: vec![PrimaryLink { dependent: d(2), primary: d(1) }] };
+    let row = vec![link.into_path_friends_row()];
+    let annotation = put_blob(&mut store, &FactBlob::new(b"/src/friend.h".to_vec(), row));
+    let row = vec![link.into_row()];
+    let primary = put_blob(&mut store, &FactBlob::new(b"/src/class.h".to_vec(), row));
+    let shard = make_shard(d(0x10), true, vec![annotation, primary]);
+    let shards = VecShards { items: vec![(d(0x10), Some(shard))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    assert!(matches!(
+        err,
+        FoldError::BadBlob { blob, detail }
+        if blob == annotation && detail.contains("path friends row")
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // WP-175 named test: `basis-digest-stable-under-observer-order`
 

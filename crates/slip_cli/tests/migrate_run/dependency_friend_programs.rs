@@ -9,7 +9,7 @@ use super::*;
 
 /// What becomes of a program in one mode.
 #[derive(Clone, Copy)]
-enum End {
+pub(super) enum End {
     /// The class moves and its friend is written like this.
     Moves(&'static str),
     /// The class stays and the other file is published.
@@ -17,9 +17,9 @@ enum End {
     /// Nothing is published, and the run ends for this reason.
     Nothing(&'static str),
 }
-use End::{Moves, Nothing, Stays};
+pub(super) use End::{Moves, Nothing, Stays};
 
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// Runs one program in each mode. `ends` are those of `--judged-control`, of
 /// `--site-ladders` and of the ordinary run.
@@ -28,7 +28,14 @@ fn check(standard: &str, tag: &str, dep: &str, main: &str, files: Files<'_>, end
 }
 
 /// As `check`, with the whole text of `m.cpp`.
-fn check_main(standard: &str, tag: &str, dep: &str, main: &str, files: Files<'_>, ends: [End; 3]) {
+pub(super) fn check_main(
+    standard: &str,
+    tag: &str,
+    dep: &str,
+    main: &str,
+    files: Files<'_>,
+    ends: [End; 3],
+) {
     for (options, end) in MODES.into_iter().zip(ends) {
         let tag = &format!("one-{tag}");
         let exit = i32::from(matches!(end, Nothing("fold_error")));
@@ -330,37 +337,6 @@ fn known_limit_a_c_friend_that_an_owned_file_declares_at_file_scope() {
     let main = format!("extern \"C\" int cf(int);\n{C_CLASS}{C_CALL}");
     let ends = [Nothing("rejected"), Stays, Stays];
     check("c++23", "c-owned-file-scope", C_INLINE, &main, &[], ends);
-}
-
-/// Known limit (WP-739): the header with the class declares the dependency's
-/// template itself. A reader that sees the dependency's own declaration only
-/// after the header and does not instantiate the template, or never sees it,
-/// takes the template for the header's own. One such reader keeps the class
-/// for the whole run, as before the rule. Without one the class moves.
-#[test]
-fn known_limit_a_friend_template_that_the_owned_header_declares_ahead() {
-    let dep = "namespace legacy { template <class V> class Storage {
-public: static int get() { return V().v; } }; }\n";
-    let op = "#pragma once\nnamespace legacy { template <class V> class Storage;
-class A { friend class Storage<A>; int v = 7; public: A() { } }; }\n";
-    let after = "#include \"op.h\"\n#include \"dep/dep.h\"\n";
-    let before = "#include \"dep/dep.h\"\n#include \"op.h\"\n";
-    let used = "int main() { return legacy::Storage<legacy::A>::get(); }\n";
-    let unused = "int main() { legacy::A a; (void)a; return 7; }\n";
-    let reader = "#include \"op.h\"\nint second() { legacy::A a; (void)a; return 0; }\n";
-    let moves = [Moves("friend class ::legacy::Storage<A>;"); 3];
-    for standard in STANDARDS {
-        for (tag, main, ends) in [
-            ("ahead-after-used", format!("{after}{used}"), moves),
-            ("ahead-before-unused", format!("{before}{unused}"), moves),
-            ("ahead-after-unused", format!("{after}{unused}"), [Stays; 3]),
-        ] {
-            check_main(standard, tag, dep, &main, &[("op.h", op)], ends);
-        }
-        let files = [("op.h", op), ("b.cpp", reader)];
-        let main = format!("{before}{used}");
-        check_main(standard, "ahead-two-readers", dep, &main, &files, [Stays; 3]);
-    }
 }
 
 /// The dependency declares the function at block scope alone, where no path

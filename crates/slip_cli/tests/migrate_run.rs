@@ -3452,6 +3452,9 @@ mod dependency_friends;
 #[path = "migrate_run/dependency_friend_programs.rs"]
 mod dependency_friend_programs;
 
+#[path = "migrate_run/dependency_friend_readers.rs"]
+mod dependency_friend_readers;
+
 #[path = "migrate_run/dependency_c_callers.rs"]
 mod dependency_c_callers;
 
