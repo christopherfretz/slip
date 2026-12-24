@@ -136,6 +136,133 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
     }
 }
 
+/// `count` functions, of which each stay makes the next one lose a name that
+/// only a read-only macro writes. No two errors exist at once.
+fn chain(count: usize) -> [String; 2] {
+    let mut dep = ONLY.to_owned();
+    let mut main =
+        "#include \"dep/dep.h\"\nnamespace legacy {\nint f0() { return K(); }\n".to_owned();
+    for i in 1..count {
+        dep += &format!("#define C{0}() f{0}()\n", i - 1);
+        main += &format!("int f{i}() {{ return C{}(); }}\n", i - 1);
+    }
+    let last = count - 1;
+    main += &format!("}}\nint n();\nint main() {{ return legacy::f{last}() + n(); }}\n");
+    [dep, main]
+}
+
+/// Each function of a chain costs a search. If the chain is longer than the
+/// budget, the last judgment is for a plan in which all that the rejected file reads stays, so `n.cpp` is
+/// published. `alone` functions stay one after the other.
+#[test]
+fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
+    for (standard, budget, count, searches, alone) in [
+        ("c++17", 40, 45, 40, 38),
+        ("c++20", 40, 45, 40, 38),
+        ("c++23", 40, 45, 40, 38),
+        ("c++20", 40, 20, 21, 20),
+        ("c++20", 6, 4, 5, 4),
+        ("c++20", 5, 4, 5, 3),
+        ("c++20", 4, 4, 4, 2),
+        ("c++20", 2, 4, 2, 0),
+    ] {
+        let [dep, main] = chain(count);
+        let extra = [("dep/dep.h", &*dep), ("n.cpp", ALONE)];
+        let tag = format!("chain-{count}");
+        let run = within(&budget.to_string(), &tag, standard, &main, &extra, 4);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(passes(&run), searches, "{tag} {budget}");
+        let causes = causes(&run.root, &run.summary);
+        for (i, cause) in causes[..alone].iter().enumerate() {
+            assert_eq!(*cause, format!("diagnostic: legacy::f{i}()"));
+        }
+        let whole = causes[alone..].iter().map(|cause| cause.contains("all that m.cpp reads: "));
+        assert_eq!(Vec::from_iter(whole), vec![true; searches - 1 - alone], "{causes:?}");
+        assert_eq!(run.side("movers").len(), 2, "{tag} {budget}");
+    }
+}
+
+/// The same if each search takes two judgments: `acme::` is ambiguous in
+/// `n.cpp`, so it needs the second spelling, and each plan starts at the first.
+/// As many are kept for the last plan. STATED LIMIT: with a budget of 3 only
+/// one is left for it after the first search, and nothing is published.
+#[test]
+fn wp636_the_last_plan_of_a_chain_has_as_many_judgments_as_a_search_took() {
+    let alone = "namespace legacy { int k() { return 3; } }
+namespace other { namespace acme { int k(); } }
+using namespace other;
+int n() { return legacy::k(); }
+";
+    let [dep, main] = chain(10);
+    let extra = [("dep/dep.h", &*dep), ("n.cpp", alone)];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = within("8", "chain-steps", standard, &main, &extra, 4);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        let stays = rows(control(&run.summary), "stays").iter();
+        let took: Vec<_> = stays.map(|stay| get_u64(stay, "judgments").unwrap()).collect();
+        assert_eq!((took, passes(&run)), (vec![2, 2, 2], 8));
+        let causes = causes(&run.root, &run.summary);
+        assert_eq!(causes[..2], ["diagnostic: legacy::f0()", "diagnostic: legacy::f1()"]);
+        assert!(causes[2].contains("all that m.cpp reads: "), "{causes:?}");
+        assert!(run.patch.contains("+int n() { return ::acme::k(); }"), "{}", run.patch);
+        assert_eq!(run.side("movers").len(), 1);
+        let run = within("3", "chain-steps-3", standard, &main, &extra, 4);
+        assert_eq!(run.stop(), "budget_exhausted", "{:?}", run.summary);
+        assert!(run.patch.is_empty() && passes(&run) == 3, "{}", run.patch);
+    }
+}
+
+/// `b.cpp` has its first error after the first stay, which is for `m.cpp`. It
+/// goes alone all the same: the errors in `g` and `h` follow from it.
+#[test]
+fn wp636_the_first_error_goes_alone_for_each_reader() {
+    let own = "#pragma once\nnamespace legacy { int f0(); }\n";
+    let dep = format!("{ONLY}#define C0() f0()\n");
+    let main = "#include \"dep/dep.h\"
+#include \"f0.h\"
+namespace legacy { int f0() { return K(); } }
+int b();
+int main() { return legacy::f0() + b(); }
+";
+    let b = "#include \"dep/dep.h\"
+#include \"f0.h\"
+namespace legacy { struct W { using type = decltype(C0()); };
+int g() { return W::type{} + 1; }
+int h() { W::type t = 2; return t; } }
+int b() { return legacy::g() + legacy::h(); }
+";
+    let extra = [("dep/dep.h", &*dep), ("f0.h", own), ("b.cpp", b)];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = run("each", standard, main, &extra, 4);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        let stays = ["diagnostic: legacy::f0()", "diagnostic: legacy::W"];
+        assert_eq!(causes(&run.root, &run.summary), stays);
+        assert_eq!(run.side("movers").len(), 2);
+    }
+}
+
+/// The finding is for a member of the unnamed union and names no unit that
+/// moves. Its place is in `C`, so `C` stays and not the whole file.
+#[test]
+fn wp636_a_finding_inside_a_class_keeps_that_class_alone() {
+    let dep = "#pragma once
+namespace legacy { struct B { char c[4]; }; }
+namespace acme { struct B { char c[5]; }; }
+#define SIZE() ((int)sizeof(B))
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct C { union { char c[SIZE()]; }; };
+int f() { return (int)sizeof(C); } inline int other() { return 3; } }
+int main() { return legacy::f() + legacy::other(); }
+";
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = run("inside", standard, main, &[("dep/dep.h", dep)], 7);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(causes(&run.root, &run.summary), ["finding: legacy::C"]);
+        assert_eq!(run.side("movers").len(), 2);
+    }
+}
+
 /// The first error is the one that was reported first, not the one in the file
 /// whose name comes first. `S` loses its base in the header, so its users in
 /// `m.cpp` have errors too. Only `S` stays, whatever the header is called.
@@ -189,8 +316,8 @@ int main() { return legacy::g() + legacy::h(); }
 /// proposals ends at the same six movers.
 #[test]
 fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
-    let users: String =
-        (0..6).map(|i| format!("int f{i}(T t) {{ return t.v + {i}; }}\n")).collect();
+    let users: String = (0..6)
+        .fold(String::new(), |all, i| all + &format!("int f{i}(T t) {{ return t.v + {i}; }}\n"));
     let calls: Vec<_> = (0..6).map(|i| format!("legacy::f{i}({{}})")).collect();
     let main = format!(
         "#include \"h.h\"\nnamespace legacy {{\n{users}}}\nint main() {{ return {}; }}\n",
@@ -233,15 +360,20 @@ int main() { return legacy::first() + legacy::g() + legacy::h() + legacy::unrela
 }
 
 /// `--judge-rounds` is the budget of the run: the second search has what the
-/// first one left. The report counts the judgments of both.
+/// first one left. The report counts the judgments of both. Only one is left,
+/// so it is for the last stay.
 #[test]
 fn wp636_two_searches_share_one_budget_and_one_count() {
     for standard in ["c++20", "c++23"] {
         let main = functions(3);
         let run = within("2", "budget", standard, &main, &[("dep/dep.h", ONLY)], 5);
-        assert_eq!(run.stop(), "budget_exhausted", "{:?}", run.summary);
+        assert_eq!(run.stop(), "base_verified", "{:?}", run.summary);
         assert!(run.patch.is_empty(), "{}", run.patch);
-        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::f0()"]);
+        assert_eq!(
+            causes(&run.root, &run.summary),
+            ["diagnostic: use of undeclared identifier 'only': all that m.cpp reads: \
+              legacy::f0(); legacy::f1(); legacy::f2(); legacy::unrelated()"]
+        );
         let control = control(&run.summary);
         assert_eq!(get_u64(control, "judgments"), Some(1));
         assert_eq!(get_u64(&rows(control, "stays")[0], "judgments"), Some(1));

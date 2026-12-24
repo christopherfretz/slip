@@ -125,7 +125,8 @@ struct Engine<'a, 'b> {
     movers: BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
-    /// What the searches before this one left of `--judge-rounds`.
+    /// What the searches before this one left of `--judge-rounds`, less what
+    /// is held back after a stay.
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
@@ -225,10 +226,12 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    let left = basis.args.judge_rounds.saturating_sub(judged);
+    let held_back = if p.trace.stays.is_empty() { 0 } else { p.held_back(left) };
     let mut engine = Engine {
         counts,
         judges: judged,
-        budget: basis.args.judge_rounds.saturating_sub(judged),
+        budget: left - held_back,
         p: &mut p,
         basis,
         offers,
@@ -255,7 +258,8 @@ pub(super) fn run(
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver)
+        && let left = basis.args.judge_rounds.saturating_sub(judges)
+        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, left)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
