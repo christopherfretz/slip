@@ -142,6 +142,7 @@ use std::path::Path;
 
 use common::rules::{Line, Table, read, table};
 use common::{Digested, Expect, Side};
+use slip_digest::SkippedIncludePolicy;
 use slip_digest::records::{Record, records};
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, RebuiltOutput};
 use slip_model::agreement::How;
@@ -3764,6 +3765,27 @@ fn wp180_disk_try_edited(
     (out, order_key)
 }
 
+/// The first file under `root`, `dep/` left out, whose path ends with the
+/// whole components of `written`: what the command line answers a walk for a
+/// skipped include that found no file (`spec/landed/verify/WP-242.md`).
+fn owned_file_named(root: &Path, written: &str) -> Option<Vec<u8>> {
+    let mut dirs = vec![root.to_path_buf()];
+    let mut found = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path != root.join("dep") {
+                    dirs.push(path);
+                }
+            } else if path.ends_with(written.trim_start_matches("../")) {
+                found.push(path.as_os_str().as_encoded_bytes().to_vec());
+            }
+        }
+    }
+    found.into_iter().min()
+}
+
 /// As [`wp180_disk_try_edited`], with the parse's shard (its outcome says
 /// why a unit failed).
 fn wp180_disk_shard_edited(
@@ -3821,28 +3843,29 @@ fn wp180_disk_shard_edited(
     let mut p_opts = ParseOptions::default();
     p_opts.pp_record = true;
     p_opts.written = true;
+    p_opts.lookups = true;
+    p_opts.resolve_skipped_includes = true;
+    let owned_named = |written: &str| owned_file_named(&real_root, written);
+    let skipped = SkippedIncludePolicy { closed_world: false, owned_named: &owned_named };
     let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
         let mut inc = unit.inclusions().expect("pp_record enabled").clone();
         edit(&mut inc, unit.sm());
         let subject = |p: &[u8]| p.to_vec();
-        let subj_id = |f: slip_kiln::kiln::source::FileId| {
-            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-        };
-        let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
-        let d_opts = Options {
-            rules: &table,
-            read_only: ReadOnly::files(&ro),
-            existing: &[],
-            existing_local: &[],
-            existing_openings: &[],
-            detail: Detail::All,
-            names: true,
-            rule_use: true,
-            reach_net: false,
-            tokens: &[],
-            owned_lists: false,
-        };
         slip_digest::map::with_input(unit, &subject, |input| {
+            let ro = ReadOnlyFiles::new(Some(&ownership), input.sm, input.subject_path);
+            let d_opts = Options {
+                rules: &table,
+                read_only: ReadOnly::files(&ro).with_skipped_includes(&skipped),
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: true,
+                reach_net: false,
+                tokens: &[],
+                owned_lists: false,
+            };
             slip_digest::digest(&Input { inclusions: Some(&inc), ..*input }, &d_opts)
         })
         .expect("digest")
@@ -5099,18 +5122,18 @@ fn wp180_write_case(root: &Path, files: &[(&str, &str)]) {
 /// command-line variants: a command-line or predefined definition is not
 /// owned, so a skipped read-only group whose condition reads a macro
 /// defined, or left undefined, by a build's command line may be taken in
-/// the dependency's build: `spec/verify.md` §9.2 named limit (b). Since
-/// WP-216 a group that holds a skipped inclusion is indeterminate
-/// (`kiln/skipped-include-rows`): in K1 and K2 the dependency's build
+/// the dependency's build: `spec/verify.md` §9.2 named limit (b). A
+/// skipped `#include` of an owned file is indeterminate
+/// (`spec/landed/verify/WP-242.md`): in K1 and K2 the dependency's build
 /// (without `-DOWN_H` / `-DDEP_NO_OWN`) includes `own/own.h`, and
 /// `acme::T` is `made` behind that cause. An owned `#undef` / `#define` of a command-line macro
 /// (K3, V11b) is refused.
 #[test]
 fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
-    // Limit (iii) since WP-216 (operator decision D2): a group that holds a
-    // skipped inclusion is indeterminate; one without is counted and noted.
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    // Limit (iii): a skipped `#include` that names an owned file is
+    // indeterminate; a group without one is counted and noted.
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
@@ -5217,9 +5240,9 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
 #[test]
 fn wp180_limit_iii_cmdline_skipped_variants() {
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
-    // Limit (iii) since WP-216 (operator decision D2): a group that holds a
-    // skipped inclusion is indeterminate; one without is counted and noted.
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    // Limit (iii): a skipped `#include` that names an owned file is
+    // indeterminate; a group without one is counted and noted.
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
@@ -5227,6 +5250,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
 
     // 1. Plain `-U` (never defined, N-F1 / f11) on `#ifdef` -> NOT counted!
     //    `-U` ending a predefine (`-U__linux__`) or ending `-D` -> counted!
+    //    Counted or not, the group's `#include` names an owned file.
     let dep_u = "#if !defined(OTHER_FLAG) || OTHER_FLAG\n#endif\n\
                  #ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\n\
                  namespace dep_ns { void k(); }\n";
@@ -5235,7 +5259,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
         &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_WANT_Y"], |_| {});
-    assert_eq!(cause(&out, ok), None);
+    assert_eq!(cause(&out, ok), iii);
     assert!(
         out.cmdline_skipped_groups.is_empty(),
         "N-F1 (f11): plain -U ending nothing must not count: {:?}",
@@ -5245,7 +5269,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     // plain `-U` ending nothing must still NOT set `cmdline_undef`!
     let (out, ok) =
         wp180_disk_digest(&root, "main.cpp", &[b"-DOTHER_FLAG=1", b"-UDEP_WANT_Y"], |_| {});
-    assert_eq!(cause(&out, ok), None);
+    assert_eq!(cause(&out, ok), iii);
     assert!(
         out.cmdline_skipped_groups.is_empty(),
         "N-F1 (f11 + other -D): plain -U ending nothing must not count: {:?}",
@@ -5453,7 +5477,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!(cause(&out, ok), None);
     assert_eq!(
         out.ownership_pending.as_ref().map(|p| p.causes.clone()),
-        Some(vec![Cause::Unsupported("kiln/skipped-include-rows")])
+        Some(vec![Cause::Unsupported("ownership/skipped-include-of-owned-file")])
     );
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert!(
@@ -5484,15 +5508,15 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
 /// `<order>` cause, command-line groups counted.
 type Wp216Case = (&'static str, &'static str, &'static [&'static [u8]], Option<Cause>, u64);
 
-/// WP-216 (D2 narrowed): a read-only skipped group that a command-line
-/// `-D` or `-U` governs makes `<order>` indeterminate
-/// (`kiln/skipped-include-rows`) only when Kiln's record shows a skipped
-/// inclusion directive in it or in a group nested in it; without one it is
-/// counted and noted and the unit stays determinate. Each shape is its own
-/// read-only header, so each case decides alone.
+/// WP-216, WP-242: a read-only skipped group makes `<order>` indeterminate
+/// only when Kiln's record shows an `#include` or `#embed` of an owned file in
+/// it or in a group nested in it, whatever decided the group; without one it is counted
+/// and noted when the command line governs it, and the unit stays
+/// determinate. Each shape is its own read-only header, so each case decides
+/// alone.
 #[test]
 fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cases: &[Wp216Case] = &[
         // `stdint.h` / `assert.h` (LLVM's own `-D`s): no inclusion in the
         // skipped groups -> determinate, both groups counted.
@@ -5521,12 +5545,27 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
             iii,
             1,
         ),
-        // `#embed` is an inclusion directive too.
+        // `#embed` is an inclusion directive too: the bytes of the owned file
+        // change with it. Of a file nothing owns it is only counted.
         (
             "wp216-iii-embed",
-            "#ifndef CMD_E\nconst char blob[] = {\n#embed \"data.bin\"\n};\n#endif\n",
+            "#ifndef CMD_E\nconst char blob[] = {\n#embed \"../own/own.h\"\n};\n#endif\n",
             &[b"-DCMD_E"],
             iii,
+            1,
+        ),
+        (
+            "wp216-iii-embed-name",
+            "#ifndef CMD_E\nconst char blob[] = {\n#embed <own/own.h>\n};\n#endif\n",
+            &[b"-DCMD_E"],
+            iii,
+            1,
+        ),
+        (
+            "wp216-iii-embed-data",
+            "#ifndef CMD_E\nconst char blob[] = {\n#embed \"data.bin\"\n};\n#endif\n",
+            &[b"-DCMD_E"],
+            None,
             1,
         ),
         // The skipped branch is the `#else` of a `-D` condition.
@@ -5569,13 +5608,51 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
             1,
         ),
         // A `-U` of a name never defined is no command-line read (main's
-        // N-F1, `f11`): neither counted nor indeterminate, inclusion or not.
+        // N-F1, `f11`), so it is not counted; the inclusion decides.
         (
             "wp216-iii-u-never-defined",
             "#ifdef CMD_U\n#include \"../own/own.h\"\n#endif\n",
             &[b"-UCMD_U"],
-            None,
+            iii,
             0,
+        ),
+    ];
+    wp216_run_cases(cases);
+}
+
+/// WP-242: a macro operand names no file in Kiln's record. In any skipped
+/// group it makes `<order>` indeterminate with a cause of its own, whatever
+/// skipped the group and however deep the groups within, also of an `#embed`;
+/// a malformed operand does not.
+#[test]
+fn a_skipped_macro_operand_counts_whatever_skipped_it() {
+    let unknown = Some(Cause::Unsupported("ownership/skipped-include-of-macro"));
+    let cases: &[Wp216Case] = &[
+        ("macro-d", "#if CMD_M\n#include OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        ("macro-unset", "#if CMD_M\n#include OWN_H\n#endif\n", &[], unknown, 0),
+        ("macro-call", "#if 0\n#import OWN(h)\n#endif\n", &[], unknown, 0),
+        ("macro-next", "#if CMD_M\n#include_next OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        (
+            "macro-nested",
+            "#ifndef CMD_M\n#ifdef OTHER\n#else\n#if 1\n#include OWN_H\n#endif\n#endif\n#endif\n",
+            &[b"-DCMD_M"],
+            unknown,
+            1,
+        ),
+        (
+            "macro-elif",
+            "#ifdef CMD_M\nint on();\n#elif 1\n#include OWN_H\n#endif\n",
+            &[b"-DCMD_M"],
+            unknown,
+            1,
+        ),
+        ("macro-embed", "#if CMD_M\n#embed OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        (
+            "malformed",
+            "#if CMD_M\n#include\n#include <\n#embed\n#endif\n",
+            &[b"-DCMD_M=0"],
+            None,
+            1,
         ),
     ];
     wp216_run_cases(cases);
@@ -5602,68 +5679,29 @@ fn wp216_run_cases(cases: &[Wp216Case]) {
     }
 }
 
-/// A case of [`wp216_r3_limit_iii_predefines`] and its kin: case
-/// directory, the read-only header's groups, command line, the `<order>`
-/// cause, command-line groups counted, and predefine-only skipped
-/// inclusions counted (`Output::predefine_skipped_includes`).
-type Wp216PredefCase =
-    (&'static str, &'static str, &'static [&'static [u8]], Option<Cause>, u64, u64);
-
-/// Runs [`Wp216PredefCase`]s as [`wp216_run_cases`] does, also checking the
-/// predefine counter.
-fn wp216_run_predef_cases(cases: &[Wp216PredefCase]) {
-    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
-    let main =
-        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
-    let tail = "namespace dep_ns { void k(); }\n";
-    for &(name, dep, args, want, groups, predef) in cases {
-        let dep = format!("{dep}{tail}");
-        let root = wp180_disk_case(
-            name,
-            &[("own/own.h", own), ("dep/dep.h", dep.as_str()), ("main.cpp", main)],
-        );
-        let (out, ok) = wp180_disk_digest(&root, "main.cpp", args, |_| {});
-        let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-        assert_eq!(cause, want, "{name}: {:?}", out.causes);
-        let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-        assert_eq!(counted, groups, "{name}: {:?}", out.cmdline_skipped_groups);
-        assert_eq!(out.predefine_skipped_includes, predef, "{name}");
-    }
-}
-
-/// WP-216 round 3, SF-1 (review probe `zz216-predefine`), as ruled in
-/// round 4 (operator option B, ledger row 86): limit (iii)'s channel
-/// includes the compiler's predefines. A read-only skipped group whose
-/// condition, or an earlier branch, read a definition Kiln records as a
-/// predefine (`DefSource::Predefined`), read no command-line `-D` or `-U`,
-/// and holds a skipped inclusion is **counted** in
-/// `predefine_skipped_includes`, not made indeterminate: a lower bound
-/// until Kiln WP-3865 says which file the skipped `#include` would find.
-/// One that also read a `-D` stays indeterminate (round 3's answer).
-/// Without an inclusion it changes nothing, and it is never counted in
-/// section 47 (the counter is the command line's). A name no definition
-/// binds (`_MSC_VER` here) is not a predefine read: Kiln cannot say which
-/// names another compiler would predefine (`spec/verify.md` §2.1 (iii)).
+/// WP-216 round 3, SF-1 (review probe `zz216-predefine`), WP-242: what a
+/// group's condition reads (a compiler predefine, a name no definition binds,
+/// a command-line `-D`) does not matter: a skipped `#include` of an owned file
+/// makes `<order>` indeterminate, and without one nothing does. Section 47
+/// still counts the command line's groups alone.
 #[test]
 fn wp216_r3_limit_iii_predefines() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
-    let cases: &[Wp216PredefCase] = &[
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
+    let cases: &[Wp216Case] = &[
         (
             "wp216-r3-predef-include",
             "#ifndef __clang__\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
-        ("wp216-r3-predef-plain", "#ifndef __clang__\nint off();\n#endif\n", &[], None, 0, 0),
+        ("wp216-r3-predef-plain", "#ifndef __clang__\nint off();\n#endif\n", &[], None, 0),
         (
             "wp216-r3-predef-else",
             "#ifdef __clang__\nint on();\n#else\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
         // Only an `#elif` reads the predefine: the `#else` inherits it
         // from that earlier branch, not from the opener (mutant P4).
@@ -5671,17 +5709,15 @@ fn wp216_r3_limit_iii_predefines() {
             "wp216-r3-predef-elif-else",
             "#if 0\n#elif defined __clang__\nint on();\n#else\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
         (
             "wp216-r3-predef-value",
             "#if __cplusplus < 201103L\n#if 1\n#include \"../own/own.h\"\n#endif\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
         (
             "wp216-r3-predef-taken-include",
@@ -5689,14 +5725,12 @@ fn wp216_r3_limit_iii_predefines() {
             &[],
             None,
             0,
-            0,
         ),
         (
             "wp216-r3-unbound-name",
             "#ifdef _MSC_VER\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
-            0,
+            iii,
             0,
         ),
         (
@@ -5705,45 +5739,42 @@ fn wp216_r3_limit_iii_predefines() {
             &[b"-DCMD_X"],
             None,
             1,
-            0,
         ),
-        // A `-D` with a predefine stays refused (round 4: not counted as a
-        // predefine-only group).
         (
             "wp216-r4-predef-and-cmd-include",
             "#if !defined(__clang__) || !defined(CMD_X)\n#include \"../own/own.h\"\n#endif\n",
             &[b"-DCMD_X"],
             iii,
             1,
-            0,
         ),
-        // Two predefine-only groups with an inclusion: each is counted.
+        // Two groups with an inclusion.
         (
             "wp216-r4-predef-two",
             "#ifndef __clang__\n#include \"../own/own.h\"\n#endif\n\
              #if __cplusplus < 201103L\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            2,
         ),
     ];
-    wp216_run_predef_cases(cases);
+    wp216_run_cases(cases);
 }
 
 /// libstdc++'s and glibc's `#if __cplusplus < 201103L` + `#include` shape
 /// (`<cstdint>`, `<type_traits>`, `<atomic>`, `<array>`: `#include
 /// <bits/c++0x_warning.h>`), with the skipped inclusion naming a read-only
-/// header that exists, an owned header, and no file at all.
+/// header that exists, an owned header, no file at all, and no file by a name
+/// that an owned file has.
 const WP216_R4_CXX11_SHAPES: &[(&str, &str)] = &[
     ("wp216-r4-cxx11-read-only", "#if __cplusplus < 201103L\n#include \"warn.h\"\n#else\n"),
     ("wp216-r4-cxx11-owned", "#if __cplusplus < 201103L\n#include \"../own/own.h\"\n#else\n"),
     ("wp216-r4-cxx11-not-found", "#if __cplusplus < 201103L\n#include \"no-such.h\"\n#else\n"),
+    ("wp216-r4-cxx11-owned-name", "#if __cplusplus < 201103L\n#include <own.h>\n#else\n"),
 ];
 
-/// One [`WP216_R4_CXX11_SHAPES`] case: the `<order>` cause, the predefine
-/// count and whether `acme::T` is `made`.
-fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, u64, bool)) {
+/// One [`WP216_R4_CXX11_SHAPES`] case: the `<order>` cause and whether
+/// `acme::T` is `made`.
+fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, bool)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -5760,55 +5791,32 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, 
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
     assert!(out.cmdline_skipped_groups.is_empty(), "{name}: {:?}", out.cmdline_skipped_groups);
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-    (root, (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T")))
+    (root, (cause, out.made.iter().any(|m| m.name == "acme::T")))
 }
 
-/// KNOWN LIMIT, pinned (WP-216 round 4, operator option B; ledger row 86;
-/// `spec/verify.md` §2.1 (iii)): a read-only skipped group whose only
-/// configuration input is a compiler predefine and that holds a skipped
-/// inclusion is counted in `verify.ownership.predefine_skipped_includes`,
-/// a lower bound, and does not make `<order>` indeterminate, whatever the
-/// skipped `#include` names: Kiln's record does not say which file it would
-/// find. So the owned and the not-found targets get the read-only target's
-/// answer, which is wrong for them: `acme::T` is `made` with a
-/// Verified-capable verdict where an older-standard build of the
-/// dependency includes owned code (or fails). Kiln WP-3865 gives a skipped
-/// `#include` the file it would have found (`Found`, `NotFound`,
-/// `Unresolved`); when it is at the pin this test fails: turn on
-/// [`wp216_r4_predefine_skipped_include_exact`] and delete this one.
+/// WP-242: the file a skipped `#include` names decides. A read-only header
+/// matters to nothing, nor does a name no file has; an owned header, or a name
+/// not found that an owned file ends with, makes `<order>` indeterminate.
 #[test]
-fn known_limit_wp216_r4_predefine_skipped_include_counted() {
-    for &(name, head) in WP216_R4_CXX11_SHAPES {
-        let (_scratch, result) = wp216_r4_cxx11(name, head);
-        assert_eq!(result, (None, 1, true), "{name}");
-    }
-}
-
-/// The exact answer once Kiln WP-3865 resolves a skipped `#include`
-/// (ledger row 86's removal): a group whose inclusion finds a read-only
-/// header that matters to nothing is determinate; one that finds an owned
-/// header, or finds nothing, makes `<order>` indeterminate.
-#[test]
-#[ignore = "known limit: Kiln WP-3865 skipped-inclusion resolved FileId"]
 fn wp216_r4_predefine_skipped_include_exact() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
-    let want = [None, iii, iii];
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
+    let want = [None, iii, None, iii];
     for (&(name, head), want) in WP216_R4_CXX11_SHAPES.iter().zip(want) {
         let (_scratch, result) = wp216_r4_cxx11(name, head);
-        assert_eq!(result.0, want, "{name}");
+        assert_eq!(result, (want, true), "{name}");
     }
 }
 
 /// WP-216 round 4, the bug class "a configuration input classified into
-/// the wrong bucket (command line vs predefine vs unbound)": each variant
-/// is a read-only `dep/dep.h` group holding an `#include` of the owned
-/// header, with the answer it gets (cause, command-line groups counted,
-/// predefine-only skipped inclusions counted).
+/// the wrong bucket (command line, predefine, unbound)": each variant is a
+/// read-only `dep/dep.h` group holding an `#include` of the owned header, and
+/// since WP-242 no bucket changes its answer. The command-line groups counted
+/// (section 47) still tell the buckets apart.
 #[allow(clippy::too_many_lines, reason = "a table of 15 variants, one per bucket shape")]
 #[test]
 fn wp216_r4_configuration_input_buckets() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
-    let cases: &[Wp216PredefCase] = &[
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
+    let cases: &[Wp216Case] = &[
         // A predefine redefined by `-D`: the binding read is the command
         // line's, so the group is a command-line group.
         (
@@ -5817,7 +5825,6 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-D__cplusplus=199711L"],
             iii,
             1,
-            0,
         ),
         // A predefine ended by `-U`: a command-line `-U` that ended a
         // definition.
@@ -5827,23 +5834,18 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-U__clang__"],
             iii,
             1,
-            0,
         ),
-        // A `#define` in a taken group derived from a predefine: the
-        // predefine bit is a direct read, so the inclusion's group is
-        // neither counted nor indeterminate (an under-count of the lower
-        // bound; ledger row 86).
+        // A `#define` in a taken group derived from a predefine.
         (
             "wp216-r4-b-derived-from-predefine",
             "#if __cplusplus >= 201103L\n#define DEP_HAS11 1\n#endif\n\
              #ifndef DEP_HAS11\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
-            0,
+            iii,
             0,
         ),
         // The same with a `-D` in the governing group: a derived
-        // command-line read (main's SF-F1), so indeterminate.
+        // command-line read (main's SF-F1).
         (
             "wp216-r4-b-derived-from-predefine-and-d",
             "#if __cplusplus >= 201103L && defined(CMD_X)\n#define DEP_HAS11 1\n#endif\n\
@@ -5851,23 +5853,20 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-DCMD_X"],
             iii,
             1,
-            0,
         ),
         // `__has_include`, `__has_feature`: operators, not macro reads.
         (
             "wp216-r4-b-has-include",
             "#if __has_include(\"no-such.h\")\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
-            0,
+            iii,
             0,
         ),
         (
             "wp216-r4-b-has-feature",
             "#if !__has_feature(cxx_rtti)\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
-            0,
+            iii,
             0,
         ),
         // `defined(__GNUC__)`: a predefine read.
@@ -5875,27 +5874,24 @@ fn wp216_r4_configuration_input_buckets() {
             "wp216-r4-b-defined-gnuc",
             "#if !defined(__GNUC__)\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
-        // An unbound name with a predefine: the predefine counts.
+        // An unbound name with a predefine:
         (
             "wp216-r4-b-unbound-or-predefine",
             "#if defined(_MSC_VER) || __cplusplus < 201103L\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
         // A predefine reached through a file's macro.
         (
             "wp216-r4-b-alias",
             "#define DEP_CXX __cplusplus\n#if DEP_CXX < 201103L\n#include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
         // Nested: a predefine group inside a taken `-D` group is judged
         // on its own reads (N-F3).
@@ -5903,9 +5899,8 @@ fn wp216_r4_configuration_input_buckets() {
             "wp216-r4-b-nested-predef-in-taken-d",
             "#ifdef CMD_X\n#if __cplusplus < 201103L\n#include \"../own/own.h\"\n#endif\n#endif\n",
             &[b"-DCMD_X"],
-            None,
+            iii,
             0,
-            1,
         ),
         // Nested: a `-D` group inside a taken predefine group.
         (
@@ -5914,7 +5909,6 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-DCMD_X"],
             iii,
             1,
-            0,
         ),
         // Nested: a `-D`-skipped group holding a predefine group.
         (
@@ -5923,7 +5917,6 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-DCMD_X"],
             iii,
             1,
-            0,
         ),
         // Nested: a predefine-skipped group holding a `-D` group (dead,
         // not read).
@@ -5931,9 +5924,8 @@ fn wp216_r4_configuration_input_buckets() {
             "wp216-r4-b-nested-d-in-skipped-predef",
             "#if __cplusplus < 201103L\n#ifdef CMD_X\n#include \"../own/own.h\"\n#endif\n#endif\n",
             &[b"-DCMD_X"],
-            None,
+            iii,
             0,
-            1,
         ),
         // An `#elif` chain: a taken `-D` branch, then a predefine `#elif`.
         (
@@ -5943,7 +5935,6 @@ fn wp216_r4_configuration_input_buckets() {
             &[b"-DCMD_X"],
             iii,
             2,
-            0,
         ),
         // An unbound opener, then a predefine `#elif`, a skipped `#else`.
         (
@@ -5951,12 +5942,11 @@ fn wp216_r4_configuration_input_buckets() {
             "#if defined(CMD_X)\nint x();\n#elif __cplusplus >= 201103L\nint new_();\n#else\n\
              #include \"../own/own.h\"\n#endif\n",
             &[],
-            None,
+            iii,
             0,
-            1,
         ),
     ];
-    wp216_run_predef_cases(cases);
+    wp216_run_cases(cases);
 }
 
 /// A WP-216 round 5 case: a read-only `dep/dep.h` (followed by a
@@ -5976,9 +5966,8 @@ struct Wp216R5Case {
 }
 
 /// [`Wp216R5Case`]'s answer: the `<order>` cause, the command-line groups
-/// counted (section 47) and the predefine-only skipped inclusions counted
-/// (`Output::predefine_skipped_includes`).
-fn wp216_r5_answer(c: &Wp216R5Case) -> (scratch::Scratch, (Option<Cause>, u64, u64)) {
+/// counted (section 47).
+fn wp216_r5_answer(c: &Wp216R5Case) -> (scratch::Scratch, (Option<Cause>, u64)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main = format!(
         "{}#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) {{ return p->v; }}\n",
@@ -6000,30 +5989,19 @@ fn wp216_r5_answer(c: &Wp216R5Case) -> (scratch::Scratch, (Option<Cause>, u64, u
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &args, |_| {});
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-    (root, (cause, counted, out.predefine_skipped_includes))
+    (root, (cause, counted))
 }
 
-/// KNOWN LIMIT, pinned (WP-216 round 5, re-check SF-1, probes `rv-l1-ro`
-/// and `rv-owned-skipped-def`; ledger row 86; `spec/verify.md` §2.1 (iii)
-/// L1, §7.2): a `-D` that reaches a group only through **absence** (L1: it
-/// made this observer skip the `#define` or `#undef` the group reads, and
-/// Kiln records no macro directive in a skipped group) is not seen, so a
-/// group whose only other input is a predefine is counted as
-/// predefine-only, not made indeterminate. The verdict is `main`'s and the
-/// documented L1 fail-open; only the bucket's label is wrong.
-///
-/// clang 19 proof (`.build/review-216-r4/clang/l1ro`, `clang++ -std=c++20
-/// -fsyntax-only -H main.cpp`): without `-DCMD_X`, `dep/dep.h` enters
-/// `own/own.h`; with it, it does not. The standard is the same, so the
-/// `-D` alone decides the counted group.
-///
-/// The exact answer (indeterminate, `kiln/skipped-include-rows`, and not
-/// counted as predefine-only) needs Kiln to record the macro directives of
-/// a skipped group (KR15's token-level content of a skipped group; WP-3728
-/// records only the inclusion family; Kiln WP-3970). When it does, this test fails:
-/// move the cases to indeterminate.
+/// WP-216 round 5, re-check SF-1 (probes `rv-l1-ro`,
+/// `rv-owned-skipped-def`; `spec/verify.md` §2.1 (iii) L1), WP-242: a `-D`
+/// that reaches a group only through absence (it made this observer skip the
+/// `#define` or `#undef` the group reads) hides nothing: the group's
+/// `#include` names an owned file, so `<order>` is indeterminate. clang 19
+/// proof: without `-DCMD_X`, `dep/dep.h` enters `own/own.h`; with it, it does
+/// not.
 #[test]
-fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
+fn wp216_r5_a_definition_the_command_line_skipped_hides_no_include() {
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cases = [
         // The re-check's repro: the `-D` skips a read-only `#define`.
         (
@@ -6036,7 +6014,7 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
                       #else\n#include \"../own/own.h\"\n#endif\n",
                 args: &[b"-DCMD_X"],
             },
-            (None, 1, 1),
+            (iii, 1),
         ),
         // The `-D` skips a read-only `#undef` of an unconditional definition.
         (
@@ -6049,7 +6027,7 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
                       #else\n#include \"../own/own.h\"\n#endif\n",
                 args: &[b"-DCMD_X"],
             },
-            (None, 1, 1),
+            (iii, 1),
         ),
         // The skipped `#define` is owned (`rv-owned-skipped-def`): an owned
         // group is not visited, so no command-line group is counted.
@@ -6062,7 +6040,7 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
                       #else\n#include \"../own/own.h\"\n#endif\n",
                 args: &[b"-DCMD_X"],
             },
-            (None, 0, 1),
+            (iii, 0),
         ),
     ];
     for (case, want) in &cases {
@@ -6071,31 +6049,17 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
     }
 }
 
-/// KNOWN LIMIT, partially cleared (WP-216 round 5, re-check SF-2, probes
-/// `rv-gnu-*`; ledger row 86; `spec/verify.md` §2.1 (iii)): clang and Kiln
-/// predefine `_GNU_SOURCE` in C++ on Linux (Kiln's
-/// `resource/predefines/*-linux-gnu.c++*.txt`), so `-D_GNU_SOURCE` only
-/// repeats a predefine and changes nothing: clang 19 preprocesses each
-/// case's `dep/dep.h`, and `<cstdio>`, `<cwchar>`, `<cstddef>`,
-/// `<pthread.h>`, byte for byte the same with and without it (`clang++
-/// -std=c++17 -E`; `.build/impl-216-r5/clang/g`, `-H` enters no
-/// `own/own.h` either way).
-///
-/// Since Kiln WP-3963 (`761ca8639`, pin `ad39b2f43`), an identical `-D`
-/// redefinition of an active predefine keeps `DefSource::Predefined`:
-/// - `rv-gnu-d` and `rv-hosted-d` now match `rv-gnu-pre` at `(None, 0, 1)`;
-/// - `rv-gnu-derived-d` now matches `rv-gnu-derived-pre` at `(None, 0, 0)`
-///   (clearing the 139 C++ LLVM `lib/Support` observers whose `-D_GNU_SOURCE`
-///   repeated a predefine).
-///
-/// Transitive `Provenance` is now recorded by Kiln WP-3963/WP-3971; reading
-/// it in the follow-up package (ledger row 86) will move both derived cases
-/// (`rv-gnu-derived-d` and `rv-gnu-derived-pre`) to `(None, 0, 1)`.
+/// WP-216 round 5, re-check SF-2 (probes `rv-gnu-*`), WP-242: a `-D` that
+/// only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) changes no
+/// answer: with and without it, direct or through a derived definition, the
+/// skipped `#include` of an owned file is indeterminate and no command-line
+/// group is counted (Kiln keeps such a definition `DefSource::Predefined`).
 #[test]
-fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
+fn wp216_r5_a_repeated_predefine_changes_no_answer() {
     const DIRECT: &str = "#ifndef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n";
     const CFG: &[(&str, &str)] = &[("dep/cfg.h", "#ifdef _GNU_SOURCE\n#define DEP_G 1\n#endif\n")];
     const DERIVED: &str = "#include \"cfg.h\"\n#ifndef DEP_G\n#include \"../own/own.h\"\n#endif\n";
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let gnu: &[&[u8]] = &[b"-D_GNU_SOURCE"];
     let cases = [
         (
@@ -6106,7 +6070,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DIRECT,
                 args: gnu,
             },
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             Wp216R5Case {
@@ -6116,7 +6080,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DIRECT,
                 args: &[],
             },
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             Wp216R5Case {
@@ -6126,7 +6090,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DERIVED,
                 args: gnu,
             },
-            (None, 0, 0),
+            (iii, 0),
         ),
         (
             Wp216R5Case {
@@ -6136,7 +6100,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DERIVED,
                 args: &[],
             },
-            (None, 0, 0),
+            (iii, 0),
         ),
         // The same class with another predefine (`rv-d-same-value`).
         (
@@ -6147,7 +6111,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: "#if __STDC_HOSTED__ == 0\n#include \"../own/own.h\"\n#endif\n",
                 args: &[b"-D__STDC_HOSTED__=1"],
             },
-            (None, 0, 1),
+            (iii, 0),
         ),
     ];
     for (case, want) in &cases {
@@ -6156,24 +6120,15 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
     }
 }
 
-/// WP-216 round 5, re-check SF-3 (probes `rv-optimize`, `rv-noexcept`;
-/// `spec/verify.md` §2.1 (iii), §7.2): the predefine counter is not only
-/// about another standard or compiler. A predefine a flag binds is a
-/// predefine read like any other, so a group a different flag set would
-/// enter is counted: clang 19 enters `own/own.h` through `#ifndef
-/// __OPTIMIZE__` at `-O0` and not at `-O2`, and through `#if
-/// __cpp_exceptions` under `-fexceptions` and not under `-fno-exceptions`
-/// (`.build/impl-216-r5/clang/f`, `e`; `-dM -E` binds `__OPTIMIZE__`,
-/// `__cpp_exceptions`, `__GXX_RTTI`, `__PIC__`, `_REENTRANT` under `-O2`,
-/// `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`; and `__AVX2__` under
-/// `-mavx2`, re-check r5 N-4). Under the observer's
-/// own `-fno-exceptions` or `-fno-rtti` (LLVM builds with both) the name
-/// is unbound, and a test of an unbound name is not a predefine read, so
-/// the group is neither counted nor indeterminate (an under-count, as for
-/// `_MSC_VER`).
+/// WP-216 round 5, re-check SF-3 (probes `rv-optimize`, `rv-noexcept`),
+/// WP-242: a predefine a flag binds (`-O2`, `-fexceptions`, `-frtti`,
+/// `-fPIC`, `-pthread`, `-mavx2`), or unbinds, decides which group is
+/// skipped and not the answer: the skipped `#include` names an owned file.
+/// clang 19 enters `own/own.h` through each group under the other flag.
 #[test]
 fn wp216_r5_flag_driven_predefines() {
     let case = |name, dep, args| Wp216R5Case { name, extra: &[], main_head: "", dep, args };
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cases = [
         (
             case(
@@ -6181,7 +6136,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifndef __OPTIMIZE__\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-O2"],
             ),
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             case(
@@ -6189,7 +6144,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifdef __OPTIMIZE__\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-O0"],
             ),
-            (None, 0, 0),
+            (iii, 0),
         ),
         (
             case(
@@ -6197,7 +6152,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#if !__cpp_exceptions\n#include \"../own/own.h\"\n#endif\n",
                 &[],
             ),
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             case(
@@ -6205,11 +6160,11 @@ fn wp216_r5_flag_driven_predefines() {
                 "#if __cpp_exceptions\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-fno-exceptions"],
             ),
-            (None, 0, 0),
+            (iii, 0),
         ),
         (
             case("wp216-r5-rtti", "#ifndef __GXX_RTTI\n#include \"../own/own.h\"\n#endif\n", &[]),
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             case(
@@ -6217,7 +6172,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifdef __GXX_RTTI\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-fno-rtti"],
             ),
-            (None, 0, 0),
+            (iii, 0),
         ),
         (
             case(
@@ -6225,7 +6180,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifndef __PIC__\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-fPIC"],
             ),
-            (None, 0, 1),
+            (iii, 0),
         ),
         (
             case(
@@ -6233,7 +6188,7 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifndef _REENTRANT\n#include \"../own/own.h\"\n#endif\n",
                 &[b"-pthread"],
             ),
-            (None, 0, 1),
+            (iii, 0),
         ),
         // `-m*` (re-check r5 N-4, probes `r5-m-avx2`, `r5-m-noavx2`): clang
         // 19 `-dM -E` binds `__AVX2__` under `-mavx2`, and `-H` enters
@@ -6245,17 +6200,16 @@ fn wp216_r5_flag_driven_predefines() {
                 "#ifndef __AVX2__\n#include \"../own/own.h\"\n#endif\n",
                 &[b"--target=x86_64-unknown-linux-gnu", b"-mavx2"],
             ),
-            (None, 0, 1),
+            (iii, 0),
         ),
-        // Without `-mavx2` the name is unbound: neither counted nor
-        // indeterminate.
+        // Without `-mavx2` the name is unbound.
         (
             case(
                 "wp216-r5-m-noavx2",
                 "#ifdef __AVX2__\n#include \"../own/own.h\"\n#endif\n",
                 &[b"--target=x86_64-unknown-linux-gnu"],
             ),
-            (None, 0, 0),
+            (iii, 0),
         ),
     ];
     for (c, want) in &cases {
@@ -6264,88 +6218,52 @@ fn wp216_r5_flag_driven_predefines() {
     }
 }
 
-/// KNOWN LIMIT, pinned (WP-216 round 5, re-check N-3, probe
-/// `rv-undef-under-predef`; split out by the closing commit, re-check r5
-/// N-5; `spec/verify.md` §2.1 (iii); ledger row 86): an `#undef` of a
-/// predefine in a group a predefine governs behaves as a definition there
-/// (F-1): the predefine bit is a direct read, so a later group that tests
-/// the undefined name is neither counted nor indeterminate. That is an
-/// under-count of the predefine counter: another standard skips the
-/// `#undef` and enters the group. When Kiln carries the predefine bit
-/// through definitions and `#undef`s (the transitive bit of Kiln WP-3963,
-/// after WP-3852), the answer becomes counted, `(None, 0, 1)`, and this
-/// test fails: move the case to `wp216_r5_undef_of_a_predefine`.
-#[test]
-fn known_limit_wp216_r5_undef_of_a_predefine_not_counted() {
-    let case = Wp216R5Case {
-        name: "wp216-r5-undef-under-predef",
-        extra: &[],
-        main_head: "",
-        dep: "#if __cplusplus >= 201103L\n#undef __STDC_HOSTED__\n#endif\n\
-              #ifdef __STDC_HOSTED__\n#include \"../own/own.h\"\n#endif\n",
-        args: &[],
-    };
-    let (_scratch, answer) = wp216_r5_answer(&case);
-    assert_eq!(answer, (None, 0, 0), "{}", case.name);
-}
-
-/// WP-216 round 5, re-check N-3 (probe `rv-undef-under-d`; `spec/verify.md`
-/// §2.1 (iii)): an `#undef` of a predefine in a group a `-D` governs is a
-/// derived command-line event, so the later group that tests the name is
-/// indeterminate. The predefine case is
-/// `known_limit_wp216_r5_undef_of_a_predefine_not_counted`.
+/// WP-216 round 5, re-check N-3 (probes `rv-undef-under-d`,
+/// `rv-undef-under-predef`), WP-242: an `#undef` of a predefine in a group a
+/// `-D` or a predefine governs: the later group that tests the name holds an
+/// `#include` of an owned file, so `<order>` is indeterminate. It is counted
+/// for the command line's alone.
 #[test]
 fn wp216_r5_undef_of_a_predefine() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
-    let case = Wp216R5Case {
-        name: "wp216-r5-undef-under-d",
-        extra: &[],
-        main_head: "",
-        dep: "#ifdef CMD_X\n#undef __STDC_HOSTED__\n#endif\n\
-              #if defined(__STDC_HOSTED__) && __cplusplus >= 201103L\n\
-              #include \"../own/own.h\"\n#endif\n",
-        args: &[b"-DCMD_X"],
-    };
-    let (_scratch, answer) = wp216_r5_answer(&case);
-    assert_eq!(answer, (iii, 1, 0), "{}", case.name);
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
+    let case = |name, dep, args| Wp216R5Case { name, extra: &[], main_head: "", dep, args };
+    let cases = [
+        (
+            case(
+                "wp216-r5-undef-under-d",
+                "#ifdef CMD_X\n#undef __STDC_HOSTED__\n#endif\n\
+                 #if defined(__STDC_HOSTED__) && __cplusplus >= 201103L\n\
+                 #include \"../own/own.h\"\n#endif\n",
+                &[b"-DCMD_X"],
+            ),
+            1,
+        ),
+        (
+            case(
+                "wp216-r5-undef-under-predef",
+                "#if __cplusplus >= 201103L\n#undef __STDC_HOSTED__\n#endif\n\
+                 #ifdef __STDC_HOSTED__\n#include \"../own/own.h\"\n#endif\n",
+                &[],
+            ),
+            0,
+        ),
+    ];
+    for (case, counted) in &cases {
+        let (_scratch, answer) = wp216_r5_answer(case);
+        assert_eq!(answer, (iii, *counted), "{}", case.name);
+    }
 }
 
-/// KNOWN LIMIT, pinned (WP-216 closing commit, re-check r5 SF-A, probes
-/// `r5-i1-*`, `r5-i2-undef-ro`, `r5-u1`; `spec/verify.md` §2.1 (iii), §7.2;
-/// ledger row 86): a forced include (`-include`, as `CMake`'s precompiled
-/// header `cmake_pch.hxx` is given) is command-line input, but Kiln records
-/// its `#define`s and `#undef`s as made in the file, not on the command
-/// line. So a forced file that defines a predefine's name identically
-/// (`#define _GNU_SOURCE 1`) hides the predefine: the group is neither
-/// counted nor indeterminate, wherever the file lives (read-only, outside
-/// both roots), and an owned one gives the owned-macro cause (fails
-/// closed). A forced `#undef _GNU_SOURCE` is worse: the observer's own
-/// command line alone decides the group, and verify says nothing, while
-/// the same effect spelled `-U_GNU_SOURCE` is indeterminate.
-///
-/// clang 19 proof (`.build/review-216-r5/clang/i1`, `i2u`; `clang++
-/// -std=c++17 -fsyntax-only -H`): in `i1`, `-E -P` output is byte for byte
-/// the same with and without `-include dep/pre.h`, `-Wall` gives no
-/// redefinition warning and `-dM` is the same; under
-/// `--target=x86_64-apple-darwin` (no `_GNU_SOURCE` predefine) `dep/dep.h`
-/// enters `own/own.h` without the `-include` and not with it, so the
-/// forced file decides the group. In `i2u` (`#ifdef _GNU_SOURCE`),
-/// `own/own.h` is entered without the `-include` and not with it, nor with
-/// `-U_GNU_SOURCE`.
-///
-/// Slip does not detect forced includes itself (that would be fix-up
-/// infrastructure): Kiln WP-3971 (`761ca8639`, at the pin since WP-237)
-/// tags `#define`/`#undef` in `-include` and `-imacros` files as
-/// `DefSource::ForcedInclude` (`is_command_line() == true`). Slip's
-/// `crates/slip_kiln/src/inclusions.rs` (`is_command_line` checks at lines
-/// 764, 765, 889) still compares `== DefSource::CommandLine`, so forced
-/// includes — including forced `#undef _GNU_SOURCE` — continue to fail open
-/// until follow-up **WP-242** wires `DefSource::is_command_line()` /
-/// `Provenance`. Once WP-242 wires them, every forced case here moves to
-/// `(iii, 1, 0)`, as its `-U_GNU_SOURCE` twin is today, and this test
-/// fails: move them to a non-`known_limit_` test.
+/// WP-216 closing commit, re-check r5 SF-A (probes `r5-i1-*`,
+/// `r5-i2-undef-ro`, `r5-u1`), WP-242: a forced include (`-include`, as
+/// `CMake`'s precompiled header `cmake_pch.hxx` is given) that defines a
+/// predefine's name again, or undefines it, hides nothing, wherever the forced
+/// file lives: the group's `#include` names an owned file. An owned forced
+/// file also gives the owned-macro cause, which is the first of the two.
+/// clang 19 proof: with `-include dep/pre.h` holding `#undef _GNU_SOURCE`,
+/// `own/own.h` is not entered through `#ifdef _GNU_SOURCE`; without it, it is.
 #[test]
-fn known_limit_wp216_r5_forced_include_hides_a_predefine() {
+fn wp216_r5_a_forced_include_hides_no_include() {
     const PRE: &[(&str, &str)] = &[
         ("dep/pre.h", "#define _GNU_SOURCE 1\n"),
         ("own/pre.h", "#define _GNU_SOURCE 1\n"),
@@ -6354,28 +6272,25 @@ fn known_limit_wp216_r5_forced_include_hides_a_predefine() {
     const UNDEF: &[(&str, &str)] = &[("dep/pre.h", "#undef _GNU_SOURCE\n")];
     const NDEF: &str = "#ifndef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n";
     const IFDEF: &str = "#ifdef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n";
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let owned = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
     let case = |name, extra, dep, args| Wp216R5Case { name, extra, main_head: "", dep, args };
     let cases = [
-        // No forced include: the predefine decides, counted.
-        (case("wp216-r5-i1-base", PRE, NDEF, &[]), (None, 0, 1)),
-        // A read-only forced file repeats the predefine: invisible.
-        (case("wp216-r5-i1-ro", PRE, NDEF, &[b"-include", b"{root}/dep/pre.h"]), (None, 0, 0)),
+        // No forced include: the predefine decides.
+        (case("wp216-r5-i1-base", PRE, NDEF, &[]), (iii, 0)),
+        // A read-only forced file repeats the predefine.
+        (case("wp216-r5-i1-ro", PRE, NDEF, &[b"-include", b"{root}/dep/pre.h"]), (iii, 0)),
         // The same file outside both roots.
         (
             case("wp216-r5-i1-out", PRE, NDEF, &[b"-include", b"{root}/../wp216-r5-pre-out.h"]),
-            (None, 0, 0),
+            (iii, 0),
         ),
         // An owned forced file: the owned-macro cause.
-        (case("wp216-r5-i1-own", PRE, NDEF, &[b"-include", b"{root}/own/pre.h"]), (owned, 0, 0)),
-        // A read-only forced `#undef` of the predefine: invisible.
-        (
-            case("wp216-r5-i2-undef-ro", UNDEF, IFDEF, &[b"-include", b"{root}/dep/pre.h"]),
-            (None, 0, 0),
-        ),
-        // Its twin spelled `-U_GNU_SOURCE`: indeterminate.
-        (case("wp216-r5-i2-undef-u", &[], IFDEF, &[b"-U_GNU_SOURCE"]), (iii, 1, 0)),
+        (case("wp216-r5-i1-own", PRE, NDEF, &[b"-include", b"{root}/own/pre.h"]), (owned, 0)),
+        // A read-only forced `#undef` of the predefine.
+        (case("wp216-r5-i2-undef-ro", UNDEF, IFDEF, &[b"-include", b"{root}/dep/pre.h"]), (iii, 0)),
+        // Its twin spelled `-U_GNU_SOURCE`: a command-line group.
+        (case("wp216-r5-i2-undef-u", &[], IFDEF, &[b"-U_GNU_SOURCE"]), (iii, 1)),
     ];
     for (c, want) in &cases {
         let (_scratch, answer) = wp216_r5_answer(c);
@@ -6427,7 +6342,7 @@ fn wa1_derived(name: &str, dep: &str) -> (scratch::Scratch, (Option<Cause>, u64,
 /// inclusion, so it is indeterminate. The pinned test was deleted.
 #[test]
 fn wp216_r3_wa1_derived_definition_is_indeterminate() {
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     // derived-taken: `#ifndef DEP_NO_OWN`; derived-value: the skipped
     // `#else` (it read `CMD_A`) and `#if USE_OWN`.
     let want = [(iii, 1, true), (iii, 2, true)];
@@ -6437,30 +6352,31 @@ fn wp216_r3_wa1_derived_definition_is_indeterminate() {
     }
 }
 
-/// WP-216 round 3, MF-1 (mutant M10): limit (iii) in an imported image.
-/// Kiln's record carries no conditional of an imported image at this pin
-/// (`slip_kiln` `known_limit_wp216_r3_an_imported_image_carries_no_conditional`),
-/// so the image's skipped group is fabricated from a real one: the `-D`
-/// group of read-only `dep/dep.h`, with its `#include`, is moved from its
-/// row to `imported_skipped_conds` (the walk still sees its reads). With
-/// Kiln's `has_skipped_inc` it makes `<order>` indeterminate with limit
-/// (iii)'s cause, opened at the group; without one it is only counted.
+/// WP-216 round 3, MF-1 (mutant M10), WP-242: limit (iii) in an imported
+/// image. Kiln's record carries no conditional of an imported image at this
+/// pin (`slip_kiln`
+/// `known_limit_wp216_r3_an_imported_image_carries_no_conditional`), so the
+/// image's skipped group is fabricated from a real one: the `-D` group of
+/// read-only `dep/dep.h`, with its `#include`, is moved from its row to the
+/// image. A restored record has no resolution, so the header name decides by
+/// the owned file it may name; a name no owned file has is only counted.
 #[test]
 fn wp216_r3_limit_iii_in_an_imported_image() {
-    use slip_kiln::inclusions::ImportedSkippedCond;
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    use slip_kiln::inclusions::{ImportedSkippedCond, SkippedTarget};
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
-    let dep =
-        "#ifndef CMD_IMG\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_disk_case(
-        "wp216-r3-image",
-        &[("own/own.h", own), ("dep/dep.h", dep), ("main.cpp", main)],
-    );
-    let dep_real = std::fs::canonicalize(root.join("dep/dep.h")).unwrap();
-    let dep_real = dep_real.as_os_str().as_encoded_bytes().to_vec();
-    for has_skipped_inc in [true, false] {
+    for (header, owned) in [("own/own.h", true), ("no/own.h", false)] {
+        let dep = format!(
+            "#ifndef CMD_IMG\n#include <{header}>\n#endif\nnamespace dep_ns {{ void k(); }}\n"
+        );
+        let root = wp180_disk_case(
+            "wp216-r3-image",
+            &[("own/own.h", own), ("dep/dep.h", &dep), ("main.cpp", main)],
+        );
+        let dep_real = std::fs::canonicalize(root.join("dep/dep.h")).unwrap();
+        let dep_real = dep_real.as_os_str().as_encoded_bytes().to_vec();
         let (out, ok) = wp180_disk_digest_edited(&root, "main.cpp", &[b"-DCMD_IMG"], |inc, _| {
             let row = inc
                 .rows
@@ -6474,18 +6390,78 @@ fn wp216_r3_limit_iii_in_an_imported_image() {
                 file: row.file,
                 import_at: row.hash,
                 read_def_files: sc.read_def_files,
-                has_skipped_inc,
+                has_skipped_inc: true,
             });
+            inc.skipped_incs[0].row = None;
+            inc.skipped_incs[0].target = SkippedTarget::Missing;
         });
         let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
         let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-        if has_skipped_inc {
-            assert_eq!(cause, iii, "{:?}", out.causes);
-            assert_eq!(out.skipped_group_opener, Some((dep_real.clone(), 1, 1)));
-        } else {
-            assert_eq!(cause, None, "{:?}", out.causes);
-        }
-        assert_eq!(counted, 1, "{has_skipped_inc}: {:?}", out.cmdline_skipped_groups);
+        assert_eq!(cause, iii.filter(|_| owned), "{:?}", out.causes);
+        assert_eq!(out.skipped_group_opener, owned.then(|| (dep_real.clone(), 2, 1)));
+        assert_eq!(counted, 1, "{header}: {:?}", out.cmdline_skipped_groups);
+    }
+}
+
+/// WP-242: who holds a skipped include is asked per inclusion. An owned
+/// header is judged where a read-only file includes it, also through another
+/// owned one, where a guard skipped that inclusion because owned code read the
+/// header first, and in an image that a read-only file imports; not where
+/// owned code alone includes it.
+#[test]
+fn an_owned_header_is_judged_where_a_read_only_file_includes_it() {
+    let iii = Cause::Unsupported("ownership/skipped-include-of-owned-file");
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let tainted = Cause::Unsupported("ownership/skipped-group-in-tainted-file");
+    let hook = "#pragma once\n#if HOOK_MORE\n#include \"own.h\"\n#endif\n";
+    let outer = "#pragma once\n#include \"hook.h\"\n";
+    let use_it =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let owned_first = format!("#include \"own/hook.h\"\n{use_it}");
+    let outer_first = format!("#include \"own/outer.h\"\n{use_it}");
+    let takes =
+        |header: &str| format!("#include \"../own/{header}\"\nnamespace dep_ns {{ void k(); }}\n");
+    // The library's header, the main file, whether there is a row, whether
+    // the hook is moved to an image that the library's header imports.
+    let cases = [
+        ("hook", takes("hook.h"), use_it, true, false),
+        ("hook-of-a-hook", takes("outer.h"), use_it, true, false),
+        ("read-first", takes("hook.h"), &owned_first, true, false),
+        ("outer-read-first", takes("outer.h"), &outer_first, true, false),
+        ("inner-read-first", takes("outer.h"), &owned_first, true, false),
+        ("owned-alone", "namespace dep_ns { void k(); }\n".to_owned(), &owned_first, false, false),
+        ("image", takes("hook.h"), use_it, true, true),
+    ];
+    for (name, dep, main, row, image) in cases {
+        let root = wp180_disk_case(
+            &format!("wp242-holder-{name}"),
+            &[
+                ("own/own.h", own),
+                ("own/hook.h", hook),
+                ("own/outer.h", outer),
+                ("dep/dep.h", &dep),
+                ("main.cpp", main),
+            ],
+        );
+        let (out, ok) = wp180_disk_digest_edited(&root, "main.cpp", &[], |inc, _| {
+            assert_eq!(inc.skipped_incs.len(), 1, "{name}");
+            if image {
+                // As if `dep/dep.h` imported it: a location that does not
+                // lead back to the import.
+                let hash = inc.skipped_incs[0].hash;
+                let import = inc.skipped_incs[0].row.take().unwrap() as usize;
+                inc.skipped_incs[0].import_at = Some(inc.rows[import].hash);
+                inc.skipped_incs[0].hash = slip_kiln::kiln::source::Loc::INVALID;
+                assert!(hash.is_valid());
+            }
+        });
+        assert_eq!(out.skipped_includes.named.len(), usize::from(row), "{name}");
+        // Where owned code read the hook first, the older rule on a skipped
+        // file has a cause for the order too, and that one is listed.
+        let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+        let first = name.ends_with("read-first");
+        let expected = if first { tainted } else { iii };
+        assert_eq!(cause, row.then_some(expected), "{name}");
     }
 }
 
@@ -6501,10 +6477,9 @@ fn wp216_r3_limit_iii_in_an_imported_image() {
 )]
 #[test]
 fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
-    // Limit (iii) since WP-216 (operator decision D2): a command-line group,
-    // derived ones included, that holds a skipped inclusion is indeterminate
-    // (round 4 merged this test from main, where it was counted only).
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    // Limit (iii): a skipped `#include` that names an owned file is
+    // indeterminate, whatever skipped its group.
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
@@ -6787,7 +6762,8 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
         ]
     );
 
-    // 9a. Control: unconditional read-only `#define` override clears derived provenance.
+    // 9a. Control: unconditional read-only `#define` override clears derived provenance:
+    //     not counted. The `#include` of the owned file is judged without it (WP-242).
     let cfg_override = "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#define USE_F 0\n";
     let root = wp180_disk_case(
         "wp180-fu-override-ctrl",
@@ -6799,7 +6775,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
         ],
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
-    assert_eq!(cause(&out, ok), None);
+    assert_eq!(cause(&out, ok), iii);
     assert!(out.cmdline_skipped_groups.is_empty(), "override ctrl: {out:?}");
 
     // 9b. Control: unconditional read-only `#undef` override clears derived provenance.
@@ -6814,7 +6790,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
         ],
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
-    assert_eq!(cause(&out, ok), None);
+    assert_eq!(cause(&out, ok), iii);
     assert!(out.cmdline_skipped_groups.is_empty(), "undef override ctrl: {out:?}");
 
     // 9c. Control: owned `#ifdef DEP_FAST / #include "dep/ro.h" / #endif` does NOT poison
@@ -6930,10 +6906,9 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
 #[allow(clippy::too_many_lines, reason = "comprehensive WA-g1, WA-g2, and SF-g1 variant matrix")]
 #[test]
 fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
-    // Limit (iii) since WP-216 (operator decision D2): a command-line group,
-    // derived ones included, that holds a skipped inclusion is indeterminate
-    // (round 4 merged this test from main, where it was counted only).
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    // Limit (iii): a skipped `#include` that names an owned file is
+    // indeterminate, whatever skipped its group.
+    let iii = Some(Cause::Unsupported("ownership/skipped-include-of-owned-file"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
