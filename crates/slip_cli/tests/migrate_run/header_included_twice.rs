@@ -1905,6 +1905,56 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
     }
 }
 
+/// `twice.inc` is read below an alias of a namespace that moves and at file scope.
+/// The alias is turned, so the first reading keeps its text and the second needs
+/// `acme::v`. One text is written for both: the proposal compiles, and `other::g()`
+/// gives 1, not 2. The judge refuses it; the site ladders go on to an image that
+/// leaves the header alone.
+#[test]
+fn a_wrong_proposal_for_a_header_read_through_an_alias_and_without_it_is_refused() {
+    let header = "inline int g() { return legacy::v; }\n";
+    let main = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
+namespace other { namespace legacy = ::legacy::inner; }
+namespace other {
+#include \"twice.inc\"
+}
+#include \"twice.inc\"
+int main() { return other::g() * 10 + g() - 14; }
+";
+    let proposed =
+        main.replace("namespace legacy {", "namespace acme {").replace("::legacy", "::acme");
+    assert!(proposed.contains("namespace legacy = ::acme::inner;"));
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (options, stop) in
+            [(ENGINE, "rejected"), (LADDERS_LIMITED, "refusal_free"), (&[], "base_verified")]
+        {
+            let tag = format!("twice-alias-{}-{standard}", options.concat());
+            let run = migrate_at_forty(standard, &tag, main, &[("twice.inc", header)], options);
+            assert_eq!((run.code, run.stop()), (7, stop), "{tag}: {:?}", run.summary);
+            assert_eq!(run.patch.is_empty(), stop != "refusal_free", "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("+++ twice.inc"), "{tag}: {}", run.patch);
+            assert_published_image_exits(&tag, standard, &run, 7);
+        }
+        let tag = format!("twice-alias-proposal-{standard}");
+        let root = test_root(&tag);
+        let [pre, post] = ["pre", "post"].map(|dir| root.join(dir));
+        let header_after = header.replace("legacy", "acme");
+        for (dir, main, header, value) in
+            [(&pre, main, header, 7), (&post, &*proposed, &*header_after, 253)]
+        {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("m.cpp"), main).unwrap();
+            fs::write(dir.join("twice.inc"), header).unwrap();
+            assert_compiled_exits(&tag, standard, dir, value);
+        }
+        let rule = Some("relocate legacy => :: acme\n");
+        let (rc, out, err) = run_hand_verify(&root, standard, "m.cpp", &pre, &post, rule);
+        assert_eq!(rc, 1, "{tag}: {out}\n{err}");
+        let found = verify_finding_rows(&out);
+        assert_eq!(found, [("changed".to_owned(), "other::g()".to_owned())], "{tag}: {out}");
+    }
+}
+
 fn assert_directive_run(
     run: &Run,
     tag: &str,
