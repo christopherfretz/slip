@@ -1138,6 +1138,20 @@ impl Projection {
         held
     }
 
+    fn rooted_argument_counts(&self) -> Value {
+        let offered: Vec<_> = self
+            .ladders
+            .sites
+            .iter()
+            .filter(|(at, l)| l.rungs().len() > 1 && self.rooted_arguments.contains(at))
+            .collect();
+        let written = offered.iter().filter(|(_, l)| l.number() != 0).count();
+        json_obj(vec![
+            ("offered", json_u64(offered.len() as u64)),
+            ("written", json_u64(written as u64)),
+        ])
+    }
+
     fn report(&self, passes: u64, terminal: Option<u64>, held: &BTreeMap<Digest, Hold>) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
@@ -1208,13 +1222,6 @@ impl Projection {
             })
             .collect();
         let guards = self.live_guards();
-        let rooted: Vec<_> = self
-            .ladders
-            .sites
-            .iter()
-            .filter(|(at, l)| l.rungs().len() > 1 && self.rooted_arguments.contains(at))
-            .collect();
-        let written = rooted.iter().filter(|(_, l)| l.number() != 0).count();
         json_obj(vec![
             ("ledger", self.trace.ledger.report()),
             ("elements", self.trace.ledger.audit.json()),
@@ -1237,13 +1244,7 @@ impl Projection {
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("counts", map_to_json(&counts)),
-            (
-                "rooted_arguments",
-                json_obj(vec![
-                    ("offered", json_u64(rooted.len() as u64)),
-                    ("written", json_u64(written as u64)),
-                ]),
-            ),
+            ("rooted_arguments", self.rooted_argument_counts()),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
             ("sites", Value::Array(rows)),
