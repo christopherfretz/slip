@@ -48,9 +48,16 @@ pub(super) struct Survey {
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// Throwaway: names declared in the destination, names written at all.
+    taken: BTreeSet<Vec<u8>>,
 }
 
 impl Survey {
+    /// The record names contexts but no sites, so this is by name alone.
+    pub fn captured(&self) -> BTreeSet<Vec<u8>> {
+        if std::env::var_os("U_ORDER").is_some() { self.taken.clone() } else { BTreeSet::new() }
+    }
+
     pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
         self.pending_sites.get(&id).copied().flatten()
     }
@@ -76,6 +83,10 @@ impl Survey {
                         .or_default()
                         .insert(d.nominated);
                 }
+            }
+            if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_NAMES) {
+                let fact = slip_model::migrate::NamesFact::from_bytes(row).map_err(malformed)?;
+                self.taken.extend(fact.dest_decls.into_iter().map(|d| d.ident));
             }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
