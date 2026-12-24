@@ -495,6 +495,53 @@ int main() { return legacy::call(legacy::E{0}); }
     assert_eq!((left.code, left.patch.as_str()), (0, ""), "{}", left.said);
 }
 
+/// §9: every reader of the run is counted once: compared, without a changed
+/// file, not accepted by verify, or not compiled. The output says the same.
+#[test]
+fn wp713_the_readers_that_were_not_compared_are_counted() {
+    let clang = oracle::oracle().as_command_word().display().to_string();
+    let allowed = format!("--allow-not-compiled={ABSENT}");
+    // The class moves to where another function fits better.
+    let refused = "namespace acme { template <class T> int hook(T, int) { return 50; } }
+namespace legacy { struct E { int v; }; template <class T> int hook(T, long) { return 7; }
+template <class T> int call(T t) { return hook(t, 0); } }
+int refused() { return legacy::call(legacy::E{0}); }
+";
+    let other = "namespace legacy { int other() { return 0; } }\n";
+    let files = [("other.cpp", other), ("plain.cpp", "int plain() { return 0; }\n")];
+    let with_refused = [&files[..], &[("refused.cpp", refused)]].concat();
+    for (mode, additional, code, expected) in [
+        ("--judged-control", &files[..], 4, [3, 1, 1, 0, 1]),
+        ("--site-ladders", &files, 4, [3, 1, 1, 0, 1]),
+        ("--judged-control", &with_refused, 0, [4, 1, 1, 1, 1]),
+    ] {
+        let at = format!("wp713-counted-{}{mode}", expected[0]);
+        let root = test_root(&at);
+        let options = [mode, &allowed];
+        // One judgment: nothing is tried after a refusal.
+        let run = run_text(&root, "1", RIGHT, "", additional, (&options, "c++20"), |db| {
+            let raw = fs::read_to_string(db).unwrap();
+            let file = raw.find("other.cpp").unwrap();
+            let own = raw[file..].find(&clang).unwrap() + file;
+            fs::write(db, format!("{}{ABSENT}{}", &raw[..own], &raw[own + clang.len()..])).unwrap();
+        });
+        assert_eq!(run.0, code, "{at}: {}", run.1);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert_eq!(patch.is_empty(), code == 0, "{at}: {patch}");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        let counts = summary.get("emitted_readers").unwrap();
+        let names =
+            ["readers", "compared", "no_changed_file", "not_accepted_by_verify", "not_compiled"];
+        assert_eq!(names.map(|name| get_u64(counts, name)), expected.map(Some), "{at}: {counts:?}");
+        let [readers, compared, unread, unaccepted, missing] = expected;
+        assert_eq!(readers, compared + unread + unaccepted + missing);
+        let line = format!(
+            "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled\n"
+        );
+        assert!(run.1.contains(&line), "{at}: {}", run.1);
+    }
+}
+
 /// §1 and §4: a compiler that fails is no `equal`. Nothing is published, also
 /// when no round is left to try, and the reason is what the compiler said.
 #[test]

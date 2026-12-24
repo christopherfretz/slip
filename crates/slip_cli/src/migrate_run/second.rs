@@ -42,6 +42,8 @@ struct Said {
 /// What the comparison said of each image it was asked about.
 #[derive(Debug, Default)]
 pub(super) struct Images {
+    /// The image that was asked about last.
+    last: Option<Digest>,
     said: BTreeMap<Digest, Said>,
     /// The readers that it refused in some image, and what stays for them.
     doubts: BTreeMap<Digest, Doubt>,
@@ -406,6 +408,7 @@ impl Images {
         asked: impl IntoIterator<Item = Digest>,
         answers: BTreeMap<Digest, Answer>,
     ) {
+        self.last = Some(image);
         let said = self.said.entry(image).or_default();
         said.readers = readers;
         said.asked.extend(asked);
@@ -528,6 +531,36 @@ impl Images {
         commands.into_iter().map(line).collect()
     }
 
+    /// The readers of the run by what became of them in `image`. The parts add
+    /// up to the first number.
+    fn counts(&self, image: Digest) -> Option<[(&'static str, usize); 5]> {
+        let said = self.said.get(&image)?;
+        let missing = |answer: &&Answer| matches!(answer, Answer::NotCompiled { .. });
+        let not_compiled = said.answers.values().filter(missing).count();
+        Some([
+            ("readers", said.readers),
+            ("compared", said.answers.len() - not_compiled),
+            ("no_changed_file", said.asked.len() - said.answers.len()),
+            ("not_accepted_by_verify", said.readers - said.asked.len()),
+            ("not_compiled", not_compiled),
+        ])
+    }
+
+    /// The counts for the summary, and as a line of the output: those of
+    /// `image`, or of the last one if the run ends with none.
+    pub fn readers(&self, image: Option<Digest>) -> (Value, Option<String>) {
+        let image = image.or(self.last);
+        let Some(counts) = image.and_then(|image| self.counts(image)) else {
+            return (Value::Null, None);
+        };
+        let [readers, compared, unread, unaccepted, missing] = counts.map(|(_, n)| n);
+        let line = format!(
+            "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
+        );
+        let fields = counts.map(|(name, n)| (name, json_u64(n as u64)));
+        (json_obj(fields.to_vec()), Some(line))
+    }
+
     /// What the comparison said of `image`, for the summary.
     pub fn json(&self, image: Digest, observers: &[Observer]) -> Value {
         let Some(Said { answers, released, .. }) = self.said.get(&image) else {
@@ -616,5 +649,20 @@ pub(super) mod tests {
         images.add(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
         assert_eq!(images.not_compiled(image), ["NOT COMPILED: 2 commands, /no/c++"]);
         assert!(images.not_compiled(Digest([8; 32])).is_empty());
+    }
+
+    /// WP-713 §9: every reader of the run is in one part, also one that was
+    /// asked about again.
+    #[test]
+    fn wp713_the_parts_of_the_readers_add_up() {
+        let image = Digest([9; 32]);
+        let id = |n| Digest([n; 32]);
+        let mut images = Images::default();
+        let first = [(id(1), said("equal")), (id(2), said("no compiler"))].into();
+        images.add(image, 5, [1, 2, 3].map(id), first);
+        images.add(image, 5, [1, 4].map(id), [(id(1), said("no"))].into());
+        let counts = images.counts(image).unwrap();
+        assert_eq!(counts.map(|(_, n)| n), [5, 1, 2, 1, 1]);
+        assert!(images.counts(id(8)).is_none());
     }
 }
