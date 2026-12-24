@@ -367,25 +367,25 @@ fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
 
-fn c_linkage(name: &str, otherwise: u8) -> Run {
-    let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
+fn found_by_argument(name: &str, otherwise: u8) -> Run {
+    let dep = "namespace acme { template <class T> int cf(T) { return 0; } }\n";
     let main = format!(
         "#include \"dep/dep.h\"
-namespace legacy {{ extern \"C\" int cf(int x, int y) {{ return x + y; }} }}
+namespace legacy {{ struct N {{}}; }}
 namespace app {{ template <class T> int f(T t) {{
-  if constexpr (requires {{ legacy::cf(t); }}) return {otherwise}; else return 4; }} }}
-int main() {{ return app::f(1); }}
+  if constexpr (requires {{ cf(t); }}) return {otherwise}; else return 4; }} }}
+int main() {{ return app::f(legacy::N{{}}); }}
 {UNRELATED}"
     );
-    migrate(&format!("wp584-c-linkage-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+    migrate(&format!("wp584-argument-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
 }
 
-/// The default argument of the C function's other declaration comes into
-/// view with the move, so a `requires` in a template changes its answer.
-/// The program returned 4, and the image that verify does not accept 3.
+/// The destination's function comes into view with the argument's type, so a
+/// `requires` in a template changes its answer. The program returned 4, and
+/// the image that verify does not accept 3.
 #[test]
-fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
+fn wp584_a_changed_requires_answer_is_not_published() {
+    stopped_by_verify_alone(&found_by_argument("wrong", 3), "found by argument");
 }
 
 /// A STATED LIMIT, not wanted behaviour. This image is right, since both
@@ -393,7 +393,7 @@ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
 /// not that nothing depends on it, so the control publishes nothing.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
+    stopped_by_verify_alone(&found_by_argument("right", 4), "equal answers");
 }
 
 /// One overload is read-only and stays, so the set's other members cannot

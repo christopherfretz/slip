@@ -1,0 +1,1 @@
+A read-only header declares the C-linkage `hv` and the owned definition moves. clang 19 keeps the value 1; g++ 14 has no definition for `legacy::hv` in the constant expression, chooses the other `pick` and returns 2. Refused by the one `changed` row of the function: the digest of a C-linkage entity numbers the namespaces of its declarations.

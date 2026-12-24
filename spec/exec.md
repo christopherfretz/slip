@@ -1927,14 +1927,6 @@ stayer <key, 16 hex> [<kind>] <name> pre => <cover, 16 hex> own|owner|unfit   on
 `kept <n>` counts `Declared.kept`, the `placed` keys included, and
 `created <n>` counts `Declared.created`, the `placed` keys included.
 
-A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
-with C language linkage moved without a new name) is said on standard
-error, one line per such `relocate` line in file order, before the
-standard output, the status unchanged: `slip: note: <text file>:<line>:
-the entity has C language linkage and keeps its name: the move changes
-no key, and the line writes no rule`. It adds nothing to the count
-`rules`.
-
 An error of §2.3 is `slip: <text file>:<line>: <error>: <detail>` on
 standard error, status 1, and nothing is written. Before the container is
 written, every `stayer` line's cover must be in its `kept` list

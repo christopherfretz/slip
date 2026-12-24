@@ -215,6 +215,7 @@ pub(crate) mod tables;
 
 mod attempts;
 mod attrs;
+mod c_homes;
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
@@ -519,6 +520,9 @@ pub struct Output {
     /// mapped (`spec/digest.md` §8.2, shard section 39, WP-294); empty
     /// without tokens or when nothing was respelled.
     pub token_homes: Vec<slip_model::TokenHomes>,
+    /// The namespaces that declare each entity with C language linkage
+    /// (`spec/verify.md` §4.6, WP-622), strictly ascending by key.
+    pub c_homes: Vec<slip_model::c_homes::PlacedEntity>,
     /// When `<order>` is indeterminate with
     /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
     /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,

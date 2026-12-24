@@ -147,7 +147,7 @@ fn invariants(uses: &[Use], n: usize) -> Result<(), String> {
 
 /// §9.5: with `rule_use` off the output is `on`'s with an empty
 /// `rule_use`.
-fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
+fn same_but_rule_use(on: &Output, off: &Output, table: &RuleTable) -> Result<(), String> {
     if !off.rule_use.is_empty() {
         return Err(format!("rule_use off, yet counted: {:?}", off.rule_use));
     }
@@ -162,6 +162,7 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
         token_homes: Vec::new(),
+        c_homes: common::without_counts(&on.c_homes, table.is_empty()),
         ..on.clone()
     };
     if cleared != *off {
@@ -225,7 +226,7 @@ fn case(dir: &Path) -> Result<(), String> {
         if walk(input, &t.table, true) != on {
             return Err("RuleTable::new's table and the decoded one give two outputs".into());
         }
-        same_but_rule_use(&on, &walk(input, &decoded, false))?;
+        same_but_rule_use(&on, &walk(input, &decoded, false), &decoded)?;
         invariants(&on.rule_use, t.table.rules().len())?;
         let mut want: Vec<Use> = Vec::new();
         for &(n, via, direct, kept_via) in &e.uses {
@@ -342,7 +343,7 @@ fn pair_tests_on_and_off() {
         for side in [Side::A, Side::B] {
             run_pair_side(dir, side, |input| {
                 let on = walk(input, &table, true);
-                same_but_rule_use(&on, &walk(input, &table, false))?;
+                same_but_rule_use(&on, &walk(input, &table, false), &table)?;
                 if !on.rule_use.is_empty() {
                     return Err(format!("a rule no pair declares was counted: {:?}", on.rule_use));
                 }
@@ -555,7 +556,7 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
                 let on = slip_digest::digest_post(&input, &options(&rules, true), &[], None, pp);
                 assert_eq!(on.imports.len(), 1);
                 assert_eq!(on.imports[0].resolved, resolved, "{source}");
-                same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
+                same_but_rule_use(&on, &walk(&input, &rules, false), &rules).unwrap();
                 // The walk of a site-ladders judge has the same evidence.
                 let ladder = slip_digest::records::digest_with_creations(
                     &input,
@@ -636,5 +637,28 @@ fn wp512_qualified_dependent_call_uses_only_the_selected_route() {
              int g() {{ return legacy::call({arg}); }}"
         );
         check_import(&source, resolved);
+    }
+}
+
+/// `spec/verify.md` §9.1: the key of an entity with C language linkage names
+/// no namespace, so the move of an import's target is read from its
+/// declarations ([dcl.link]/7).
+#[test]
+fn wp622_an_import_of_a_c_linkage_entity_has_the_move_of_its_declarations() {
+    for (declared, name, used) in [
+        ("extern \"C\" int f();", "f", "legacy::f()"),
+        ("extern \"C\" int f(); extern \"C\" int f() { return 1; }", "f", "legacy::f()"),
+        ("extern \"C\" int v;", "v", "legacy::v"),
+        ("extern \"C\" { extern \"C++\" int f(); }", "f", "legacy::f()"),
+    ] {
+        let source = |ns: &str| {
+            format!(
+                "namespace {ns} {{ {declared} }} \
+                 namespace legacy {{ using ::{ns}::{name}; }} int g() {{ return {used}; }}"
+            )
+        };
+        check_import(&source("acme"), true);
+        check_import(&source("acme::in"), true);
+        check_import(&source("other"), false);
     }
 }

@@ -841,6 +841,7 @@ fn map_shard_with_reach_net(
             shard.owned_lists = Some(section);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output
@@ -1122,6 +1123,7 @@ fn finish_survey(
             });
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output
@@ -1562,6 +1564,7 @@ fn map_shard_migrate_plan(
         plain.round = crate::migrate_run::pre_lane(round);
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        plain.c_homes = slip_model::c_homes::section(&output.c_homes);
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {
             units: output
@@ -1615,6 +1618,7 @@ fn map_shard_migrate_plan(
             files: files_id,
             cover_records: None,
         });
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output

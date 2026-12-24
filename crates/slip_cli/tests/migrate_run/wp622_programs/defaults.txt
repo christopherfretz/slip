@@ -1,0 +1,383 @@
+=== def-two
+value 54
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+namespace legacy { extern "C" int cf(int, int = 3); }
+namespace other { extern "C" int cf(int, int = 4); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * other::cf(1); }
+--- b.cpp
+#include "own.h"
+#include "own.h"
+extern "C" int cf(int a, int b) { return a + b; }
+namespace legacy { int o() { return cf(1); } }
+=== def-two-body
+value 54
+publishes ladders
+never judged ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+namespace legacy { extern "C" int cf(int, int = 3); }
+namespace other { extern "C" int cf(int, int = 4); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * other::cf(1); }
+--- b.cpp
+#include "own.h"
+#include "own.h"
+namespace legacy { int cf(int a, int b) { return a + b; } int o() { return cf(1); } }
+=== def-ro-other
+value 54
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace other { extern "C" int cf(int, int = 4); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+namespace legacy { extern "C" int cf(int, int = 3); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * other::cf(1); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int cf(int a, int b) { return a + b; } int o() { return cf(1); } }
+=== def-ro-acme
+value 54
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int cf(int, int = 4); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { int o(); inline int p() { return 4; } }
+namespace legacy { extern "C" int cf(int, int = 3); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o() + 10 * acme::cf(1); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int cf(int a, int b) { return a + b; } int o() { return cf(1); } }
+=== df-in-both
+value 57
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy::a { extern "C" int c(int = 5); }
+namespace legacy::b { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+extern "C" int c(int a) { return a; }
+namespace legacy { int o() { return a::c() * 10 + b::c(); } }
+=== df-in-both-defa
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy::a { extern "C" int c(int = 5); }
+namespace legacy::b { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy::a { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return a::c() * 10 + b::c(); } }
+=== df-in-outer
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy::b { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + b::c(); } }
+=== df-in-unqual
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy::a { extern "C" int c(int = 5); }
+namespace legacy::b { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy::a { extern "C" int c(int a) { return a; } }
+namespace legacy::a { int f() { return c(); } }
+namespace legacy::b { int g() { return c(); } }
+namespace legacy { int o() { return a::f() * 10 + b::g(); } }
+=== df-in-pick
+value 57
+gcc none
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy::a { extern "C" constexpr int c(int = 5); }
+namespace legacy::b { extern "C" constexpr int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy::a { extern "C" constexpr int c(int a) { return a; } }
+namespace legacy::b { extern "C" constexpr int c(int); }
+namespace legacy { template <int N> int t() { return N; } int o() { return t<a::c()>() * 10 + b::c(); } }
+=== df-stay-owned
+value 57
+publishes ladders
+never judged ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+=== df-stay-owned-defo
+value 57
+publishes judged ladders
+never ordinary
+--- dep/dep.h
+#pragma once
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace other { extern "C" int c(int = 7); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace other { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+=== df-ro-other
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace other { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+=== df-ro-other-defglobal
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace other { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+extern "C" int c(int a) { return a; }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+=== df-ro-dest
+value 57
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + acme::c(); } }
+=== df-ro-dest-inner
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme::x { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + acme::x::c(); } }
+=== df-ro-dest-nodef
+value 53
+publishes ordinary
+loss judged ladders: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + acme::c(3); } }
+=== df-ro-dest-mover-nodef
+value 57
+publishes ordinary
+loss judged ladders: the definition would join a declaration in the destination
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c(5) * 10 + acme::c(); } }
+=== df-ro-dest-same
+value 55
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int = 5); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + acme::c(); } }
+=== df-ro-root
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy { extern "C" int c(int); }
+namespace other { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + other::c(); } }
+=== df-ro-root-two
+value 57
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace legacy::r { extern "C" int c(int = 7); }
+--- own.h
+#pragma once
+#include "dep/dep.h"
+namespace legacy { extern "C" int c(int = 5); }
+namespace legacy { int o(); }
+--- m.cpp
+#include "own.h"
+int main() { return legacy::o(); }
+--- b.cpp
+#include "own.h"
+namespace legacy { extern "C" int c(int a) { return a; } }
+namespace legacy { int o() { return legacy::c() * 10 + r::c(); } }
+=== df-closures
+value 57
+publishes ladders
+never judged ordinary
+--- m.cpp
+namespace legacy { extern "C" int hv(int a = [] { return 5; }()); int g() { return hv(); } }
+namespace other { extern "C" int hv(int a = [] { return 7; }()); int h() { return hv(); } }
+namespace legacy { extern "C" int hv(int a) { return a; } }
+int main() { return legacy::g()*10+other::h(); }

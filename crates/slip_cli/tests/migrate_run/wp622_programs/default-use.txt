@@ -1,0 +1,324 @@
+=== dfu-global
+value 7
+publishes
+was_wrong judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-inner
+value 7
+publishes
+was_wrong judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { namespace d { extern "C" int c(int = 5); } }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { namespace d { inline int g() { return c(); } } }
+int main() { return legacy::d::g(); }
+=== dfu-tmpl
+value 7
+publishes
+was_wrong judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { template <class T> int g(T) { return c(); } }
+int main() { return legacy::g(1); }
+=== dfu-ownhdr
+value 7
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace acme { extern "C" int c(int = 5); }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-pick
+value 7
+publishes ladders ordinary
+never judged
+--- dep/dep.h
+#pragma once
+extern "C" constexpr int c(int = 7);
+namespace acme { extern "C" constexpr int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" constexpr int c(int v) { return v; }
+namespace legacy { template <int N> int t() { return N; } int g() { return t<c()>(); } }
+int main() { return legacy::g(); }
+=== dfu-order
+value 7
+publishes
+was_wrong judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int = 5); }
+extern "C" int c(int = 7);
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-qualified
+value 75
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return ::c() * 10 + acme::c(); } }
+int main() { return legacy::g(); }
+=== dfu-readmover
+value 75
+publishes ordinary
+was_wrong judged ladders
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { struct E {}; int g() { return c(); } int h() { using acme::c; return c(); } }
+int main() { return legacy::g() * 10 + legacy::h(); }
+=== dfu-global-eq
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 7); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-inner-eq
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { namespace d { extern "C" int c(int = 7); } }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { namespace d { inline int g() { return c(); } } }
+int main() { return legacy::d::g(); }
+=== dfu-tmpl-eq
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 7); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { template <class T> int g(T) { return c(); } }
+int main() { return legacy::g(1); }
+=== dfu-ownhdr-eq
+value 7
+publishes
+never judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace acme { extern "C" int c(int = 7); }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-pick-eq
+value 7
+publishes judged ladders ordinary
+wrong none
+--- dep/dep.h
+#pragma once
+extern "C" constexpr int c(int = 7);
+namespace acme { extern "C" constexpr int c(int = 7); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" constexpr int c(int v) { return v; }
+namespace legacy { template <int N> int t() { return N; } int g() { return t<c()>(); } }
+int main() { return legacy::g(); }
+=== dfu-order-eq
+value 7
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+namespace acme { extern "C" int c(int = 7); }
+extern "C" int c(int = 7);
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-qualified-eq
+value 77
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 7); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return ::c() * 10 + acme::c(); } }
+int main() { return legacy::g(); }
+=== dfu-readmover-eq
+value 77
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { extern "C" int c(int = 7); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { struct E {}; int g() { return c(); } int h() { using acme::c; return c(); } }
+int main() { return legacy::g() * 10 + legacy::h(); }
+=== dfu-names
+value 5
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { inline constexpr int k = 5; }
+namespace other { extern "C" int c(int = legacy::k); }
+namespace legacy { int g() { return other::c(); } }
+int main() { return legacy::g(); }
+=== dfu-names-hides
+value 6
+publishes ladders ordinary
+never judged
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace acme { inline constexpr int q = 3; }
+inline constexpr int q = 6;
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { inline constexpr int k = q; }
+namespace other { extern "C" int c(int = legacy::k); }
+namespace legacy { int g() { return other::c(); } }
+int main() { return legacy::g(); }
+=== dfu-names-moved
+value 5
+publishes ladders
+never judged ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+#define K k
+inline constexpr int k = 6;
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { inline constexpr int k = 5; }
+namespace legacy { namespace in { extern "C" int c(int = K); int g() { return c(); } } }
+int main() { return legacy::in::g(); }
+=== dfu-line
+value 3
+publishes
+was_wrong judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = __builtin_LINE());
+namespace acme { extern "C" int c(int = 5); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-line-eq
+value 3
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = __builtin_LINE());
+namespace acme { extern "C" int c(int = __builtin_LINE()); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-func-eq
+value 103
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(const char * = __builtin_FUNCTION());
+namespace acme { extern "C" int c(const char * = __builtin_FUNCTION()); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(const char *v) { return v[0]; }
+namespace legacy { int g() { return c(); } }
+int main() { return legacy::g(); }
+=== dfu-block
+value 75
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { int c(int v = 5) { return v; } int g() { int c(int = 7); return c(); } int h() { return c(); } }
+int main() { return legacy::g() * 10 + legacy::h(); }
+=== dfu-block-enum
+value 11
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+--- m.cpp
+#include "dep/dep.h"
+namespace legacy { int c(int v = 5) { return v; } int g() { enum E { a = 7 }; static int s = 2; int c(int = a + sizeof(s)); return c(); } }
+int main() { return legacy::g(); }
+=== dfu-lambda
+value 5
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace other { extern "C" int c(int = [] { return 5; }()); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return other::c(); } }
+int main() { return legacy::g(); }
+=== dfu-nested
+value 8
+publishes judged ladders ordinary
+--- dep/dep.h
+#pragma once
+extern "C" int c(int = 7);
+namespace other { extern "C" int c(int = ::c() + 1); }
+--- m.cpp
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace legacy { int g() { return other::c(); } }
+int main() { return legacy::g(); }

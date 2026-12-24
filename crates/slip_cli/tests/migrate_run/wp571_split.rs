@@ -1,7 +1,7 @@
 //! WP-571. An image which leaves one declaration of a mover under the old
 //! name still parses, and each reader can agree with its own pre-image.
 //! Only the program fails to link. Verify's stale row names the entity.
-use super::wp438_judge::run_configured;
+use super::wp438_judge::run_expecting;
 use super::wp463_ladders::rows;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +67,7 @@ pub(super) fn migrate_values(
 ) -> (Run, [(i32, String); 2]) {
     let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
     let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
-    values_with(&flags, tag, main, extra, policy, options)
+    values_with(&flags, tag, main, extra, policy, (options, 0))
 }
 
 /// As [`migrate_at`], with `flags` as those of every unit.
@@ -79,7 +79,19 @@ pub(super) fn migrate_flags(
     policy: &str,
     options: &[&str],
 ) -> Run {
-    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, options);
+    migrate_expecting(flags, tag, main, extra, policy, (options, 0))
+}
+
+/// As [`migrate_flags`], for a run that ends with exit code `exit`.
+pub(super) fn migrate_expecting(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    (options, exit): (&[&str], i32),
+) -> Run {
+    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, (options, exit));
     assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
     run
 }
@@ -90,13 +102,13 @@ fn values_with(
     main: &str,
     extra: &[(&str, &str)],
     policy: &str,
-    options: &[&str],
+    (options, exit): (&[&str], i32),
 ) -> (Run, [(i32, String); 2]) {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
-    let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
+    let summary = run_expecting(&root, "5", main, policy, extra, (&options, exit), |db| {
         let raw = fs::read_to_string(db).unwrap();
         let with = format!("\"{}\"", flags.join("\", \""));
         fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();

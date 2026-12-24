@@ -35,7 +35,7 @@ use slip_kiln::kiln::ast::expr::{ExprKind, NonOdrUse};
 use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{ArgView, TypeView};
-use slip_kiln::kiln::ast::{DeclId, ExprId, LambdaId, QualType, StmtId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, LambdaId, QualType, StmtId};
 use slip_model::Digest;
 use slip_model::keys::Parent;
 
@@ -144,6 +144,9 @@ pub(crate) struct LocalState {
     /// First local type position of each instantiated default argument
     /// that follows types in the body or earlier arguments (zero if absent).
     default_starts: crate::walk::FastMap<(DeclId, u64), u64>,
+    /// The same of each default argument in its function's own stream, for a
+    /// call that writes the default alone (`expr_init::other_default`).
+    own_default_starts: crate::walk::FastMap<(DeclId, ExprId), u64>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
     in_progress: crate::walk::FastSet<DeclId>,
@@ -678,6 +681,24 @@ pub(crate) fn start_default(w: &mut Walk<'_>, owner: DeclId, index: u64) {
     }
 }
 
+/// The own stream of a function meets the default argument `x`, which a call
+/// can write alone: the number of its first local type is kept for
+/// [`start_own_default`].
+pub(crate) fn meet_default(w: &mut Walk<'_>, x: ExprId) {
+    if let Some(owner) = w.local.record.owner {
+        let next = w.local.record.types.len() as u64;
+        w.local.own_default_starts.insert((owner, x), next);
+    }
+}
+
+/// Starts the declaration-order check of `function`'s local types at the
+/// default argument `x`, which is about to be written alone.
+pub(crate) fn start_own_default(w: &mut Walk<'_>, function: DeclId, x: ExprId) {
+    if let Some(&next) = w.local.own_default_starts.get(&(function, x)) {
+        w.unit.local.next.insert(function, next);
+    }
+}
+
 /// Numbers `owner`: walks its stream in numbering mode.
 fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     let ast = w.ast;
@@ -1058,20 +1079,19 @@ pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     crate::nominee::note(w, d);
     s.tag(crate::tables::decl_kind::row(&kind));
     match kind {
-        DeclKind::Using => using_targets(w, s, d),
-        DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
-            match ast.using_qualifier(d) {
-                Some(qualifier) => {
-                    // What its spelling holds beyond is `using_qualifier`'s.
-                    w.spelling_off += 1;
-                    w.write_canonical_nns(s, qualifier);
-                    w.spelling_off -= 1;
-                }
-                None => {
-                    s.indeterminate(Cause::Unaccounted("DeclNode/using-qualifier"));
-                }
+        DeclKind::Using => {
+            let targets = using_targets(w.ast, d);
+            if let &[target] = targets.as_slice() {
+                // The same bytes; written straight, a finding can name the
+                // target.
+                s.count(1);
+                w.write_ref(s, target);
+            } else {
+                w.write_refs_sorted(s, &targets);
             }
-            w.write_name(s, d);
+        }
+        DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
+            dependent_nominee(w, s, d);
         }
         _ => w.write_data_target(s, d, kind),
     }
@@ -1079,22 +1099,30 @@ pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 
 /// The entities using-declaration `d` brings in (§2.4): in a block it has no
 /// shadow units, so the unit it stands in compares them. A set, whose order
-/// and repetitions mean nothing.
-fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    let ast = w.ast;
-    let targets: Vec<DeclId> = ast
-        .using_shadows(d)
+/// and repetitions mean nothing. The tree writes the same.
+pub(crate) fn using_targets(ast: &Ast, d: DeclId) -> Vec<DeclId> {
+    ast.using_shadows(d)
         .map(|x| ast.strip_shadow(x))
         // `using_if_exists` that found nothing names nothing.
         .filter(|&t| ast.decls.get(t).kind() != DeclKind::UnresolvedUsingIfExists)
-        .collect();
-    if let &[target] = targets.as_slice() {
-        // The same bytes; written straight, a finding can name the target.
-        s.count(1);
-        w.write_ref(s, target);
-    } else {
-        w.write_refs_sorted(s, &targets);
+        .collect()
+}
+
+/// What using-declaration `d` with a dependent qualifier names: the
+/// qualifier and the name. The tree writes the same.
+pub(crate) fn dependent_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    match w.ast.using_qualifier(d) {
+        Some(qualifier) => {
+            // What its spelling holds beyond is `using_qualifier`'s.
+            w.spelling_off += 1;
+            w.write_canonical_nns(s, qualifier);
+            w.spelling_off -= 1;
+        }
+        None => {
+            s.indeterminate(Cause::Unaccounted("DeclNode/using-qualifier"));
+        }
     }
+    w.write_name(s, d);
 }
 
 /// `decl`: a declaration met inside a unit, walked in place (§2.4).
