@@ -266,12 +266,9 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide() {
 /// A use through a namespace-scope `using enum E;` stopped the ordinary run with
 /// `unit_unknown` until WP-580, which no longer pins the name the `using enum`
 /// introduces. A use from inside, in the same opening or in another, moves with
-/// the enumeration. The name in a use from outside (`legacy::a`) is held, so the
-/// enumeration and the `using enum` stay and the rest moves. Verify accepts both
-/// files of that image and has no finding, the use included. The image is
-/// `not_verified` for two stale rows, `legacy::E` of the `using enum` that stays
-/// and the `legacy::a` it introduces: they are in no kept list
-/// (`spec/landed/migrate/WP-580.md`, "Limits").
+/// the enumeration. So does one from outside (`legacy::a`), which is respelled. Until
+/// Kiln's WP-5578 gave the owner of that name it was held, and the enumeration and
+/// the `using enum` stayed with it.
 #[test]
 fn wp569_a_use_through_a_using_enum_at_namespace_scope_does_not_stop_the_run() {
     let scoped = "enum class E { a = 4 }; using enum E;";
@@ -279,20 +276,21 @@ fn wp569_a_use_through_a_using_enum_at_namespace_scope_does_not_stop_the_run() {
     let outside = "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {";
     let same = format!("namespace acme {{ {scoped} {inside} }}");
     let first = format!("namespace acme {{ {scoped} }}");
+    let used = "int g() { return static_cast<int>(acme::a); }";
     let second = format!("namespace acme {{ {inside} }}");
     let reopened = format!("}}\n// apart\n// apart\nnamespace legacy {{ {inside}");
-    for (tag, user, verdict, moved, pinned) in [
-        ("use-outside", outside, "not_verified", vec!["namespace acme { }"], 1),
-        ("use-inside", inside, "verified", vec![same.as_str()], 0),
-        ("use-inside-reopened", &reopened, "verified", vec![&first, &second], 0),
+    for (tag, user, moved) in [
+        ("use-outside", outside, vec![first.as_str(), used, "namespace acme { }"]),
+        ("use-inside", inside, vec![same.as_str()]),
+        ("use-inside-reopened", &reopened, vec![&first, &second]),
     ] {
         let a = source("", &format!("{scoped} {user}"));
         let lines = [&moved[..], &[UNRELATED, ELSEWHERE]].concat();
         for standard in ["c++20", "c++23"] {
             let tag = format!("{tag}-{standard}");
             let (run, pins) = run_and_pins_at(standard, &tag, &[("a.cpp", &a), OTHER], &[]);
-            assert_eq!(run, gives("refusal_free", verdict, &lines), "{tag}");
-            assert_eq!(pins, Some(pinned), "{tag}");
+            assert_eq!(run, gives("refusal_free", "verified", &lines), "{tag}");
+            assert_eq!(pins, Some(0), "{tag}");
         }
     }
 }

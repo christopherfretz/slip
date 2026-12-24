@@ -7,7 +7,7 @@ use std::io::Write;
 
 use slip_digest::map::with_input;
 use slip_digest::trace::{self, Field, Fields, Trace};
-use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 use slip_exec::store::Store;
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::{Declared, ExistingOpening};
@@ -30,6 +30,7 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
     // Only the id form of load_plan_for_kiln is read-only.
     let id = a.plan.to_str().and_then(Digest::from_hex).ok_or_else(|| input("need a plan id"))?;
     let (plan, _) = commands::load_plan_for_kiln(&store, &id.to_string().into())?;
+    let declared_world = crate::skipped_includes::declares_closed_world(&plan);
     let selected = match diff.observer {
         None => commands::select(&plan.observers, &a.only, a.limit),
         Some(o) => plan.observers.into_iter().filter(|x| x.id == o).collect(),
@@ -43,14 +44,15 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
         .map_err(input)?
         .ok_or_else(|| input(format!("no verify run for plan {id} round {round}")))?;
     let run = RunRecord::from_bytes(&bytes).map_err(input)?;
-    let (overlay, left, right) = replay(&store, &run, id, diff, observer).map_err(|e| {
-        let Failure::Input(message) = e else { return e };
-        let tool = commands::tool();
-        Failure::Input(format!(
-            "{message} (verify recorded slip {}, kiln {}. Running slip {}, kiln {})",
-            run.run.tool_slip, run.run.tool_kiln, tool.slip, tool.kiln
-        ))
-    })?;
+    let (overlay, left, right) =
+        replay(&store, &run, id, diff, observer, declared_world).map_err(|e| {
+            let Failure::Input(message) = e else { return e };
+            let tool = commands::tool();
+            Failure::Input(format!(
+                "{message} (verify recorded slip {}, kiln {}. Running slip {}, kiln {})",
+                run.run.tool_slip, run.run.tool_kiln, tool.slip, tool.kiln
+            ))
+        })?;
     writeln!(out, "observer\t{}\toverlay\t{overlay}\tkey\t{}", observer.id, diff.key)
         .map_err(input)?;
     if let ([(a, _)], [(b, _)]) = (left.units.as_slice(), right.units.as_slice()) {
@@ -82,6 +84,7 @@ fn replay(
     id: Digest,
     diff: UnitDiff,
     observer: &Observer,
+    declared_world: bool,
 ) -> Result<(Digest, Fields, Fields)> {
     let UnitDiff { round, key, .. } = diff;
     if (run.run.plan, run.run.phase, run.run.round) != (id, Phase::Verify, round) {
@@ -109,7 +112,8 @@ fn replay(
     }
     let job =
         Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
-    let (_, _, params, _) = worker::make_params(store, &job, 0, 0, false, None).map_err(input)?;
+    let (_, _, params, _) =
+        worker::make_params(store, &job, 0, 0, (false, declared_world), None).map_err(input)?;
     let declared = &params.declared;
     if declared.rules_id() != verdict.rules {
         return Err(input(format!(
@@ -128,7 +132,7 @@ fn replay(
     let (before, fields) = params
         .image
         .parse_pp(observer, Side::Pre, Phase::Map, pre.round, true, |i| {
-            walk(i, &Declared::none(), &[], key)
+            walk(i, &Declared::none(), None, &[], key)
         })
         .map_err(input)?;
     let left = checked("pre", &pre, &before, fields)?;
@@ -157,6 +161,10 @@ fn post_fields(
     loaded.load_indices(store, &mut indices.into_iter()).map_err(input)?;
     let mut options = loaded.parse_options();
     options.pp_record = true;
+    // The stored walk's rows of skipped includes are in its TU digest (WP-242).
+    options.resolve_skipped_includes |= !params.declared.rules().is_empty();
+    let named = params.skipped_includes.owned_named(params.declared.files(), &params.image);
+    let policy = params.skipped_includes.policy(&named);
     let (after, fields) = params
         .image
         .parse_unit(
@@ -174,8 +182,10 @@ fn post_fields(
                     return Some(Err(format!("{} was read outside the overlay", escape(path))));
                 }
                 Some(
-                    with_input(unit, subject, |i| walk(i, &params.declared, openings, key))
-                        .and_then(|f| f),
+                    with_input(unit, subject, |i| {
+                        walk(i, &params.declared, Some(&policy), openings, key)
+                    })
+                    .and_then(|f| f),
                 )
             },
         )
@@ -244,13 +254,15 @@ fn check_inputs(side: &str, expected: &[FileRef], actual: &[FileRef]) -> Result<
 fn walk(
     input: &slip_digest::Input<'_>,
     declared: &Declared,
+    skipped: Option<&SkippedIncludePolicy<'_>>,
     openings: &[ExistingOpening],
     key: Digest,
 ) -> std::result::Result<Fields, String> {
     let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
+    let read_only = ReadOnly::files(&files);
     let options = Options {
         rules: declared.rules(),
-        read_only: ReadOnly::files(&files),
+        read_only: skipped.map_or(read_only, |policy| read_only.with_skipped_includes(policy)),
         existing: declared.existing(),
         existing_local: declared.existing_local(),
         existing_openings: openings,
