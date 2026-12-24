@@ -192,11 +192,11 @@ fn post_fields(
         &params.image,
         observer,
         pre.round,
-        pre.inputs.as_deref(),
+        Some(pre.inputs.as_deref().unwrap_or_default()),
         None,
         params.declared.files(),
     );
-    let policy = params.skipped_includes.policy(&named, &before);
+    let policy = params.skipped_includes.policy(&named, before.usable());
     let (after, fields) = params
         .image
         .parse_unit(

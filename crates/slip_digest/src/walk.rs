@@ -2249,7 +2249,8 @@ fn run_decided<R>(
     counters.extend(rowless);
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     // There is one decision for the whole walk, including a forced
-    // rerun after a late match. Only a dropped cause yields section 44.
+    // rerun after a late match. A dropped cause yields section 44, an
+    // applied one only by `OwnershipPending::turned_alone`.
     let evidence = w.pending_evidence();
     let (ownership_pending, applied_pending) =
         if w.owned_state.pending_applied { (None, evidence) } else { (evidence, None) };

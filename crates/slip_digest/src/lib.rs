@@ -578,7 +578,8 @@ pub struct Output {
     pub ownership_pending: Option<OwnershipPending>,
     /// The same site evidence when the walk applied all pending causes
     /// to the order unit. Mutually exclusive with `ownership_pending`.
-    /// Only the latter supplies the section 44 finding.
+    /// The latter supplies the section 44 finding; this one only by
+    /// [`OwnershipPending::turned_alone`].
     pub applied_pending: Option<OwnershipPending>,
     /// Read-only skipped conditional groups whose condition (or an earlier
     /// branch) read a command-line `-D` definition or `-U` undefine, and
@@ -661,6 +662,10 @@ pub struct OwnershipPending {
     pub opener: Option<(Vec<u8>, u64, u64)>,
     /// Each pending opener, with the causes and macro definitions at that site.
     pub groups: Vec<PendingGroup>,
+    /// The causes were applied for a directive that the change turned, and no
+    /// rule matched. Where verify then compares nothing (`unverifiable`), its
+    /// shard keeps them in section 44.
+    pub turned_alone: bool,
 }
 
 /// One skipped conditional or inclusion that contributed a pending cause.

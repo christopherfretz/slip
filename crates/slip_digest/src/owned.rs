@@ -94,8 +94,10 @@ pub struct SkippedIncludePolicy<'a> {
     /// owned macro skips.
     pub closed_world: bool,
     /// The change and the image before it: an opener that the change gives
-    /// another outcome refuses, in either world.
-    pub before: &'a dyn BeforeImage,
+    /// another outcome refuses, in either world. `None` for a reader without
+    /// a before image: none of its openers can be said to turn, and verify
+    /// compares nothing of it.
+    pub before: Option<&'a dyn BeforeImage>,
     /// An owned or rebuilt file whose path ends with a header name (its
     /// whole components), for a name the front end found no file for.
     pub owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
@@ -1888,10 +1890,12 @@ impl Walk<'_> {
         res: &crate::macro_walk::WalkResult,
         hits: &[(Id, Loc)],
     ) -> Vec<(Id, Loc, Vec<u32>)> {
-        let Some(policy) = self.read_only.skipped else { return Vec::new() };
+        let Some(before) = self.read_only.skipped.and_then(|policy| policy.before) else {
+            return Vec::new();
+        };
         let (sm, path) = (self.sm, self.subject_path);
         let mut owned = |file: FileId| self.file_class(file) != Class::ReadOnly;
-        let found = openers::asked(inc, sm, path, policy.before, &mut owned);
+        let found = openers::asked(inc, sm, path, before, &mut owned);
         let (mut asked, mut others) = (found.read, found.others);
         if found.wrote_directive {
             for id in hits.iter().map(|h| h.0).chain(res.decided.iter().map(|&c| Id::Cond(c))) {
@@ -1906,7 +1910,7 @@ impl Walk<'_> {
         let ids = others;
         let (found, openers): (Vec<Id>, Vec<Opener>) =
             openers::decided(inc, sm, path, ids).into_iter().unzip();
-        let answers = if openers.is_empty() { Vec::new() } else { policy.before.same(&openers) };
+        let answers = if openers.is_empty() { Vec::new() } else { before.same(&openers) };
         for (id, same) in found.into_iter().zip(answers) {
             if same {
                 asked.remove(&id);
@@ -2381,6 +2385,7 @@ impl Walk<'_> {
             causes,
             opener: self.owned_state.pending_opener.clone(),
             groups,
+            turned_alone: self.owned_state.turned.is_some() && !self.rule_matched.get(),
         })
     }
 

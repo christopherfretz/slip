@@ -696,6 +696,11 @@ is a **dependency entity** if
   - *Not comparable is refused.* So is every directive asked about where that
     parse fails, reads other inputs than the map shard, or has no such
     directive.
+  - *A reader that is not compared.* Where no rule matched and verify then ends
+    `unverifiable`, its verdict does not show the cause, so its shard keeps it
+    in section 44. A reader without an `ok` map shard has no before image: no
+    directive of it counts as turned, and its causes are the pending ones above
+    (`a_reader_that_is_not_compared_keeps_the_cause_in_section_44`).
   - The refutation names the edit of the macro, so the ladders can withdraw
     that one edit and publish the rest.
   - The cause holds for such a reader whether or not a rule matched one of its
@@ -6853,7 +6858,10 @@ shard passes the checks of "This run's shard". Section 44 is critical
 (`spec/model.md` §5): a reader that predates it refuses the shard
 ("unknown critical section"), so no older reader takes it as a shard
 without the finding; a shard without the finding is byte for byte what
-it was before the section existed. A consumer that turns the
+it was before the section existed. The section also holds the causes that
+were applied to `<order>` for a directive that the change turned (§2.1
+rule (2), WP-710), where no rule matched and the verdict is
+`unverifiable`. A consumer that turns the
 observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.

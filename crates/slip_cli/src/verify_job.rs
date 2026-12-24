@@ -232,7 +232,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         params.pre,
         pre.as_ref()
             .filter(|p| p.shard.outcome.status == Status::Ok)
-            .and_then(|p| p.shard.inputs.as_deref()),
+            .map(|p| p.shard.inputs.as_deref().unwrap_or_default()),
         pre.as_ref().map(|p| &p.buffers),
         params.declared.files(),
     );
@@ -604,7 +604,7 @@ fn compare_live(
     let mut sides = (None, None);
 
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before);
+    let policy = params.skipped_includes.policy(&named, walk.before.usable());
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
@@ -961,7 +961,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before);
+    let policy = params.skipped_includes.policy(&named, walk.before.usable());
     let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
@@ -1112,7 +1112,7 @@ fn overlay_walk(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before);
+    let policy = params.skipped_includes.policy(&named, walk.before.usable());
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(Some(loaded.overlay()));
     let relax_on = relaxed_active_with_edits(&params.declared, &edits);
@@ -2124,7 +2124,7 @@ impl Post {
             relaxed_stats,
             indeterminate_attempts: _,
             ownership_pending,
-            applied_pending: _,
+            applied_pending,
             cmdline_skipped,
             cmdline_skipped_count,
             skipped_includes: _,
@@ -2172,6 +2172,10 @@ impl Post {
         out.counters = counters;
         out.digests = Some(digests);
         let compared = matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch);
+        // Nothing is compared, so `<order>` does not show the cause of a
+        // directive that the change turned (`spec/verify.md` §2.1 rule (2)).
+        let ownership_pending =
+            ownership_pending.or(applied_pending.filter(|p| p.turned_alone && !compared));
         // Notes only beside a comparison (`spec/model.md` §8.7).
         if !compared {
             names.notes.clear();
