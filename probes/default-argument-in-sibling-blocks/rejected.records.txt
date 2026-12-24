@@ -1,0 +1,13 @@
+rejected.cpp:8:23: error: redefinition of default argument
+    8 |   { int pick(int, int = 13); printf("%d\n", pick(0)); }
+      |                       ^
+rejected.cpp:7:23: note: previous definition is here
+    7 |   { int pick(int, int = 12); printf("%d\n", pick(0)); }
+      |                       ^
+rejected.cpp:14:23: error: redefinition of default argument
+   14 |   { int pick(int, int = 15); printf("%d\n", pick(0)); }
+      |                       ^
+rejected.cpp:12:21: note: previous definition is here
+   12 |   int pick(int, int = 14);
+      |                     ^
+2 errors generated.

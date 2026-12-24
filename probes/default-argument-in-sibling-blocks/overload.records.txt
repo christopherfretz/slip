@@ -1,0 +1,98 @@
+Dumping a::pick:
+FunctionDecl #d22 used pick 'int (int, int)'
+|-ParmVarDecl #d20 'int'
+|-ParmVarDecl #d21 used b 'int'
+`-CompoundStmt #s2
+  `-ReturnStmt #s1
+    `-ImplicitCastExpr #e3 'int' <LValueToRValue>
+      `-ImplicitCastExpr #e2 'int' xvalue <NoOp>
+        `-DeclRefExpr #e1 'int' lvalue ParmVar #d21 'b' 'int'
+
+Dumping a::pick:
+FunctionDecl #d24 pick 'int (long)'
+|-ParmVarDecl #d23 'long'
+`-CompoundStmt #s4
+  `-ReturnStmt #s3
+    `-IntegerLiteral #e4 'int' 50
+
+Dumping a::siblings:
+FunctionDecl #d25 used siblings 'void ()'
+`-CompoundStmt #s12
+  |-CompoundStmt #s7
+  | |-DeclStmt #s5
+  | | `-FunctionDecl #d28 prev=#d22 used pick 'int (int, int)'
+  | |   |-ParmVarDecl #d26 'int'
+  | |   `-ParmVarDecl #d27 'int' cinit
+  | |     `-IntegerLiteral #e5 'int' 12
+  | `-CallExpr #e16 'int'
+  |   |-ImplicitCastExpr #e14 'int (*)(const char *, ...)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr #e13 'int (const char *, ...)' lvalue Function #d18 'printf' 'int (const char *, ...)'
+  |   |-ImplicitCastExpr #e15 'const char *' <ArrayToPointerDecay>
+  |   | `-StringLiteral #e7 'const char[4]' lvalue "%d\n"
+  |   `-CallExpr #e12 'int'
+  |     |-ImplicitCastExpr #e10 'int (*)(int, int)' <FunctionToPointerDecay>
+  |     | `-DeclRefExpr #e8 'int (int, int)' lvalue Function #d28 'pick' 'int (int, int)'
+  |     |-IntegerLiteral #e9 'int' 0
+  |     `-CXXDefaultArgExpr #e11 'int'
+  |       `-IntegerLiteral #e5 'int' 12
+  `-CompoundStmt #s11
+    |-DeclStmt #s8
+    | `-FunctionDecl #d31 prev=#d28 used pick 'int (int, int)'
+    |   |-ParmVarDecl #d29 'int'
+    |   `-ParmVarDecl #d30 'int' cinit
+    |     `-IntegerLiteral #e5 'int' 12
+    |-DeclStmt #s9
+    | `-FunctionDecl #d33 prev=#d24 pick 'int (long)'
+    |   `-ParmVarDecl #d32 'long'
+    `-CallExpr #e28 'int'
+      |-ImplicitCastExpr #e26 'int (*)(const char *, ...)' <FunctionToPointerDecay>
+      | `-DeclRefExpr #e25 'int (const char *, ...)' lvalue Function #d18 'printf' 'int (const char *, ...)'
+      |-ImplicitCastExpr #e27 'const char *' <ArrayToPointerDecay>
+      | `-StringLiteral #e18 'const char[4]' lvalue "%d\n"
+      `-CallExpr #e24 'int'
+        |-ImplicitCastExpr #e22 'int (*)(int, int)' <FunctionToPointerDecay>
+        | `-DeclRefExpr #e21 'int (int, int)' lvalue Function #d31 'pick' 'int (int, int)'
+        |-IntegerLiteral #e20 'int' 0
+        `-CXXDefaultArgExpr #e23 'int'
+          `-IntegerLiteral #e5 'int' 12
+
+Dumping a::nested:
+FunctionDecl #d34 used nested 'void ()'
+`-CompoundStmt #s19
+  |-DeclStmt #s13
+  | `-FunctionDecl #d37 prev=#d31 used pick 'int (int, int)'
+  |   |-ParmVarDecl #d35 'int'
+  |   `-ParmVarDecl #d36 'int' cinit
+  |     `-IntegerLiteral #e29 'int' 13
+  |-CallExpr #e40 'int'
+  | |-ImplicitCastExpr #e38 'int (*)(const char *, ...)' <FunctionToPointerDecay>
+  | | `-DeclRefExpr #e37 'int (const char *, ...)' lvalue Function #d18 'printf' 'int (const char *, ...)'
+  | |-ImplicitCastExpr #e39 'const char *' <ArrayToPointerDecay>
+  | | `-StringLiteral #e31 'const char[4]' lvalue "%d\n"
+  | `-CallExpr #e36 'int'
+  |   |-ImplicitCastExpr #e34 'int (*)(int, int)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr #e32 'int (int, int)' lvalue Function #d37 'pick' 'int (int, int)'
+  |   |-IntegerLiteral #e33 'int' 0
+  |   `-CXXDefaultArgExpr #e35 'int'
+  |     `-IntegerLiteral #e29 'int' 13
+  `-CompoundStmt #s18
+    |-DeclStmt #s15
+    | `-FunctionDecl #d40 prev=#d37 used pick 'int (int, int)'
+    |   |-ParmVarDecl #d38 'int'
+    |   `-ParmVarDecl #d39 'int' cinit
+    |     `-IntegerLiteral #e29 'int' 13
+    |-DeclStmt #s16
+    | `-FunctionDecl #d42 prev=#d33 pick 'int (long)'
+    |   `-ParmVarDecl #d41 'long'
+    `-CallExpr #e52 'int'
+      |-ImplicitCastExpr #e50 'int (*)(const char *, ...)' <FunctionToPointerDecay>
+      | `-DeclRefExpr #e49 'int (const char *, ...)' lvalue Function #d18 'printf' 'int (const char *, ...)'
+      |-ImplicitCastExpr #e51 'const char *' <ArrayToPointerDecay>
+      | `-StringLiteral #e42 'const char[4]' lvalue "%d\n"
+      `-CallExpr #e48 'int'
+        |-ImplicitCastExpr #e46 'int (*)(int, int)' <FunctionToPointerDecay>
+        | `-DeclRefExpr #e45 'int (int, int)' lvalue Function #d40 'pick' 'int (int, int)'
+        |-IntegerLiteral #e44 'int' 0
+        `-CXXDefaultArgExpr #e47 'int'
+          `-IntegerLiteral #e29 'int' 13
+
