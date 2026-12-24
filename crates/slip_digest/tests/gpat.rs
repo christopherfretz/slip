@@ -123,6 +123,8 @@ struct PairSpec<'a> {
     /// A lowered C-linkage split limit (`Relax::with_c_linkage_redecl_limit`,
     /// WP-189 FR6), both images.
     c_linkage_redecl_limit: Option<usize>,
+    /// The premise on which a lookup may gain an element (WP-730).
+    closed_world: bool,
 }
 
 impl PairSpec<'_> {
@@ -140,6 +142,7 @@ impl PairSpec<'_> {
             tables_override: None,
             main: "main.cpp",
             c_linkage_redecl_limit: None,
+            closed_world: false,
         }
     }
 }
@@ -538,7 +541,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         post: &post_out.relaxed,
         has_namespace_rule: has_ns_rule,
         namespace_rule_used: ns_used,
-        closed_world: false,
+        closed_world: spec.closed_world,
         claim_holds: &claim_holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -2080,6 +2083,7 @@ fn wp782_a_class_has_a_site_for_each_assertion_it_lists() {
             post_files: &[("dep.h", &dep), ("main.cpp", &post)],
             read_only_files: &["dep.h"],
             rules: vec![ns_rule("acme", "legacy")],
+            closed_world: true,
             ..PairSpec::base()
         });
         for (side, out) in [("before", &res.pre_out), ("after", &res.post_out)] {
