@@ -149,10 +149,13 @@ fn assert_refused(report: &Value, observers: u64) {
     let friends: Vec<_> = found.iter().filter(|g| g.0 == KIND).collect();
     assert!(friends.iter().all(|g| g.2.contains("flag") && g.3 == CAUSE), "{found:#?}");
     assert_eq!(friends.iter().map(|g| g.1).sum::<u64>(), observers, "{found:#?}");
-    // The friend an image has alone is that finding and no other one.
+    // The friend an image has alone is that finding, and no other one but the
+    // row of its definition, which this image emits and the other one lacks
+    // (WP-609).
     let one_sided = ["added", "removed", "derived_only_pre", "derived_only_post"];
     let twice = |g: &(String, u64, String, String)| {
-        one_sided.contains(&g.0.as_str()) && g.2.contains("flag")
+        let definition = g.0.starts_with("derived_only_") && g.2.ends_with("::<definition>");
+        one_sided.contains(&g.0.as_str()) && g.2.contains("flag") && !definition
     };
     assert!(!found.iter().any(twice), "{found:#?}");
 }
