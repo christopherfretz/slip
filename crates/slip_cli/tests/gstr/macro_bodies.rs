@@ -445,10 +445,7 @@ fn wp709_without_a_parse_of_the_original_rule_5_stays() {
     const CHANGED: &str = "struct New;\n";
     const BROKEN: &str = "int broken = ;\n";
     let src = "\
-#define IMAGE 0
-#if !IMAGE
 #include \"h.h\"
-#endif
 int other() { return 5; }
 "
     .to_owned()
@@ -468,7 +465,7 @@ int other() { return 5; }
         }
         fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
         let edits = vec![
-            ("IMAGE 0", 0, lit("IMAGE 1")),
+            ("#include \"h.h\"", 0, lit("// none")),
             ("return 5", 0, lit(&format!("return {other}"))),
             ("legacy", 0, lit("acme")),
             ("legacy::f", 0, spelled(0, "acme::f")),
@@ -499,6 +496,45 @@ int other() { return 5; }
             let failed = failed(&shard);
             assert_eq!(failed.found, Some(sibling), "{std}: {failed:?}");
             assert!(!failed.name.contains("expansion"), "{std}: {failed:?}");
+        }
+    }
+}
+
+/// An edited `#define` turns an owned `#if` around an `#include`, so that the
+/// image reads one header less or more. The header is empty and no digest
+/// differs: the outcome of the directive refuses the reader (`spec/verify.md`
+/// §2.1 rule (2)). In the last row the value is written in another way.
+#[test]
+fn an_edited_define_that_turns_an_owned_if_around_an_include_is_refused() {
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        for (before, after, headers, turns) in
+            [("0", "1", [1, 0], true), ("1", "0", [0, 1], true), ("0", "0x0", [1, 1], false)]
+        {
+            let src = format!("#define IMAGE {before}\n#if !IMAGE\n#include \"h.h\"\n#endif\n");
+            let src = src + OVERLOADS;
+            let fx = Fx::new("wp710-owned-if", &[("a.cpp", &src), ("h.h", "")]);
+            let o = fx.observer("a.cpp", &[std], 0);
+            let map = MapTask::new().run(&fx.job(&o, Phase::Map, None)).unwrap();
+            fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
+            let value = format!("IMAGE {before}");
+            let edits = vec![
+                (&*value, 0, lit(&format!("IMAGE {after}"))),
+                ("legacy", 0, lit("acme")),
+                ("legacy", 1, lit("acme")),
+            ];
+            let (overlay, id) = fx.build_overlay(&[("a.cpp", edits)], vec![]);
+            let declared = ns_declared("acme", "legacy", vec![]);
+            let shard = fx.verify_overlay(&o, id, &overlay, declared).0;
+            let read = [&map, &shard].map(|shard| {
+                shard.inputs.iter().flatten().filter(|f| f.path == fx.path("h.h")).count()
+            });
+            assert_eq!(read, headers, "{std}: {before} to {after}");
+            let kind = if turns { VerdictKind::Mismatch } else { VerdictKind::Verified };
+            assert_eq!(shard.verdict.as_ref().unwrap().kind, kind, "{std}: {before} to {after}");
+            let causes = shard.causes.as_ref().map_or(&[][..], |causes| &causes.names);
+            let refused = ["unsupported ownership/skipped-group-reads-owned-macro"];
+            let refused = if turns { &refused[..] } else { &[] };
+            assert_eq!(causes, refused, "{std}: {before} to {after}");
         }
     }
 }
