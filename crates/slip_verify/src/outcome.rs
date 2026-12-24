@@ -293,9 +293,16 @@ pub const EQUAL_DIRECT: &str = "equal-rows direct";
 /// refuse is accepted when every finding is an indeterminate row that is
 /// equal in both images: undecided in both, the same unit kinds, the same
 /// causes in the same order, and the same units (digests, flags, count).
-/// Any other finding refuses it: a direct or derived difference, a cleared
-/// nomination, a row of one image only. R5's counters still have to be 0.
-fn equal_rows(findings: &[Finding], pre: &Image<'_>, post: &Image<'_>) -> Option<ByOutcome> {
+/// The removed and the added row of a nomination that Kiln cleared may stand
+/// beside them: R1 waives that pair, and each side is used exactly once.
+/// Any other finding refuses the reader: a direct or derived difference, a
+/// row of one image only. R5's counters still have to be 0.
+fn equal_rows(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    nominations: &[ClearedNomination],
+) -> Option<ByOutcome> {
     for image in [pre, post] {
         for name in PRECONDITIONS {
             if image.counters.iter().find(|c| c.name == name).map(|c| c.value) != Some(0) {
@@ -303,10 +310,17 @@ fn equal_rows(findings: &[Finding], pre: &Image<'_>, post: &Image<'_>) -> Option
             }
         }
     }
+    let mut sides = nomination_sides(nominations);
+    if sides.len() != 2 * nominations.len() {
+        return None;
+    }
     let mut keys = BTreeSet::new();
     let mut census: BTreeMap<(String, String), u64> = BTreeMap::new();
     let mut templates: BTreeMap<String, u64> = BTreeMap::new();
     for f in findings {
+        if f.key.is_some_and(|key| sides.remove(&(key, f.kind))) {
+            continue;
+        }
         let direct = match f.kind {
             FindingKind::Indeterminate => true,
             FindingKind::DerivedIndeterminate => false,
@@ -336,7 +350,17 @@ fn equal_rows(findings: &[Finding], pre: &Image<'_>, post: &Image<'_>) -> Option
         }
         *templates.entry(clip(&q.template)).or_insert(0) += 1;
     }
-    // Each undecided key of a walk has to be one of the findings.
+    // Each undecided key of a walk has to be one of the findings, and each
+    // side of a cleared pair too.
+    if !sides.is_empty() || keys.is_empty() {
+        return None;
+    }
+    if !nominations.is_empty() {
+        census.insert(
+            ("nomination/clear".into(), "using_directive".into()),
+            2 * nominations.len() as u64,
+        );
+    }
     if [pre, post].iter().any(|image| image.keys.iter().any(|k| !keys.contains(&k.key))) {
         return None;
     }
@@ -351,7 +375,7 @@ fn equal_rows(findings: &[Finding], pre: &Image<'_>, post: &Image<'_>) -> Option
         waived: waived.collect(),
         templates: top,
         templates_more: more,
-        nominations: Vec::new(),
+        nominations: nominations.to_vec(),
     })
 }
 
@@ -369,7 +393,7 @@ pub fn by_outcome_with_nominations(
     nominations: &[ClearedNomination],
 ) -> Result<ByOutcome, Refused> {
     by_rules(findings, pre, post, relaxed, attempts, nominations).or_else(|why| {
-        if findings.is_empty() { None } else { equal_rows(findings, pre, post) }.ok_or(why)
+        equal_rows(findings, pre, post, nominations).ok_or(why)
     })
 }
 
