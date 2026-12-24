@@ -20,9 +20,10 @@ use slip_model::{Digest, Observer, Phase, Shard, VerifyWork};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 6 since WP-464, which added
-/// [`Job::base_image`] after [`Job::files`] (`spec/edits.md` §8, M4).
-pub const PROTOCOL: u64 = 6;
+/// The protocol version sent in `Ready`: 7 adds [`Job::execution`] after
+/// [`Job::base_image`] so provisional sidecars bind to one exact dispatch
+/// across retries and evictions (`spec/exec.md` §5.2).
+pub const PROTOCOL: u64 = 7;
 
 thread_local! {
     // Each task runs on a fresh thread, even when its worker is reused.
@@ -60,6 +61,10 @@ pub struct Job {
     /// WP-464): the content id of an `IMAG` container in the job's store.
     /// Absent for pass 1 / base `T(0)` map jobs and verify jobs.
     pub base_image: Option<Digest>,
+    /// Monotonic per-run dispatch number assigned by the coordinator (`1`,
+    /// `2`, ...) so provisional sidecars bind to this exact attempt rather
+    /// than colliding across evictions or retries (`0` outside a pool run).
+    pub execution: u64,
 }
 
 /// A verify job's parameters (§5.2, `spec/verify.md` §5.2).
@@ -183,6 +188,7 @@ impl ToWorker {
                         e.u8(1).digest(img);
                     }
                 }
+                e.uv(job.execution);
             }
             ToWorker::Exit => {
                 e.uv(2);
@@ -209,6 +215,7 @@ impl ToWorker {
                 let post = decode_opt(&mut d, decode_post)?;
                 let files = decode_opt(&mut d, Decoder::digest)?;
                 let base_image = decode_opt(&mut d, Decoder::digest)?;
+                let execution = d.uv()?;
                 ToWorker::Job(Box::new(Job {
                     store,
                     plan,
@@ -219,6 +226,7 @@ impl ToWorker {
                     post,
                     files,
                     base_image,
+                    execution,
                 }))
             }
             2 => ToWorker::Exit,

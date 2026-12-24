@@ -243,6 +243,7 @@ mod tests {
                     post: None,
                     files: None,
                     base_image: None,
+                    execution: 0,
                 })
                 .unwrap();
             assert_eq!(shard.outcome.status, Status::Ok);

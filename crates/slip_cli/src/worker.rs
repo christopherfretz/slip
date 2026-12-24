@@ -1853,13 +1853,23 @@ impl Task for VerifyTask {
             // message. A missing sidecar cannot supply attribution.
             let _ = match data {
                 Capture::Points(points) => {
-                    crate::verify_diagnostics::write(dir, job.plan, shard, &points)
+                    crate::verify_diagnostics::write(dir, job.plan, job.execution, shard, &points)
                 }
                 Capture::Ladder(unit) => {
                     let _ = crate::verify_diagnostics::write_placement(
-                        dir, job.plan, shard, &placement,
+                        dir,
+                        job.plan,
+                        job.execution,
+                        shard,
+                        &placement,
                     );
-                    crate::verify_diagnostics::write_ladder(dir, job.plan, shard, &unit)
+                    crate::verify_diagnostics::write_ladder(
+                        dir,
+                        job.plan,
+                        job.execution,
+                        shard,
+                        &unit,
+                    )
                 }
             };
         }
@@ -2096,6 +2106,7 @@ mod tests {
             post: None,
             files: None,
             base_image: Some(id),
+            execution: 0,
         };
         let mut task = super::MapTask::new();
         let ok = task.run(&job).unwrap();
@@ -2195,6 +2206,7 @@ mod tests {
             post: None,
             files: None,
             base_image: None,
+            execution: 0,
         };
         let run = |job: &Job| super::MapTask::new().run(job).unwrap_err();
         let verify = Job { phase: slip_model::Phase::Verify, ..job.clone() };

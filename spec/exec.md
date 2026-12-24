@@ -953,7 +953,7 @@ record, with its attempt number.
   later is killed. `worker_jobs` must not exceed the worker's own limit in
   `args`, or an idle worker may have exited when it is given a job (that
   job then crashes and is retried).
-- **Messages.** The first message must be `Ready` with protocol 6 (its
+- **Messages.** The first message must be `Ready` with protocol 7 (its
   `tool` is not checked). Violations, each a crash of the job the worker
   holds (if any) with the message `protocol violation: <what>`: a frame
   that does not decode or cannot be read, a second `Ready`, any other
@@ -968,7 +968,8 @@ record, with its attempt number.
 - **A worker that answered `Failed`** is not reused (its input is closed).
 - **End of an attempt** (§5.4). `Done` and `Failed` finish the attempt when
   they arrive. Otherwise the attempt is finished once its process is reaped
-  and both its streams ended, or 1 s after the reap. An attempt whose
+  and both its streams ended, or 10 s after the reap (draining any already
+  queued channel messages before timing out). An attempt whose
   worker ends without answering is a crash: `the worker ended without
   answering (<exit status>)`. A worker that cannot be started is a crash
   of the job: `cannot start the worker <program>: <error>`.
@@ -1034,10 +1035,11 @@ record, with its attempt number.
 `slip_exec::worker`:
 
 ```rust
-pub const PROTOCOL: u64 = 6;
+pub const PROTOCOL: u64 = 7;
 pub const FRAME_MAX: usize = 64 << 20;
 pub struct Job { pub store: Vec<u8>, pub plan: Digest, pub phase: Phase, pub round: u64, pub observer: Observer,
-                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>, pub base_image: Option<Digest> }
+                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>, pub base_image: Option<Digest>,
+                 pub execution: u64 }
 pub struct Post { pub pre: u64, pub declared: Digest, pub image: PostImage }
 pub enum PostImage { Tree(Vec<(Vec<u8>, Vec<u8>)>), Overlay(Digest) }   // (subject, post), ascending
 impl Job { pub fn store_path(&self) -> &Path; }

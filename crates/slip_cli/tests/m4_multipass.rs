@@ -137,6 +137,7 @@ impl MiniTree {
             post: None,
             files: None,
             base_image,
+            execution: 0,
         };
         let shard = MapTask::new().run(&job)?;
         shard.validate().unwrap();
@@ -313,6 +314,7 @@ fn m4_map_job_on_base_image_sees_pass1_bytes_without_chaining() {
         post: Some(Post { pre: 1, declared: decl1_id, image: PostImage::Overlay(img1_id) }),
         files: None,
         base_image: Some(img1_id),
+        execution: 0,
     };
     let err = VerifyTask::new(64, 16).run(&bad_verify_job).unwrap_err();
     assert!(err.contains("base image"), "expected base_image refusal, got: {err}");
@@ -376,6 +378,7 @@ fn m4_downstream_stringized_argument_acceptance_on_two_pass_flat_set() {
         }),
         files: None,
         base_image: None,
+        execution: 0,
     };
     let v_shard = VerifyTask::new(64, 16).run(&verify_job).unwrap();
     v_shard.validate().unwrap();

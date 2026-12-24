@@ -55,10 +55,15 @@ use crate::worker::{
 /// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
 
-/// How long after a worker is reaped the coordinator waits for its output
-/// and error streams to end (a descendant may hold them) before it
-/// finishes the attempt with what it has.
+/// How long after a worker's output ends the coordinator waits for it to exit
+/// before killing it.
 const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// How long after a worker is reaped the coordinator waits for its output
+/// and error reader threads to finish draining (a descendant may hold the
+/// pipe, or the reader thread may be delayed under heavy host load) before
+/// it finishes the attempt with what it has.
+const REAP_PIPE_GRACE: Duration = Duration::from_secs(10);
 
 /// How long a worker whose input was closed may take to exit before it is
 /// killed.
@@ -137,6 +142,9 @@ pub struct Summary {
     /// The final shard of each observer given to [`run`], in that order
     /// (plan order).
     pub outcomes: Vec<ObserverOutcome>,
+    /// The coordinator dispatch number (`Job::execution`) of each observer
+    /// whose final shard came from an `End::Completed` attempt in this run.
+    pub completed_executions: HashMap<Digest, u64>,
 }
 
 /// What one observer's final shard says (WP-018).
@@ -340,6 +348,8 @@ struct Worker {
 struct Attempt {
     key: JobKey,
     number: u64,
+    /// Monotonic per-run dispatch number sent in `Job::execution`.
+    execution: u64,
     /// The job's token: dropped when the attempt is finished.
     token: Token,
     started: Instant,
@@ -392,6 +402,8 @@ struct JobState {
     /// The final shard's status and the first line of its message, once
     /// there is one.
     status: Option<(Status, String)>,
+    /// The `Job::execution` of the winning `End::Completed` attempt, if any.
+    execution: Option<u64>,
 }
 
 struct Coordinator<'a> {
@@ -415,6 +427,7 @@ struct Coordinator<'a> {
     state: Vec<JobState>,
     workers: Vec<Worker>,
     next_serial: u64,
+    next_execution: u64,
     request: Option<jobserver::Request>,
     running: usize,
     cancelled: bool,
@@ -536,6 +549,7 @@ pub fn run_with(
         state: vec![JobState { attempt: 1, ..JobState::default() }; observers.len()],
         workers: Vec::new(),
         next_serial: 0,
+        next_execution: 1,
         request: None,
         running: 0,
         cancelled: false,
@@ -615,7 +629,13 @@ impl Coordinator<'_> {
                 self.tick();
                 next_tick = Instant::now() + self.interval;
             }
-            self.reap()?;
+            while let Ok(ev) = rx.try_recv() {
+                self.handle(ev)?;
+            }
+            if self.is_cancelled() {
+                return Err(PoolError::Cancelled);
+            }
+            self.reap(rx)?;
         }
     }
 
@@ -673,6 +693,8 @@ impl Coordinator<'_> {
         let observer = &self.observers[key];
         let log = self.store.log_path(&self.plan, self.phase, self.round, &observer.id, attempt)?;
         let file = File::create(&log)?;
+        let execution = self.next_execution;
+        self.next_execution += 1;
         let job = Job {
             store: self.store.root().as_os_str().as_encoded_bytes().to_vec(),
             plan: self.plan,
@@ -683,12 +705,14 @@ impl Coordinator<'_> {
             post: self.extra.post.clone(),
             files: self.extra.files,
             base_image: self.extra.base_image,
+            execution,
         };
         let frame = ToWorker::Job(Box::new(job)).encode();
         let now = Instant::now();
         let mut attempt = Attempt {
             key,
             number: attempt,
+            execution,
             token,
             started: now,
             queued_ns: ns(now - self.t0),
@@ -1023,7 +1047,7 @@ impl Coordinator<'_> {
 
     /// Reaps exited workers and finishes the attempts of the ones that are
     /// gone; kills a closed worker that does not exit.
-    fn reap(&mut self) -> Result<(), PoolError> {
+    fn reap(&mut self, rx: &Receiver<Event>) -> Result<(), PoolError> {
         let mut i = 0;
         while i < self.workers.len() {
             let w = &mut self.workers[i];
@@ -1042,8 +1066,29 @@ impl Coordinator<'_> {
                     w.child.kill(Killed::Signal);
                 }
             }
+            let streams_done = w.stdout_done_at.is_some() && w.stderr_done;
+            let timed_out =
+                !streams_done && w.reaped_at.is_some_and(|t| t.elapsed() >= REAP_PIPE_GRACE);
+            if timed_out {
+                // Drain any queued worker messages before treating a reaped
+                // worker as unanswered: under heavy scheduling delay, `Done`
+                // may already be queued in `rx` while the reader thread lags.
+                let mut drained = false;
+                while let Ok(ev) = rx.try_recv() {
+                    self.handle(ev)?;
+                    drained = true;
+                }
+                if drained {
+                    if self.is_cancelled() {
+                        return Err(PoolError::Cancelled);
+                    }
+                    i = 0;
+                    continue;
+                }
+            }
+            let w = &self.workers[i];
             let gone = w.reaped_at.is_some_and(|t| {
-                (w.stdout_done_at.is_some() && w.stderr_done) || t.elapsed() >= PIPE_GRACE
+                (w.stdout_done_at.is_some() && w.stderr_done) || t.elapsed() >= REAP_PIPE_GRACE
             });
             if !gone {
                 i += 1;
@@ -1102,6 +1147,7 @@ impl Coordinator<'_> {
             verify: None,
         };
         // (requeue for a crash retry, message of a final failed shard)
+        self.state[key].execution = None;
         let (retry, failure) = match how {
             Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
                 record.end = End::Completed;
@@ -1110,6 +1156,7 @@ impl Coordinator<'_> {
                 record.cpu_ns = cpu_ns;
                 record.peak_rss = a.peak.max(peak_rss);
                 self.state[key].status = Some((status, message));
+                self.state[key].execution = Some(a.execution);
                 self.store.remove_log(&self.plan, self.phase, self.round, &observer, a.number)?;
                 (false, None)
             }
@@ -1271,7 +1318,13 @@ impl Coordinator<'_> {
         for j in &run.jobs {
             ends[j.end as usize] += 1;
         }
-        Ok(Summary { run, run_path, statuses, ends, outcomes })
+        let completed_executions = self
+            .state
+            .iter()
+            .zip(self.observers)
+            .filter_map(|(s, o)| s.execution.map(|exec| (o.id, exec)))
+            .collect();
+        Ok(Summary { run, run_path, statuses, ends, outcomes, completed_executions })
     }
 
     /// The run did not finish (cancelled or an error): kills the workers,

@@ -9,6 +9,7 @@ use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 pub fn write(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     shard: &Shard,
     diagnostics: &[MigrationDiagnostic],
 ) -> std::io::Result<()> {
@@ -17,7 +18,7 @@ pub fn write(
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).count(diagnostics.len());
+    e.digest(&plan).digest(&id).uv(execution).count(diagnostics.len());
     for diagnostic in diagnostics {
         encode_point(&mut e, diagnostic.primary);
         e.count(diagnostic.candidates.len());
@@ -25,7 +26,7 @@ pub fn write(
             encode_point(&mut e, candidate);
         }
     }
-    let path = dir.join(id.to_string());
+    let path = dir.join(format!("{id}.{execution}"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
     std::fs::rename(tmp, path)
@@ -38,15 +39,16 @@ fn encode_point(e: &mut Encoder, point: DiagnosticPoint) {
 pub fn read(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     id: Digest,
     shard: &Shard,
 ) -> Option<Vec<MigrationDiagnostic>> {
     if shard.outcome.status != Status::Diagnosed {
         return None;
     }
-    let bytes = std::fs::read(dir.join(id.to_string())).ok()?;
+    let bytes = std::fs::read(dir.join(format!("{id}.{execution}"))).ok()?;
     let mut d = Decoder::new(&bytes);
-    if d.digest().ok()? != plan || d.digest().ok()? != id {
+    if d.digest().ok()? != plan || d.digest().ok()? != id || d.uv().ok()? != execution {
         return None;
     }
     let count = d.count().ok()?;
@@ -118,16 +120,17 @@ const KINDS: &[Kind] = &[
     Kind::StringizedToken,
 ];
 
-/// Bind every site to an input of this exact verify shard. Even a record
-/// without a single usable site must survive the trip to the judge.
+/// Bind every site to an input of this exact verify shard and execution. Even
+/// a record without a single usable site must survive the trip to the judge.
 pub(crate) fn write_ladder(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     shard: &Shard,
     unit: &UnitEvidence,
 ) -> std::io::Result<()> {
     if let Some(verdict) = &shard.verdict {
-        return write_sources(dir, plan, shard, verdict);
+        return write_sources(dir, plan, execution, shard, verdict);
     }
     if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
         return Ok(());
@@ -135,7 +138,7 @@ pub(crate) fn write_ladder(
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
     let inputs = shard.inputs.as_deref().unwrap_or_default();
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
+    e.digest(&plan).digest(&id).uv(execution).bool(unit.cut_short).count(unit.diagnostics.len());
     for diagnostic in &unit.diagnostics {
         e.str(&diagnostic.message).count(diagnostic.sites.len());
         for site in &diagnostic.sites {
@@ -156,7 +159,7 @@ pub(crate) fn write_ladder(
             .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
         e.str(name).uv(input as u64).uv(*offset);
     }
-    let path = dir.join(format!("{id}.ladder"));
+    let path = dir.join(format!("{id}.{execution}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
     std::fs::rename(tmp, path)
@@ -165,12 +168,13 @@ pub(crate) fn write_ladder(
 pub(crate) fn read_ladder(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     id: Digest,
     shard: &Shard,
 ) -> Option<UnitEvidence> {
-    let bytes = std::fs::read(dir.join(format!("{id}.ladder"))).ok()?;
+    let bytes = std::fs::read(dir.join(format!("{id}.{execution}.ladder"))).ok()?;
     let mut d = Decoder::new(&bytes);
-    if d.digest().ok()? != plan || d.digest().ok()? != id {
+    if d.digest().ok()? != plan || d.digest().ok()? != id || d.uv().ok()? != execution {
         return None;
     }
     let cut_short = d.bool().ok()?;
@@ -233,6 +237,7 @@ pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
 fn write_sources(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     shard: &Shard,
     verdict: &slip_model::verdict::Verdict,
 ) -> std::io::Result<()> {
@@ -241,7 +246,7 @@ fn write_sources(
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).count(verdict.findings.len());
+    e.digest(&plan).digest(&id).uv(execution).count(verdict.findings.len());
     for place in verdict.findings.iter().filter_map(|f| f.location.as_ref()) {
         for mark in [&place.pre, &place.post] {
             e.bool(mark.source.is_some());
@@ -258,7 +263,7 @@ fn write_sources(
             }
         }
     }
-    let path = dir.join(format!("{id}.points"));
+    let path = dir.join(format!("{id}.{execution}.points"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
     std::fs::rename(tmp, path)
@@ -269,16 +274,18 @@ fn write_sources(
 pub(crate) fn restore_sources(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     id: Digest,
     verdict: &mut slip_model::verdict::Verdict,
 ) -> Option<()> {
     use slip_model::overlay::Content;
     use slip_model::verdict::SourcePoint;
 
-    let bytes = std::fs::read(dir.join(format!("{id}.points"))).ok()?;
+    let bytes = std::fs::read(dir.join(format!("{id}.{execution}.points"))).ok()?;
     let mut d = Decoder::new(&bytes);
     if d.digest().ok()? != plan
         || d.digest().ok()? != id
+        || d.uv().ok()? != execution
         || d.count().ok()? != verdict.findings.len()
     {
         return None;

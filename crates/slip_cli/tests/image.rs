@@ -297,6 +297,7 @@ fn job(dir: &Dir, observer: &Observer) -> Job {
         post: None,
         files: None,
         base_image: None,
+        execution: 0,
     }
 }
 

@@ -164,6 +164,7 @@ impl Fx {
             post,
             files: None,
             base_image: None,
+            execution: 0,
         }
     }
 

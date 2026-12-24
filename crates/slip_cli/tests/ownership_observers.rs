@@ -108,6 +108,7 @@ impl Tree {
             post: None,
             files: None,
             base_image: None,
+            execution: 0,
         }
     }
 
@@ -1676,6 +1677,7 @@ fn wp150_stage2_verify_task_store_switch_clears_cache() {
         post: None,
         files: None,
         base_image: None,
+        execution: 0,
     };
     let map_shard = MapTask::new().run(&map_job).unwrap();
     let map_bytes = map_shard.to_bytes();
@@ -1693,6 +1695,7 @@ fn wp150_stage2_verify_task_store_switch_clears_cache() {
         post: Some(post.clone()),
         files: None,
         base_image: None,
+        execution: 0,
     };
     let job_b = Job { store: bytes(store_b.root()), ..job_a.clone() };
 
