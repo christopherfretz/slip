@@ -3416,6 +3416,8 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/friend_first.rs"]
+mod friend_first;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 #[path = "migrate_run/wp631_friend.rs"]
