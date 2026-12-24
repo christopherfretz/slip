@@ -9,9 +9,11 @@ Slip.
   census-objects.py --objects-from <compile_commands.json> [-j N]
   census-objects.py --census <out> [--objects-from <compile_commands.json>] [-j N]
 
---objects-from takes the objects that the commands of the database write. --census
-joins them, unit by unit, with `starts.jsonl` in the `--out` of the census; without
---objects-from the objects are those that this file names.
+--objects-from takes the objects that the commands of the database write: the `-o` of
+a command, against its `directory`. Only without one is it the field `output`, which
+CMake gives against the top of the build.
+--census joins them, unit by unit, with `starts.jsonl` in the `--out` of the census;
+without --objects-from the objects are those that this file names.
 
 It runs `nm --defined-only` (another program: the variable NM) and `c++filt`. It
 prints numbers only, never a name or a path, also in an error. The exit code is 0
@@ -361,7 +363,11 @@ def main(argv):
         description="Count the object files in which a compiler starts a variable of a template.",
         epilog="NM names another nm, as NM=gcc-nm for objects of LTO.",
     )
-    p.add_argument("--objects-from", metavar="<compile_commands.json>")
+    p.add_argument(
+        "--objects-from",
+        metavar="<compile_commands.json>",
+        help="the database: an object is the -o of a command, else the field `output`",
+    )
     p.add_argument("--census", metavar="<out>", help="the --out of `slip census start-up`")
     p.add_argument("-j", type=int, metavar="N", default=os.cpu_count() or 1)
     a = p.parse_args(argv)

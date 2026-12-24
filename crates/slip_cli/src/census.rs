@@ -15,10 +15,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use slip_cdb::database::{Defect, Entry, read_json};
+use slip_cdb::normalise::normalise;
 use slip_digest::map::with_input;
 use slip_digest::start_up::{By, StartUp, Variable, decides, start_up, why};
 use slip_exec::pool::{self, PoolError};
@@ -214,15 +216,21 @@ pub(crate) fn main(a: &CensusArgs, out: &mut dyn Write, err: &mut dyn Write) -> 
         summary.outcomes.iter().map(|x| (x.observer, x.message.as_str())).collect();
     // The last attempt at a unit counts.
     let ends: HashMap<Digest, End> = summary.run.jobs.iter().map(|j| (j.observer, j.end)).collect();
-    let mut count = Count::default();
+    let databases = databases(&a.dbs);
+    let mut count = Count {
+        selected: selected.len() < plan.observers.len(),
+        directories: plan.observers.iter().filter_map(|o| directory(&o.main.path)).collect(),
+        ..Count::default()
+    };
     for o in &selected {
         let message = messages.get(&o.id).copied().unwrap_or_default();
-        count.add(o, answer(o), message, ends.get(&o.id).copied());
+        let object = object_of(&databases, o);
+        count.add(o, object, answer(o), message, ends.get(&o.id).copied());
     }
-    count.selected = selected.len() < plan.observers.len();
-    let left_out = left_out(&a.dbs, &plan);
+    let left_out = left_out(&databases, &plan);
     let text = count.text(&plan, &left_out, &summary.run);
     write(&root.join("units.jsonl"), &count.refused)?;
+    write(&root.join("starts.jsonl"), &count.starts)?;
     write(&root.join("failed.jsonl"), &count.failed)?;
     fs::write(root.join("summary.txt"), &text)
         .map_err(|e| io_failure(&root.join("summary.txt"), &e))?;
@@ -288,28 +296,58 @@ fn object(fields: Vec<(&str, Value)>) -> Value {
     Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
+/// The entries of each database, for what the plan does not say of them.
+type Databases = Vec<Vec<std::result::Result<Entry, Defect>>>;
+
+fn databases(dbs: &[Db]) -> Databases {
+    let read = |db: &Db| fs::read(&db.path).ok().and_then(|bytes| read_json(&bytes).ok());
+    dbs.iter().map(|db| read(db).unwrap_or_default()).collect()
+}
+
+fn entry(databases: &Databases, configuration: u64, entry: u64) -> Option<&Entry> {
+    let of = databases.get(usize::try_from(configuration).ok()?)?;
+    of.get(usize::try_from(entry).ok()?)?.as_ref().ok()
+}
+
+/// The file that the first entry of `o` writes: absolute, without `.` and `..`,
+/// which are taken from the text alone, as `scripts/census-objects.py` does.
+fn object_of(databases: &Databases, o: &Observer) -> Option<String> {
+    let first = o.origins.first()?;
+    let e = entry(databases, first.configuration, first.entry)?;
+    let output = normalise(&e.directory, &e.arguments, &e.file).ok()?.output?;
+    let mut path = PathBuf::new();
+    for part in Path::new(&e.directory).join(output).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                path.pop();
+            }
+            part => path.push(part),
+        }
+    }
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// The directory of a path.
+fn directory(path: &[u8]) -> Option<Vec<u8>> {
+    path.iter().rposition(|&b| b == b'/').map(|at| path[..at].to_vec())
+}
+
 /// How many entries became no unit, by the reason, the first word of the
 /// command and the flag that is not known.
 type LeftOut = BTreeMap<(&'static str, String), u64>;
 
-fn left_out(dbs: &[Db], plan: &Plan) -> LeftOut {
+fn left_out(databases: &Databases, plan: &Plan) -> LeftOut {
     let mut out = LeftOut::new();
-    for (i, db) in dbs.iter().enumerate() {
-        let entries = fs::read(&db.path)
-            .ok()
-            .and_then(|bytes| slip_cdb::database::read_json(&bytes).ok())
-            .unwrap_or_default();
-        for x in plan.excluded.iter().filter(|x| x.configuration == i as u64) {
-            let entry = usize::try_from(x.entry).ok().and_then(|n| entries.get(n));
-            let mut program = match entry {
-                Some(Ok(e)) => e.arguments.first().cloned().unwrap_or_default(),
-                _ => "(no command)".to_owned(),
-            };
-            if x.reason == Reason::UnsupportedFlag {
-                let _ = write!(program, " {}", x.detail);
-            }
-            *out.entry((x.reason.name(), program)).or_default() += 1;
+    for x in &plan.excluded {
+        let mut program = match entry(databases, x.configuration, x.entry) {
+            Some(e) => e.arguments.first().cloned().unwrap_or_default(),
+            None => "(no command)".to_owned(),
+        };
+        if x.reason == Reason::UnsupportedFlag {
+            let _ = write!(program, " {}", x.detail);
         }
+        *out.entry((x.reason.name(), program)).or_default() += 1;
     }
     out
 }
@@ -319,6 +357,13 @@ fn left_out(dbs: &[Db], plan: &Plan) -> LeftOut {
 #[derive(Default)]
 struct Count {
     refused: Vec<Value>,
+    /// What starts in each read unit, in numbers.
+    starts: Vec<Value>,
+    /// How many are refused in any case and have an instantiated start whose
+    /// pattern is declared outside `directories`.
+    outside: u64,
+    /// Those that hold a main file of the database.
+    directories: HashSet<Vec<u8>>,
     /// How many of `refused` are so only because of undeclared constants.
     by_constants: u64,
     /// How many of these are so only because one that no template makes counts.
@@ -346,7 +391,20 @@ struct Count {
 }
 
 impl Count {
-    fn add(&mut self, o: &Observer, answer: Option<Answer>, message: &str, end: Option<End>) {
+    /// Whether `file` is in none of the `directories` or of those below them.
+    fn is_outside(&self, file: &[u8]) -> bool {
+        let mut above = (0..file.len()).filter(|&at| file[at] == b'/').map(|at| &file[..at]);
+        !above.any(|d| self.directories.contains(d))
+    }
+
+    fn add(
+        &mut self,
+        o: &Observer,
+        writes: Option<String>,
+        answer: Option<Answer>,
+        message: &str,
+        end: Option<End>,
+    ) {
         let file = ("file", Value::Str(String::from_utf8_lossy(&o.main.path).into_owned()));
         let level = clang_level(&o.command);
         *self.levels.entry(level).or_default() += 1;
@@ -359,6 +417,7 @@ impl Count {
         }
         let (class, message) = match parse {
             Some(Parse::Read(starts)) => {
+                let mut refused_for = None;
                 let names: BTreeSet<&str> = starts.instantiated().collect();
                 self.instantiated += u64::from(!names.is_empty());
                 self.any += u64::from(!names.is_empty() || starts.ordinary() > 0);
@@ -373,6 +432,13 @@ impl Count {
                         (true, false) => "constants",
                         (true, true) => "ordinary_constants",
                     };
+                    refused_for = Some(reason);
+                    if !by_constants {
+                        let made = |v: &&Variable| v.instantiated;
+                        let outside =
+                            starts.starts.iter().filter(made).any(|v| self.is_outside(&v.file));
+                        self.outside += u64::from(outside);
+                    }
                     if by_constants {
                         self.by_constants += 1;
                         self.by_ordinary += u64::from(by_ordinary);
@@ -384,7 +450,7 @@ impl Count {
                     }
                     let names = names.iter().map(|n| Value::Str((*n).to_owned())).collect();
                     self.refused.push(object(vec![
-                        file,
+                        file.clone(),
                         ("variables", Value::Array(names)),
                         ("ordinary", Value::Int(starts.ordinary().into())),
                         ("clang_level", level.map_or(Value::Null, |l| Value::Int(l.into()))),
@@ -393,6 +459,22 @@ impl Count {
                 } else {
                     self.not_refused += 1;
                 }
+                let number = |instantiated: bool, undeclared: bool| {
+                    let of = |v: &&Variable| {
+                        v.instantiated == instantiated && (v.by == By::Undeclared) == undeclared
+                    };
+                    Value::Int(starts.starts.iter().filter(of).count() as i128)
+                };
+                let text = |t: Option<String>| t.map_or(Value::Null, Value::Str);
+                self.starts.push(object(vec![
+                    file,
+                    ("object", text(writes)),
+                    ("inst_runs", number(true, false)),
+                    ("inst_undeclared", number(true, true)),
+                    ("other_runs", number(false, false)),
+                    ("other_undeclared", number(false, true)),
+                    ("reason", text(refused_for.map(str::to_owned))),
+                ]));
                 return;
             }
             Some(Parse::Unread { rejected: true, message }) => {
@@ -559,6 +641,11 @@ impl Count {
             entries - plan.observers.len(),
             plan.excluded.len() as u64 - lost
         );
+        let _ = writeln!(
+            t,
+            "{} units have more than one entry. `starts.jsonl` names the object of the first.",
+            plan.observers.iter().filter(|o| o.origins.len() > 1).count()
+        );
         let _ = writeln!(t, "\nWider readings, of the {parsed} units that were read:");
         let _ = writeln!(
             t,
@@ -571,6 +658,14 @@ impl Count {
             "{:>9}  any variable or function starts: {}",
             self.any,
             share(self.any, parsed)
+        );
+        let _ = writeln!(
+            t,
+            "{:>9}  refused in any case, and a template that starts something is declared outside\n\
+             {:>9}  every directory with a source file of the database (a library?): {}",
+            self.outside,
+            "",
+            share(self.outside, parsed)
         );
         what_counts(t);
     }
@@ -604,37 +699,43 @@ impl Count {
 fn what_counts(t: &mut String) {
     let _ = writeln!(
         t,
-        "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable\n\
-         outside a function is taken as fixed only if it is just zeroed or the program demands\n\
-         it: `constexpr`, `constinit`, or a `const` integral or enumeration member with its value\n\
-         in the class. A unit is refused only if something that a template makes starts in it.\n\n\
-         An undeclared constant is a constant that the program does not demand to be one, as\n\
-         `int x = 5;`, or `int X<T>::m = 3;` outside the class. It counts as a start. A unit\n\
-         refused only because of them is NOT shown to be harmless. g++ 13 and 14 run four\n\
-         kinds of them at start-up, and this report does not tell these from the others:\n\
+        "\nWhat is counted: the units that the start-up rule that Slip is to have refuses, not\n\
+         what your compiler starts. The rule takes a variable outside a function as fixed only\n\
+         if it is just zeroed or the program demands it: `constexpr`, `constinit`, or a `const`\n\
+         integral or enumeration member with its value in the class. A unit is refused only if\n\
+         something that a template makes starts in it, and something else does.\n\
+         - \"In any case\": refused whatever the constants do.\n\
+         - \"Only because of undeclared constants\": the program does not demand that these are\n\
+         \x20 constants, as `int x = 5;`, or `int X<T>::m = 3;` outside the class.\n\
+         Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
+         class template that has it only on its definition outside the class, and a function that\n\
+         has it only on a declaration after its definition.\n\n\
+         What a compiler starts can differ. There are two open classes, each with examples:\n\
+         1. Only a compiler makes the variable of a template. The count is too low there, mostly\n\
+         with GCC, which makes and starts it for\n\
+         - a member of an ordinary class with its value in the class, as `struct S {{ F f = 1; }};`,\n\
+         \x20 also if no constructor uses the value;\n\
+         - a default argument that makes an object or calls a template, as `void h(F f = F(1));` or\n\
+         \x20 `void h(int a = g<int>());`, also if no call takes the argument;\n\
+         - `template struct X<int>;` before the definition of a member of `X`;\n\
+         - `typeid(X<int>::m)`.\n\
+         2. A compiler finds or runs a constant otherwise. The count can be too high or too low.\n\
+         An undeclared constant is NOT shown to be harmless: g++ 13 and 14 run at start-up\n\
          - one whose value depends on a constant that the file defines only later, for a template\n\
-           after its first use (clang 19 runs it too, except for a template that is only used);\n\
+         \x20 after its first use (clang 19 runs it too, except for a template that is only used);\n\
          - floating arithmetic whose result is not finite, as `1.0 / 0.0`;\n\
          - an array of objects that measure a string literal, as\n\
-           `const std::string_view names[] = {{\"a\", \"b\"}};`;\n\
-         - a constexpr loop of more than 262144 turns.\n\
+         \x20 `const std::string_view names[] = {{\"a\", \"b\"}};`;\n\
+         - a constexpr loop of more than 262144 turns, also in a `const` integral member with its\n\
+         \x20 value in the class of a template, which is taken as fixed.\n\
          clang runs `double d = __builtin_sqrt(2.0);`. g++ and clang ran nothing at start-up for\n\
-         the constants of templates that we checked in LLVM. Slip is to get a more exact fact,\n\
-         and the number of such units is expected to fall.\n\n\
-         With GCC the count is known to be too low for four kinds of code, and this report\n\
-         does not see them:\n\
-         - a member of an ordinary class with its value in the class, as `struct S {{ F f = 1; }};`.\n\
-           GCC makes the variables of templates that this value needs also if no constructor of\n\
-           the class uses it, and starts them;\n\
-         - a default argument of a function outside every template that makes an object or calls a\n\
-           template, as `void h(F f = F(1));` or `void h(int a = g<int>());`. GCC makes and starts\n\
-           the variables of templates that this needs also if no call takes the argument;\n\
-         - `template struct X<int>;` before the definition of a member of `X`. GCC makes the\n\
-           member there, and starts it;\n\
-         - a `const` integral member with its value in the class of a template, if GCC does not\n\
-           find that value constant. GCC takes it without an error and starts it.\n\
-         Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
-         class template that has it only on its definition outside the class."
+         the constants of templates that we checked in LLVM.\n\n\
+         Known to be too high, also \"in any case\": a variable of a template that is named only in\n\
+         a template that nothing instantiates counts, and no compiler starts it. A member that is\n\
+         marked `used` and not `constexpr` counts once its class is instantiated: g++ starts it,\n\
+         clang does not, and no compiler does if its value is a constant.\n\n\
+         scripts/census-objects.py asks the objects of your build what your compiler starts, and\n\
+         compares them with `starts.jsonl` unit by unit."
     );
 }
 

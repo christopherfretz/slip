@@ -157,6 +157,24 @@ fn by_ordinary(summary: &str) -> u64 {
     *lines(summary).get(start).unwrap_or_else(|| panic!("{summary}"))
 }
 
+/// The units refused in any case where a template of another directory starts
+/// something.
+#[track_caller]
+fn outside(summary: &str) -> u64 {
+    let start = "refused in any case, and a template that starts something is declared outside";
+    *lines(summary).get(start).unwrap_or_else(|| panic!("{summary}"))
+}
+
+/// A line of `starts.jsonl`: what templates start by running and as undeclared
+/// constants, and the same for the others.
+fn starts_row(file: &str, object: &str, counts: [u64; 4], reason: &str) -> String {
+    let [ir, iu, or, ou] = counts;
+    format!(
+        "{{\"file\":\"{file}\",\"object\":{object},\"inst_runs\":{ir},\"inst_undeclared\":{iu},\
+         \"other_runs\":{or},\"other_undeclared\":{ou},\"reason\":{reason}}}"
+    )
+}
+
 fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out: Vec<_> = fs::read_dir(dir)
         .unwrap()
@@ -185,21 +203,30 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
         );
         assert!(summary.contains("4  any variable or function starts"), "{summary}");
         for limit in [
-            "rule that Slip is to have",
-            "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
-            "NOT shown to be harmless",
-            "depends on a constant that the file defines only later",
-            "With GCC the count is known to be too low for four kinds of code",
+            "the units that the start-up rule that Slip is to have refuses, not\n\
+             what your compiler starts",
+            "\"In any case\": refused whatever the constants do.",
+            "There are two open classes, each with examples",
+            "1. Only a compiler makes the variable of a template. The count is too low there, mostly",
             "as `struct S { F f = 1; };`",
-            "as `void h(F f = F(1));` or `void h(int a = g<int>());`",
+            "as `void h(F f = F(1));` or\n  `void h(int a = g<int>());`",
             "also if no call takes the argument",
             "`template struct X<int>;` before the definition of a member of `X`",
-            "a `const` integral member with its value in the class of a template",
+            "`typeid(X<int>::m)`",
+            "2. A compiler finds or runs a constant otherwise. The count can be too high or too low",
+            "NOT shown to be harmless",
+            "depends on a constant that the file defines only later",
+            "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "`const std::string_view names[] = {\"a\", \"b\"};`",
+            "a `const` integral member with its\n  value in the class of a template",
             "`int x = 5;`",
             "Functions with the attribute `constructor` or `destructor` count, except",
+            "only on a declaration after its definition",
+            "Known to be too high, also \"in any case\": a variable of a template that is named only in",
+            "marked `used` and not `constexpr` counts once its class is instantiated",
+            "scripts/census-objects.py",
         ] {
-            assert!(summary.contains(limit), "{summary}");
+            assert!(summary.contains(limit), "{limit}\n{summary}");
         }
         assert!(summary.contains("4  22\n"), "the default level: {summary}");
         // Where the newest GCC is not that of `g++`, the headers are doubted.
@@ -211,6 +238,20 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             tree.root.join("src/u0.cpp").display()
         );
         assert_eq!(tree.rows("units.jsonl"), [row]);
+        // A line for each unit that was read, whatever its answer.
+        let rows = [
+            ([1, 0, 1, 0], "\"any_case\""),
+            ([1, 0, 0, 0], "null"),
+            ([0, 0, 2, 0], "null"),
+            ([0, 0, 0, 1], "null"),
+        ];
+        let rows = rows.iter().enumerate().map(|(i, (counts, reason))| {
+            let file = tree.root.join(format!("src/u{i}.cpp"));
+            starts_row(&file.display().to_string(), "null", *counts, reason)
+        });
+        let mut found = tree.rows("starts.jsonl");
+        found.sort();
+        assert_eq!(found, rows.collect::<Vec<_>>());
         assert_eq!(files(&tree.root.join("src")), before, "nothing is written in the source");
     }
 }
@@ -279,12 +320,24 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&fixed_table, [0, 0]),
         ];
         for (text, by) in rows {
-            let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
+            let tree = Tree::new("rule", &[("g++", standard, text)]);
+            let summary = tree.count(&[]);
             let refused = by[0] + by[1];
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
             assert_eq!(refused_by(&summary), by, "{text}\n{summary}");
             let ordinary = u64::from(text == &table);
             assert_eq!(by_ordinary(&summary), ordinary, "{text}\n{summary}");
+            // A function counts as running.
+            let row = [
+                (&marked, [1, 0, 1, 0], "\"any_case\""),
+                (&outside, [0, 1, 1, 0], "\"constants\""),
+                (&table, [1, 0, 0, 1], "\"ordinary_constants\""),
+            ];
+            if let Some((_, counts, reason)) = row.iter().find(|r| r.0 == text) {
+                let file = tree.root.join("src/u0.cpp").display().to_string();
+                let row = starts_row(&file, "null", *counts, reason);
+                assert_eq!(tree.rows("starts.jsonl"), [row]);
+            }
         }
     }
 }
@@ -365,6 +418,117 @@ fn the_units_refused_only_because_of_undeclared_constants_are_apart() {
             let row = rows.iter().find(|r| r.contains(&format!("/u{i}.cpp\""))).unwrap();
             assert!(row.ends_with(&format!("\"reason\":\"{reason}\"}}")), "{row}");
         }
+    }
+}
+
+/// `spec/landed/exec/WP-651.md` §3: what is refused in any case is counted apart
+/// where the template that starts something is of no directory with a unit.
+#[test]
+fn a_template_of_another_directory_is_counted_apart() {
+    let lib = |rest: &str| format!("#include \"../lib/l.h\"\n{rest}");
+    let inside = "int b=f(); int* v(){ return &sub::Y<int>::m; }\n";
+    let texts = [
+        // In any case: with `lib`, with a directory below `src`, with both.
+        lib("int a=f(); int u(){ return L<int>::m; }\n"),
+        format!("#include \"sub/s.h\"\n{inside}"),
+        format!("#include \"sub/s.h\"\n{}", lib("int u(){ return L<int>::m+sub::Y<int>::m; }\n")),
+        // Only an undeclared constant of `lib`, `lib` alone, an ordinary start of it.
+        lib("int a=f(); int u(){ return L<int>::k; }\n"),
+        lib("int u(){ return L<int>::m; }\n"),
+        lib("int w(){ return o; }\n").replace("l.h", "o.h") + REFUSED,
+    ];
+    for standard in ["c++20", "c++23"] {
+        let units: Vec<_> = texts.iter().map(|t| ("g++", standard, t.as_str())).collect();
+        let tree = Tree::new("outside", &units);
+        fs::create_dir(tree.root.join("lib")).unwrap();
+        fs::create_dir(tree.root.join("src/sub")).unwrap();
+        let l = "int f(); template<class T> struct L{ static int m, k; }; \
+                 template<class T> int L<T>::m=f(); template<class T> int L<T>::k=3;\n";
+        fs::write(tree.root.join("lib/l.h"), l).unwrap();
+        fs::write(tree.root.join("lib/o.h"), "int f(); inline int o=f();\n").unwrap();
+        let s = "int f(); namespace sub{ template<class T> struct Y{ static int m; }; \
+                 template<class T> int Y<T>::m=f(); }\n";
+        fs::write(tree.root.join("src/sub/s.h"), s).unwrap();
+        let summary = tree.count(&[]);
+        assert_eq!(numbers(&summary), [6, 5, 1, 0], "{summary}");
+        assert_eq!(refused_by(&summary), [4, 1], "{summary}");
+        assert_eq!(outside(&summary), 2, "{summary}");
+        assert!(summary.contains("(a library?): 33.3 %"), "{summary}");
+    }
+}
+
+/// `spec/landed/exec/WP-651.md` §4: `starts.jsonl` and `scripts/census-objects.py`
+/// call the object of a command by the same string. A unit has that of its first
+/// entry.
+#[test]
+fn the_object_of_a_unit_is_the_one_that_the_script_finds() {
+    let tree = Tree::new("objects", &[("g++", "c++20", ALONE); 6]);
+    let src = tree.root.join("src").display().to_string();
+    let entry = |i: usize, directory: &str, output: &str| {
+        format!(
+            r#"{{"directory":"{directory}","file":"{src}/u{i}.cpp","arguments":["g++","-std=c++20",{output}"-c","{src}/u{i}.cpp"]}}"#
+        )
+    };
+    let entries = [
+        entry(0, &src, r#""-o","o/x.o","#),
+        entry(1, &src, r#""-ox.o","#),
+        entry(2, &src, ""),
+        entry(3, &format!("{src}/./sub//.."), r#""--output=../out//./y z.o","#),
+        // One unit by two commands.
+        entry(4, &src, r#""-o","first.o","#),
+        entry(4, &src, r#""-o","second.o","#),
+        // Slip leaves out an entry whose directory is relative.
+        entry(5, "src", r#""-o","relative.o","#),
+    ];
+    fs::create_dir(tree.root.join("src/sub")).unwrap();
+    fs::write(tree.root.join("db.json"), format!("[{}]", entries.join(","))).unwrap();
+    let summary = tree.count(&[]);
+    assert_eq!(numbers(&summary), [5, 0, 5, 0], "{summary}");
+    assert!(summary.contains("\n1 units have more than one entry."), "{summary}");
+    assert!(summary.contains("1  malformed_entry"), "{summary}");
+    let root = tree.root.display().to_string();
+    let object = |path: &str| format!("{root}/{path}");
+    let mut expected = [
+        (0, Some(object("src/o/x.o"))),
+        (1, Some(object("src/x.o"))),
+        (2, None),
+        (3, Some(object("out/y z.o"))),
+        (4, Some(object("src/first.o"))),
+    ]
+    .map(|(i, o)| {
+        let o = o.map_or_else(|| "null".to_owned(), |o| format!("\"{o}\""));
+        starts_row(&format!("{src}/u{i}.cpp"), &o, [1, 0, 0, 0], "null")
+    });
+    let mut rows = tree.rows("starts.jsonl");
+    rows.sort();
+    expected.sort();
+    assert_eq!(rows, expected);
+
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/census-objects.py");
+    let objects = "import json, os, runpy, sys\n\
+                   entries = json.load(open(sys.argv[2]))\n\
+                   root = os.path.dirname(sys.argv[2])\n\
+                   print(*runpy.run_path(sys.argv[1])['objects_of'](entries, root)[0], sep='\\n')";
+    let db = tree.root.join("db.json");
+    let mut cmd = proc::tool("python3");
+    let out = cmd.args(["-I", "-B", "-c", objects]).arg(&script).arg(&db).output().unwrap();
+    let paths =
+        ["src/o/x.o", "src/x.o", "out/y z.o", "src/first.o", "src/second.o", "src/relative.o"];
+    let paths: String = paths.iter().map(|p| object(p) + "\n").collect();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), paths);
+
+    // No object is there. The unit without an output is in a line of its own.
+    let mut cmd = proc::tool("python3");
+    cmd.args(["-I", "-B"]).arg(&script).arg("--objects-from").arg(&db);
+    let out = cmd.arg("--census").arg(tree.out()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    for line in [
+        "        6  objects (missing + not readable + read)\n        6  missing\n",
+        "        5  units that the census read (the next four lines + both read)\n",
+        "        0  lines of `starts.jsonl` that are not understood\n        1  without an object\n",
+        "        4  with an object that is missing or not readable\n        0  both read\n",
+    ] {
+        assert!(text.contains(line), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
@@ -588,7 +752,8 @@ fn merged_entries_and_a_selection_are_said() {
     fs::write(tree.root.join("db.json"), both).unwrap();
 
     let line = "The database has 5 entries: 2 units, 1 more that differ from one of these only\n\
-                in the output, 1 that are no compilation and 1 LEFT OUT.";
+                in the output, 1 that are no compilation and 1 LEFT OUT.\n\
+                1 units have more than one entry. `starts.jsonl` names the object of the first.";
     let selected = tree.count(&["--limit", "1"]);
     assert_eq!(numbers(&selected)[0], 1, "{selected}");
     assert!(selected.contains("WARNING: only 1 of the 2 units"), "{selected}");
