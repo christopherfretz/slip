@@ -1,4 +1,4 @@
-"""run.py <slip> <work dir>: runs the four programs in three modes at three
+"""run.py <slip> <work dir>: runs the six programs in three modes at three
 standards, prints the values before and after, the symbols of `kas<int>` after,
 and whether the published image is the one kept here."""
 import json, os, shutil, subprocess, sys
@@ -8,14 +8,18 @@ ENV = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "CARGO_MAKE
 ENV["SLIP_HARNESS"] = "1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLIP, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-FORMS = ["policy", "read-only-macro", "nothing-stays", "extern-template"]
+FORMS = sys.argv[3:] or ["policy", "read-only-macro", "nothing-stays", "extern-template", "owned-first", "library-first"]
 COMPILERS = ["clang++-19", "clang++-22", "g++-13", "g++-14"]
 MODES = {
     "ordinary": [],
     "ladders": ["--site-ladders", "--judge-rounds", "20"],
     "engine": ["--judged-control", "--judge-rounds", "40"],
 }
-FILES = ["dep/dep.h", "i.h", "has.h", "k.h", "b.cpp", "m.cpp"]
+
+
+def kept(form):
+    at = f"{HERE}/{form}/image"
+    return [os.path.relpath(os.path.join(d, f), at) for d, _, files in os.walk(at) for f in files]
 
 
 def call(*a, **k):
@@ -69,7 +73,7 @@ for form in FORMS:
                 print(row + ", nothing published", flush=True)
                 continue
             call("patch", "-s", "-p0", "-i", r + "/patch", cwd=s, check=True)
-            same = all(open(f"{s}/{f}").read() == open(f"{HERE}/{form}/image/{f}").read() for f in FILES) \
+            same = all(open(f"{s}/{f}").read() == open(f"{HERE}/{form}/image/{f}").read() for f in kept(form)) \
                 if os.path.isdir(f"{HERE}/{form}/image") else "no image kept"
             print(f"{row}, after {values(s, std)}, image as kept: {same}", flush=True)
             if mode == "ordinary" and std == "20":

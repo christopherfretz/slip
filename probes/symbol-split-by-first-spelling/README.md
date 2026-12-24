@@ -16,6 +16,10 @@ Verification accepts the image because every name denotes the right entity. It
 compares bindings, not symbols. `spec/migrate.md` names this limit (WP-4464) and
 says that the product refuses the shapes; these programs are not refused.
 
+It needs no policy and no macro: a template that moves away from a read-only
+library is enough (`owned-first`), and what is respelled can have the type
+anywhere, not only in a signature.
+
 ## Programs
 
 Each folder has `source/` (`source/dep` is read-only), the `policy` if there is
@@ -28,6 +32,8 @@ and standard that publishes.
 | `read-only-macro` | `has` and `detail::Info`, no policy: a read-only macro writes a name in the body of `has`; the name in `kas` becomes `::legacy::md::detail::Info` | the same |
 | `nothing-stays` | control: nothing stays, no name in a return type is respelled | the same |
 | `extern-template` | as `policy` | `extern template` in `k.h`, instantiated in `b.cpp` |
+| `owned-first` | `kas` and `detail::Info` are a read-only library's; `has` moves and has the type in its body, where it becomes `::legacy::md::detail::Info` | as in `policy`, but it stays |
+| `library-first` | control: the same, but `m.cpp` reads the library's header with `kas` before `has.h` | the same |
 
 ## Values
 
@@ -40,6 +46,8 @@ the same row.
 | `read-only-macro` | ordinary; ladders and engine publish nothing | 19 / 19 / 19 / 19 | **14 / 14** / 19 / 19 |
 | `nothing-stays` | ordinary, ladders, engine | 19 / 19 / 19 / 19 | 19 / 19 / 19 / 19 |
 | `extern-template` | ordinary, ladders, engine | 114 / 114 / 114 / 114 | **no link / no link** / 114 / 114 |
+| `owned-first` | ordinary, ladders, engine | 19 / 19 / 19 / 19 | **14 / 14** / 19 / 19 |
+| `library-first` | ordinary, ladders, engine | 19 / 19 / 19 / 19 | 19 / 19 / 19 / 19 |
 
 ## The symbols of `kas<int>` in the image
 
@@ -73,13 +81,13 @@ C++23): a function template with the name spelled `detail::` and with the full p
   `decltype`, `Info<X>::fn(X())` in `decltype`, a `requires` clause.
 - It does not change: `Info<X>` as a parameter type, `typename Info<X>::type`,
   `sizeof(Info<X>)`, a call of a function that is not overloaded, a default
-  template argument, `noexcept`, a constrained parameter `C X`, the body.
+  template argument, the function's own `noexcept`, a constrained parameter `C X`, the body.
 - Only a whole type is shared between two templates. `enable_if_t<A, void>` and
   `enable_if_t<A, int>` with the same `A` do not take each other's spelling.
 
 ## Run it again
 
-    python3 run.py <slip> <work dir>
+    python3 run.py <slip> <work dir> [<folder>...]
 
 It needs `clang++-19`, `clang++-22`, `g++-13`, `g++-14`, `nm` and `patch`, prints
 one line per program, standard and mode, and says whether the image is the one
@@ -90,6 +98,15 @@ kept here.
     python3 count.py <run dir> [<old>:<new>]
 
 It reads the text of the published overlay (`vfs.json` in the run dir), with the
-sources and blobs still in place; its first lines say what it counts. Control:
-`policy`, `read-only-macro` and `extern-template` give one candidate each,
-`nothing-stays` none (`python3 count.py policy legacy:acme`).
+sources and blobs still in place, and the include order of the units
+(`compile_commands.json`, run through `clang++ -E -H`). Its first lines say what it
+counts and what it can't see. The old count looked at signatures only and finds
+nothing in `owned-first`; the wide count follows it.
+
+Writers that can split a symbol, `same type` (`python3 count.py policy legacy:acme`):
+
+| Folder | Old count | Wide count |
+|---|---|---|
+| `policy`, `read-only-macro`, `extern-template` | 1 | 1 |
+| `owned-first` | 0 | 1 |
+| `library-first`, `nothing-stays` | 0 | 0 |
