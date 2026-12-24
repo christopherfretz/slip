@@ -1886,6 +1886,13 @@ fn rule_u_a_rule_matched_key_keeps_the_comparison() {
     assert_eq!(findings_total(&r), r#""findings":{"total":1"#);
     assert_eq!(r.verdict(), RunVerdict::NotVerified);
     assert_eq!(r.identical_lines(), "identical: unchanged 0, rule matched 1, walks differ 0\n");
+    // The same in a migration (WP-623).
+    let post = common::with_named(&post);
+    let mut r = migration_report(&run, true, &[]);
+    let pre = pre_shard(0x10, &[]);
+    r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+    assert_eq!((count(&r, State::Unchanged), count(&r, State::Mismatch)), (0, 1));
+    assert_eq!((r.identical().unchanged, r.identical().rule_matched), (0, 1));
 }
 
 // M-U4 (§5.5): an identical image whose job is `unverifiable`, `not_parsed`

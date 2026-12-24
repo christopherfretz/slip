@@ -10,6 +10,8 @@ use crate::Input;
 
 /// The attributes that give a linkage name as a string. Kiln records an asm
 /// label for `#pragma redefine_extname` and an `alias` for `#pragma weak a = b`.
+/// It also records an `alias` beside each `weakref` with a target, and drops one
+/// without, so no program shows that `WEAKREF` is here.
 const NAMES: [AttrKind; 4] =
     [AttrKind::ASM_LABEL, AttrKind::WEAKREF, AttrKind::ALIAS, AttrKind::IFUNC];
 

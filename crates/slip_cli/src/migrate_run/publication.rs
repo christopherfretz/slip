@@ -246,6 +246,8 @@ impl Basis<'_> {
             &Image::overlay(overlay_id, Arc::clone(&overlay)),
             self.selected,
             FIRST_JUDGE_ROUND,
+            // The rule of the unedited reader is off here. A judged run does not
+            // come here: its own control decides.
             Some(self.reach(false)),
             None,
             None,
