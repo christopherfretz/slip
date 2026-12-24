@@ -1,0 +1,10 @@
+LLVM 19's lib/Support closure at C++23: the source change that lets Clang read it
+
+At C++23 libstdc++ 13's unique_ptr is constexpr, and Clang 19 then needs the complete type where GCC 13 does not. LLVM 19.1 is written for C++17
+and has three headers with a unique_ptr to a class that is only declared at that place. cxx23-llvm19.patch, applied with `patch -p1` in the
+root of the LLVM source, changes those three and nothing else:
+- llvm/include/llvm/Support/ScopedPrinter.h: `DelimitedScope` is defined where it was only declared (the definition moves up).
+- llvm/lib/TableGen/TGParser.h: the four constructors of `RecordsEntry` are defined after `ForeachLoop`.
+- llvm/lib/Remarks/BitstreamRemarkParser.h: includes llvm/Support/MemoryBuffer.h.
+
+Figures from this tree carry the label "source changed in three headers so that clang reads it at C++23 (definitions moved, one include added)".
