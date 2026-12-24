@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedInclusion,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SearchDirOrigin,
+    SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -94,6 +95,51 @@ pub struct ImportedSkippedCond {
     /// Whether this skipped conditional group (or a nested one inside it)
     /// contains a skipped inclusion directive (Kiln WP-3728).
     pub has_skipped_inc: bool,
+}
+
+/// One `#include`, `#include_next`, `#import` or `#embed` inside a skipped
+/// conditional group (Kiln's `PpRecord::skipped_inclusions`): the file it
+/// would name is Kiln's answer, never a second lookup (`spec/verify.md`
+/// §2.1 limit (iii), WP-242). A malformed operand names no file and has no
+/// row here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedInc {
+    /// The directive's `#`.
+    pub hash: Loc,
+    /// The file holding the directive (`None`: no buffer of the unit).
+    pub file: Option<FileId>,
+    /// The instance holding it (an index into [`Inclusions::rows`]; `None`:
+    /// the main file or an imported image).
+    pub row: Option<u32>,
+    /// The import directive that brought in the image holding it
+    /// (`ImageUnit::at`), when an imported image does.
+    pub import_at: Option<Loc>,
+    /// It is an `#embed`: it reads the file's bytes, not its declarations.
+    pub embed: bool,
+    /// The operand as written, with its delimiters.
+    pub written: Box<str>,
+    /// What the operand names.
+    pub target: SkippedTarget,
+}
+
+impl SkippedInc {
+    /// The header name without its delimiters.
+    pub fn header_name(&self) -> &str {
+        let w = &*self.written;
+        w.strip_prefix(['"', '<']).and_then(|w| w.strip_suffix(['"', '>'])).unwrap_or(w)
+    }
+}
+
+/// [`SkippedInc::target`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkippedTarget {
+    /// Kiln found this file for the written header name.
+    Found(FileId),
+    /// A header name Kiln found no file for, or was not asked to resolve
+    /// (`ParseOptions::resolve_skipped_includes`; a record Kiln restored).
+    Missing,
+    /// A macro operand. Kiln does not expand one in a skipped group.
+    Computed,
 }
 
 /// Where a directive of [`PpStream`] lies.
@@ -244,9 +290,6 @@ pub struct PpDef {
     /// Whether this definition came from the command line (`-D` /
     /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
     pub cmdline: bool,
-    /// Whether this definition is a compiler predefine (the predefines text
-    /// of `<built-in>`, `DefSource::Predefined`; limit (iii), WP-216 round 3).
-    pub predefined: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
@@ -281,9 +324,6 @@ pub struct PpStream {
     /// Whether any definition or undef in the stream came from the command
     /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
     pub has_cmdline: bool,
-    /// Whether any definition in the stream is a compiler predefine
-    /// (`DefSource::Predefined`; limit (iii), WP-216 round 3).
-    pub has_predefined: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -301,6 +341,10 @@ pub struct InclusionRow {
     /// The entered inclusion holding this directive (`None`: main file or
     /// `<built-in>` predefines).
     pub parent: Option<u32>,
+    /// The position in the search list the file was found at
+    /// (`Inclusion::lookup`, an index into [`Inclusions::search_origins`]);
+    /// `None`: beside its includer, by an absolute name, or not found.
+    pub lookup: Option<u32>,
     /// What became of the directive.
     pub outcome: InclusionOutcome,
     /// Whether this directive was a C++20 header-unit `import`
@@ -334,6 +378,13 @@ pub struct Inclusions {
     pub imported_skipped_conds: Vec<ImportedSkippedCond>,
     /// Every inclusion directive in directive order (`PpRecord::incs`).
     pub rows: Vec<InclusionRow>,
+    /// Every inclusion directive in a skipped group, in record order
+    /// (WP-242).
+    pub skipped_incs: Vec<SkippedInc>,
+    /// Who added each directory of the search list: the command line or a
+    /// part of the toolchain (Kiln's `LookupLog::list_origins`). Empty
+    /// without a lookup log.
+    pub search_origins: Vec<SearchDirOrigin>,
     /// Whether `PpRecord::gaps()` carries `TRUNCATED` or `LOC_SPACE_EXHAUSTED`,
     /// meaning the inclusion table may have lost directives or locations.
     pub incomplete: bool,
@@ -606,6 +657,8 @@ impl Inclusions {
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(&mrec, sm, &mut rows, &def_origin, &mut directive_ends);
 
+        let skipped_incs = skipped_incs(&mrec, sm, main_file, &rows, &mut directive_ends);
+
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
         let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
@@ -621,11 +674,39 @@ impl Inclusions {
             main_skipped_conds,
             imported_skipped_conds,
             rows,
+            skipped_incs,
+            search_origins: Vec::new(),
             incomplete,
             stream,
             cond_lines: crate::ranges::CondLines::of_record(record, sm),
         };
         (inc, steps.get())
+    }
+
+    /// Whether `skipped` is written in a header of the C++ standard library
+    /// or of the compiler: the file holding it, or the one it was included
+    /// beside, was found through a search directory the driver added by
+    /// itself for one of the two, by Kiln's word. A directory the command
+    /// line names is never one, nor is a system directory any package
+    /// installs into (`/usr/include`, `/usr/local/include`), and without a
+    /// lookup log nothing is (WP-242).
+    pub fn in_compiler_header(&self, skipped: &SkippedInc) -> bool {
+        let is_compilers = |o: &SearchDirOrigin| {
+            matches!(o, SearchDirOrigin::CxxStdlib | SearchDirOrigin::ResourceDir)
+        };
+        let mut at = skipped.row;
+        while let Some(row) = at.and_then(|i| self.rows.get(i as usize)) {
+            if let Some(dir) = row.lookup {
+                return self.search_origins.get(dir as usize).is_some_and(is_compilers);
+            }
+            // An absolute name says nothing of who installed the file.
+            if row.written.trim_start_matches(['"', '<']).starts_with('/') {
+                return false;
+            }
+            // A parent row comes before its children, so this ends.
+            at = row.parent.filter(|&p| at.is_some_and(|i| p < i));
+        }
+        false
     }
 }
 
@@ -834,6 +915,7 @@ fn inclusion_rows(
                 hash: inc.hash,
                 file: inc.file,
                 parent: inc.parent().map(|p| p.index() as u32),
+                lookup: inc.lookup,
                 outcome,
                 is_header_import: inc.kind == IncKind::HeaderImport,
                 written: inc.written.clone(),
@@ -842,6 +924,53 @@ fn inclusion_rows(
             }
         })
         .collect()
+}
+
+/// One row per inclusion directive in a skipped group whose operand is not
+/// malformed in Kiln's record, with the end of its line in `directive_ends`.
+fn skipped_incs(
+    record: &MeteredRecord<'_>,
+    sm: &SourceManager,
+    main_file: Option<FileId>,
+    rows: &[InclusionRow],
+    directive_ends: &mut HashMap<Loc, Loc>,
+) -> Vec<SkippedInc> {
+    let mut out = Vec::new();
+    for x in record.skipped_inclusions() {
+        let target = match (x.operand_kind, x.resolution) {
+            (SkippedIncOperandKind::Malformed, _) => continue,
+            (SkippedIncOperandKind::Macro, _) => SkippedTarget::Computed,
+            (SkippedIncOperandKind::HeaderName, SkippedIncResolution::Found(f)) => {
+                SkippedTarget::Found(f)
+            }
+            (
+                SkippedIncOperandKind::HeaderName,
+                SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved,
+            ) => SkippedTarget::Missing,
+        };
+        let row = x.parent().map(|p| p.index() as u32);
+        let context = record.inclusion_of(sm, x.hash);
+        let import_at = match context {
+            IncContext::Imported { image } => record.images().get(image as usize).map(|i| i.at),
+            _ => None,
+        };
+        let file = match (row, context) {
+            (Some(i), _) => rows.get(i as usize).and_then(|r| r.file),
+            (None, IncContext::Main) => main_file,
+            (None, _) => sm.offset_of(sm.expansion_loc(x.hash)).map(|(f, _)| f),
+        };
+        directive_ends.insert(x.hash, x.directive().hi);
+        out.push(SkippedInc {
+            hash: x.hash,
+            file,
+            row,
+            import_at,
+            embed: x.kind == IncKind::Embed,
+            written: x.written.clone(),
+            target,
+        });
+    }
+    out
 }
 
 /// Every skipped conditional of `record` with its `reads_earlier_self`
@@ -1018,7 +1147,6 @@ fn compact_defs(
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
                 cmdline: def.source == DefSource::CommandLine,
-                predefined: def.source == DefSource::Predefined,
             });
         }
     }
@@ -1172,10 +1300,6 @@ fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Opti
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
-)]
 fn build_stream(
     record: &MeteredRecord<'_>,
     sm: &SourceManager,
@@ -1279,10 +1403,9 @@ fn build_stream(
             walk(&mut events, slot, &mut visited);
         }
     }
-    let has_cmdline = has_cmdline(&defs, &events);
     let (incs, inc_defs) = inc_facts(record, sm, names, slots, &file_of, &def_map);
-    let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
+        has_cmdline: has_cmdline(&defs, &events),
         events,
         reads,
         defs,
@@ -1291,8 +1414,6 @@ fn build_stream(
         names: names.len() as u32,
         name_strs,
         conds: max_cond,
-        has_cmdline,
-        has_predefined,
         unordered,
     }
 }

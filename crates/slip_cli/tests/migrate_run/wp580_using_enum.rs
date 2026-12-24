@@ -2,6 +2,8 @@
 //! declaration that holds the enumerators it introduces, as a using-declaration
 //! holds its names. A name found through it is respelled, and no pin names one
 //! of its shadows, which no members fact records as a unit.
+use super::wp630_kiln_pin::ENGINE;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::stays;
 use super::*;
 
@@ -9,21 +11,6 @@ use super::*;
 const MODES: [(&str, &[&str]); 2] =
     [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "10"])];
 const APART: &str = "// apart\n// apart\n";
-
-/// What two groups of these tests wait for. WP-567 holds a name to which Kiln
-/// gives no owner (`requal_not_namespace_member`), and a name that finds an
-/// enumerator of a scoped enumeration, or of one in a class, through a
-/// declaration in a namespace has none yet. Each program states what the run does
-/// today, and [`moves_once`] what it does when the constant is `true`. The pin
-/// move that brings the record sets it and deletes the [`Today`] rows.
-///
-/// Kiln's WP-5578 gives the owner of a name with a lookup route.
-const KILN_WP_5578: bool = false;
-/// An unqualified name that finds the enumerator directly through a `using enum`,
-/// in the declaration's scope or one inside it, has no lookup route at all, and so
-/// no owner with WP-5578 alone. Kiln's WP-5587 gives it the route it has through
-/// `using E::a;`.
-const KILN_WP_5587: bool = false;
 
 struct Ran {
     patch: String,
@@ -96,31 +83,6 @@ impl Ran {
     }
 }
 
-/// The end of a run that holds a name for want of a Kiln record.
-#[derive(Clone, Copy)]
-struct Today<'a> {
-    stop: &'a str,
-    pins: u64,
-    frozen: Option<(&'a str, u64)>,
-    /// All lines of the patch. The image is right: Clang links it, with the value.
-    added: &'a [&'a str],
-    /// What verify finds in the old root in no kept list; `verified` when empty.
-    stale: &'a [&'a str],
-}
-
-/// The ordinary run pins the enumeration of the held name, and nothing is left to
-/// move or to publish.
-const PINNED: Today<'_> =
-    Today { stop: "refusal_free", pins: 1, frozen: None, added: &[], stale: &[] };
-/// The ordinary run holds the name again in the second round, with nothing to pin.
-const HELD_TWICE: Today<'_> =
-    Today { stop: "verify_rejected", frozen: Some(("spell_rejected", 2)), ..PINNED };
-/// With ladders the first image does not build. The repair makes the enumeration
-/// stay, and nothing is left to move or to publish.
-const REPAIRED: Today<'_> = Today { stop: "base_verified", ..PINNED };
-/// With ladders the image of the repair does not build either.
-const REPAIR_FAILS: Today<'_> = Today { frozen: Some(("verify_rejected", 2)), ..REPAIRED };
-
 /// `declarations`, then a `main` that returns the value of `result`, which is 4.
 /// The run ends with exit 0, Clang links the program before and after the edit,
 /// and both programs return 4.
@@ -182,61 +144,20 @@ fn moves(tag: &str, declarations: &str, result: &str, policy: &str, added: &[&st
     }
 }
 
-/// [`moves`] once Kiln has the record that the caller names. Until then the runs end
-/// as `today`, ordinary and with ladders, and the ordinary run holds `held` names in
-/// its first round because Kiln gives them no owner.
-#[allow(clippy::too_many_arguments, reason = "the inputs of `moves` and today's answer")]
-fn moves_once(
-    kiln_has_it: bool,
-    held: u64,
-    today: [Today<'_>; 2],
-    tag: &str,
-    declarations: &str,
-    result: &str,
-    policy: &str,
-    added: &[&str],
-) {
-    if kiln_has_it {
-        moves(tag, declarations, result, policy, added);
-        return;
-    }
-    for ((mode, options), today) in MODES.into_iter().zip(today) {
-        let tag = format!("{tag}-{mode}");
-        let run = ran(&tag, options, declarations, result, policy);
-        if mode == "ordinary" {
-            let reason = "spell_rejected:requal_not_namespace_member";
-            assert_eq!(run.refused(reason), Some(held), "{tag}: {:?}", run.summary);
-        }
-        assert_eq!(run.stop(), today.stop, "{tag}: {:?}", run.summary);
-        assert_eq!(run.pins_added(), today.pins, "{tag}: {:?}", run.summary);
-        assert_eq!(run.frozen(), today.frozen, "{tag}: {:?}", run.summary);
-        assert_eq!(run.added(), today.added, "{tag}: {}", run.patch);
-        if !today.added.is_empty() {
-            let verdict = if today.stale.is_empty() { "verified" } else { "not_verified" };
-            assert_eq!(get_str(&run.report, "verdict"), Some(verdict), "{tag}: {:?}", run.report);
-            assert_eq!(run.stale(), today.stale, "{tag}: {:?}", run.report);
-        }
-    }
-}
-
 const NAMED: &str = "int main() { return static_cast<int>(acme::a); }";
 
 #[test]
 fn wp580_a_name_found_through_a_using_enum_is_respelled() {
     let both = "namespace acme { enum class E { a = 4 }; using enum E; }";
-    let wait = |today, tag: &str, line: &str| {
-        let source = line.replace("acme", "legacy");
-        moves_once(KILN_WP_5578, 1, today, tag, &source, "legacy::a", "", &[line, NAMED]);
-    };
-    wait([PINNED, REPAIRED], "named", both);
+    moves("named", &both.replace("acme", "legacy"), "legacy::a", "", &[both, NAMED]);
     // An unscoped enumeration of another namespace, named relatively.
     let nested = "namespace acme { namespace in { enum E { a = 4 }; } using enum in::E; }";
     moves("unscoped", &nested.replace("acme", "legacy"), "legacy::a", "", &[nested, NAMED]);
     // The enumeration through an alias, and an enumeration of a class.
     let alias = "namespace acme { enum class E { a = 4 }; using A = E; using enum A; }";
-    wait([HELD_TWICE, REPAIR_FAILS], "alias", alias);
+    moves("alias", &alias.replace("acme", "legacy"), "legacy::a", "", &[alias, NAMED]);
     let member = "namespace acme { struct S { enum class E { a = 4 }; }; using enum S::E; }";
-    wait([PINNED, REPAIRED], "member", member);
+    moves("member", &member.replace("acme", "legacy"), "legacy::a", "", &[member, NAMED]);
 }
 
 /// A using-declaration of one enumerator, where the enumerator is no member of a
@@ -245,29 +166,13 @@ fn wp580_a_name_found_through_a_using_enum_is_respelled() {
 #[test]
 fn wp580_a_name_found_through_a_using_declaration_of_an_enumerator_is_respelled() {
     let ext = "namespace ext { enum class E { a = 4 }; }\n";
-    let nothing = Today { pins: 0, frozen: Some(("verify_rejected", 1)), ..REPAIRED };
-    for (tag, before, line, left, ladders) in [
-        (
-            "using-scoped",
-            "",
-            "namespace acme { enum class E { a = 4 }; using E::a; }",
-            &["namespace acme { enum class E { a = 4 }; } \
-               namespace legacy { using ::acme::E::a; } namespace acme { }"][..],
-            REPAIR_FAILS,
-        ),
-        (
-            "using-in-class",
-            "",
-            "namespace acme { struct S { enum K { a = 4 }; }; using S::a; }",
-            &["namespace acme { struct S { enum K { a = 4 }; }; } \
-               namespace legacy { using ::acme::S::a; } namespace acme { }"],
-            REPAIR_FAILS,
-        ),
-        ("using-outside", ext, "namespace acme { using ext::E::a; }", &[], nothing),
+    for (tag, before, line) in [
+        ("using-scoped", "", "namespace acme { enum class E { a = 4 }; using E::a; }"),
+        ("using-in-class", "", "namespace acme { struct S { enum K { a = 4 }; }; using S::a; }"),
+        ("using-outside", ext, "namespace acme { using ext::E::a; }"),
     ] {
         let source = format!("{before}{}", line.replace("acme", "legacy"));
-        let today = [Today { added: left, ..PINNED }, ladders];
-        moves_once(KILN_WP_5578, 1, today, tag, &source, "legacy::a", "", &[line, NAMED]);
+        moves(tag, &source, "legacy::a", "", &[line, NAMED]);
     }
 }
 
@@ -286,12 +191,7 @@ fn wp580_the_enumeration_stays_and_the_declaration_moves() {
         "namespace legacy {{ enum class E {{ a = 4 }}; }}\n{APART}\
          namespace legacy {{ using enum E; int f() {{ return 0; }} }}"
     );
-    let held = Today { pins: 0, frozen: Some(("spell_rejected", 1)), ..HELD_TWICE };
-    let nothing = Today { pins: 0, frozen: Some(("verify_rejected", 1)), ..REPAIRED };
-    moves_once(
-        KILN_WP_5578,
-        1,
-        [held, nothing],
+    moves(
         "enum-stays",
         &source,
         "legacy::a) + legacy::f(",
@@ -313,12 +213,15 @@ fn wp580_the_enumeration_moves_and_the_declaration_stays() {
     moves("global", &format!("{e}using enum legacy::E;"), "a", "", &["using enum acme::E;"]);
 }
 
-/// A user that stays while the declaration moves names it in the new root. Its
-/// unqualified name has no lookup route when a `using enum` gives it, whether the
-/// user is in the declaration's namespace or in one inside it.
+/// A user that stays while the declaration moves names it in the new root, whether the
+/// user is in the declaration's namespace or in one inside it. Its unqualified name has
+/// a lookup route, and so an owner, since Kiln's WP-5587. Before, the enumeration stayed
+/// too and nothing was published. The judged engine publishes the same image, and
+/// g++ 13, g++ 14 and clang++ 19 return 4 before and after.
 #[test]
 fn wp580_a_user_that_stays_names_the_moved_declaration() {
     let user = "int u() { return static_cast<int>(a); }";
+    let gcc = both_gcc();
     for (tag, user, name) in [
         ("user-stays", user.to_owned(), "legacy::u"),
         ("user-stays-nested", format!("namespace in {{ {user} }}"), "legacy::in::u"),
@@ -328,22 +231,31 @@ fn wp580_a_user_that_stays_names_the_moved_declaration() {
              namespace legacy {{ {user} }}"
         );
         let after = format!("namespace legacy {{ {} }}", user.replace("(a)", "(::acme::a)"));
-        moves_once(
-            KILN_WP_5587,
-            1,
-            [PINNED, REPAIRED],
-            tag,
-            &source,
-            &format!("{name}()"),
-            &format!("stay {name}\n"),
-            &[&after],
-        );
+        let declaration = "namespace acme { enum class E { a = 4 }; using enum E; }";
+        let (result, policy) = (format!("{name}()"), format!("stay {name}\n"));
+        moves(tag, &source, &result, &policy, &[declaration, &after]);
+
+        let policies = test_root(&format!("wp580-policy-{tag}-engine"));
+        let policy_file = policies.join("policy");
+        fs::write(&policy_file, policy).unwrap();
+        let options = [&["--policy", policy_file.to_str().unwrap()], ENGINE].concat();
+        let source = format!("{source}\nint main() {{ return {result}; }}\n");
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("{tag}-engine-{standard}");
+            let (patch, report, _, values) =
+                migrated_with(&gcc, &tag, standard, &options, &source, "");
+            wp343_verified(&tag, &report, &patch);
+            for line in [declaration, &after] {
+                assert!(patch.contains(&format!("+{line}\n")), "{tag}: no `{line}`:\n{patch}");
+            }
+            let row = vec![4; gcc.len() + 1];
+            assert_eq!(values, [row.clone(), row], "{tag}");
+        }
     }
 }
 
-/// The same with the declaration in no namespace. The name has no route here either,
-/// nor in a block (`wp580_a_using_enum_in_a_class_or_a_block`), but it needs no new
-/// spelling, so Slip does not ask for its owner and the programs move today.
+/// The same with the declaration in no namespace. The name needs no new spelling, so
+/// Slip does not ask for its owner. These programs moved before Kiln's WP-5587 too.
 #[test]
 fn wp580_a_user_of_a_declaration_in_no_namespace_keeps_its_name() {
     let source = format!(
@@ -380,29 +292,14 @@ fn wp580_a_using_enum_in_a_class_or_a_block() {
 /// either order, and a using-declaration of the name in the same root.
 #[test]
 fn wp580_a_name_with_a_using_enum_and_a_using_declaration() {
-    // Today the first one publishes a right image, in which verify finds a name.
-    let both = Today {
-        added: &["namespace acme { enum class E { a = 4 }; using enum E; } \
-                  namespace legacy { using ::acme::E::a; } namespace acme { }"],
-        stale: &["acme::a"],
-        ..PINNED
-    };
-    for (tag, declarations, today) in [
-        ("both", "using enum E; using E::a;", [both, REPAIR_FAILS]),
-        (
-            "both-reversed",
-            "using E::a; using enum E;",
-            [Today { pins: 3, ..PINNED }, Today { pins: 2, ..REPAIRED }],
-        ),
-        (
-            "chain",
-            "namespace p { using enum E; } using p::a;",
-            [Today { pins: 2, ..PINNED }, REPAIR_FAILS],
-        ),
+    for (tag, declarations) in [
+        ("both", "using enum E; using E::a;"),
+        ("both-reversed", "using E::a; using enum E;"),
+        ("chain", "namespace p { using enum E; } using p::a;"),
     ] {
         let line = format!("namespace acme {{ enum class E {{ a = 4 }}; {declarations} }}");
         let source = line.replace("acme", "legacy");
-        moves_once(KILN_WP_5578, 1, today, tag, &source, "legacy::a", "", &[&line, NAMED]);
+        moves(tag, &source, "legacy::a", "", &[&line, NAMED]);
     }
 }
 
@@ -424,10 +321,7 @@ fn wp580_the_enumerator_in_other_contexts() {
             "namespace legacy {{ enum class E {{ a = 4 }}; using enum E; }}\n\
              #define ID(x) x\n{used}"
         );
-        // The `case` names it twice, in the label and in `main`.
-        let held = if tag == "case" { 2 } else { 1 };
-        let today = [PINNED, REPAIRED];
-        moves_once(KILN_WP_5578, held, today, tag, &source, result, "", &[declaration]);
+        moves(tag, &source, result, "", &[declaration]);
     }
 }
 
@@ -439,9 +333,8 @@ fn wp580_a_using_enum_written_in_a_macro_body_is_respelled() {
     let body = "#define D() using enum ::acme::in::E;";
     let written = body.replace("acme", "legacy");
     let source = format!("{e}{written}\nnamespace legacy {{ D() }}");
-    let today = [HELD_TWICE, REPAIR_FAILS];
     let added = [body, "namespace acme { D() }", NAMED];
-    moves_once(KILN_WP_5578, 1, today, "body-in", &source, "legacy::a", "", &added);
+    moves("body-in", &source, "legacy::a", "", &added);
     let source = format!("{e}{written}\nnamespace other {{ D() }}");
     moves("body-out", &source, "other::a", "", &[body]);
 }
@@ -481,17 +374,6 @@ fn wp580_a_name_is_declined_with_its_using_enum() {
     {
         let tag = format!("declined-{tag}");
         let run = ran(&tag, &[], source, &format!("{through}) + legacy::k("), "");
-        if !KILN_WP_5578 && through == "legacy::a" {
-            // Held for its owner before the declaration's refusal reaches it, so it
-            // pins the enumeration only, and has no pin in the second round.
-            assert_eq!(run.stop(), HELD_TWICE.stop, "{tag}: {:?}", run.summary);
-            assert_eq!(run.refused("crossing"), Some(1), "{tag}: {:?}", run.summary);
-            assert_eq!(run.refused("shadow_declined"), None, "{tag}: {:?}", run.summary);
-            assert_eq!(run.pins_added(), HELD_TWICE.pins, "{tag}: {:?}", run.summary);
-            assert_eq!(run.frozen(), HELD_TWICE.frozen, "{tag}: {:?}", run.summary);
-            assert_eq!(run.patch, "", "{tag}");
-            continue;
-        }
         assert_eq!(run.stop(), "refusal_free", "{tag}: {}", run.patch);
         assert_eq!(run.refused("crossing"), Some(1), "{tag}: {:?}", run.summary);
         assert_eq!(run.refused("shadow_declined"), Some(1), "{tag}: {:?}", run.summary);

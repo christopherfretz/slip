@@ -215,6 +215,7 @@ pub(crate) mod tables;
 
 mod attempts;
 mod attrs;
+mod bodies;
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
@@ -285,7 +286,7 @@ pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
-pub use owned::{Class, ReadOnly, ReadOnlyFiles};
+pub use owned::{Class, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
     RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
@@ -579,15 +580,11 @@ pub struct Output {
     /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
     /// and per-site notes without refusing the run.
     pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
-    /// Read-only skipped conditional groups that hold a skipped inclusion
-    /// directive and whose only configuration input is a compiler
-    /// predefine (no command-line `-D` or `-U`, direct or derived), not
-    /// refused by rule (2) (`spec/verify.md` §2.1 limit (iii); WP-216 round
-    /// 4, operator option B, ledger row 86). Counted, not refused: a lower
-    /// bound of that shape's effect until Kiln WP-3865 says which file a
-    /// skipped `#include` would find. 0 under the empty table; recorded as
-    /// counter `verify.ownership.predefine_skipped_includes`.
-    pub predefine_skipped_includes: u64,
+    /// The skipped `#include`s of read-only files, by the file each names
+    /// (`spec/verify.md` §2.1 limit (iii); WP-242). Outside the digests;
+    /// empty under the empty table and without
+    /// [`ReadOnly::with_skipped_includes`].
+    pub skipped_includes: slip_model::ownership::SkippedIncludes,
     /// Guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only
     /// files whose Kiln `Inclusion::provenance` has `CMDLINE` (a `-D`, `-U`
     /// or forced include decided the skip), other than the row rule (2)
@@ -648,7 +645,8 @@ pub struct CmdlineSkippedGroup {
 pub struct OwnershipPending {
     /// The causes, in the order the walk found them, without
     /// duplicates: `ownership/skipped-group-in-tainted-file`,
-    /// `ownership/skipped-group-reads-owned-macro`, `kiln/skipped-include-rows` (WP-216).
+    /// `ownership/skipped-group-reads-owned-macro`,
+    /// `ownership/skipped-include-of-owned-file` (WP-242).
     pub causes: Vec<Cause>,
     /// The `(subject_path, line, column)` of the first skipped group's
     /// opener; `None` when the record gave it no line.
@@ -673,6 +671,9 @@ pub struct PendingGroup {
     pub definitions: Vec<(Vec<u8>, u64, u64)>,
     /// A file-backed owned definition could not be placed in a subject file.
     pub unknown_definition: bool,
+    /// The skipped `#include` at this opener that names an owned or rebuilt
+    /// file (WP-242); `None` for a conditional or an entered inclusion.
+    pub include: Option<slip_model::ownership::SkippedInclude>,
 }
 
 impl Output {

@@ -150,7 +150,7 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let [stay] = &causes(&root, &summary)[..] else { panic!("{summary:?}") };
-        assert!(stay.starts_with("unverified: DerivedChanged: all of m.cpp: "), "{stay}");
+        assert!(stay.starts_with("finding: DerivedChanged: all of m.cpp: "), "{stay}");
         assert!(!stay.contains("legacy::h()"), "{stay}");
         let census = get_field(&summary, "stayer_census").unwrap();
         assert_eq!(get_u64(census, "movers"), Some(1));
@@ -289,7 +289,7 @@ int main() { return legacy::q(); }\n";
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let stays = [
-            "unverified: DerivedChanged: all of m.cpp: legacy::q()",
+            "finding: DerivedChanged: all of m.cpp: legacy::q()",
             "unaccounted substitution/unaccounted: all that m.cpp reads: legacy::Info",
         ];
         assert_eq!(causes(&root, &summary), stays);

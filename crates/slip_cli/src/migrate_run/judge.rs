@@ -641,18 +641,20 @@ impl Basis<'_> {
         preview: bool,
     ) -> Result<(Digest, EditSet)> {
         let alternatives = offers.alternatives(choices);
-        let (id, set, _) = reduce_round_with_claims(
-            self.store,
-            self.plan_id,
-            self.plan,
-            self.round,
-            self.selection,
-            self.request,
-            self.args.run.jobs.unwrap_or(1).max(1),
-            None,
-            Some(&JudgeClaims { alternatives: &alternatives, preview, ladders: None }),
-            Some(self.withheld),
-        )
+        let (id, set, _) = commands::with_reduce_threads(&self.args.run, |threads| {
+            reduce_round_with_claims(
+                self.store,
+                self.plan_id,
+                self.plan,
+                self.round,
+                self.selection,
+                self.request,
+                threads,
+                None,
+                Some(&JudgeClaims { alternatives: &alternatives, preview, ladders: None }),
+                Some(self.withheld),
+            )
+        })
         .map_err(crate::transform::failure)?;
         Ok((id, set))
     }

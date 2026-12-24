@@ -5842,7 +5842,7 @@ fn target_run_with_tests_passes_its_filtered_database_to_migrate_and_parse() {
     let bin = fx.stage.join("cmake-bin");
     fs::create_dir_all(&bin).unwrap();
     let cmake = bin.join("cmake");
-    fs::write(
+    common::write_executable(
         &cmake,
         format!(
             "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
@@ -5850,7 +5850,6 @@ fn target_run_with_tests_passes_its_filtered_database_to_migrate_and_parse() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
     let mut env = fx.env();
     let mut path = OsString::from(&bin);
     path.push(":");
@@ -8294,8 +8293,7 @@ fn wp480_real_slip_iteration_and_reuse_store() {
     let slip_v2 = rfx.root.join("slip-v2");
     let mut slip_bytes = fs::read(real_slip).unwrap();
     slip_bytes.push(0u8);
-    fs::write(&slip_v2, &slip_bytes).unwrap();
-    fs::set_permissions(&slip_v2, fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&slip_v2, &slip_bytes).unwrap();
 
     let real_env = Env {
         corpus_dir: Some(corpus_root.clone().into()),
@@ -9106,7 +9104,7 @@ fn wp499_target_run_closure_includes_assembly() {
     let bin = fx.stage.join("cmake-bin");
     fs::create_dir_all(&bin).unwrap();
     let cmake = bin.join("cmake");
-    fs::write(
+    common::write_executable(
         &cmake,
         format!(
             "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
@@ -9114,7 +9112,6 @@ fn wp499_target_run_closure_includes_assembly() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
     let mut env = fx.env();
     let mut path = OsString::from(&bin);
     path.push(":");
