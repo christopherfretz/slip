@@ -3244,6 +3244,7 @@ fn fold_from_summary(
                     continue;
                 }
                 let mut uncovered = false;
+                let mut open_stayers = Vec::new();
                 for &b in subtree {
                     for m in &direct_stayers[b] {
                         let runs = &runs_all[b];
@@ -3258,6 +3259,7 @@ fn fold_from_summary(
                                     .is_some_and(|&(lo, _)| lo <= m.lo));
                         if !covered {
                             uncovered = true;
+                            open_stayers.push((m.lo, m.hi));
                             hf_uncovered_stayers += 1;
                             if ordered[b].1.barriers.contains(&MemberBarrier {
                                 lo: m.lo,
@@ -3294,6 +3296,10 @@ fn fold_from_summary(
                 for &b in subtree {
                     block_refused[b] = true;
                     runs_all[b].clear();
+                }
+                if std::env::var_os("SLIP_PLAN_ONLY").is_some() {
+                    let spans: Vec<_> = subtree.iter().flat_map(|&b| enclosing_holds[b].spans.iter().copied()).collect();
+                    eprintln!("H-F {}:{root_open} movers {} uncovered stayers {open_stayers:?} shared spans {spans:?} pins {}", String::from_utf8_lossy(file), subtree_movers[r].len(), local_pins.len());
                 }
                 stay_not_honoured_roots += 1;
                 hf_span_roots += u64::from(!uncovered);

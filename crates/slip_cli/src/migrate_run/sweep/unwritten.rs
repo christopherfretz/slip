@@ -49,6 +49,11 @@ struct Held {
 }
 
 impl Refusals {
+    fn raw(&self, file: &[u8], lo: u64) -> (Vec<String>, BTreeSet<Digest>) {
+        let at = self.0.get(file).and_then(|f| f.get(&lo));
+        at.map(|r| (r.why.iter().cloned().collect(), r.named.clone())).unwrap_or_default()
+    }
+
     pub(super) fn observe(&mut self, shard: &Shard) {
         let Some(edits) = &shard.edits else { return };
         for c in edits.claims.iter().filter(|c| c.stance == Stance::Refuse) {
@@ -114,8 +119,10 @@ impl Projection {
             }
         }
         if unwritten.is_empty() {
+            self.plan_report(basis, plan, table, &set, &BTreeSet::new());
             return Ok(false);
         }
+        self.plan_report(basis, plan, table, &set, &unwritten.keys().copied().collect());
         let name = |key: &Digest| table.label(key).unwrap_or_default().to_owned();
         let pins = self.pins.iter().chain(unwritten.keys()).copied().collect();
         let Some(refold) = basis.refold else { return Ok(false) };
@@ -133,6 +140,9 @@ impl Projection {
                 ("opening", blame::location(&held.at)),
             ])
         });
+        if std::env::var_os("SLIP_PLAN_ONLY").is_some() {
+            eprintln!("PLAN round {} followers {} refused {refused:?}", basis.round, follows.len());
+        }
         let followers = follows.iter().map(|(key, (name, of))| {
             json_obj(vec![
                 ("key", Value::Str(key.to_string())),
@@ -224,6 +234,43 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
         }
         if step.get("refused").is_some() {
             let _ = writeln!(out, "they move all the same: {}", field(&step, "refused"));
+        }
+    }
+}
+
+impl Projection {
+    fn plan_report(&self, basis: &Basis<'_>, plan: &FoldOutput, table: &Physical, set: &EditSet, pins: &BTreeSet<Digest>) {
+        if std::env::var_os("SLIP_PLAN_ONLY").is_none() {
+            return;
+        }
+        let path = |file: u64| set.files[file as usize].path.as_slice();
+        let written: BTreeSet<_> = set.edits.iter().map(|e| (path(e.file), e.lo, e.hi))
+            .chain(set.insertions.edits.iter().map(|e| (path(e.file), e.at, e.at))).collect();
+        let moves = |k: &Digest| plan.mover_units.binary_search(k).is_ok();
+        let (_, moved) = Self::openings(table, set);
+        eprintln!("PLAN round {} movers {} stayers {} pinned before {} pins now {}", basis.round, plan.mover_units.len(), plan.stayer_units.len(), self.pins.len(), pins.len());
+        let names = |keys: &BTreeSet<Digest>| keys.iter().map(|k| table.label(k).unwrap_or("?").to_owned()).collect::<Vec<_>>().join(", ");
+        for (file, roots) in &table.roots {
+            for root in roots {
+                let movers: BTreeSet<Digest> = root.units.iter().copied().filter(moves).collect();
+                if movers.is_empty() {
+                    continue;
+                }
+                let left = !root.sites.iter().any(|&(lo, hi)| written.contains(&(file.as_slice(), lo, hi)));
+                let held: BTreeSet<Digest> = if left { movers.intersection(&moved).copied().collect() } else { BTreeSet::new() };
+                let (mut why, mut named) = (BTreeSet::new(), BTreeSet::new());
+                for lo in root.sites.iter().map(|s| s.0).chain([root.open]) {
+                    let (w, n) = self.refusals.raw(file, lo);
+                    why.extend(w);
+                    named.extend(n);
+                }
+                let named: BTreeSet<Digest> = named.intersection(&movers).copied().collect();
+                let now: BTreeSet<Digest> = movers.intersection(pins).copied().collect();
+                eprintln!("OPENING round {} {}:{}..{} {} units {} movers {} held {} named {} named-held {} pins {} why {why:?}", basis.round, String::from_utf8_lossy(file), root.open, root.end, if left { "LEFT" } else { "written" }, root.units.len(), movers.len(), held.len(), named.len(), named.intersection(&held).count(), now.len());
+                if !held.is_empty() {
+                    eprintln!("  NAMED {}\n  NOT-HELD {}", names(&named), names(&movers.difference(&held).copied().collect()));
+                }
+            }
         }
     }
 }
