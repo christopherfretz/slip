@@ -33,7 +33,8 @@ const HAS: &str = "{ return 1 + m; }";
 const KAS: &str = "{ static int n = 0; return n += m; }";
 
 /// A name, what `detail` has besides `Info`, and the template. `@` is `has` in
-/// the header that stays and `kas` in the one that moves, `BODY` the body.
+/// the header that stays and `kas` in the one that moves, `BODY` the body, and
+/// `TYPE` is [`TYPE`].
 type Form = (&'static str, &'static str, &'static str);
 
 /// Forms in which the symbol of `kas` splits.
@@ -156,7 +157,8 @@ const ELSEWHERE: &[(&str, &str)] = &[
 ];
 
 /// Forms that keep one symbol, though the name in `has.h` is respelled in the
-/// same way: the operand is a type, or no type of the signature has it.
+/// same way: the operand is a type, or no type of the signature has it. Those
+/// that are in the symbol split with [`TYPE`] inside: [`INSIDE`].
 const WHOLE: &[Form] = &[
     (
         "alias_of_whole",
@@ -183,6 +185,18 @@ const WHOLE: &[Form] = &[
     ("member_type", "", "template <class X> inline typename detail::Info<X>::type @(int m) BODY"),
 ];
 
+/// [`WHOLE`] does no harm because its operand is a type or `kas` has its own.
+/// Any of its forms that is in the symbol splits with [`TYPE`] inside: that
+/// type is one in both templates, and its first spelling names it. One row for
+/// each way in which it gets there: in a type, in what constrains the template
+/// ([`INSIDE_20`]), and through an alias that `has` does not use
+/// ([`Program::add_alias`]).
+const INSIDE: Form = (
+    "class_type_with_type",
+    "",
+    "template <class X> inline int @(int m, detail::Info<TYPE> * = nullptr) BODY",
+);
+
 const CONCEPT: &str = "template <class V> concept C = Info<V>::value == 4;";
 
 const SPLIT_20: &[Form] = &[(
@@ -208,6 +222,33 @@ const WHOLE_20: &[Form] = &[
         "template <class X> inline int @(int m) requires (detail::Info<X>::value == 4) BODY",
     ),
     ("constrained", CONCEPT, "template <detail::C X> inline int @(int m) BODY"),
+];
+
+/// The forms of [`WHOLE_20`] with [`TYPE`] inside, and a lambda. All split.
+const INSIDE_20: &[Form] = &[
+    (
+        "requires_type_argument",
+        "",
+        "template <class X> requires std::is_same_v<TYPE, int> inline int @(int m) BODY",
+    ),
+    (
+        "trailing_requires_type_argument",
+        "",
+        "template <class X> inline int @(int m) requires std::is_same_v<TYPE, int> BODY",
+    ),
+    (
+        "constrained_with_argument",
+        "template <class A, class B> concept Same = std::is_same_v<A, B>;",
+        "template <class X, detail::Same<TYPE> Y = int> inline int @(int m) BODY",
+    ),
+    // A lambda has a symbol with a signature of its own. One in the body of `kas`
+    // splits too, but the linker takes one `kas<int>` and with it one lambda, so
+    // the value depends on inlining (seen with `-O2`). That is not pinned.
+    (
+        "lambda",
+        "",
+        "template <class Y> inline auto @ = []<class X = Y>(int m, TYPE * = nullptr) BODY;",
+    ),
 ];
 
 /// GCC 13 has no symbol for these: "sorry, unimplemented: mangling".
@@ -273,10 +314,22 @@ impl Program {
 
     fn add_forms(&mut self, forms: &[Form], splits: bool) {
         for (name, detail, text) in forms {
+            let text = text.replace("TYPE", TYPE);
             let [stays, moves] = [("has", HAS), ("kas", KAS)]
                 .map(|(function, body)| text.replace('@', function).replace("BODY", body));
             self.add(name, detail, &stays, &moves, splits);
         }
+    }
+
+    /// An alias template that is the whole type does no harm if both templates
+    /// use it ([`WHOLE`]). Here `kas` alone does, and its symbol splits.
+    fn add_alias(&mut self) {
+        let has = format!("template <class X> inline {TYPE} has(int m) {HAS}");
+        let kas = format!(
+            "template <class V> using En = {};\ntemplate <class X> inline En<X> kas(int m) {KAS}",
+            TYPE.replace('X', "V")
+        );
+        self.add("alias_of_the_mover", "", &has, &kas, true);
     }
 
     fn files(&self) -> [(&'static str, String); 5] {
@@ -316,6 +369,9 @@ fn all_forms() -> Program {
     all.add_forms(SPLIT_20, true);
     all.add_forms(WHOLE, false);
     all.add_forms(WHOLE_20, false);
+    all.add_forms(&[INSIDE], true);
+    all.add_forms(INSIDE_20, true);
+    all.add_alias();
     let moves = format!("template <class X> inline {TYPE} kas(int m) {KAS}");
     for (name, stays) in ELSEWHERE {
         all.add(name, "", &stays.replace('R', TYPE), &moves, true);
@@ -332,12 +388,16 @@ fn forms_without_gcc_13() -> Program {
     all
 }
 
-/// The first form, which carries the rule, and the newer ones if they are there.
+/// The first form, which carries the rule, those with a type inside, and the
+/// newer ones if they are there.
 fn one_form_at(standard: &str) -> Program {
     let mut all = Program::default();
     all.add_forms(&SPLIT[..1], true);
+    all.add_forms(&[INSIDE], true);
+    all.add_alias();
     if standard != "c++17" {
         all.add_forms(SPLIT_20, true);
+        all.add_forms(INSIDE_20, true);
         all.add_forms(WHOLE_20, false);
     }
     all
@@ -520,7 +580,7 @@ fn known_wrong_a_respelled_type_splits_the_symbol_of_another_template_engine() {
     all_split(ENGINE);
 }
 
-/// The standard makes no difference: one form carries that, with the newer ones.
+/// The standard makes no difference.
 #[test]
 fn known_wrong_a_respelled_type_splits_a_symbol_at_every_standard() {
     for standard in ["c++17", "c++23"] {

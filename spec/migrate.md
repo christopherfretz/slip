@@ -4744,19 +4744,22 @@ With g++ 13 and 14 each of these programs keeps one symbol and its value.
   `has` moves away from a read-only library that has `Info` and `kas`.
 - `has.h` can have the type anywhere: in a signature, a function body, an
   alias template, the type of a member or of a variable template, a base.
-- In the signature of `kas` the operand is an expression that depends on a
-  template parameter: a static member, also through a member template or an
-  alias to the class, a variable template or a concept; the same inside
-  `sizeof`, `noexcept(...)` or `requires { ... }`; the callee in a `decltype`
-  if it is a static member, a template or overloaded. It is wrong as a
-  template argument, an array bound, the exception specification of a
-  parameter's type and the type of a template parameter.
-- These keep one symbol: a type (`Info<X> *`, `typename Info<X>::type`, also
-  inside `requires { ... }`), the callee in a `decltype` if it is one
-  function that is no template, a constrained parameter, a requires-clause,
-  an alias template that is the whole type, and what is no part of the
-  symbol (the function's own `noexcept`, a default template argument, the
-  body, the type of a variable).
+- The rule is about shared types. A type that depends on an expression of a
+  template parameter (`std::enable_if_t<Info<X>::value == 4, int>`,
+  `decltype(f(X()))` with `f` a template or overloaded, `int[Info<X>::value]`)
+  is one type for every template of a unit that has an equal one, and takes
+  the name of its first spelling. The symbol of `kas` splits if `has.h` and
+  `kas` have an equal type of that kind, wherever it stands in the symbol of
+  `kas`: as the whole type or deep in another one, in the argument of an
+  alias, in a constrained parameter or in a requires-clause. A lambda has a
+  symbol with a signature of its own.
+- Without such a type nothing was seen to split: `Info<X> *`,
+  `typename Info<X>::type`, a constrained parameter `C X`, and an expression
+  that stands directly in a requires-clause, where each template keeps its own
+  spelling. An alias template that is the whole type was seen to do no harm
+  where both templates use the same one. The function's own `noexcept` and a
+  default template argument were seen to do no harm also with such a type
+  inside. These are observations, not a promise.
 - With `k.h` before `has.h` in the first unit, nothing splits.
 - Where `kas` is a library's that was built before the move, that object has
   the old symbol, and one unit that reads the owned header first is enough
@@ -4766,10 +4769,10 @@ With g++ 13 and 14 each of these programs keeps one symbol and its value.
 
 The reading that fits these results: Clang writes such an operand as the
 source spells it, equal types are one type in a unit, and the spelling that
-comes first names every function with that type. A requires-clause is
-written as spelled too, but no two templates were seen to share one. The
-tests are those of `migrate_run/split_symbols.rs`: every form at C++20, one
-of them also at C++17 and C++23. No refusal guards against this. The planner
+comes first names every function with that type. The tests are those of
+`migrate_run/split_symbols.rs`: every form at C++20, and one for each way in
+which the type gets into the symbol also at C++17 and C++23, where the
+standard has it. No refusal guards against this. The planner
 alone refuses one shape, an unresolved call
 (`rq_wp4464_dependent_operand_refused`, `spell_rejected`: Kiln records no
 found entity for it), but `slip migrate run` finds the name in the image,
