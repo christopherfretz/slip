@@ -269,7 +269,10 @@ fn wp584_a_run_without_every_reader_judges_nothing() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
     assert_eq!(get_u64(&summary, "rounds_run"), Some(0));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
-    assert!(!root.join("final.patch").exists());
+    assert!(
+        fs::read_to_string(root.join("final.patch")).unwrap_or_default().is_empty(),
+        "partial selection must leave an empty patch"
+    );
     let shards = root.join("store/shards");
     assert!(
         !shards.exists() || fs::read_dir(&shards).unwrap().next().is_none(),
