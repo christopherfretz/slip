@@ -2207,3 +2207,6 @@ fn a_header_included_twice_or_shared_location_gives_two_overloads_distinct_keys(
         }
     }
 }
+
+#[path = "zz_twice_round2.rs"]
+mod zz_twice_round2;
