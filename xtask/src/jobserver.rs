@@ -162,7 +162,8 @@ pub fn inspect(request: &Request) -> Result<String, String> {
 }
 
 /// The fifo exists and is a fifo (symbolic links followed), with a message
-/// for each way it is not.
+/// for each way it is not. A character device is a jobserver too, but one
+/// whose server counts the slots: nothing here may take one out to count it.
 fn check_fifo(fifo: &Path) -> Result<(), String> {
     let shown = fifo.display();
     match std::fs::metadata(fifo) {
@@ -170,6 +171,10 @@ fn check_fifo(fifo: &Path) -> Result<(), String> {
             Err(format!("{shown}: does not exist"))
         }
         Err(e) => Err(format!("{shown}: cannot stat: {e}")),
+        Ok(m) if m.file_type().is_char_device() => Err(format!(
+            "{shown}: is a character device: its server counts the slots, so ask the host's own \
+             status command"
+        )),
         Ok(m) if !m.file_type().is_fifo() => Err(format!("{shown}: is not a fifo")),
         Ok(_) => Ok(()),
     }

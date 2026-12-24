@@ -385,3 +385,151 @@ int flag() { return 0; }
     assert!(s.verdict.is_none());
     assert_ne!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
 }
+
+// ---------------------------------------------------------------------------
+// §10.2 rule 6: the calls of the expansions, in whole verify jobs
+// ---------------------------------------------------------------------------
+
+const OVERLOADS: &str = "\
+namespace legacy { int f(int x); int f(long x); }
+#define CALL(x) legacy::f(x)
+int a() { return CALL(1); }
+int b() { return CALL(1L); }
+";
+
+/// The one failure of the observer's obligation.
+fn failed(shard: &Shard) -> &slip_model::spellings::Failed {
+    let sp = shard.spellings.as_ref().unwrap_or_else(|| panic!("{:?}", shard.outcome));
+    let [failed] = &sp.failed[..] else { panic!("{sp:?}") };
+    failed
+}
+
+/// The invoked macro name is made by `##` and is in no file, so nothing says
+/// which expansion of the image it is (rule 6 (b)). The other one alone holds.
+#[test]
+fn wp709_a_macro_name_made_by_pasting_has_no_place() {
+    for (std, b, holds) in [
+        ("-std=c++17", "CALL(1L)", true),
+        ("-std=c++17", "PASTE(CA, LL, 1L)", false),
+        ("-std=c++20", "PASTE(CA, LL, 1L)", false),
+        ("-std=c++23", "PASTE(CA, LL, 1L)", false),
+    ] {
+        let src = "#define PASTE(a, b, x) a##b(x)\n".to_owned() + &OVERLOADS.replace("CALL(1L)", b);
+        let run = run_v1(
+            "t2-pasted-name",
+            &[("a.cpp", &src)],
+            &[("a.cpp", &[std])],
+            &[
+                ("a.cpp", "legacy", 0, "acme", None),
+                ("a.cpp", "legacy::f", 0, "acme::f", Some("legacy::f(int)")),
+            ],
+        );
+        assert_eq!(run.rep.verdict() == RunVerdict::Verified, holds, "{std} {b}");
+        if holds {
+            assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+        } else {
+            let failed = failed(run.shard("a.cpp"));
+            assert!(failed.name.contains("unaligned invocation"), "{std}: {failed:?}");
+        }
+    }
+}
+
+/// Rule 6 (e). Only the original includes `h.h`, which changes between the map
+/// phase and the verify job. The observer is unverifiable and keeps the answer
+/// of rule 5: the key of the first expansion that has another than `K`. The
+/// changed file is found by a guard before any parse of the original. In the
+/// rows with `known` the map names the new file, so only that parse can fail:
+/// guard R1, guard R2, and the parse for equal sums. The next test has G2.
+#[test]
+fn wp709_without_a_parse_of_the_original_rule_5_stays() {
+    const CHANGED: &str = "struct New;\n";
+    const BROKEN: &str = "int broken = ;\n";
+    let src = "\
+#define IMAGE 0
+#if !IMAGE
+#include \"h.h\"
+#endif
+int other() { return 5; }
+"
+    .to_owned()
+        + OVERLOADS;
+    let run = |std: &str, header: &str, known: bool, other: &str| {
+        let fx = Fx::new("wp709-original", &[("a.cpp", &src), ("h.h", "")]);
+        let o = fx.observer("a.cpp", &[std], 0);
+        let mut map = MapTask::new().run(&fx.job(&o, Phase::Map, None)).unwrap();
+        let names = ["legacy::f(int)", "legacy::f(long)"];
+        let [key, sibling] = names.map(|name| fx.pre_key(&o, name));
+        std::fs::write(fx.subject.join("h.h"), header).unwrap();
+        if known {
+            let path = fx.path("h.h");
+            let input = map.inputs.iter_mut().flatten().find(|f| f.path == path).unwrap();
+            input.size = header.len() as u64;
+            input.content = content_digest(header.as_bytes());
+        }
+        fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
+        let edits = vec![
+            ("IMAGE 0", 0, lit("IMAGE 1")),
+            ("return 5", 0, lit(&format!("return {other}"))),
+            ("legacy", 0, lit("acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ];
+        let (overlay, id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
+        let declared = ns_declared("acme", "legacy", vec![]);
+        (fx.verify_overlay(&o, id, &overlay, declared).0, sibling)
+    };
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        for (other, kind) in [("5", VerdictKind::Verified), ("6", VerdictKind::Mismatch)] {
+            let (shard, _) = run(std, "", false, other);
+            assert_eq!(shard.verdict.as_ref().unwrap().kind, kind, "{std} {other}");
+            assert!(shard.spellings.as_ref().unwrap().failed.is_empty(), "{std} {other}");
+        }
+        for (header, known, other, parses, reason) in [
+            (CHANGED, false, "6", 0, "changed since the map phase"),
+            (BROKEN, true, "6", 1, "no longer parses"),
+            (CHANGED, true, "6", 1, "its digests are not those of the map shard"),
+            // The sums are equal, and rule 6 alone asks for the original.
+            (BROKEN, true, "5", 1, "macro expansion inputs no longer match the map"),
+        ] {
+            let (shard, sibling) = run(std, header, known, other);
+            let verdict = shard.verdict.as_ref().unwrap();
+            assert_eq!(verdict.kind, VerdictKind::Unverifiable, "{std}: {verdict:?}");
+            assert!(verdict.reason.contains(reason), "{std}: {verdict:?}");
+            let count = shard.counters.iter().find(|c| c.name == "verify.reparsed").unwrap();
+            assert_eq!(count.value, parses, "{std}: {verdict:?}");
+            let failed = failed(&shard);
+            assert_eq!(failed.found, Some(sibling), "{std}: {failed:?}");
+            assert!(!failed.name.contains("expansion"), "{std}: {failed:?}");
+        }
+    }
+}
+
+/// Rule 6 (e), guard G2: the map shard lists `z.h`, which the parse of the
+/// original does not read.
+#[test]
+fn wp709_an_original_with_other_inputs_keeps_rule_5() {
+    let src = "int other() { return 5; }\n".to_owned() + OVERLOADS;
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        let fx = Fx::new("wp709-inputs", &[("a.cpp", &src), ("z.h", "")]);
+        let o = fx.observer("a.cpp", &[std], 0);
+        let mut map = MapTask::new().run(&fx.job(&o, Phase::Map, None)).unwrap();
+        let names = ["legacy::f(int)", "legacy::f(long)"];
+        let [key, sibling] = names.map(|name| fx.pre_key(&o, name));
+        let extra = FileRef { path: fx.path("z.h"), size: 0, content: content_digest(b"") };
+        map.inputs.as_mut().unwrap().push(extra);
+        fx.store.publish_shard(&fx.plan_id, Phase::Map, ROUND, &o.id, &map.to_bytes()).unwrap();
+        let edits = vec![
+            ("return 5", 0, lit("return 6")),
+            ("legacy", 0, lit("acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ];
+        let (overlay, id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
+        let declared = ns_declared("acme", "legacy", vec![]);
+        let shard = fx.verify_overlay(&o, id, &overlay, declared).0;
+        let verdict = shard.verdict.as_ref().unwrap();
+        assert_eq!(verdict.kind, VerdictKind::Unverifiable, "{std}: {verdict:?}");
+        assert!(verdict.reason.contains("z.h changed since the map phase"), "{std}: {verdict:?}");
+        let count = shard.counters.iter().find(|c| c.name == "verify.reparsed").unwrap();
+        assert_eq!(count.value, 1, "{std}");
+        assert_eq!(failed(&shard).found, Some(sibling), "{std}");
+    }
+}

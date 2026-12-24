@@ -207,6 +207,7 @@ struct RoundSummary {
 #[derive(Clone, Debug, Default)]
 struct GateRecord {
     carried: Vec<Value>,
+    skipped_includes: slip_verify::run::skipped_includes::Fold,
     issues: Vec<issues::Issue>,
     issue_pins: BTreeMap<Digest, BTreeSet<String>>,
     checked: bool,
@@ -1053,7 +1054,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .map(|(id, _)| *id)
             .chain(rollback.readers.iter().copied())
             .collect();
-        let threads = a.run.jobs.unwrap_or(1).max(1);
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
@@ -1073,7 +1073,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 round,
                 &sel_indices,
                 (transform_id, &transform),
-                threads,
+                &a.run,
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
@@ -1434,17 +1434,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             break;
         }
-        let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
-            &store,
-            plan_id,
-            &plan,
-            round,
-            &sel_indices,
-            (transform_id, &transform),
-            threads,
-            None,
-            Some(&withheld),
-        )
+        let (mut edit_set_id, mut edit_set, _) = commands::with_reduce_threads(&a.run, |threads| {
+            reduce_round_with_residue(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &sel_indices,
+                (transform_id, &transform),
+                threads,
+                None,
+                Some(&withheld),
+            )
+        })
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
@@ -1627,22 +1629,25 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);
-                let (id, candidate, _) = reduce_round_with_residue(
-                    &store,
-                    plan_id,
-                    &plan,
-                    round,
-                    &sel_indices,
-                    (transform_id, &transform),
-                    threads,
-                    Some(&ResidueOptions {
-                        budget,
-                        readers: &readers,
-                        expected: &proposals.expected,
-                        dropped: &proposals.dropped,
-                    }),
-                    Some(&withheld),
-                )
+                let residue = ResidueOptions {
+                    budget,
+                    readers: &readers,
+                    expected: &proposals.expected,
+                    dropped: &proposals.dropped,
+                };
+                let (id, candidate, _) = commands::with_reduce_threads(&a.run, |threads| {
+                    reduce_round_with_residue(
+                        &store,
+                        plan_id,
+                        &plan,
+                        round,
+                        &sel_indices,
+                        (transform_id, &transform),
+                        threads,
+                        Some(&residue),
+                        Some(&withheld),
+                    )
+                })
                 .map_err(crate::transform::failure)?;
                 if candidate.residue.is_empty() {
                     "pin_none".to_owned()
@@ -2392,6 +2397,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
+        let mut lines = String::new();
+        gate.skipped_includes.text(&mut lines);
+        let _ = out.write_all(lines.as_bytes());
+    }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::control::text(out, ladders);
     }
@@ -2661,6 +2671,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         checked: verdict.checked,
         issues: verdict.issues.clone(),
         carried: verdict.carried.clone(),
+        skipped_includes: verdict.skipped_includes.clone(),
         verify_round: verdict.verify_round,
         why: verdict.why.clone(),
         nomination_only: verdict.nomination_only.len() as u64,

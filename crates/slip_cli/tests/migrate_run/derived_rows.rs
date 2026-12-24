@@ -17,8 +17,9 @@
 //! (`spec/landed/migrate/WP-477.md`). The rest of the line is why the program
 //! is kept, see [`Run::why`]: the first image of it that verify rejected, by
 //! the kind of the row and its unit, `<ordinary> || <ladders>` where the two
-//! modes differ. The engine's row is not compared, only that it is a finding. A program that something else refuses is so not taken for a
-//! proof of the gate. `//stay` lines are its lines of the policy,
+//! modes differ. The engine's row is not compared, only that it is a finding.
+//! A program that something else refuses is so not taken for a proof of the
+//! gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
 //! begins each file of a program that has several. A file `../<name>` is
 //! outside the owned tree: the migration reads it and may not edit it.
@@ -28,6 +29,11 @@
 //! each. Every program is in a namespace of its own name, has files of its
 //! own and is judged alone, so that one reader's rejection cannot hide
 //! another's wrong image.
+//!
+//! The ordinary mode runs every program at its own standard. The site ladders
+//! and the judged engine run at C++23 alone, see [`at_one_standard`]: of a
+//! program that is there at several standards the line of C++23 is compared,
+//! and the ends that its other lines have for these two modes are not.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -40,8 +46,9 @@ use super::*;
 
 use super::wp463_ladders::{report, rows};
 
-/// The standard of the engine's run.
-const ENGINE: &str = "c++23";
+/// The standard at which the site ladders and the judged engine run: the one
+/// that code moved by this tool is built with.
+const ONE_STANDARD: &str = "c++23";
 
 /// The exit value of a program; `None` when it does not link.
 type Exit = Option<i32>;
@@ -372,17 +379,18 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
-/// The programs that the engine runs, all at one standard: those of C++23, and
-/// those that no other program of the fixture repeats at C++23.
-fn of_the_engine<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
+/// The programs that the site ladders and the engine run, all at one standard:
+/// those of C++23, and those that no other program of the fixture repeats at
+/// C++23.
+fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     let base = |p: &Program<'a>| {
         ["_17", "_20", "_23"].iter().find_map(|end| p.name.strip_suffix(end)).unwrap_or(p.name)
     };
-    let at_23: Vec<_> = programs.iter().filter(|p| p.standard == ENGINE).map(base).collect();
+    let there: Vec<_> = programs.iter().filter(|p| p.standard == ONE_STANDARD).map(base).collect();
     let mut all = programs.to_vec();
-    all.retain(|p| p.standard == ENGINE || !at_23.contains(&base(p)));
+    all.retain(|p| p.standard == ONE_STANDARD || !there.contains(&base(p)));
     for p in &mut all {
-        p.standard = ENGINE;
+        p.standard = ONE_STANDARD;
     }
     all
 }
@@ -397,7 +405,7 @@ fn of_the_engine<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
-    check_with(tag, &programs, &of_the_engine(&programs), right);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
 /// As [`check`], of the programs that are `wanted` and the controls.
@@ -409,14 +417,15 @@ fn check_some(
 ) {
     let mut programs = programs(fixture);
     programs.retain(|p| p.name.starts_with("control_") || wanted(p));
-    check_with(tag, &programs, &of_the_engine(&programs), right);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
-/// As [`check`], with the programs of the engine's run.
+/// As [`check`], with the programs of the runs with site ladders and with the
+/// engine.
 fn check_with(
     tag: &str,
     programs: &[Program<'_>],
-    of_the_engine: &[Program<'_>],
+    judged: &[Program<'_>],
     right: impl Fn(&Program<'_>) -> bool,
 ) {
     let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
@@ -443,10 +452,15 @@ fn check_with(
     }
     compare(0, &run, all.iter().copied().zip(run.published(&all)).collect());
 
-    let mut left = all;
+    let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
         let flags = ["--site-ladders", "--judge-rounds", "20"];
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
+        if again == 0 {
+            for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
+                assert_eq!(exit, Some(p.before), "{tag}: {} before, {}", p.name, p.standard);
+            }
+        }
         let Some(unaccepted) = run.unaccepted() else {
             compare(1, &run, left.iter().copied().zip(run.published(&left)).collect());
             break;
@@ -462,14 +476,9 @@ fn check_with(
         }
     }
 
-    let mut left: Vec<_> = of_the_engine.iter().collect();
+    let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
         let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
-        if again == 0 {
-            for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
-                assert_eq!(exit, Some(p.before), "{tag}: {} before the move, {ENGINE}", p.name);
-            }
-        }
         let rejected = run.rejected_by_the_engine();
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());
@@ -698,23 +707,8 @@ fn front_end_error(form: &str, error: &str) {
 }
 
 #[test]
-fn known_front_end_error_of_a_comparison_in_a_template_by_a_directive() {
-    front_end_error("gain_local", "invalid operands to binary expression");
-}
-
-#[test]
-fn known_front_end_error_of_a_comparison_in_a_template_by_its_namespace() {
-    front_end_error("gain_lex_local", "invalid operands to binary expression");
-}
-
-#[test]
 fn known_front_end_error_of_a_lambda_in_the_signature_of_a_member_template() {
     front_end_error("member_lambda", "no viable overloaded operator[]");
-}
-
-#[test]
-fn known_front_end_error_of_a_three_way_comparison_in_a_template() {
-    front_end_error("gain3_local", "invalid operands to binary expression");
 }
 
 #[test]
@@ -893,47 +887,35 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
-const COMPARISONS_IN_TEMPLATES: &str = include_str!("derived_rows/comparisons_in_templates.txt");
-
-/// The directive is outside the lambda.
-fn is_outer(p: &Program<'_>) -> bool {
-    p.name.starts_with("outer_")
-}
-
-/// The front end selects another function than the compilers here, so the unit
-/// of the comparison's body cannot differ. The row of the lambda's directive
-/// rejects, which names a namespace that a dependency has opened (WP-602).
+/// The row of the lambda's directive rejects, which names a namespace that a
+/// dependency has opened (WP-602), or the recorded part of the type that holds
+/// the lambda, where the directive is outside it.
 #[test]
-fn a_directive_beside_a_comparison_that_the_front_end_resolves_wrongly_rejects() {
-    check_some("comparisons", COMPARISONS_IN_TEMPLATES, |p| !is_outer(p), kept);
+fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
+    check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
 /// Images that no row stops: the ten strings, in any of the three modes and at
-/// their own standard with the engine too, are a stated limit of verify; in the
-/// templates the front end selects another function than the compilers, in
-/// more places than these programs have; the default argument of a second
-/// declaration with C linkage is in no unit (ordinary mode only, no owner).
+/// their own standard with the engine too, are a stated limit of verify; the
+/// default argument of a second declaration with C linkage is in no unit
+/// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 10);
     check_with("documented", &strings, &strings, changed);
-    check_some("templates", COMPARISONS_IN_TEMPLATES, is_outer, changed_without_ladders);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
 
-/// Known wrong in every mode (WP-650): verify accepts a wrong image where the
-/// defaulted comparison of a class template takes another operator, for the
-/// front end selects one function in both images. The engine runs these at
-/// their own standard too. A later front end finds the operator: with it the engine
-/// and the site ladders keep these programs, only the ordinary mode still
-/// publishes them, and the results in the fixture turn.
+/// The defaulted comparison of a class template would take another operator, and
+/// the row of its body rejects. Site ladders and the engine run these at their
+/// own standard too.
 #[test]
-fn known_wrong_a_defaulted_comparison_of_a_class_template_is_published() {
+fn a_defaulted_comparison_of_a_class_template_rejects() {
     let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
     let fixture = programs(text);
-    check_with("class-template", &fixture, &fixture, changed);
+    check_with("class-template", &fixture, &fixture, kept);
 }
 
 /// Argument-dependent lookup alone finds the other function, so that no row but

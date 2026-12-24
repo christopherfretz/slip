@@ -1,16 +1,9 @@
-The image would return another value. A directive in the lambda names a namespace
-that a header that is not owned has opened, and its row rejects the program
-(WP-602). In an `outer_` program the directive is outside the lambda: the ordinary
-mode publishes the wrong image, and with site ladders it is held, as a right one
-would be, for verify does not accept it. A `control_` program moves.
-The front end selects another `operator==` than g++ and clang++ (WP-650, the
-front end's WP-5557): in an instantiation a defaulted comparison finds the
-operators of its members by argument-dependent lookup only, and the unqualified
-lookup from its `= default` is missing. So it does not see the function that the
-directive finds in the destination. Both images have the same wrong selection,
-and no row of the comparison can differ. These are the places we hold programs
-for, not all there are: any defaulted comparison inside a template instantiation
-is suspect until the pin holds the front end's WP-5557. The same lambdas outside
+The image would return another value: the defaulted comparison finds, by the
+unqualified lookup from its `= default`, the `operator==` of a header that is not
+owned. A directive in the lambda names a namespace that the header has opened, and
+its row rejects the program (WP-602); in `generic_bound_` the bound differs too, and
+that row comes first. In an `outer_` program the directive is outside the lambda, and the
+recorded part of `X` differs. A `control_` program moves. The same lambdas outside
 a template and not generic are refused (`defaulted_in_types.txt`).
 A name says where the lambda stands; `generic_`: the lambda is generic, in no
 template or in one; `member_`: a member function of the local class compares.
@@ -188,7 +181,7 @@ template<class T> constexpr bool operator==(const T&, const T&) { return true; }
 namespace llvm::sys { namespace generic_enumerator_local_23 { inline int other() { return 0; } } }
 int g() { enum N { n = [](auto... x) { using namespace llvm::sys::generic_enumerator_local_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
 int main() { return g(); }
-//== generic_bound_20 c++20 7 - changed a::<using_directive 0>
+//== generic_bound_20 c++20 7 - changed a
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_bound_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -200,7 +193,7 @@ namespace llvm::sys { namespace generic_bound_20 { inline int other() { return 0
 char a[([](auto... x) { using namespace llvm::sys::generic_bound_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }())];
 int g() { return sizeof(a); }
 int main() { return g(); }
-//== generic_bound_23 c++23 7 - changed a::<using_directive 0>
+//== generic_bound_23 c++23 7 - changed a
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace generic_bound_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -454,7 +447,7 @@ namespace llvm::sys { namespace control_alias_23 { inline int other() { return 0
 using X = decltype([] { using namespace llvm::sys::control_alias_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X{}(); }
 int main() { return g(); }
-//== outer_alias_template_20 c++20 7 50/held
+//== outer_alias_template_20 c++20 7 - recorded_part_differs X
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace outer_alias_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -467,7 +460,7 @@ using namespace llvm::sys::outer_alias_template_20;
 template<class T> using X = decltype([] { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
 int g() { return X<int>{}(); }
 int main() { return g(); }
-//== outer_alias_template_23 c++23 7 50/held
+//== outer_alias_template_23 c++23 7 - recorded_part_differs X
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace outer_alias_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }

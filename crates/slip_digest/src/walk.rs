@@ -2257,9 +2257,6 @@ fn run_decided<R>(
     // no refusal).
     let cmdline_skipped_groups =
         if options.rules.is_empty() { Vec::new() } else { w.cmdline_skipped_groups() };
-    // WP-216 round 4 (option B): predefine-only skipped inclusions, counted.
-    let predefine_skipped_includes =
-        if options.rules.is_empty() { 0 } else { w.predefine_skipped_includes() };
     // WP-247 fix round 1: command-line-decided guard and once skips, counted.
     let cmdline_once_guard_skips = if options.rules.is_empty() { 0 } else { w.cmdline_skips() };
     let mut output = Output {
@@ -2298,7 +2295,7 @@ fn run_decided<R>(
         ownership_pending,
         applied_pending,
         cmdline_skipped_groups,
-        predefine_skipped_includes,
+        skipped_includes: std::mem::take(&mut w.owned_state.skipped_includes),
         cmdline_once_guard_skips,
     };
     // Structural inertness: `output` is already built before forming the owned

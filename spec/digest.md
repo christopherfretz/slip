@@ -3460,7 +3460,11 @@ five conditions hold (any failure keeps byte `0`, strict):
    markable edit at that body range; the pre-image claim (`verify.md` §4.4)
    then requires the name's reference in every expansion of the definition
    to have `K`, so a body token that one expansion only stringises
-   (`XSTR(CALL())`) or binds elsewhere keeps the literal strict.
+   (`XSTR(CALL())`) or binds elsewhere keeps the literal strict. For a call
+   under a namespace rule (`verify.md` §10.2 rule 6) the claim holds instead
+   if every expansion selects in the post-image what it selected in the
+   original. An expansion that selects another overload than `K` on both sides
+   holds. One that only stringises the token still keeps the literal strict.
 
 Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
 `legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
@@ -4139,9 +4143,14 @@ defined. One is marked when any of these holds:
    another name, here or in another unit, may have the same label, and so
    refer to it. A member function of a local class has no unit of its own:
    there the label marks the unit around it, in place and by rule 2, as the
-   three attributes do. A declaration at block scope with a label or one of
-   the attributes that has no definition marks nothing: it only refers to a
-   function that is elsewhere.
+   three attributes do. A declaration at block scope with a label marks only
+   where the front end has a definition of that function: else it names one
+   that is elsewhere. With one of the attributes it marks without that. The
+   definition inherits the attribute, for the compiler also where a friend
+   declaration comes between the two or is the definition, and the front end
+   does not join these. That is a mark too many where no definition inherits
+   it: the function is defined in another unit or nowhere, or by a friend
+   declaration of a class template.
 7. It is a function defined by a friend declaration that instantiating a
    class made (its lexical context is an implicitly instantiated class and
    its semantic context is not), and one of its declarations is not such a
@@ -4229,11 +4238,13 @@ changes what the program does:
 - a function that only a friend declaration defines, and that only
   declarations at block scope in **templated** bodies name: there is no
   collision (above), and rule 7 finds no declaration outside the class;
-- a variable that takes an assembler label, or a function that takes a
-  section, from a declaration at block scope in a function that one image
-  alone instantiates. The definition is in both images, and in one of them
-  under another name or in another section. Rule 2 reads the local functions
-  only, and no rule reads a section.
+- a variable that takes an assembler label, or a variable or a function that
+  takes a section, from a declaration at block scope in a function that one
+  image alone instantiates. The definition is in both images, and in one of
+  them under another name or in another section. Rule 2 reads the local
+  functions only, and no rule reads a section. A function that takes a label
+  so is missed too where a friend declaration comes between the two: the
+  front end does not join them, and rule 6 finds no definition.
 
 `definitions_without_a_row.rs` of the tests of `migrate run` pins both. No
 rule is to be added here for them: WP-711 compares the definitions that both

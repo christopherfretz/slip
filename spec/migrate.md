@@ -4232,7 +4232,7 @@ routes_of(c):
       a complete set of Member routes → keep its class lookup with no namespace placement need
       a complete empty set → read as NotInScope, below, over the declarations the row records
   route_state(c) == NotInScope:
-      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)   (a Kiln defect)
+      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)
       c's leader link is a specifier (decltype, splice) and c is not local → Unseen(specifier)
       c's lookup is unqualified:                                           the first-path record
           for each found declaration f (the row's, or each candidate of a dependent row's definition set):
@@ -4243,6 +4243,11 @@ routes_of(c):
               Complete(p): G2: using_directive(c) names a written directive not in p → Unseen(record_disagree)
                            route (f, Udir(d) for d in p)
 ```
+
+`route_missing` has two sources. For a component after `.` or `->` on a
+type-dependent object Kiln records no route on purpose (WP-5523): the class of
+the object is searched too, at instantiation (`spec/landed/migrate/WP-567.md`,
+"Known limits"). For any other component it is a Kiln defect.
 
 G1 and G2 compare two Kiln records that must agree; a disagreement is
 `unseen` and a Kiln defect to report, never a choice between them
@@ -4308,7 +4313,7 @@ retarget (WP-245) removes it.
 **Causes of `unseen`** (design 253r2 §2.6), counted over class D and N names
 as `m4.rq.unseen.<cause>`: `route_incomplete` (a set Kiln marks incomplete or
 ambiguous), `route_missing` (a qualified or global component that found
-something with no route set: a Kiln defect), `path_fail_closed` (Kiln's
+something with no route set, see above), `path_fail_closed` (Kiln's
 first-path record failed closed), `record_disagree` (guard G1 or G2),
 `specifier` (after `decltype(…)::` or a splice, the anchor not local),
 `placement` (θ or π and the view part), `alias_dead` (a `denotes` target dead as
@@ -4559,7 +4564,10 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
-spelling, and a directive its original text.
+spelling, and a directive its original text. Both modes also offer a spelling for some
+`refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
+look up again, by what the template's definition finds
+([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
 
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice

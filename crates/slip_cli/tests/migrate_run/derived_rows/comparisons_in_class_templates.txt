@@ -1,15 +1,11 @@
-An explicitly defaulted comparison of a class template, with no lambda, published
-with another exit value in every mode. The file-scope directive is what finds
-the operator of the member, and after the move it finds the one of a header that is
-not owned. The front end selects the operator by argument-dependent lookup only
-(WP-650, the front end's WP-5557), which is the template of the global namespace
-in both images, so no row differs and nothing is indeterminate: verify accepts
-the image. In `_member_` the class has a member of type `E`, in `_dependent_` one
-of the template's own type. The values are those of g++ 13, g++ 14 and clang++ 19.
-A `control_` program has the header's operator elsewhere and moves. A front end
-that finds the operator can keep these programs with site ladders and the engine
-and still publish them in the ordinary mode: their results then change here.
-//== class_member_20 c++20 7 50
+An explicitly defaulted comparison of a class template, with no lambda, whose
+image would return another value. The file-scope directive is what finds the
+operator of the member, and after the move it finds the one of a header that is
+not owned. No text names either; the row of the comparison's body rejects. In
+`_member_` the class has a member of type `E`, in `_dependent_` one of the
+template's own type. The values are those of g++ 13, g++ 14 and clang++ 19.
+A `control_` program has the header's operator elsewhere and moves.
+//== class_member_20 c++20 7 - derived_changed W_class_member_20<int>::operator==(const W_class_member_20<int> &) const::<definition>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace class_member_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -22,7 +18,7 @@ using namespace llvm::sys::class_member_20;
 template<class T> struct W_class_member_20 { E e; bool operator==(const W_class_member_20&) const = default; };
 int g() { return W_class_member_20<int>{} == W_class_member_20<int>{} ? 7 : 50; }
 int main() { return g(); }
-//== class_member_23 c++23 7 50
+//== class_member_23 c++23 7 - derived_changed W_class_member_23<int>::operator==(const W_class_member_23<int> &) const::<definition>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace class_member_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -35,7 +31,7 @@ using namespace llvm::sys::class_member_23;
 template<class T> struct W_class_member_23 { E e; bool operator==(const W_class_member_23&) const = default; };
 int g() { return W_class_member_23<int>{} == W_class_member_23<int>{} ? 7 : 50; }
 int main() { return g(); }
-//== class_dependent_20 c++20 7 50
+//== class_dependent_20 c++20 7 - derived_changed W_class_dependent_20<E>::operator==(const W_class_dependent_20<E> &) const::<definition>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace class_dependent_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
@@ -48,7 +44,7 @@ using namespace llvm::sys::class_dependent_20;
 template<class T> struct W_class_dependent_20 { T e; bool operator==(const W_class_dependent_20&) const = default; };
 int g() { return W_class_dependent_20<E>{} == W_class_dependent_20<E>{} ? 7 : 50; }
 int main() { return g(); }
-//== class_dependent_23 c++23 7 50
+//== class_dependent_23 c++23 7 - derived_changed W_class_dependent_23<E>::operator==(const W_class_dependent_23<E> &) const::<definition>
 //-- ../dep.h
 struct E;
 namespace llvm::msys { namespace class_dependent_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
