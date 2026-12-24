@@ -566,7 +566,8 @@ fn first_of_each(rows: &mut Vec<Row>) {
 /// implicit `CXXDeductionGuide`, an on-demand unit (`units::unit_class`)
 /// that no `Ref` names, so no unit of it is written (WP-218).
 fn synthesized_guide(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
+    let guide = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+    let n = ast.decls.get(guide);
     n.kind() == DeclKind::CXXDeductionGuide && n.has(DeclFlags::IMPLICIT)
 }
 
