@@ -385,3 +385,61 @@ int main() { return legacy::run() + g(); }
         }
     }
 }
+
+/// `m.cpp` has no plan and no pre-image: its two directives claim one name.
+/// The comparison can then never cover the database, so nobody is told to
+/// wait for it. `t.cpp` is read as in an open world and named with its own
+/// finding. With one directive the same readers are accepted and published.
+#[test]
+fn wp730_a_reader_without_a_pre_image_ends_the_premise_of_the_others() {
+    let main = |lines: &str| {
+        format!("#include \"a.h\"\n{lines}\nint t();\nint main() {{ return g() + t(); }}\n")
+    };
+    let os = "#pragma once
+namespace legacy { namespace sys {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+} }
+";
+    let own = "#pragma once
+#include \"dep/os.h\"
+namespace legacy { namespace sys {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+} }
+";
+    let others = [
+        (
+            "t.cpp",
+            "#include \"own.h\"\nint t() { legacy::sys::os o; return legacy::sys::P::put(o); }\n",
+        ),
+        (
+            "d.cpp",
+            "#include \"a.h\"\nnamespace legacy { namespace sys { int f() { return 7; } } }\n",
+        ),
+        ("a.h", "namespace legacy { namespace sys { int f(); } }\n"),
+        ("own.h", own),
+        ("dep/os.h", os),
+    ];
+    let options = [ENGINE, &["--from", "legacy::sys", "--to", "legacy::msys"]].concat();
+    let lost = main("using namespace legacy;\nusing namespace sys;\nint g() { return f(); }");
+    let kept = main("int g() { return legacy::sys::f(); }");
+    for standard in STANDARDS {
+        let run = |name, main| {
+            // The text lives as long as the test process, as `Files` asks.
+            let main: &'static str = String::leak(main);
+            migrate(name, standard, &[&[("m.cpp", main)], &others[..]].concat(), &options)
+        };
+        run("pre-image", kept.clone()).publishes(14);
+        let ran = run("no-pre-image", lost.clone());
+        ran.withholds("rejected");
+        let changed = BTreeSet::from(["finding/Changed".to_owned()]);
+        let mut refusing = ran.refusing();
+        refusing.sort();
+        let [m, t] = &refusing[..] else { panic!("{refusing:?}") };
+        assert!(m.0 == "m.cpp" && m.1.contains("map_failed/"), "{m:?}");
+        assert_eq!(t, &("t.cpp".to_owned(), changed));
+        assert!(ran.provisional().is_none(), "{:?}", ran.summary);
+        assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
+    }
+}
