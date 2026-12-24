@@ -193,8 +193,9 @@ class Text$ {{ friend {friend}; int s; public: Text$() : s(7) {{}} }};"
 }
 
 /// Friends whose other names lookup finds in the class, in its base, in the class
-/// around it or in a template head, or that the global namespace holds, or that the
-/// friend declares: the classes, the call and the friend of the image.
+/// around it or in a template head, or that the global namespace holds (also where a
+/// macro of the dependency writes the name), or that the friend declares: the
+/// classes, the call and the friend of the image.
 const PLAIN: &[(&str, &str, &str)] = &[
     ("class Text$ { friend int own<>(Text$ *); #", "own((Text$ *)0)", "legacy::own<>(Text$ *);"),
     (
@@ -235,13 +236,20 @@ class Text$ { friend int h<>(G$); #",
         "legacy::h<>(G$);",
     ),
     (
+        "class Text$;\n}\nstruct Global { typedef legacy::Text$ T; };\nnamespace legacy {
+class Text$ { friend int h<>(GLOBAL); #",
+        "h(Global())",
+        "legacy::h<>(GLOBAL);",
+    ),
+    (
         "class Text$ { friend int any<>(struct Tag$ *); #",
         "any((Tag$ *)0)",
         "legacy::any<>(struct Tag$ *);",
     ),
 ];
 
-const PLAIN_DEP: &str = "namespace legacy {
+const PLAIN_DEP: &str = "#define GLOBAL Global
+namespace legacy {
 template <class V> int h(V) { return typename V::T().s; }
 template <class V> int own(V *) { return V().s; }
 template <class V> int any(V *) { return 7; }
