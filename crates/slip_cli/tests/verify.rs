@@ -215,6 +215,12 @@ impl Fixture {
         self.parse_with(&[])
     }
 
+    /// `slip parse --open-world`: an incomplete run is then `incomplete`,
+    /// 4, where the closed world answers `not verified`, 1.
+    fn parse_open(&self) -> String {
+        self.parse_with(&["--open-world"])
+    }
+
     /// `slip verify --plan <plan> --store store -j 2 <extra>`.
     fn verify(&self, plan: &str, extra: &[&str]) -> Out {
         let mut args = vec!["verify", "--plan", plan, "--store", "store", "-j", "2"];
@@ -517,31 +523,35 @@ fn s7_not_parsed() {
 
 // spec/verify.md §7 `never_parsed`: the pre-image did not parse (its map
 // shard is `diagnosed`) and neither does the post-image; nothing is known
-// to have changed: incomplete, status 4.
+// to have changed: incomplete, status 4. In the closed world, not verified.
 #[test]
 fn s7_never_parsed_is_incomplete() {
     let f = two_units("never-parsed");
     f.both("u1.cpp", "#include \"a.h\"\nint f1() { return h(2) +; }\n");
-    let plan = f.parse();
-    let (out, report) = f.verify_report(&plan, &[]);
-    assert_verdict(&out, &report, "incomplete");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 1, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
-    assert!(out.stderr.starts_with(&format!("slip: never_parsed: {u1}: ")), "{out:?}");
+    for (plan, verdict) in [(f.parse_open(), "incomplete"), (f.parse(), "not_verified")] {
+        let (out, report) = f.verify_report(&plan, &[]);
+        assert_verdict(&out, &report, verdict);
+        assert_eq!(states(&report), [1, 0, 0, 0, 0, 1, 0]);
+        assert!(out.stderr.starts_with(&format!("slip: never_parsed: {u1}: ")), "{out:?}");
+    }
 }
 
 // spec/verify.md §7 `unverifiable`, §5.3 P1: an observer the map phase
 // did not run over has no pre shard. Incomplete, status 4, the reason on
-// standard error.
+// standard error. In the closed world, not verified.
 #[test]
 fn s7_unverifiable_without_a_map_shard() {
     let f = two_units("unverifiable");
-    let plan = f.parse_with(&["--only", "u0.cpp"]);
-    let (out, report) = f.verify_report(&plan, &[]);
-    assert_verdict(&out, &report, "incomplete");
-    assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
-    assert_eq!(out.stderr_lines(), [format!("slip: unverifiable: {u1}: pre-image: no map shard")]);
+    for (world, verdict) in [("--open-world", "incomplete"), ("--closed-world", "not_verified")] {
+        let plan = f.parse_with(&[world, "--only", "u0.cpp"]);
+        let (out, report) = f.verify_report(&plan, &[]);
+        assert_verdict(&out, &report, verdict);
+        assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
+        let said = format!("slip: unverifiable: {u1}: pre-image: no map shard");
+        assert_eq!(out.stderr_lines(), [said]);
+    }
 }
 
 // spec/verify.md §7 `failed`, spec/exec.md §5.4: a worker killed for its
@@ -2170,8 +2180,7 @@ fn g6_route_leaving_the_root_end_to_end() {
             Fixture::text(&f.path("ext/k.h"))
         );
         let (out, report) = f.verify_report(&plan, &img);
-        assert_eq!(out.code(), Some(4), "{out:?}");
-        assert_eq!(out.last_line(), "verdict incomplete", "{out:?}");
+        assert_verdict(&out, &report, "not_verified");
         assert_eq!(states(&report), [0, 0, 0, 0, 1, 0, 0], "{out:?}");
         for (o, main) in &f.observers(&plan) {
             let v = f.shard(&plan, "verify", 0, o).0.verdict.unwrap();
@@ -2960,7 +2969,7 @@ fn wp144_declare_existing_threaded_into_post_mapped() {
 // JSON + text identity across worker counts, and absence when none occurs.
 #[allow(clippy::too_many_lines, reason = "4-TU -j1 vs -j4 determinism probe")]
 #[test]
-fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
+fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence_open_world() {
     let f = Fixture::new("wp180-iii-j1-j4");
     f.write("s/own/types.h", "#pragma once\nnamespace old { struct T { int v; }; }\n");
     f.write("post/own/types.h", "#pragma once\nnamespace fresh { struct T { int v; }; }\n");
@@ -3000,7 +3009,7 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         })
         .collect();
     f.write("cdb.json", &format!("[\n{}\n]\n", cdb.join(",\n")));
-    let plan = f.parse();
+    let plan = f.parse_open();
 
     let mut s = Vec::new();
     let img = image(&f, &mut s);

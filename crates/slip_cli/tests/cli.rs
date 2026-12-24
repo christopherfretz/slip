@@ -299,17 +299,34 @@ fn parse_escapes_paths_and_publishes_a_run_despite_an_excluded_compiler() {
 
 // ----- plan (§8.1) --------------------------------------------------------------
 
-// §8.1: the output lines; the plan is in the store; `dump` of it is JSON
-// that reads back to the same bytes; status 0 with only `not_a_compile`
-// excluded.
+// §8.1: the output lines, which name the closed world unless `--open-world`
+// is given; the plan is in the store; `dump` of it is JSON that reads back to
+// the same bytes; status 0 with only `not_a_compile` excluded.
 #[test]
 fn s8_1_plan_output_store_and_dump() {
     let f = Fixture::new("plan");
     f.clean_project(3);
-    let out = f.slip(&["plan", "--db", "cdb.json", "--store", "store", "-j", "2"]);
+    let plan = |options: &[&str]| {
+        let args = ["plan", "--db", "cdb.json", "--store", "store", "-j", "2"];
+        f.slip(&[&args[..], options].concat())
+    };
+    let default = plan(&[]);
+    assert_eq!(default.code(), Some(0), "{default:?}");
+    let mut expected = vec![
+        format!("plan {}", default.plan_id()),
+        "observers 3".to_owned(),
+        "closed_world true".to_owned(),
+    ];
+    expected.extend(excluded_lines([1, 0, 0, 0, 0, 0]));
+    assert_eq!(default.lines(), expected);
+    // `--closed-world` says what holds without it.
+    assert_eq!(plan(&["--closed-world"]).lines(), expected);
+
+    let out = plan(&["--open-world"]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     let id = out.plan_id();
     assert!(Digest::from_hex(&id).is_some(), "{id}");
+    assert_ne!(id, default.plan_id());
     let mut expected = vec![format!("plan {id}"), "observers 3".to_owned()];
     expected.extend(excluded_lines([1, 0, 0, 0, 0, 0]));
     assert_eq!(out.lines(), expected);
@@ -1254,7 +1271,7 @@ fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
     let code = slip_cli::commands::dispatch(inv, &mut out, &mut err);
     assert_eq!(
         code,
-        std::process::ExitCode::from(slip_cli::status::INCOMPLETE),
+        std::process::ExitCode::from(slip_cli::status::FINDINGS),
         "out={}\nerr={}",
         String::from_utf8_lossy(&out),
         String::from_utf8_lossy(&err)

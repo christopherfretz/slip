@@ -4,6 +4,7 @@
   "closed_world": false,
   "closed_world_effective": false,
   "strict_patterns": false,
+  "world": "open",
   "round": 1,
   "declared": "0202020202020202020202020202020202020202020202020202020202020202",
   "rules": "0303030303030303030303030303030303030303030303030303030303030303",

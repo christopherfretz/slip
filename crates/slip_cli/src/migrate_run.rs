@@ -52,6 +52,7 @@ use slip_refactor::relocate::harness::{
     require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
+use slip_verify::run::world::World;
 
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
@@ -361,10 +362,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
     let (plan, plan_id) = match &a.source {
-        PlanSource::Db(dbs) => {
+        PlanSource::Db { dbs, closed_world } => {
             let mut sink = std::io::sink();
             let (plan, id, _) =
-                commands::build_and_publish(dbs, a.closed_world, a.run.jobs, &store, &mut sink)?;
+                commands::build_and_publish(dbs, *closed_world, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -372,6 +373,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
+    let world = World::of(&plan, selected.iter().map(|o| o.id));
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -2282,7 +2284,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let mut doc = render_summary_json(
             &plan_id,
-            plan.closed_world,
+            &world,
             &placement_report,
             &tool,
             &rule,
@@ -2361,9 +2363,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    let _ = writeln!(out, "{}", world.line());
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
-        gate.skipped_includes.text(&mut lines);
+        gate.skipped_includes.text(&world, &mut lines);
         let _ = out.write_all(lines.as_bytes());
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
@@ -4076,7 +4079,7 @@ fn phase_val(m: &PhaseMetrics) -> Value {
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
-    closed_world: bool,
+    world: &World,
     placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
@@ -4116,7 +4119,10 @@ fn render_summary_json(
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
-        ("closed_world", Value::Bool(closed_world)),
+        ("closed_world", Value::Bool(world.declared)),
+    ]);
+    fields.extend(world.members());
+    fields.extend([
         ("assumptions", pending::assumptions(placement.json())),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),

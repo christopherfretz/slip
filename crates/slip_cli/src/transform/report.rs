@@ -61,6 +61,7 @@ pub fn result_summary(
         if let Some(r) = report {
             let acceptance = r.acceptance();
             let _ = writeln!(out, "{}", acceptance.tier_line());
+            let _ = writeln!(out, "{}", r.world().line());
             if let Some(line) = acceptance.consequence_line() {
                 let _ = writeln!(out, "{line}");
             }

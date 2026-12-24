@@ -928,7 +928,17 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
     };
     let mut out = Vec::new();
     let top = report.as_object().ok_or("the report is not an object")?;
-    for (k, v) in top {
+    // Relocation fixtures in this harness use closed-world plans. A comparison
+    // under another premise, or one that does not say, cannot match their pins.
+    let closed = report.get("closed_world") == Some(&Value::Bool(true));
+    if !closed || report.get("world").and_then(Value::as_str) != Some("closed") {
+        return Err("the relocation fixture requires the closed world".to_owned());
+    }
+    // `closed_world_effective` is false where an observer could not be
+    // compared, which the line `observers` says; the run's tier is that of the
+    // `verdict` and `observers` lines.
+    let said = ["closed_world", "world", "closed_world_effective", "outcome_verdict"];
+    for (k, v) in top.iter().filter(|(k, _)| !said.contains(&k.as_str())) {
         match k.as_str() {
             // Ids, bounds, paths of the work directory, exemptions, the
             // not-verified messages (the `observers` line holds their
@@ -936,9 +946,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             "report" | "plan" | "round" | "declared" | "rules" | "image" | "overlay" | "limit"
             | "locate" | "exemptions" | "not_verified" | "run" | "wall" | "peak_rss"
             | "patterns" => {}
-            // Relocation fixtures in this harness use open plans. A
-            // comparison under another premise cannot match their pins.
-            "closed_world" | "closed_world_effective" | "strict_patterns" => {
+            "strict_patterns" => {
                 if v != &Value::Bool(false) {
                     return Err(format!("the relocation fixture requires `{k}` to be false"));
                 }
@@ -953,7 +961,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                 let o = v.as_object().ok_or("the report: observers")?;
                 let states: Vec<String> = o
                     .iter()
-                    .filter(|(s, _)| s != "plan" && s != "selected")
+                    .filter(|(s, _)| !["plan", "selected", "strict_verified"].contains(&s.as_str()))
                     .filter_map(|(s, n)| Some((s, n.as_u64()?)))
                     .filter(|(_, n)| *n > 0)
                     .map(|(s, n)| format!("{s}={n}"))

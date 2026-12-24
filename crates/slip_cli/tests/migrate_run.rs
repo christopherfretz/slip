@@ -2806,6 +2806,7 @@ fn wp343_run_standard(
     wp343_compile_image_standard(tag, standard, &src, &vfs, tus, &patch_text);
     on_image(&src, &vfs);
     let mut args = os(&["parse", "-j", "1"]);
+    args.extend(options.contains(&"--open-world").then(|| "--open-world".into()));
     for (flag, path) in [
         ("--db", cdb.as_path()),
         ("--store", &verify_store),

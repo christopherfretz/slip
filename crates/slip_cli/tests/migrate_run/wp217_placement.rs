@@ -85,8 +85,8 @@ fn placement_a5_requires_neutrality_in_every_command() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
-        if closed {
-            args.push("--closed-world".into());
+        if !closed {
+            args.push("--open-world".into());
         }
         if requested {
             args.push("--placement-assumptions".into());

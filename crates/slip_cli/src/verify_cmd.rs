@@ -24,6 +24,7 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
+use slip_verify::run::world::World;
 use slip_verify::run::{Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
@@ -258,10 +259,8 @@ pub(crate) fn verify_pass(
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
-    let closed_world = plan.closed_world
-        && !a.strict_patterns
-        && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+    let world = World::of(plan, selected.iter().map(|o| o.id));
+    let closed_world = !a.strict_patterns && world.holds();
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
@@ -270,7 +269,7 @@ pub(crate) fn verify_pass(
     if closed_world {
         worker.args.push("--closed-world".into());
     }
-    push_declared_world(&mut worker.args, plan);
+    push_world(&mut worker.args, &world);
     if let Some(evidence) = &mut evidence {
         let inputs = evidence.inputs.is_some().then(Default::default);
         **evidence = crate::verify_diagnostics::Evidence {
@@ -316,6 +315,7 @@ pub(crate) fn verify_pass(
         &summary,
         pre_round,
         closed_world,
+        world,
     );
     if evidence.is_some() {
         report.enable_ladder_findings();
@@ -369,15 +369,16 @@ pub(crate) fn verify_pass(
     Ok((summary, report))
 }
 
-/// Tells the verify workers that the plan declares its closed world
+/// Tells the verify workers that the run's closed world holds
 /// (`spec/verify.md` §2.1 limit (iii); WP-242).
-pub(crate) fn push_declared_world(args: &mut Vec<OsString>, plan: &slip_model::Plan) {
-    if crate::skipped_includes::declares_closed_world(plan) {
+pub(crate) fn push_world(args: &mut Vec<OsString>, world: &World) {
+    if world.holds() {
         args.push("--closed-world-declared".into());
     }
 }
 
 /// Set up common report policy before the first observer is added.
+#[allow(clippy::too_many_arguments, reason = "what a report's header names")]
 fn report_for_pass(
     a: &VerifyArgs,
     (plan, plan_id): (&slip_model::Plan, Digest),
@@ -386,6 +387,7 @@ fn report_for_pass(
     summary: &pool::Summary,
     pre_round: u64,
     closed_world: bool,
+    world: World,
 ) -> Report {
     let header = Header {
         plan: plan_id,
@@ -401,7 +403,7 @@ fn report_for_pass(
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
-    crate::skipped_includes::tell_left_out(&mut report, plan);
+    report.set_world(world);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
     }

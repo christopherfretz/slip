@@ -50,6 +50,7 @@ pub mod acceptance;
 mod created;
 pub mod migration;
 pub mod skipped_includes;
+pub mod world;
 
 /// The report's format name (§7.1).
 const REPORT: &str = "slip.verify.v1";
@@ -1505,6 +1506,8 @@ pub struct Report {
     /// The skipped includes of read-only files, folded across accepted `ok`
     /// shards (WP-242).
     skipped_includes: Box<skipped_includes::Fold>,
+    /// Which builds this run's answers are for.
+    world: Box<world::World>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
@@ -1631,6 +1634,7 @@ impl Report {
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
             skipped_includes: Box::default(),
+            world: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
@@ -2098,10 +2102,14 @@ impl Report {
         &self.skipped_includes
     }
 
-    /// The plan declares its closed world and left the compile of `file` out
-    /// (`why`), so no skipped include is lifted: the text names it.
-    pub fn closed_world_lacks(&mut self, file: Vec<u8>, why: String) {
-        self.skipped_includes.left_out(file, why);
+    /// Which builds this run's answers are for (`spec/migrate.md` §1.1).
+    pub fn set_world(&mut self, world: world::World) {
+        *self.world = world;
+    }
+
+    /// See [`Self::set_world`].
+    pub fn world(&self) -> &world::World {
+        &self.world
     }
 
     /// Adds what the walk of an observer said of its skipped `#include`s (the
@@ -3814,14 +3822,36 @@ impl Report {
         ])
     }
 
-    /// The JSON document of §7.1.
-    pub fn to_json(&self) -> Value {
+    /// The members of [`Self::to_json`] that say what was compared.
+    fn header_json(&self) -> Vec<(&'static str, Value)> {
         let h = &self.header;
         let image = h
             .image
             .iter()
             .map(|(s, p)| obj(vec![("subject", bytes(s)), ("post", bytes(p))]))
             .collect();
+        let mut members = vec![
+            ("report", Value::Str(REPORT.to_owned())),
+            ("plan", digest(&h.plan)),
+            ("closed_world", Value::Bool(self.pattern_premise.declared)),
+            ("closed_world_effective", Value::Bool(self.closed_world_complete())),
+            ("strict_patterns", Value::Bool(self.pattern_premise.strict)),
+        ];
+        members.extend(self.world.members());
+        members.extend([
+            ("round", uv(h.round)),
+            ("declared", digest(&h.declared)),
+            ("rules", digest(&h.rules)),
+            ("image", Value::Array(image)),
+        ]);
+        if let Some(o) = &self.overlay {
+            members.push(("overlay", digest(&o.id)));
+        }
+        members
+    }
+
+    /// The JSON document of §7.1.
+    pub fn to_json(&self) -> Value {
         let outcome = self.outcome_observers();
         let not_verified = self.not_verified_json();
         let exemptions = self
@@ -3839,20 +3869,8 @@ impl Report {
                 obj(m)
             })
             .collect();
-        let mut members = vec![
-            ("report", Value::Str(REPORT.to_owned())),
-            ("plan", digest(&h.plan)),
-            ("closed_world", Value::Bool(self.pattern_premise.declared)),
-            ("closed_world_effective", Value::Bool(self.closed_world_complete())),
-            ("strict_patterns", Value::Bool(self.pattern_premise.strict)),
-            ("round", uv(h.round)),
-            ("declared", digest(&h.declared)),
-            ("rules", digest(&h.rules)),
-            ("image", Value::Array(image)),
-        ];
-        if let Some(o) = &self.overlay {
-            members.push(("overlay", digest(&o.id)));
-        }
+        let h = &self.header;
+        let mut members = self.header_json();
         members.extend([
             ("limit", uv(h.limit)),
             ("locate", uv(h.locate)),
@@ -4860,6 +4878,7 @@ impl Report {
             self.closed_world_complete(),
             self.pattern_premise.strict
         );
+        let _ = writeln!(out, "{}", self.world.line());
         let _ = writeln!(out, "round {}", h.round);
         let _ = writeln!(out, "declared {} rules {}", h.declared, h.rules);
         if let Some(o) = &self.overlay {
@@ -5356,7 +5375,7 @@ impl Report {
     /// ([`skipped_includes::Fold::text`], WP-242), and, when not 0, the
     /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
-        self.skipped_includes.text(out);
+        self.skipped_includes.text(&self.world, out);
         if self.cmdline_once_guard_skips > 0 {
             let _ = writeln!(
                 out,

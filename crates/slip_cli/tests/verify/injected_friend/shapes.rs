@@ -263,7 +263,7 @@ fn an_older_store_is_not_an_image_without_the_friend() {
     let mut args = image(&f, &mut roots);
     args.extend(["--declared", "d.decl"]);
     let (out, second) = f.verify_report(&plan, &args);
-    assert_verdict(&out, &second, "incomplete");
+    assert_verdict(&out, &second, "not_verified");
     assert_eq!(u64_at(&second, "observers.failed"), 3, "{out:?}");
     for state in ["verified", "unchanged", "verified_by_outcome"] {
         assert_eq!(u64_at(&second, &format!("observers.{state}")), 0, "{state} {out:?}");

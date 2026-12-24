@@ -219,7 +219,9 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
     let (plan, id, plan_code) = match &a.source {
-        PlanSource::Db(dbs) => build_and_publish(dbs, false, a.run.jobs, &store, out)?,
+        PlanSource::Db { dbs, closed_world } => {
+            build_and_publish(dbs, *closed_world, a.run.jobs, &store, out)?
+        }
         PlanSource::Plan(x) => {
             let (plan, id) = load_plan_for_kiln(&store, x)?;
             let _ = writeln!(out, "plan {id}");

@@ -21,8 +21,8 @@ fn check(c: &Case) {
     for (case, pre, post, verdict, state) in [
         ("clean", &good, &good, "verified", "verified"),
         ("post", &good, &bad, "not_verified", "not_parsed"),
-        ("pre", &bad, &good, "incomplete", "unverifiable"),
-        ("both", &bad, &other, "incomplete", "never_parsed"),
+        ("pre", &bad, &good, "not_verified", "unverifiable"),
+        ("both", &bad, &other, "not_verified", "never_parsed"),
     ] {
         let f = Fixture::new(&format!("wp504-{label}-{case}"));
         f.write("s/r.cpp", pre);
@@ -70,7 +70,7 @@ fn wp504_diagnosed_trees_skip_the_digest_stack_check() {
         &plan,
         &["--root", &Fixture::text(&f.path("s")), "--post", &Fixture::text(&f.path("post"))],
     );
-    assert_verdict(&out, &report, "incomplete");
+    assert_verdict(&out, &report, "not_verified");
     assert_eq!(u64_at(&report, "observers.never_parsed"), 1, "{out:?}");
     let id = f.observers(&plan)[0].0;
     for phase in ["map", "verify"] {
@@ -93,7 +93,7 @@ fn wp504_diagnosed_overlay_reports_the_error_on_a_small_stack() {
     let store = Store::open(&f.path("store"), Access::Shared).unwrap();
     let (overlay_id, _) = wp504_overlay::publish(&store, &path, &pre, &post);
     let (out, report) = f.verify_report(&plan, &["--overlay", &overlay_id.to_string()]);
-    assert_verdict(&out, &report, "incomplete");
+    assert_verdict(&out, &report, "not_verified");
     assert_eq!(u64_at(&report, "observers.never_parsed"), 1, "{out:?}");
     let (shard, _) = f.shard(&plan, "verify", 0, &f.observers(&plan)[0].0);
     assert_eq!(shard.binding.unwrap().overlay, Some(overlay_id));

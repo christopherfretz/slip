@@ -678,7 +678,7 @@ is a **dependency entity** if
   own build uses different flags and the group hides declarations itself
   (`wp180_fr3_command_line_macros_are_a_named_limit`,
   `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). WA-1
+  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes_open_world`). WA-1
   of WP-216's review, a `-D` that reaches an inclusion's condition
   through a `#define` made in a group it governs (`#ifdef CMD_A` /
   `#define DEP_NO_OWN 1` / `#endif` / `#ifndef DEP_NO_OWN` / `#include
@@ -6360,7 +6360,7 @@ whose condition (or an earlier branch) reads one may be taken in the
 dependency's build (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
+`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes_open_world`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
 command-line macro hit (`SF-F1`, `f01`, `f01b`; a read of an evented
 name or of `__COUNTER__` in a judged group, `WA-g1`, `g06a`, `g06c`,
 `h01`–`h03b`, `h08`, is refused by §2.1 (d), (f); excluding

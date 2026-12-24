@@ -1255,7 +1255,9 @@ fn execute_run(
         if generated.is_some() { &layout.dir } else { &layout.src }.into(),
     ];
     if opts.closed_world {
-        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
+        m_args.push("--placement-assumptions".into());
+    } else {
+        m_args.push("--open-world".into());
     }
     if opts.assert_flatten_i4 {
         m_args.push("--assert-flatten-i4".into());
@@ -1694,7 +1696,7 @@ fn execute_run(
                 .map_err(|err| format!("cannot open migration store: {err}"))?;
             parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
         } else {
-            parse_args.extend(["--db".into(), database.into()]);
+            parse_args.extend(["--open-world".into(), "--db".into(), database.into()]);
         }
         for p in owned {
             parse_args.extend(["--owned".into(), p.into()]);

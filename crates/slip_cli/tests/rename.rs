@@ -133,7 +133,13 @@ impl Tree {
 
     /// A plan of `cdb.json` in `store`; its id.
     fn plan(&self, store: &str) -> String {
-        let out = self.slip(&["plan", "--db", "cdb.json", "--store", store]);
+        self.plan_with(store, &[])
+    }
+
+    /// [`Tree::plan`] with more options.
+    fn plan_with(&self, store: &str, options: &[&str]) -> String {
+        let args = ["plan", "--db", "cdb.json", "--store", store];
+        let out = self.slip(&[&args[..], options].concat());
         assert_eq!(out.code(), Some(0), "{out:?}");
         out.value("plan").unwrap().to_owned()
     }
@@ -251,6 +257,7 @@ fn summary(written: &str) -> Vec<String> {
         "verify: verified 2, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, \
          never_parsed 0, failed 0",
         "tier strict: strict 2, by_outcome 0, not_accepted 0",
+        "world: closed",
         "agreement: stale 0, unused rules 0",
         "spellings: passed 1, failed 0",
         "residue: dependent 0, not_compiled 0, not_planned 0; mentions 0",
@@ -292,7 +299,8 @@ fn s10_5_rename_with_db_prints_the_plan_lines_first() {
     let forms = out.forms();
     assert_eq!(forms[0], "plan <id>");
     assert_eq!(forms[1], "observers 2");
-    assert_eq!(forms[8..], summary("")[..], "{out:?}");
+    assert_eq!(forms[2], "closed_world true");
+    assert_eq!(forms[9..], summary("")[..], "{out:?}");
 }
 
 // §7.2: `--patch` writes the patch and leaves the tree.
@@ -2430,11 +2438,11 @@ fn wp290_limit_line<'a>(stdout: &'a str, cause: &str, main: &str) -> &'a str {
 /// under a namespace rule it still is: `ownership_observers.rs`
 /// `wp180_fr4_*` and `wp290_fr4_namespace_rule_beside_a_rename_rule_still_blocks`.)
 #[test]
-fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
+fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause_open_world() {
     const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
                          unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
-    let plan = t.plan("store");
+    let plan = t.plan_with("store", &["--open-world"]);
     let before = t.snapshot();
     let out = rename(&t, &plan, &["--readonly", "src/dep"]);
     assert_eq!(out.code(), Some(0), "{out:?}");
@@ -2491,11 +2499,18 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
 /// (`spec/landed/verify/WP-242.md`), with or without a command line that
 /// names the macro. `slip rename --write` renames `owned::f`, the run is
 /// verified, and the limit line names the include `dep/dep.h:2:1` and
-/// `b.cpp`; `slip apply` of the stored result prints the same line.
+/// `b.cpp`; `slip apply` of the stored result prints the same line. In the
+/// closed world the include is listed and no limit is printed.
 #[test]
 fn wp290_rename_dep_with_our_api_prints_the_limit() {
-    for flags in ["-DDEP_WITH_OUR_API -UDEP_WITH_OUR_API", ""] {
-        let name = if flags.is_empty() { "wp290-dep-api-plain" } else { "wp290-dep-api-cmd" };
+    const CMD: &str = "-DDEP_WITH_OUR_API -UDEP_WITH_OUR_API";
+    const OPEN: &[&str] = &["--open-world"];
+    for (name, flags, options) in [
+        ("wp290-dep-api-cmd", CMD, OPEN),
+        ("wp290-dep-api-plain", "", OPEN),
+        ("wp290-dep-api-cmd-closed", CMD, &[]),
+        ("wp290-dep-api-plain-closed", "", &[]),
+    ] {
         let t = Tree::new(name);
         t.write("src/owned/api.h", "#pragma once\nnamespace owned { int f(int); }\n");
         t.write("src/a.cpp", "#include \"owned/api.h\"\nint owned::f(int x) { return x + 1; }\n");
@@ -2516,7 +2531,7 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
             })
             .collect();
         t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
-        let plan = t.plan("store");
+        let plan = t.plan_with("store", options);
         let out = t.slip(&[
             "rename",
             "--plan",
@@ -2552,9 +2567,14 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
             "--store",
             "store",
         ]);
+        assert!(out.stdout.contains("skipped include \"../owned/api.h\" at "), "{}", out.stdout);
+        if options.is_empty() {
+            assert!(!out.stdout.contains("limit open_configuration at "), "{}", out.stdout);
+            assert!(!app.stdout.contains("limit open_configuration at "), "{}", app.stdout);
+            continue;
+        }
         let limit = wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
         assert_eq!(wp290_limit_line(&app.stdout, SKIPPED_INCLUDE, "src/b.cpp"), limit);
-        assert!(out.stdout.contains("skipped include \"../owned/api.h\" at "), "{}", out.stdout);
         // It bars nothing, so no way out is offered.
         assert!(!out.stdout.contains("--closed-world"), "{}", out.stdout);
     }
@@ -2562,19 +2582,46 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
 
 /// WP-242: `slip rename` checks its image under the closed world the plan
 /// declares, where the skipped include of an owned header is only listed.
-/// Under a plan without it the same include is a limit of the run.
+/// Under a plan without it, and where the run does not select every command,
+/// the same include is a limit of the run.
 #[test]
 fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
-    for (name, closed, answer) in [
-        ("wp242-rename-closed", true, "closed world declared"),
-        ("wp242-rename-open", false, "limit open_configuration"),
+    for (name, options, only, answer, world) in [
+        ("wp242-rename-closed", &[][..], &[][..], "closed world", "closed"),
+        ("wp242-rename-open", &["--open-world"], &[], "limit open_configuration", "open"),
+        (
+            "wp242-rename-selected",
+            &[],
+            &["--only", "/a.cpp", "--only", "/b.cpp"],
+            "limit open_configuration",
+            "open; 1 of 3 command(s) of the database not selected, the first ",
+        ),
     ] {
         let t = wp180_rename_f_tree(name, "-DDEP_NO_F", false);
-        let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
-        args.extend(closed.then_some("--closed-world"));
-        let plan = t.slip(&args);
-        let out = rename(&t, plan.value("plan").unwrap(), &["--readonly", "src/dep"]);
-        assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+        if !only.is_empty() {
+            t.write("src/c.cpp", "int c;\n");
+            let db = std::fs::read_to_string(t.path("cdb.json")).unwrap();
+            let (dir, last) = (t.root.display(), db.trim_end().strip_suffix("\n]").unwrap());
+            t.write(
+                "cdb.json",
+                &format!(
+                    "{last},\n{{\"directory\": \"{dir}\", \"file\": \"src/c.cpp\", \
+                     \"command\": \"clang++ -std=c++17 -c src/c.cpp\"}}\n]\n"
+                ),
+            );
+        }
+        let plan = t.slip(&[&["plan", "--db", "cdb.json", "--store", "store"], options].concat());
+        let plan = plan.value("plan").unwrap();
+        let out = rename(&t, plan, &[&["--readonly", "src/dep"], only].concat());
+        if only.is_empty() {
+            assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+        }
+        let world = if only.is_empty() {
+            format!("world: {world}")
+        } else {
+            format!("world: {world}{}", t.path("src/c.cpp").display())
+        };
+        assert!(out.stdout.lines().any(|l| l == world), "{world}: {}", out.stdout);
         let said = out.stdout.lines().find(|l| l.starts_with("skipped include "));
         let said = said.unwrap_or_else(|| panic!("{}", out.stdout));
         assert!(said.ends_with(&format!(": {answer}")), "{said}");
@@ -2583,15 +2630,15 @@ fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
 
 /// WP-290: `slip apply` names `ownership pending <n>` as a cause only under
 /// a namespace rule (`spec/edits.md` §10.5). The witness of
-/// [`wp180_sf_e3_and_ne2_rename_witness_pending_names_cause`] with `a.cpp`'s
+/// [`wp180_sf_e3_and_ne2_rename_witness_pending_names_cause_open_world`] with `a.cpp`'s
 /// edits dropped: `not_verified` for `a.cpp` alone; `check` and `apply`
 /// name no pending cause, and both print the limit line.
 #[test]
-fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
+fn wp290_apply_names_no_pending_cause_without_a_namespace_rule_open_world() {
     const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
                          unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp290-apply-cause", "", true);
-    let plan = t.plan("store");
+    let plan = t.plan_with("store", &["--open-world"]);
     let ren = rename(&t, &plan, &["--readonly", "src/dep"]);
     assert_eq!(last_state(&ren), Some("verified"), "{ren:?}");
     let mut set = edit_set(&t, "store", &ren.id("edits"));
@@ -2626,9 +2673,9 @@ fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
 /// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
 /// rename without cmdline-hidden read-only skipped groups.
 #[test]
-fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
+fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes_open_world() {
     let t = wp180_rename_f_tree("wp180-wa-e1-cmdline", "-DDEP_NO_F=1", false);
-    let plan = t.plan("store");
+    let plan = t.plan_with("store", &["--open-world"]);
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
     // WP-290: without a namespace rule the pending cause is the limit
@@ -2671,7 +2718,7 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     c.write("src/dep/dep.h", "int dep_other();\n");
     c.write("src/b.cpp", "#include \"dep/dep.h\"\nint g() { return dep_other(); }\n");
     c.db(&["src/a.cpp", "src/b.cpp"]);
-    let cplan = c.plan("store");
+    let cplan = c.plan_with("store", &["--open-world"]);
     let crep = c.path("report.json");
     let cout = rename(&c, &cplan, &["--readonly", "src/dep", "--report", crep.to_str().unwrap()]);
     assert_eq!(cout.code(), Some(0), "{cout:?}");
@@ -2693,10 +2740,19 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
 /// target and its readers (through `transform/report.rs::details`), and stay
 /// verified, as the limit `open_configuration` bars nothing under a rename
 /// rule. `dep/dep.h`'s `#if __cplusplus < 201103L` group reads no macro of
-/// the command line.
+/// the command line. In the closed world both only list it.
 #[test]
 fn rename_and_check_name_the_skipped_include_of_an_owned_file() {
-    let t = wp180_rename_f_tree("skipped-include-named", "", false);
+    name_the_skipped_include("skipped-include-named", &["--open-world"]);
+    name_the_skipped_include("skipped-include-named-closed", &[]);
+}
+
+/// [`rename_and_check_name_the_skipped_include_of_an_owned_file`] of the
+/// plan that `slip plan` writes with `options`.
+fn name_the_skipped_include(name: &str, options: &[&str]) {
+    let t = wp180_rename_f_tree(name, "", false);
+    let open = !options.is_empty();
+    let answer = if open { "limit open_configuration" } else { "closed world" };
     t.write(
         "src/dep/dep.h",
         "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
@@ -2706,20 +2762,24 @@ fn rename_and_check_name_the_skipped_include_of_an_owned_file() {
         let at = |rel: &str| t.root.join(rel).display().to_string();
         let want = format!(
             "skipped include \"../h.h\" at {}:2:1 names owned {} in 1 observer(s) (first {}): \
-             limit open_configuration",
+             {answer}",
             at("src/dep/dep.h"),
             at("src/h.h"),
             at("src/b.cpp"),
         );
         assert!(out.lines().any(|l| l == want), "{want}\n{out}");
     };
-    let plan = t.plan("store");
+    let plan = t.plan_with("store", options);
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     line(&out.stdout);
-    wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
+    if open {
+        wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
+    } else {
+        assert!(!out.stdout.contains("limit open_configuration at "), "{}", out.stdout);
+    }
     assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
     assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
     let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();

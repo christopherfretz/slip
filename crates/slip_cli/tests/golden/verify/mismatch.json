@@ -1,9 +1,10 @@
 {
   "report": "slip.verify.v1",
   "plan": "<id>",
-  "closed_world": false,
-  "closed_world_effective": false,
+  "closed_world": true,
+  "closed_world_effective": true,
   "strict_patterns": false,
+  "world": "closed",
   "round": 0,
   "declared": "<id>",
   "rules": "<id>",
@@ -27,7 +28,8 @@
     "never_parsed": 0,
     "failed": 0,
     "indeterminate_only": 0,
-    "verified_by_outcome": 0
+    "verified_by_outcome": 0,
+    "strict_verified": 1
   },
   "findings": {
     "total": 1,
@@ -104,5 +106,6 @@
       "keys": 1
     }
   ],
+  "outcome_verdict": "not_verified",
   "run": "<root>/store/runs/<id>/verify.0.<ns>.run"
 }

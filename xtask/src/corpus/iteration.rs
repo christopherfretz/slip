@@ -22,6 +22,7 @@ use slip_model::declared::Declared;
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
+use slip_verify::run::world::World;
 use slip_verify::run::{Header, MapShard, Report};
 
 /// Fixed field value written on every iteration run line and record.
@@ -286,6 +287,7 @@ pub fn read_tool_judge_report(
     // which `verify_pass` (`verify_cmd.rs`) never requests the closed-world
     // pattern premise (`requested = false`).
     report.set_pattern_premise(plan.closed_world, false, true);
+    report.set_world(World::of(plan, selected.iter().map(|o| o.id)));
     report.overlay(ov_id, &overlay);
 
     let positions: BTreeMap<Digest, u64> =

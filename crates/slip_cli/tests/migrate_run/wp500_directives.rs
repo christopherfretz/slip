@@ -5,8 +5,15 @@ use super::*;
 
 const SPARE: &str = "namespace legacy {int spare(){return 42;}}\n";
 
-fn published(root: &Path, summary: &Value, files: &[&str]) -> String {
-    assert_eq!(summary.get("closed_world"), Some(&Value::Bool(false)));
+/// Runs `check` in the closed world, with no option, and in the open one.
+fn in_both_worlds(check: impl Fn(&[&str])) {
+    check(&["--site-ladders"]);
+    check(&["--site-ladders", "--open-world"]);
+}
+
+fn published(root: &Path, summary: &Value, files: &[&str], options: &[&str]) -> String {
+    let closed = !options.contains(&"--open-world");
+    assert_eq!(summary.get("closed_world"), Some(&Value::Bool(closed)));
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
     assert!(rows(summary, "frozen_observers").is_empty());
     let gate = rows(summary, "rounds")[0].get("publication").unwrap();
@@ -31,6 +38,10 @@ fn published(root: &Path, summary: &Value, files: &[&str]) -> String {
 
 #[test]
 fn wp500_unqualified_calls_reach_a_mover_and_a_stayer_in_the_same_namespace() {
+    in_both_worlds(unqualified_calls);
+}
+
+fn unqualified_calls(options: &[&str]) {
     let root = test_root("wp500-staying-name");
     let source = "#include \"inner.h\"\nusing namespace legacy;\nusing namespace legacy::inner;\nint bad() { return moving() + keep(); }\n";
     let header = "namespace legacy { namespace inner { inline int moving(){return 4;} inline int keep(){return 5;} } }\n";
@@ -40,9 +51,9 @@ fn wp500_unqualified_calls_reach_a_mover_and_a_stayer_in_the_same_namespace() {
         source,
         "stay legacy::inner::keep\n",
         &[("inner.h", header), ("c.cpp", SPARE)],
-        &["--site-ladders"],
+        options,
     );
-    let patch = published(&root, &summary, &["m.cpp", "c.cpp"]);
+    let patch = published(&root, &summary, &["m.cpp", "c.cpp"], options);
     assert!(
         patch.contains("+using namespace legacy::inner; using namespace ::acme::inner;"),
         "{patch}"
@@ -74,6 +85,10 @@ fn wp500_unqualified_calls_reach_a_mover_and_a_stayer_in_the_same_namespace() {
 /// the move. The diagnostic must offer both visible views in source order.
 #[test]
 fn wp500_bare_directive_retries_staying_then_moved_at_rung_one() {
+    in_both_worlds(bare_directive);
+}
+
+fn bare_directive(options: &[&str]) {
     let root = test_root("wp500-bare");
     let source = r#"namespace acme { struct Box {}; }
 using namespace acme;
@@ -89,7 +104,7 @@ int x=keep();
         source,
         "stay legacy::inner2::keep\n",
         &[("inner.h", header)],
-        &["--site-ladders"],
+        options,
     );
     let ladder = report(&summary);
     let [first, _] = rows(ladder, "blame") else { panic!("one retry: {ladder:?}") };
@@ -108,7 +123,7 @@ int x=keep();
             && get_u64(s, "lo") == Some(lo)
             && get_u64(s, "rung") == Some(1)
     }));
-    let patch = published(&root, &summary, &["m.cpp"]);
+    let patch = published(&root, &summary, &["m.cpp"], options);
     assert!(
         patch.contains("+using namespace ::legacy::inner2; using namespace ::acme::inner2;\n"),
         "{patch}"

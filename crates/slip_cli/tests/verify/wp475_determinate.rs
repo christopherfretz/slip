@@ -208,9 +208,9 @@ fn wp475_failed_mem_initializer_never_proves_an_empty_list() {
     for (label, pre, post, verdict, state) in [
         ("empty", EMPTY, EMPTY, "verified", "verified"),
         ("bad-post", EMPTY, BAD, "not_verified", "not_parsed"),
-        ("bad-pre", BAD, EMPTY, "incomplete", "unverifiable"),
-        ("bad-both", BAD, OTHER, "incomplete", "never_parsed"),
-        ("bad-same", BAD, BAD, "incomplete", "never_parsed"),
+        ("bad-pre", BAD, EMPTY, "not_verified", "unverifiable"),
+        ("bad-both", BAD, OTHER, "not_verified", "never_parsed"),
+        ("bad-same", BAD, BAD, "not_verified", "never_parsed"),
     ] {
         let f = Fixture::new(&format!("wp475-iv2-{label}"));
         f.write("s/r.cpp", pre);

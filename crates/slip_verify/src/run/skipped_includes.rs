@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use slip_model::json::Value;
 use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 
+use super::world::World;
 use super::{TEXT_MAX, bytes, obj, path, text, uv};
 
 /// Skipped includes of read-only files that name an owned or rebuilt file, or
@@ -32,7 +33,7 @@ pub enum Answer {
     /// The same where no rule matched a key and none is a namespace rule: the
     /// limit `open_configuration` (§9.3).
     Limit,
-    /// The run declares its closed world.
+    /// The run's closed world holds.
     ClosedWorld,
 }
 
@@ -41,7 +42,7 @@ impl Answer {
         match self {
             Answer::Refused => "refused",
             Answer::Limit => "limit open_configuration",
-            Answer::ClosedWorld => "closed world declared",
+            Answer::ClosedWorld => "closed world",
         }
     }
 }
@@ -67,9 +68,6 @@ pub struct Fold {
     read: BTreeSet<Vec<u8>>,
     /// The plan positions of the observers one refuses.
     refused_observers: BTreeSet<u64>,
-    /// The first compile the plan left out though it declares its closed
-    /// world, which therefore does not hold: its file, and why.
-    left_out: Option<(Vec<u8>, String)>,
 }
 
 impl Fold {
@@ -105,11 +103,6 @@ impl Fold {
         if !self.read.contains(&*file) {
             self.read.insert(file.into_owned());
         }
-    }
-
-    /// See the field.
-    pub(super) fn left_out(&mut self, file: Vec<u8>, why: String) {
-        self.left_out = Some((file, why));
     }
 
     /// Nothing to report.
@@ -151,7 +144,7 @@ impl Fold {
     /// The `skipped include` lines of §9.4: one per include that names an
     /// owned file, at most [`TEXT_MAX`], the refusing ones first; the two
     /// ways out when one refuses; then the counts that refuse nothing.
-    pub fn text(&self, out: &mut String) {
+    pub fn text(&self, world: &World, out: &mut String) {
         for ((answer, x), readers) in self.named.iter().take(TEXT_MAX) {
             let at = if x.line == 0 {
                 "an unknown place".to_owned()
@@ -183,22 +176,23 @@ impl Fold {
                 self.refused_observers.len(),
             );
         }
-        if let Some((file, why)) = self.left_out.as_ref().filter(|_| self.refused()) {
+        let lacks = world.lacks();
+        if self.refused() && lacks.is_empty() {
+            out.push_str(
+                "skipped include: a build of the read-only file with other flags may read \
+                 owned code. If every build that uses these files is in the run, leave out \
+                 `--open-world`: the closed world says that no other build exists. If that \
+                 library's own build is not in the \
+                 run, put it there first.\n",
+            );
+        } else if self.refused() {
             let _ = writeln!(
                 out,
                 "skipped include: a build of the read-only file with other flags may read \
-                 owned code. The closed world is declared (`--closed-world`) and does not hold: \
-                 the run leaves out the compile of {} ({why}). Give the run a command for it \
-                 that Slip can read, or take the entry out of the database.",
-                path(file),
-            );
-        } else if self.refused() {
-            out.push_str(
-                "skipped include: a build of the read-only file with other flags may read \
-                 owned code. If every build that uses these files is in the run, declare the \
-                 closed world: `--closed-world` says that no other build exists. If that \
-                 library's own build is not in the \
-                 run, put it there first.\n",
+                 owned code, and the closed world does not hold: {}. Let the run read every \
+                 command of the database (no `--only` or `--limit`, each command one that Slip \
+                 can read), or take the entry out of the database.",
+                lacks.join("; "),
             );
         }
         let unread = self.unread_files().count();

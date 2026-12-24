@@ -71,10 +71,10 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Build or load the plan quietly (stdout is reserved for the survey report).
     let (plan, plan_id) = match &a.source {
-        PlanSource::Db(dbs) => {
+        PlanSource::Db { dbs, closed_world } => {
             let mut sink = std::io::sink();
             let (plan, id, _) =
-                commands::build_and_publish(dbs, false, a.run.jobs, &store, &mut sink)?;
+                commands::build_and_publish(dbs, *closed_world, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
