@@ -10,6 +10,7 @@
 //! one of each family at C++17 and C++23 too.
 
 use super::failed_lookup_programs::{self as programs, Program, ROW, VERIFIED};
+use super::zz_known_forms;
 use super::{Fixture, declare, get, image, oracle, proc, run_bounded, str_at, u64_at};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -282,4 +283,19 @@ fn one_program_of_each_family_ends_the_same_at_the_other_standards() {
     for standard in ["c++17", "c++23"] {
         check_at(standard, "families", &programs, TWO_MOVES);
     }
+}
+
+#[test]
+fn zz_forms_behind_a_failed_operand_in_the_destination_are_verified() {
+    check("zz-operand", &zz_known_forms::behind_a_failed_operand_in_the_destination(), MOVE);
+}
+
+#[test]
+fn zz_forms_declared_behind_an_attempt_of_its_own_are_verified() {
+    check("zz-later", &zz_known_forms::declared_behind_an_attempt_of_its_own(), MOVE);
+}
+
+#[test]
+fn zz_forms_with_an_explicit_constructor_are_verified() {
+    check("zz-explicit", &zz_known_forms::explicit_constructor(), MOVE);
 }

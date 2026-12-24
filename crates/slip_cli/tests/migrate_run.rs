@@ -3656,3 +3656,6 @@ mod wp526_engine;
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
+
+#[path = "common/zz_known_forms.rs"]
+mod zz_known_forms;

@@ -139,3 +139,20 @@ fn a_right_image_is_not_published_if_a_dependency_opens_the_destination() {
     assert_eq!(programs.len(), sample.len());
     check("right", &programs);
 }
+
+#[test]
+fn zz_forms_behind_a_failed_operand_in_the_destination_are_published() {
+    check("zz-operand", &zz_known_forms::behind_a_failed_operand_in_the_destination());
+}
+
+#[test]
+fn zz_forms_declared_behind_an_attempt_of_its_own_are_published() {
+    check("zz-later", &zz_known_forms::declared_behind_an_attempt_of_its_own());
+}
+
+#[test]
+fn zz_forms_with_an_explicit_constructor_are_published() {
+    // The first program of a set runs at C++17 too, which has no `requires`.
+    let programs = zz_known_forms::explicit_constructor();
+    check("zz-explicit", &programs[1..]);
+}
