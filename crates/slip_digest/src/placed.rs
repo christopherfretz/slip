@@ -19,13 +19,15 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 
 /// What `st`, no `DeclStmt`, declares inside itself, in the order declared.
-/// Empty where a module image restored `st`.
-pub(crate) fn in_statement(ast: &Ast, st: StmtId) -> Vec<DeclId> {
+/// `None` for nothing, so that nothing is written for it; also where a module
+/// image restored `st`.
+pub(crate) fn in_statement(ast: &Ast, st: StmtId) -> Option<Vec<DeclId>> {
     #[cfg(test)]
     if tests::OFF.with(std::cell::Cell::get) {
-        return Vec::new();
+        return None;
     }
-    ast.stmt_declared_classes(st).map_or(Vec::new(), |l| with_bodies(ast, l))
+    let placed = with_bodies(ast, ast.stmt_declared_classes(st).ok()?);
+    (!placed.is_empty()).then_some(placed)
 }
 
 /// The declarations of the `DeclStmt` `st`, in the order declared; `own`
@@ -205,10 +207,10 @@ pub(crate) mod tests {
         assert!(ast.stmt_lexical_decls(decl).is_err() && ast.stmt_declared_classes(other).is_err());
         assert_eq!(super::declarations(&ast, decl, vec![own]), [own]);
         assert_eq!(super::in_declaration(&ast, decl, &[own]), []);
-        assert_eq!(super::in_statement(&ast, other), []);
+        assert_eq!(super::in_statement(&ast, other), None);
         let (decl, other, own, in_decl, in_other) = lists[1];
         assert_eq!(super::declarations(&ast, decl, vec![own]), [own, in_decl]);
         assert_eq!(super::in_declaration(&ast, decl, &[own]), [in_decl]);
-        assert_eq!(super::in_statement(&ast, other), [in_other]);
+        assert_eq!(super::in_statement(&ast, other), Some(vec![in_other]));
     }
 }

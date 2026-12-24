@@ -182,8 +182,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> Option<StmtId> {
     // The classes first declared inside the statement (§6 "Placed classes"),
     // before its rows, whose types name them. A `DeclStmt` has them in its
     // list.
-    let placed = crate::placed::in_statement(w.ast, st);
-    if !placed.is_empty() {
+    if let Some(placed) = crate::placed::in_statement(w.ast, st) {
         s.uv(u64::from(walk_row::PLACED)).count(placed.len());
         for d in placed {
             crate::local::write_decl(w, s, d);

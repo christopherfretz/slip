@@ -2497,8 +2497,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         s.uv(DOMAIN_STMT);
         // The classes first declared inside the statement have no node: they
         // are written in the statement's (`digest-kinds.md` §6).
-        if kind != StmtKind::DeclStmt {
-            let placed = crate::placed::in_statement(ast, st);
+        if kind != StmtKind::DeclStmt
+            && let Some(placed) = crate::placed::in_statement(ast, st)
+        {
             crate::local::write_placed(self.w, &mut s, &placed);
         }
         s.tag(stmt_kind::row(&kind));
