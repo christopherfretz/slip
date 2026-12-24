@@ -554,6 +554,9 @@ pub struct MigrateRunArgs {
 #[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct WorkerArgs {
     pub closed_world: bool,
+    /// `--closed-world-declared`: the plan declares its closed world,
+    /// whichever observers the verify phase selected (WP-242).
+    pub closed_world_declared: bool,
     pub worker_jobs: u64,
     pub worker_stack: u64,
     /// `--findings`: `limit` of every verify job the worker serves.
@@ -677,6 +680,7 @@ const FLAGS: &[&str] = &[
     "--strict-strings",
     "--strict-patterns",
     "--closed-world",
+    "--closed-world-declared",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
     "--assert-flatten-i4",
@@ -1810,11 +1814,13 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--migrate-pre",
             "--closed-world",
+            "--closed-world-declared",
             "--start-up-census",
         ],
         &[
             "--survey-cover-records",
             "--closed-world",
+            "--closed-world-declared",
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
@@ -1878,6 +1884,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
+        closed_world_declared: values.flag("--closed-world-declared"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
