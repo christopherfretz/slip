@@ -68,6 +68,20 @@ impl Refusals {
         }
     }
 
+    /// What the refusals of a name that no plan writes would keep back.
+    pub(super) fn named(&self, at: &Site) -> impl Iterator<Item = Digest> + '_ {
+        let (path, lo, ..) = coordinates(at);
+        let refused = self.0.get(path).and_then(|file| file.get(&lo));
+        refused.into_iter().flat_map(|refused| refused.named.iter().copied())
+    }
+
+    /// What is in the openings of a file that keep their text for a stayer.
+    pub(super) fn beside_stayers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
+        let rows = self.0.get(path).into_iter().flat_map(BTreeMap::values);
+        rows.filter(|row| row.why.iter().any(|why| why.starts_with("stay_not_honoured")))
+            .flat_map(|row| row.named.iter().copied())
+    }
+
     /// The refusals of an opening. They are at its first token or its name.
     fn of<'a>(&'a self, opening: &'a Unwritten) -> impl Iterator<Item = &'a Refused> {
         let root = opening.root;

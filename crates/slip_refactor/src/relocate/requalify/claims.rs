@@ -683,6 +683,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 .map_err(|defect| format!("requalify: {defect}"))
                 .map(|proof| proof.as_ref().and_then(retained::PlanSession::for_keep_verdict))
         };
+        // Throwaway: why there is no split session: `refused` for the destination
+        // that is open already, `absent` for want of one beside such a
+        // destination, `None` where there is one or the destination is new.
+        let root_open = {
+            let to = rule.to.first().and_then(|t| std::str::from_utf8(t).ok());
+            to.is_some_and(|to| {
+                let name = slip_kiln::kiln::ast::names::DeclName::ident(ast.symbols().intern(to));
+                ast.lookup_local(ast.tu, name).iter().next().is_some()
+            })
+        };
+        let session_group = || -> Result<Option<&'static str>, String> {
+            let session: Option<Result<_, &SplitSegmentRefusal>> = retained_session(true)?;
+            Ok(match session {
+                _ if !root_open => None,
+                Some(Ok(_)) => None,
+                Some(Err(refusal)) => Some(if refusal.decl.is_none() { "refused" } else { "refused_at_decl" }),
+                None => Some("absent"),
+            })
+        };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
@@ -1056,6 +1075,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
                             if builder.judged
+                                && let Err(why) = planned
+                                && let Some(group) = row_try!(session_group())
+                            {
+                                let target = match row.proposal {
+                                    Proposal::Spell { side, view } => Some((side, view)),
+                                    _ => None,
+                                };
+                                if let Some(write) =
+                                    spell::no_session_offer(&ask, keys, target, why, group)
+                                {
+                                    planned = Ok(spell::Spelled::Replace(write));
+                                }
+                            }
+                            if builder.judged
                                 && tier == Tier::MacroArgument
                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
                                 && !site_reads.get(&site).is_some_and(SiteFates::stringized)
@@ -1302,6 +1335,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                 keys,
                                                 (target_side, view),
                                                 why,
+                                            ) =>
+                                    {
+                                        Ok(spell::Spelled::Replace(write))
+                                    }
+                                    other => other,
+                                };
+                                let planned = match planned {
+                                    Err(why)
+                                        if builder.judged
+                                            && let Some(group) = session_group()?
+                                            && let Some(write) = spell::no_session_offer(
+                                                &ask,
+                                                keys,
+                                                Some((target_side, view)),
+                                                why,
+                                                group,
                                             ) =>
                                     {
                                         Ok(spell::Spelled::Replace(write))
