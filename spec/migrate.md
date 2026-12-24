@@ -1515,14 +1515,20 @@ Macro definitions whose body names `from` or an entity under `from` (`09` §3.3,
 §11.1 macro audit).
 
 ```
-MacroNamesFact    := macros: list<MacroNameEntry>  non-empty; strictly ascending by (def_lo, def_hi, name)
+MacroNamesFact    := 0: u8, version: uv (2),
+                     macros: list<MacroNameEntry>  non-empty; strictly ascending by (def_lo, def_hi, name)
 MacroNameEntry    := name: bytes, def_lo: uv, def_hi: uv (def_lo <= def_hi),
                      is_readonly: bool, is_crossing: bool,
                      body_tokens: list<MacroBodyToken>,
                      expansion_count: uv, expansions: list<MacroExpansionObs>
-MacroBodyToken    := lo: uv, hi: uv (lo < hi), spelling: bytes
+MacroBodyToken    := lo: uv, hi: uv (lo < hi), spelling: bytes, before: u8 (0..=3)
 MacroExpansionObs := referents: list<digest>, context_unit: opt<digest>, qualified: bool
 ```
+
+`before` is what the replacement list puts before the token (WP-773,
+`spec/landed/harness/WP-773.md`): 0 no qualifier, 1 a leading `::` alone, 2
+another name's qualifier, a member access or a parameter of the macro, 3 not
+told apart. A payload without the leading 0 and version 2 is malformed.
 
 #### Kind 24 — `aliases` (`FACT_KIND_ALIASES`)
 
@@ -3270,6 +3276,8 @@ lookup into shard section 41 (`consulted`):
      to stderr, and emits no patch. To resolve the refusal, compile/read the
      missing files in the run, narrow `--owned`, or declare configurations
      outside the claim with `--unobserved`.
+- **Owned macro bodies that still name the root**: listed after the run
+  (`spec/landed/harness/WP-773.md`). A report, not a refusal.
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error

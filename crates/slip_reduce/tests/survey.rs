@@ -14,12 +14,12 @@ use slip_model::hash::content_digest;
 use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, DefinedFact, FACT_KIND_MEMBERS, FACT_KIND_READING,
-    FactBlob, FactRow, Facts, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
-    MacroNamesFact, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
-    OwnershipEntry, OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry, ReadOnlyRefsFact,
-    ReadingFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact,
-    StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, BeforeName, DefinedFact, FACT_KIND_MEMBERS,
+    FACT_KIND_READING, FactBlob, FactRow, Facts, GeneratedFact, MacroBodyToken, MacroExpansionObs,
+    MacroNameEntry, MacroNamesFact, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    OpeningRole, OwnershipEntry, OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry,
+    ReadOnlyRefsFact, ReadingFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry,
+    StringsRttiFact, StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
 };
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
@@ -814,6 +814,7 @@ fn full_12_section_report_text_and_json() {
                             lo: 15,
                             hi: 21,
                             spelling: b"legacy".to_vec(),
+                            before: BeforeName::Start,
                         }],
                         expansion_count: 1,
                         expansions: vec![MacroExpansionObs {
@@ -832,6 +833,7 @@ fn full_12_section_report_text_and_json() {
                             lo: 50,
                             hi: 56,
                             spelling: b"legacy".to_vec(),
+                            before: BeforeName::Start,
                         }],
                         expansion_count: 1,
                         expansions: vec![MacroExpansionObs {

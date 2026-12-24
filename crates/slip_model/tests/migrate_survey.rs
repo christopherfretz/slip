@@ -8,18 +8,19 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
-    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
-    DirectiveWitnessRecord, DirectivesFact, FACT_BLOB_FORMAT, FACT_KIND_ADL_USES,
-    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
-    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
-    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken,
-    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
-    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
-    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BeforeName,
+    DIRECTIVE_BEFORE_SAMPLE_MAX, DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind,
+    DirectiveEntry, DirectiveScope, DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry,
+    DirectiveWitnessGap, DirectiveWitnessRecord, DirectivesFact, FACT_BLOB_FORMAT,
+    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES,
+    FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
+    FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow,
+    GeneratedFact, MACRO_NAMES_PAYLOAD_VERSION, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -259,7 +260,12 @@ fn sample_macro_names() -> MacroNamesFact {
             def_hi: 42,
             is_readonly: false,
             is_crossing: true,
-            body_tokens: vec![MacroBodyToken { lo: 25, hi: 31, spelling: b"legacy".to_vec() }],
+            body_tokens: vec![MacroBodyToken {
+                lo: 25,
+                hi: 31,
+                spelling: b"legacy".to_vec(),
+                before: BeforeName::Start,
+            }],
             expansion_count: 2,
             expansions: vec![MacroExpansionObs {
                 referents: vec![d(1)],
@@ -1255,6 +1261,7 @@ fn reader_guards_kind_22_directive_table() {
 fn reader_guards_kind_23_macro_names() {
     // Empty.
     let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
     enc.count(0);
     assert_eq!(
         MacroNamesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
@@ -1263,6 +1270,7 @@ fn reader_guards_kind_23_macro_names() {
 
     // Empty name.
     let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
     enc.count(1).bytes(b"").uv(1).uv(2).u8(0).u8(0).count(0).uv(0).count(0);
     assert_eq!(
         MacroNamesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
@@ -1271,6 +1279,7 @@ fn reader_guards_kind_23_macro_names() {
 
     // def_lo > def_hi.
     let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
     enc.count(1).bytes(b"M").uv(10).uv(5).u8(0).u8(0).count(0).uv(0).count(0);
     assert_eq!(
         MacroNamesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
@@ -1279,6 +1288,7 @@ fn reader_guards_kind_23_macro_names() {
 
     // MacroBodyToken lo >= hi.
     let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
     enc.count(1)
         .bytes(b"M")
         .uv(1)
@@ -1289,6 +1299,7 @@ fn reader_guards_kind_23_macro_names() {
         .uv(5)
         .uv(5)
         .bytes(b"x")
+        .u8(0)
         .uv(0)
         .count(0);
     assert_eq!(
@@ -1298,6 +1309,7 @@ fn reader_guards_kind_23_macro_names() {
 
     // Invalid optional tag on context_unit.
     let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
     enc.count(1).bytes(b"M").uv(1).uv(10).u8(0).u8(0).count(0).uv(1).count(1).count(0).u8(2).u8(0);
     assert_eq!(
         MacroNamesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
@@ -1307,6 +1319,40 @@ fn reader_guards_kind_23_macro_names() {
     let mut trailing = sample_macro_names().to_bytes();
     trailing.push(0);
     assert_eq!(MacroNamesFact::from_bytes(&trailing).unwrap_err().kind, ErrorKind::Malformed);
+
+    // An unknown `before`.
+    let mut enc = Encoder::new();
+    enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION).count(1).bytes(b"M").uv(1).uv(10).u8(0).u8(0);
+    enc.count(1).uv(5).uv(6).bytes(b"x").u8(4).uv(0).count(0);
+    assert_eq!(
+        MacroNamesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+}
+
+/// The payload before WP-773 starts with its macro count and has no `before`. It is
+/// rejected as a whole, whatever its count is.
+#[test]
+fn wp773_an_old_kind_23_payload_is_not_misread() {
+    for count in 1..=3u64 {
+        let mut enc = Encoder::new();
+        enc.count(count as usize);
+        for i in 0..count {
+            enc.bytes(b"M").uv(10 * i).uv(10 * i + 9).u8(0).u8(0);
+            enc.count(1).uv(10 * i + 1).uv(10 * i + 7).bytes(b"legacy").uv(0).count(0);
+        }
+        let old = enc.into_bytes();
+        assert_eq!(MacroNamesFact::from_bytes(&old).unwrap_err().kind, ErrorKind::Malformed);
+        let mut blob = Encoder::new();
+        blob.uv(FACT_BLOB_FORMAT).bytes(b"/h.h").count(1).uv(FACT_KIND_MACRO_NAMES).bytes(&old);
+        let error = FactBlob::from_bytes(&blob.into_bytes()).unwrap_err();
+        assert_eq!(error.what, "MacroNamesFact payload version is not 2");
+    }
+    for before in [BeforeName::Start, BeforeName::Global, BeforeName::Other, BeforeName::Unclear] {
+        let mut fact = sample_macro_names();
+        fact.macros[0].body_tokens[0].before = before;
+        assert_eq!(MacroNamesFact::from_bytes(&fact.to_bytes()).unwrap(), fact);
+    }
 }
 
 #[test]

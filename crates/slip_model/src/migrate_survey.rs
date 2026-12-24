@@ -1885,12 +1885,47 @@ impl DirectiveTableFact {
 // ---------------------------------------------------------------------------
 // Kind 23: MacroNamesFact
 
-/// One body token of a macro definition naming `--from` or an entity under it.
+/// The payload version of kind 23 written from WP-773 ([`MacroBodyToken::before`]).
+/// The payload before it starts with its macro count, never 0, so this one starts
+/// with a 0 byte and then the version: the reader rejects the old payload rather
+/// than misread it.
+pub const MACRO_NAMES_PAYLOAD_VERSION: u64 = 2;
+
+/// What the definition's own tokens put before a [`MacroBodyToken`] (WP-773). For
+/// `--from outer::legacy`, `outer ::` belongs to the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BeforeName {
+    /// No qualifier: `legacy::f()`, `namespace legacy {`.
+    Start = 0,
+    /// A leading `::` alone: `::legacy::f()`.
+    Global = 1,
+    /// Another name's qualifier or a member access, or the token is a parameter
+    /// of the macro: `other::legacy`, `x.legacy`.
+    Other = 2,
+    /// An operand of `##`, or a qualifier a parameter writes: `legacy##_x`,
+    /// `x::legacy`.
+    Unclear = 3,
+}
+
+impl BeforeName {
+    pub const fn from_code(code: u8) -> Option<BeforeName> {
+        match code {
+            0 => Some(BeforeName::Start),
+            1 => Some(BeforeName::Global),
+            2 => Some(BeforeName::Other),
+            3 => Some(BeforeName::Unclear),
+            _ => None,
+        }
+    }
+}
+
+/// One body token of a macro definition that spells the last component of `--from`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MacroBodyToken {
     pub lo: u64,
     pub hi: u64,
     pub spelling: Vec<u8>,
+    pub before: BeforeName,
 }
 
 /// Distinct referent observation across expansions of a macro in one TU.
@@ -1974,6 +2009,7 @@ impl MacroNamesFact {
     pub fn to_bytes(&self) -> Vec<u8> {
         debug_assert!(self.validate().is_ok());
         let mut enc = Encoder::new();
+        enc.u8(0).uv(MACRO_NAMES_PAYLOAD_VERSION);
         enc.count(self.macros.len());
         for m in &self.macros {
             enc.bytes(&m.name).uv(m.def_lo).uv(m.def_hi);
@@ -1981,7 +2017,7 @@ impl MacroNamesFact {
             encode_bool(&mut enc, m.is_crossing);
             enc.count(m.body_tokens.len());
             for t in &m.body_tokens {
-                enc.uv(t.lo).uv(t.hi).bytes(&t.spelling);
+                enc.uv(t.lo).uv(t.hi).bytes(&t.spelling).u8(t.before as u8);
             }
             enc.uv(m.expansion_count).count(m.expansions.len());
             for ex in &m.expansions {
@@ -1993,8 +2029,12 @@ impl MacroNamesFact {
         enc.into_bytes()
     }
 
+    /// A payload of another version (one without [`BeforeName`] included) is malformed.
     pub fn from_bytes(bytes: &[u8]) -> Result<MacroNamesFact, Error> {
         let mut d = Decoder::new(bytes);
+        if d.u8()? != 0 || d.uv()? != MACRO_NAMES_PAYLOAD_VERSION {
+            return Err(malformed(0, "MacroNamesFact payload version is not 2"));
+        }
         let start = d.offset();
         let n = d.count()?;
         if n == 0 {
@@ -2035,7 +2075,11 @@ impl MacroNamesFact {
                         "MacroNameEntry body_tokens are not strictly ascending",
                     ));
                 }
-                body_tokens.push(MacroBodyToken { lo, hi, spelling });
+                let before_at = d.offset();
+                let Some(before) = BeforeName::from_code(d.u8()?) else {
+                    return Err(malformed(before_at, "MacroBodyToken has an unknown `before`"));
+                };
+                body_tokens.push(MacroBodyToken { lo, hi, spelling, before });
             }
             let expansion_count = d.uv()?;
             let en = d.count()?;

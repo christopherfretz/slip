@@ -100,7 +100,7 @@ pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
 pub const BASIS_FILE_EXT_MACRO_ROOT_CUTS: u64 = 42;
 
 pub use crate::migrate_survey::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES, BeforeName,
     DIRECTIVE_BEFORE_SAMPLE_MAX, DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind,
     DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
@@ -108,11 +108,11 @@ pub use crate::migrate_survey::{
     FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES,
     FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
     FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
-    GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact,
-    OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact, StringsRttiEntry,
-    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact, UncoveredRange,
-    WrittenIdent,
+    GeneratedFact, MACRO_NAMES_PAYLOAD_VERSION, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
 };
 
 /// A fate of the definition's name token in one observer.

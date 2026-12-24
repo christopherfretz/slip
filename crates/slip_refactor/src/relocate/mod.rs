@@ -36,6 +36,7 @@ mod wrap_directives;
 pub use blocks::{
     MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks, plan_unit,
 };
+pub use survey_pp::names_root;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

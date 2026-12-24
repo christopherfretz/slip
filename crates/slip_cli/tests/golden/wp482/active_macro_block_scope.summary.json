@@ -82,6 +82,18 @@
   "m4.rq.judge.pre_pin": {},
   "m4.rq.judge.refuted": 0,
   "m4.rq.judge.unobserved": 0,
+  "macro_bodies": {
+    "count": 0,
+    "not_expanded": 0,
+    "other_names": [],
+    "possibly": 0,
+    "possibly_not_expanded": 0,
+    "published": true,
+    "root": "legacy",
+    "rows": [],
+    "skipped_groups": 0,
+    "skipped_groups_with_name": 0
+  },
   "macro_edited_t1": 0,
   "macro_edited_t2": 0,
   "macro_held": 0,

@@ -22,6 +22,7 @@ pub mod fold;
 mod geometry;
 mod groups;
 pub mod ladder;
+pub mod macro_bodies;
 mod meter;
 mod outcome;
 mod pass1;

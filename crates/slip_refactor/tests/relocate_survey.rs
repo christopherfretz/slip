@@ -1959,6 +1959,71 @@ int use() { return OWN_GET + OWN_GET + CROSS_CALL(helper) + RO_GET + legacy::lam
     assert!(m_ro.expansions.iter().any(|e| e.referents.contains(&key_x)));
 }
 
+/// WP-773: what the replacement list puts before each token that spells the root's
+/// last component, for a root of one component and of two.
+#[test]
+fn survey_kind_23_before_the_name() {
+    use slip_model::migrate::BeforeName::{self, Global, Other, Start, Unclear};
+    let check = |tag: &str, from: &[&str], opens: &str, bodies: &[(&str, &[BeforeName])]| {
+        let define = |(i, (body, _)): (usize, &(&str, _))| {
+            let (params, body) = body.split_once(" => ").unwrap_or(("", body));
+            format!("#define M{i:02}{params} {body}\n")
+        };
+        let text: String = bodies.iter().enumerate().map(define).collect();
+        let text = format!("{opens}\n{text}");
+        let mut rule = rule();
+        rule.from = from.iter().map(|c| c.as_bytes().to_vec()).collect();
+        let files = [("a.cpp", text.as_str())];
+        let units: &[(&str, &[&str])] = &[("a.cpp", &[])];
+        let fx = SurveyFixture::build_with_rule(tag, &files, units, &["dep"], false, &rule);
+        let fact = fx.macro_names(0, "a.cpp");
+        for (i, (body, expected)) in bodies.iter().enumerate() {
+            let name = format!("M{i:02}").into_bytes();
+            let entry = fact.macros.iter().find(|m| m.name == name);
+            let found: Vec<_> =
+                entry.into_iter().flat_map(|m| &m.body_tokens).map(|t| t.before).collect();
+            assert_eq!(found, *expected, "{tag}: {body}");
+        }
+    };
+    let one: &[(&str, &[BeforeName])] = &[
+        ("legacy::f()", &[Start]),
+        ("namespace legacy {", &[Start]),
+        ("::legacy::f()", &[Global]),
+        ("return ::legacy::f()", &[Global]),
+        ("f(::legacy::f(), legacy::f())", &[Global, Start]),
+        ("other::legacy::f()", &[Other]),
+        ("namespace other::legacy {", &[Other]),
+        ("::other::legacy::f()", &[Other]),
+        ("API ::legacy::f()", &[Unclear]),
+        ("(void)::legacy::f()", &[Unclear]),
+        ("Box<int>::legacy::f()", &[Unclear]),
+        ("(x) => x.legacy", &[Other]),
+        ("(x) => (&x)->legacy", &[Other]),
+        ("(x) => x.legacy::Base::f()", &[Start]),
+        ("(legacy) => legacy::f()", &[Other]),
+        ("(ns) => ns::legacy::f()", &[Unclear]),
+        ("(x) => legacy##x", &[Unclear]),
+        ("(x) => x##legacy::f()", &[Unclear]),
+        ("(x) => #x legacy::f()", &[Start]),
+        ("\"legacy::f()\" /* legacy::f() */ 'l' // legacy", &[]),
+        ("legacy:: \\\n f()", &[Start]),
+        ("leg\\\nacy::f()", &[Start]),
+        ("legacy_f() + not_legacy::f()", &[]),
+    ];
+    check("wp773-one", &["legacy"], "namespace legacy { int f(); }", one);
+    let two: &[(&str, &[BeforeName])] = &[
+        ("outer::legacy::f()", &[Start]),
+        ("::outer::legacy::f()", &[Global]),
+        ("namespace legacy {", &[Start]),
+        ("::legacy::f()", &[Other]),
+        ("other::legacy::f()", &[Other]),
+        ("other::outer::legacy::f()", &[Other]),
+        ("(outer) => outer::legacy::f()", &[Unclear]),
+    ];
+    let opens = "namespace outer { namespace legacy { int f(); } }";
+    check("wp773-two", &["outer", "legacy"], opens, two);
+}
+
 /// Kind 24 (`aliases`) row-level tests and variant probes (WA3 + WA4 + kills O3):
 /// - Direct reach (`GL::P`, kills O3!);
 /// - Transitive alias-of-alias (`GL2 = GL`, `GL3 = GL2`) credits ancestor aliases (WA4);
