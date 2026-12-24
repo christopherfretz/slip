@@ -1275,3 +1275,35 @@ fn kiln_marks_a_friends_default_and_keeps_attributes_on_the_pattern() {
         }
     });
 }
+
+/// The row `added` says which parameter gets an attribute.
+#[test]
+fn zz_the_row_says_which_parameter_gets_an_attribute() {
+    let of = |a: &str, b: &str| {
+        let src = format!(
+            "void g(int *, int *); template <class T> struct K {{ \
+             friend void g(int *a {a}, int *b {b}); }}; K<int> k;"
+        );
+        caused(&src, "g(int *, int *)", &[])
+    };
+    let nonnull = "__attribute__((nonnull))";
+    assert_ne!(of(nonnull, ""), of("", nonnull));
+}
+
+/// Two instantiations declare `g`, and its unit reads both friends: the default
+/// argument of the second one is not added.
+#[test]
+fn zz_the_default_of_a_friend_that_the_unit_reads_is_not_added() {
+    let src = "template <class T> struct J { friend void g(int); }; J<int> j; \
+               template <class T> struct K { friend void g(int = 1) { } }; K<int> k;";
+    with_walk(src, |w| {
+        let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function)
+            .into_iter()
+            .find(|&d| crate::units::made_by_another(w, d));
+        let g = w.entity(g.expect("a friend that K<int> makes"));
+        assert!(w.chain(g).len() > 1);
+        let mut s = crate::stream::Stream::scratch();
+        crate::added::write(w, &mut s, g);
+        assert!(s.as_bytes().is_empty());
+    });
+}
