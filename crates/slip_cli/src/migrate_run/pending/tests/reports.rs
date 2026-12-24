@@ -162,7 +162,7 @@ const VERIFIED: Reader = Reader { id: 1, kind: VerdictKind::Verified, sites: Non
 fn with_sites<T>(check: impl FnOnce(&Store, Digest) -> T) -> T {
     let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp553-report").unwrap();
     let store = Store::open(scratch.as_ref(), slip_exec::store::Access::Exclusive).unwrap();
-    let id = store.publish_blob(&encode(&[group()])).unwrap();
+    let id = store.publish_blob(&encode(&[group()], &SkippedIncludes::default())).unwrap();
     check(&store, id)
 }
 
@@ -227,7 +227,7 @@ fn wp553_section_52_must_hold_exactly_the_causes_of_section_44() {
         let both = &["other", "skipped"][..];
         for (held, reported) in [(one, both), (both, one)] {
             let group = Group { causes: held.iter().map(ToString::to_string).collect(), ..group() };
-            let sites = store.publish_blob(&encode(&[group])).unwrap();
+            let sites = store.publish_blob(&encode(&[group], &SkippedIncludes::default())).unwrap();
             let survey = Survey { sites, applied: 1 };
             let reader = Reader { sites: Some(sites), pending: Some("skipped"), ..VERIFIED };
             let mut row = shard(&reader, declared().rules_id());

@@ -685,6 +685,22 @@ impl<'r> Unit<'r> {
         self.input_for_file(file).map(|input| input.path.as_slice())
     }
 
+    /// The real path of a file Kiln only identified
+    /// (`FileOrigin::Identified`: a skipped `#include` names it, or an
+    /// `#embed`, whose bytes are in the token stream; it is no input); `None`
+    /// for any other buffer.
+    ///
+    /// # Errors
+    ///
+    /// The path no longer resolves.
+    pub fn identified_path(&self, file: FileId) -> Option<Result<Vec<u8>, String>> {
+        if self.sm.file_origin(file) != FileOrigin::Identified {
+            return None;
+        }
+        let dir = self.sm.work_dir().dir().unwrap_or(Path::new("."));
+        Some(real_path(dir, self.sm.file_name(file)).map(|(path, _)| path))
+    }
+
     pub(crate) fn input_for_file(&self, file: FileId) -> Option<&'r FileRef> {
         let at = self.buffers.binary_search_by_key(&file, |&(f, _)| f).ok()?;
         Some(&self.inputs[self.buffers[at].1])
@@ -1366,7 +1382,12 @@ fn parse_observer_hooked<R: Send>(
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
         let inclusions = fe.pp.record().map(|rec| {
-            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
+            let mut inc =
+                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+            if let Some(log) = fe.lookups {
+                inc.search_origins.clone_from(&log.list_origins);
+            }
+            inc
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let unit = Unit {
