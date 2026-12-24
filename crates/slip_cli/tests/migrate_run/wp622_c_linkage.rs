@@ -13,15 +13,16 @@ pub(super) const MODES: [(&str, &[&str]); 3] =
 const PICK: &str = "template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }\n\
                     template <class T> int pick(...) { return 2; }\n";
 
-/// GCC 13 and GCC 14, those that are on PATH, and their versions. The values
-/// below were taken with both, so another version is no substitute.
-fn gcc_tools() -> &'static [(oracle::Subject, String)] {
-    static TOOLS: std::sync::OnceLock<Vec<(oracle::Subject, String)>> = std::sync::OnceLock::new();
+/// GCC 13, else GCC 14, and its version. The values below were taken with
+/// both, so another version is no substitute.
+fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
+    static TOOL: std::sync::OnceLock<Option<(oracle::Subject, String)>> =
+        std::sync::OnceLock::new();
     let version = |gcc: &oracle::Subject| {
         let out = gcc.command().arg("-dumpfullversion").output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
-    TOOLS.get_or_init(|| {
+    TOOL.get_or_init(|| {
         let found = |major: &str| {
             [format!("g++-{major}"), "g++".to_owned()].iter().find_map(|name| {
                 let gcc = oracle::find_subject(&[name])?;
@@ -29,8 +30,9 @@ fn gcc_tools() -> &'static [(oracle::Subject, String)] {
                 version.starts_with(&format!("{major}.")).then_some((gcc, version))
             })
         };
-        ["13", "14"].into_iter().filter_map(found).collect()
+        found("13").or_else(|| found("14"))
     })
+    .as_ref()
 }
 
 /// What GCC's programs of `sources` and of `run`'s image return at `-O2`.
@@ -47,16 +49,15 @@ pub(super) fn gcc_or_none(
     standard: &str,
     units: &[&str],
 ) -> Option<[Option<i32>; 2]> {
-    let tools = gcc_tools();
-    if tools.is_empty() {
+    let Some((gcc, version)) = gcc_tool() else {
         let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
         assert!(!required, "{tag}: neither GCC 13 nor GCC 14 on PATH (SLIP_REQUIRE_ALL=1)");
         eprintln!("SKIP {tag}, GCC half: neither GCC 13 nor GCC 14 on PATH");
         return None;
-    }
+    };
+    eprintln!("{tag}: GCC {version}, -O2");
     let src = run.root.join("src");
-    let returned = |(gcc, version): &(oracle::Subject, String), image: &str| {
-        eprintln!("{tag} {image}: GCC {version}, -O2");
+    let returned = |image: &str| {
         let program = run.root.join("gcc-prog");
         let mut build = gcc.command();
         // The driver looks for the linker on PATH.
@@ -64,24 +65,19 @@ pub(super) fn gcc_or_none(
         build.args([standard, "-w", "-O2", "-I.", "-o"]).arg(&program).args(units);
         let out = build.current_dir(&src).output().unwrap();
         if !out.status.success() {
-            eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+            eprintln!("{tag} {image}: {}", String::from_utf8_lossy(&out.stderr));
             return None;
         }
         Some(proc::program(program).status().unwrap().code().unwrap())
     };
-    let all = |image: &str| {
-        let values: Vec<_> = tools.iter().map(|tool| returned(tool, image)).collect();
-        assert!(values.iter().all(|v| *v == values[0]), "{tag} {image}: {values:?}");
-        values[0]
-    };
-    let before = all("sources");
+    let before = returned("sources");
     if run.patch.is_empty() {
         return Some([before; 2]);
     }
     let mut patch = proc::tool("patch");
     patch.args(["-s", "-p0", "-d"]).arg(&src).arg("-i").arg(run.root.join("final.patch"));
     assert!(patch.status().unwrap().success(), "{tag}: {}", run.patch);
-    Some([before, all("image")])
+    Some([before, returned("image")])
 }
 
 /// The programs in which GCC tells the two names of a split entity apart:

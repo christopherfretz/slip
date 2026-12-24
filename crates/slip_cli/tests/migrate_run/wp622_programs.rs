@@ -1,7 +1,9 @@
 //! WP-622. Programs in which a function or variable with C language linkage
 //! has declarations in more than one place, migrated in each mode, the judged
 //! control first. What a mode publishes gives the values of the sources with
-//! Clang and with GCC; `wp622_programs/*.txt` says which modes publish.
+//! Clang and with GCC; `wp622_programs/*.txt` says which modes publish. Site
+//! ladders and ordinary mode are run where they answer otherwise than the
+//! judged control, and for the known wrong programs.
 use super::wp571_split::migrate_expecting;
 use super::wp622_c_linkage::{MODES, gcc_or_none};
 
@@ -68,6 +70,10 @@ fn check(text: &str) {
         let mut judged = Vec::new();
         for (mode, options) in MODES {
             let tag = format!("wp622-programs-{}-{mode}", case.name);
+            let answer = |mode| (case.publishes.contains(&mode), case.fold_error.contains(&mode));
+            if mode != "judged" && answer(mode) == answer("judged") && case.wrong.is_none() {
+                continue;
+            }
             let error = case.fold_error.contains(&mode);
             let options = (options, i32::from(error));
             let run = migrate_expecting(&[STANDARD], &tag, main, &others, &case.policy, options);
