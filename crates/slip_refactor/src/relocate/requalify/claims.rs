@@ -3577,6 +3577,10 @@ pub(super) fn head_member(
 /// write through a guarded landing, it adds its cause (and to an own refusal
 /// the union) to that refusal. The site's `stringized <macro>`
 /// notes are the claim's.
+fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
+    matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
+}
+
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
@@ -3664,7 +3668,7 @@ fn combine_landings(
         Combined::Replace { pieces, rooted: true } => {
             let written = if stage == "head" { "written" } else { "rung3" };
             *counters.entry(format!("m4.rq.{stage}.{written}")).or_default() += 1;
-            let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
+            let unkeyed = is_unkeyed_piece(pieces.last());
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
         // H3 (design macro-viability §3.1): the landings of a head site need

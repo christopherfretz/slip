@@ -17,7 +17,8 @@
 //!   file (tier 1 when the site is argument text, every component then at tier
 //!   1: `Row::landing`; tier 2 when it is replacement-list text, every
 //!   component then a tier-2 token of an owned file: `Row::body`), a plain
-//!   tier-0 operator declarator-id with a selected namespace route (WP-306),
+//!   tier-0 or tier-1 operator or literal-operator declarator-id or expression
+//!   with a selected namespace route (WP-306, WP-766),
 //!   a file or replacement-list operator using-declarator checked by Kiln
 //!   (WP-5230), or a qualified identifier using-declarator with the same proof
 //!   in a replacement list. An unqualified identifier also starts its site.
@@ -1341,8 +1342,11 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Rep
         pieces.push(Piece::Identifier { text: comp, key: None });
         pieces.push(Piece::Literal(b"::".to_vec()));
     }
-    let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
-    pieces.push(anchor.piece);
+    let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. } | Piece::Literal(_));
+    match (pieces.last_mut(), anchor.piece) {
+        (Some(Piece::Literal(prev)), Piece::Literal(tail)) => prev.extend_from_slice(&tail),
+        (_, piece) => pieces.push(piece),
+    }
     Replacement { pieces, rung, unkeyed }
 }
 
@@ -1467,6 +1471,27 @@ fn in_place_member_path(
 struct AnchorPiece {
     piece: Piece,
     lo: u32,
+}
+
+/// Whether `row` is a qualified namespace operator or literal-operator
+/// redeclaration or expression whose multi-token name `operator_anchor` can
+/// spell (WP-306, WP-766).
+pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    let refs = &ast.written_refs;
+    if !matches!(row.role, RefRole::Redecl | RefRole::Expr) {
+        return false;
+    }
+    let named = row.found.or(row.entity).or_else(|| {
+        refs.found_at_definition(id).and_then(|set| set.decls.first().map(|c| c.found))
+    });
+    let is_operator = named.is_some_and(|decl| {
+        let name = ast.decls.get(decl).name();
+        name.as_operator().is_some() || name.as_literal_operator().is_some()
+    });
+    is_operator
+        && refs.routes(id).iter().any(|route| {
+            matches!(route.kind, RouteKind::Qualified { .. }) && refs.route_selected(id, route)
+        })
 }
 
 /// The multi-token using-declarators for which Kiln checks the nominated
@@ -1600,8 +1625,9 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     }
 
     let refs = &ast.written_refs;
-    if r.role != RefRole::Redecl
-        || name.as_operator().is_none()
+    let is_operator = name.as_operator().is_some() || name.as_literal_operator().is_some();
+    if !matches!(r.role, RefRole::Redecl | RefRole::Expr)
+        || !is_operator
         || !refs.routes(ask.anchor).iter().any(|route| {
             matches!(route.kind, RouteKind::Qualified { .. })
                 && refs.route_selected(ask.anchor, route)
@@ -1611,7 +1637,11 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     }
     let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(R::OperatorNoSpelling)?;
     let lo = operator_anchor(ask, r, text.as_bytes())?;
-    let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
+    let piece = if definition {
+        Piece::Literal(text.into_bytes())
+    } else {
+        Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() }
+    };
     Ok(AnchorPiece { piece, lo })
 }
 
@@ -1689,18 +1719,28 @@ fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, 
     let (file, lo, hi) = ask.site;
     let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
     let keyword = Span::new(row.range.lo, keyword_end);
-    let Located::At {
-        file: keyword_file, lo: keyword_lo, tier: tiers::T0, macro_site: None, ..
-    } = ask.sites.name_token(keyword, b"operator")
-    else {
-        return Err(R::OperatorKeywordUnlocated.into());
+    let (keyword_file, keyword_lo) = match ask.sites.name_token(keyword, b"operator") {
+        Located::At { file, lo, tier: tiers::T0, macro_site: None, .. }
+            if ask.tier == Tier::File =>
+        {
+            (file, lo)
+        }
+        Located::At { file, lo, tier: tiers::T1, .. } if ask.tier == Tier::MacroArgument => {
+            (file, lo)
+        }
+        _ => return Err(R::OperatorKeywordUnlocated.into()),
     };
     let range =
         file_range_of_span_in(&ask.unit.tokens(), row.range).ok_or(R::OperatorRangeUnlocated)?;
+    let hi_tier_ok = match ask.tier {
+        Tier::File => !row.range.hi.is_macro(),
+        Tier::MacroArgument => row.range.hi.is_macro(),
+        Tier::MacroBody => false,
+    };
     if keyword_file != file
         || range.file != file
-        || range.tier != Tier::File
-        || row.range.hi.is_macro()
+        || range.tier != ask.tier
+        || !hi_tier_ok
         || u64::from(range.lo) != keyword_lo
         || range.lo < lo
         || range.hi != hi
