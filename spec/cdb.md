@@ -220,7 +220,9 @@ decides.
 **Result.** `Command.directory` is the entry's `directory` as given;
 `Command.argv` is `argv[0]` followed by the kept arguments in their original
 order (options, values and the input, each exactly as spelled);
-`Command.env` is empty.
+`Command.env` is empty. Beside the command stands the output: the value of the
+last `-o`, `-o<x>` or `--output=<x>` that is not empty, as spelled. It is no part
+of the command, so entries that differ only in it are one observer (§7).
 
 Normalisation is idempotent: normalising `Command.argv` again returns it
 unchanged.
@@ -230,7 +232,7 @@ unchanged.
 ```rust
 // slip_cdb::normalise: §4, then §5
 pub fn normalise(directory: &str, arguments: &[String], file: &str) -> Result<Normalised, Exclusion>;
-pub struct Normalised { pub command: Command, pub main: PathBuf }   // main: real path of the main file
+pub struct Normalised { pub command: Command, pub main: PathBuf, pub output: Option<String> }   // main: real path of the main file
 pub struct Exclusion { pub reason: Reason, pub detail: String }
 ```
 

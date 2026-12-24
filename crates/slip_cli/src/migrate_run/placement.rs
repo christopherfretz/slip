@@ -568,7 +568,7 @@ fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
     pass.write(dir)
 }
 
-fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+pub(crate) fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
     let path = dir.join(name);
     // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
