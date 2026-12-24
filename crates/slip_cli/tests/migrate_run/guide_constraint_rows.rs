@@ -5,13 +5,15 @@
 //! engine that is one refusal fewer, not a published file: the guide's
 //! satisfaction has no account (`substitution/no-account`), and the engine
 //! accepts no reader with it. The ordinary mode published the small file and
-//! the right twin before, and still does. No mode publishes a wrong twin.
+//! the right twin before, and still does.
 //!
-//! The values are g++ 13's. Clang 19 rejects the wrong twins after the move,
-//! because it still picks the constrained constructor's guide.
+//! The values are g++ 13's. Clang 19 rejects the wrong twins of the first part
+//! after the move, because it still picks the constrained constructor's guide.
+//! It gives the same values as g++ for the six programs of the second.
 use super::trait_builtin_constrained::{assert_gcc13_exits, run_and_check_value};
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
+use super::wp584_compilers::published;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -106,6 +108,39 @@ fn only_the_account(tag: &str, summary: &Value) {
     }
 }
 
+/// `m.cpp` includes the read-only `dep/shape.h`.
+fn run_with_header(
+    tag: &str,
+    standard: &str,
+    header: &str,
+    owned: &str,
+    options: &[&str],
+) -> (case_scratch::Scratch, Value) {
+    let root = test_root(tag);
+    let source = format!("#include \"dep/shape.h\"\n{owned}");
+    let flag = format!("\"-std={standard}\"");
+    let files = [("dep/shape.h", header)];
+    let summary = run_configured(&root, "40", &source, "", &files, options, |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        fs::write(db, raw.replace("\"-std=c++20\"", &flag)).unwrap();
+    });
+    (root, summary)
+}
+
+/// The program returns 7 as written and 50 when everything moves.
+fn assert_changes(tag: &str, standard: &str, root: &Path, header: &str, owned: &str) {
+    if oracle::find_subject(&["g++-13"]).is_none() {
+        eprintln!("{tag}: no g++-13 on the PATH, `g++` checks the values");
+    }
+    assert_gcc13_exits(&format!("{tag}-before"), standard, &root.join("src"), 7);
+    let moved = root.join("moved");
+    fs::create_dir_all(moved.join("dep")).unwrap();
+    fs::write(moved.join("dep/shape.h"), header).unwrap();
+    let image = format!("#include \"dep/shape.h\"\n{}", owned.replace("legacy", "acme"));
+    fs::write(moved.join("m.cpp"), image).unwrap();
+    assert_gcc13_exits(&format!("{tag}-moved"), standard, &moved, 50);
+}
+
 #[test]
 fn a_synthesized_guides_constraint_leaves_only_the_missing_account() {
     let right = format!("{}{USES_TUP}", TUP.replace('@', "%"));
@@ -145,21 +180,7 @@ fn a_synthesized_guides_wrong_twin_is_never_published() {
                 ("ordinary", ORDINARY, "verify_rejected"),
             ] {
                 let tag = format!("guide-rows-wrong-{name}-{mode}-{standard}");
-                let root = test_root(&tag);
-                let source = format!("#include \"dep/shape.h\"\n{owned}");
-                let flag = format!("\"-std={standard}\"");
-                let summary = run_configured(
-                    &root,
-                    "40",
-                    &source,
-                    "",
-                    &[("dep/shape.h", header)],
-                    options,
-                    |db| {
-                        let raw = fs::read_to_string(db).unwrap();
-                        fs::write(db, raw.replace("\"-std=c++20\"", &flag)).unwrap();
-                    },
-                );
+                let (root, summary) = run_with_header(&tag, standard, header, owned, options);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                 assert!(patch.is_empty(), "{tag}: published\n{patch}");
@@ -173,14 +194,167 @@ fn a_synthesized_guides_wrong_twin_is_never_published() {
                 assert!(has("Changed", None), "{tag}: main() changed: {refused:?}");
                 assert!(has("DerivedIndeterminate", Some(NO_ACCOUNT)), "{tag}: {refused:?}");
 
-                let src = root.join("src");
-                assert_gcc13_exits(&format!("{tag}-before"), standard, &src, 7);
-                let moved = root.join("moved");
-                fs::create_dir_all(moved.join("dep")).unwrap();
-                fs::write(moved.join("dep/shape.h"), header).unwrap();
-                fs::write(moved.join("m.cpp"), source.replace("legacy", "acme")).unwrap();
-                assert_gcc13_exits(&format!("{tag}-moved"), standard, &moved, 50);
+                assert_changes(&tag, standard, &root, header, owned);
             }
+        }
+    }
+}
+
+/// After the move the guide's constraint meets one more candidate, and asking
+/// whether it fits instantiates `K<int>` and what `K` uses, earlier than
+/// before. `@K@` is what the program can see of that.
+const EARLIER: &str = "\
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+@K@
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+";
+const DEDUCES: &str = "\
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+@USE@
+";
+/// The order of start-up, as the name, `@K@` and `@USE@`. Of these programs no
+/// row says that something changed: every one is undecided.
+const START: [(&str, &str, &str); 3] = [
+    (
+        "static-member",
+        "inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };",
+        "int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+int main() { return n; }",
+    ),
+    (
+        "auto-function",
+        "inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &St<T>::v; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };",
+        "int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+int main() { return n; }",
+    ),
+    (
+        "constructor-attribute",
+        "inline int n = 7;
+template <class T> __attribute__((constructor)) void reg() { n = sizeof(T) == 4 ? 50 : 7; }
+template <class T> auto touch() { return &reg<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };",
+        "void (*pa)() = &reg<int>; void (*pb)() = &reg<long>; int zz = sizeof(K<int>);
+int main() { return n; }",
+    ),
+];
+/// What is asked of `Later` before it is complete, and kept.
+const KEPT: [(&str, &str, &str); 3] = [
+    (
+        "partial-specialization",
+        "struct Later;
+template <class T, class = void> struct full { static constexpr int value = 50; };
+template <class T> struct full<T, decltype(void(sizeof(T)))> { static constexpr int value = 7; };
+template <class T> struct K { char c[full<dep_t<T, Later>>::value]; };",
+        "struct Later { };
+int zz = sizeof(K<int>);
+int main() { return full<Later>::value; }",
+    ),
+    (
+        "concept",
+        "struct Later;
+template <class T> concept Full = sizeof(T) > 0;
+template <class T> struct K { char c[Full<dep_t<T, Later>> ? 1 : 2]; };",
+        "struct Later { };
+int zz = sizeof(K<int>) > 0;
+int main() { return Full<Later> ? 7 : 50; }",
+    ),
+    (
+        "deduced-return-type",
+        "struct Later;
+template <class T> int sz(char (*)[sizeof(T)]) { return 7; }
+template <class T> int sz(...) { return 50; }
+template <class T> auto au() { return sz<T>(0); }
+template <class T> struct K { char c[sizeof(au<dep_t<T, Later>>())]; };",
+        "struct Later { };
+int zz = sizeof(K<int>) > 0;
+int main() { return au<Later>(); }",
+    ),
+];
+
+fn earlier(shape: &str, uses: &str) -> (String, String) {
+    (EARLIER.replace("@K@", shape), DEDUCES.replace("@USE@", uses))
+}
+
+/// The judged engine and the site ladders publish none of the six. With
+/// `START` the engine has nothing but undecided rows to refuse them for.
+/// A rule that accepts an undecided reader because its rows are equal must
+/// therefore not be used without a comparison of the compiled code.
+#[test]
+fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
+    for standard in STANDARDS {
+        for (programs, ladders, starts) in
+            [(START, "reader_not_accepted", true), (KEPT, "base_verified", false)]
+        {
+            for (name, shape, uses) in programs {
+                let (header, owned) = earlier(shape, uses);
+                for (mode, options, stop) in
+                    [("engine", ENGINE, "rejected"), ("ladders", LADDERS, ladders)]
+                {
+                    let tag = format!("guide-rows-earlier-{name}-{mode}-{standard}");
+                    let (root, summary) = run_with_header(&tag, standard, &header, &owned, options);
+                    assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+                    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                    assert!(patch.is_empty(), "{tag}: published\n{patch}");
+                    if mode == "engine" {
+                        assert_changes(&tag, standard, &root, &header, &owned);
+                        let refused = refusals(&summary);
+                        let account = |(_, cause): &(String, String)| cause == NO_ACCOUNT;
+                        let changed = |(kind, _): &(String, String)| kind.ends_with("Changed");
+                        assert_eq!(refused.iter().any(account), starts, "{tag}: {refused:?}");
+                        assert_eq!(refused.iter().any(changed), !starts, "{tag}: {refused:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The ordinary mode looks at changed rows only. It refuses the three with one.
+#[test]
+fn what_a_guides_constraint_keeps_too_early_is_refused_in_the_ordinary_mode() {
+    for standard in STANDARDS {
+        for (name, shape, uses) in KEPT {
+            let (header, owned) = earlier(shape, uses);
+            let tag = format!("guide-rows-kept-{name}-{standard}");
+            let (root, summary) = run_with_header(&tag, standard, &header, &owned, ORDINARY);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{tag}");
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            assert!(patch.is_empty(), "{tag}: published\n{patch}");
+        }
+    }
+}
+
+/// KNOWN WRONG, not a wanted result, and the same before WP-774: the ordinary
+/// mode publishes an image whose only rows are undecided, 50 for 7 here.
+#[test]
+fn known_wrong_a_start_up_order_that_a_guides_constraint_changes_is_published_by_the_ordinary_mode()
+{
+    for standard in STANDARDS {
+        for (name, shape, uses) in START {
+            let (header, owned) = earlier(shape, uses);
+            let tag = format!("guide-rows-start-{name}-{standard}");
+            let (root, summary) = run_with_header(&tag, standard, &header, &owned, ORDINARY);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            let image = published(&root);
+            assert_eq!(
+                fs::read_to_string(&image).unwrap(),
+                format!("#include \"dep/shape.h\"\n{}", owned.replace("legacy", "acme")),
+                "{tag}"
+            );
+            assert_changes(&tag, standard, &root, &header, &owned);
         }
     }
 }
