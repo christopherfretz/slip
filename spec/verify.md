@@ -2148,6 +2148,63 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    it (the walk marks declared and derived units alike) changes nothing
    in steps 1, 2 and 4.
 
+   **Added by an instantiation in one image only** (WP-696). A
+   declaration that an instantiation makes of a function outside itself
+   can say something that no other declaration of the function does: an
+   attribute, `inline`, a default argument. The function's own unit holds
+   that (`digest-kinds.md` §1.7 "The row `added`"), so when one image only
+   has it the unit differs, and the finding is the `changed` of step 2 or
+   the `derived_changed` of this step, as for any other difference. No
+   tier waives a determinate difference by outcome (R1). Its field in the
+   blame of step 5 is `added_by_instantiation`.
+   - A declaration that repeats what another one says adds nothing and is
+     no difference: `friend void reg();` in an instantiated class, or a
+     friend that has again an attribute of the first declaration.
+   - A friend with a body has step 1b's finding too when the function is
+     declared elsewhere: the class defines it.
+   - *By design*: every attribute counts, whether or not a compiler acts
+     on it there. g++ 13 and 14 act on a `constructor` and on a `const`
+     that a friend of an instantiated class adds to a function declared
+     before it. clang++ 19 acts on neither, but it does act on a
+     `constructor` of a friend that names a specialisation and on the
+     `const` of an instantiated block-scope declaration that comes before
+     the function's other declarations. An attribute that
+     only warns counts too: `nodiscard` and `deprecated` are in the unit of
+     every function (`digest.md` §11), and under `-Werror` one can stop the
+     build.
+   - *Limit*: so a program that keeps its value is refused when its image
+     gains such an addition: `inline`, `weak`, `cold`, `noreturn`,
+     `nodiscard`, a parameter's `nonnull` in the tests, the value being 7
+     on both sides with each compiler. A list of harmless attributes is
+     possible later, if real code needs one. One program over 45
+     headers of libstdc++ 13 and 14, in C++17, C++20 and C++23 and with the
+     macros of clang 19 and 22, had the same findings with and without the
+     row. That says nothing about other code.
+   - *Known wrong*: five additions are in no unit, so such an image is
+     accepted in every mode, but for the fourth, which only the ordinary mode
+     accepts (`digest-kinds.md` §1.7 "The row `added`"): the attributes of a
+     friend that names a specialisation (WP-711); what one of a friend and an
+     earlier block-scope declaration of the function has and the other has
+     not, an attribute or the definition (the front end does not link the
+     two; the link, Kiln WP-5751, is in review there, and the tests turn at
+     the pin move that brings it); the attributes of a friend of a local
+     class in a generic lambda (WP-711); those of a block-scope declaration
+     in a lambda in the initialiser of a variable template or in a default
+     argument of a function template (WP-711; the engine and the site ladders
+     refuse such an image with or without the attribute); and what a
+     block-scope declaration adds to a variable, `weak` or an `asm` label
+     (WP-711). Where the body that declares the function is no template, the
+     engine and the site ladders refuse the image for a collision, and the
+     ordinary mode accepts it.
+   - *Later*: the record of what a compiler emits for a function (WP-711)
+     will include what an instantiated block-scope declaration adds. That
+     part of this rule is retired there.
+   - *Known loss*: a friend that is a member of an instantiated class
+     (`friend int S<T>::f();`) is not instantiated outside its class
+     (`digest.md` §2.2), so the unit of `S<int>::f()` reads it like any
+     other declaration. When one image only makes it, the unit differs and
+     a right program is refused, whatever the friend says.
+
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a
    key that has a unit in `Vp`, the finding is `changed` instead, unless
@@ -2499,7 +2556,11 @@ The observer is **verified** when there is no finding.
      `head`, `slots`, `rows`, `edges` or `attempt`, `digest.md` §2.5),
      and without one the node of the trace's last mark at or before that
      byte (a Clang node class, or the key kind of the unit's first mark).
-     Only the pre-image's trace is read, and only these names are used.
+     The row `added` is a section, `added_by_instantiation`, of the unit
+     that has it.
+     Only the pre-image's trace is read, but for a section that only the
+     post-image's unit has (`added_by_instantiation`, WP-696), and only
+     these names are used.
    The traces are those of §6.1, over the traced keys, which add to the
    located keys the keys of up to the first 256 `changed` and
    `derived_changed` findings with a unit on each side; tracing changes

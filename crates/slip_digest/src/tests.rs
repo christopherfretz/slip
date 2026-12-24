@@ -1030,3 +1030,363 @@ fn wp475_equal_operand_keys_still_check_kind_and_digest() {
         assert!(rows.iter().all(|r| r.collided == (collisions != 0)));
     }
 }
+
+/// The digest of the unit `name` in `src`, whose causes are `wanted`.
+fn caused(src: &str, name: &str, wanted: &[Cause]) -> Digest {
+    let o = walk(&[("main.cpp", src)]);
+    let causes: Vec<_> = o.causes.iter().map(|&(_, cause)| cause).collect();
+    assert_eq!(causes, wanted, "{src}");
+    let units = by_name(&o);
+    let [u] = units.get(name).unwrap_or_else(|| panic!("{src}: {:?}", units.keys())).as_slice()
+    else {
+        panic!("{src}")
+    };
+    u.2
+}
+
+/// `spec/digest-kinds.md` §1.7 "The row `added`" (WP-696): the unit of
+/// `g(int)` or of template `g`, by what the instantiated friends say.
+#[test]
+fn the_own_unit_holds_what_an_instantiation_adds() {
+    let unit = |src: &str, name: &str| caused(src, name, &[]);
+    let of = |first: &str, friend: &str, uses: &str| {
+        unit(
+            &format!("{first} template <class T> struct K {{ friend {friend} }}; {uses}"),
+            "g(int)",
+        )
+    };
+    let (one, two) = ("K<int> a;", "K<char> b; K<int> a;");
+    // The first declaration, a friend that adds nothing, one that adds.
+    for (first, nothing, adds) in [
+        ("void g(int);", "void g(int);", "__attribute__((constructor)) void g(int);"),
+        (
+            "__attribute__((cold)) void g(int);",
+            "__attribute__((cold)) void g(int);",
+            "__attribute__((hot)) void g(int);",
+        ),
+        ("inline void g(int);", "inline void g(int);", "inline __attribute__((weak)) void g(int);"),
+        ("void g(int);", "void g(int b);", "inline void g(int);"),
+        ("void g(int = 1);", "void g(int);", "__attribute__((weak)) void g(int);"),
+        (
+            "void g(int a) __attribute__((enable_if(a > 0, \"\")));",
+            "void g(int b) __attribute__((enable_if(b > 0, \"\")));",
+            "__attribute__((weak)) void g(int b) __attribute__((enable_if(b > 0, \"\")));",
+        ),
+        ("void g(int);", "void g(int b);", "void g(int b __attribute__((unused)));"),
+        (
+            "void g(int a __attribute__((unused)));",
+            "void g(int b __attribute__((unused)));",
+            "__attribute__((weak)) void g(int b __attribute__((unused)));",
+        ),
+    ] {
+        let none = of(first, nothing, "");
+        assert_eq!(none, of(first, nothing, one), "{nothing}");
+        assert_eq!(none, of(first, nothing, two), "{nothing}");
+        // The class template itself adds nothing.
+        assert_eq!(none, of(first, adds, ""), "{adds}");
+        let added = of(first, adds, one);
+        assert_ne!(none, added, "{adds}");
+        assert_eq!(added, of(first, adds, two), "{adds}: a set");
+    }
+    // Kiln copies a parameter's `nonnull` and its default to a later
+    // declaration, whoever gives them.
+    let pointer = |first: &str, friend: &str, uses: &str| {
+        let src = format!("{first} template <class T> struct K {{ friend {friend} }}; {uses}");
+        unit(&src, "g(int *)")
+    };
+    let nonnull = "void g(int *b __attribute__((nonnull)));";
+    let later = "void g(int *c) { }";
+    let with = |uses: &str| pointer("void g(int *);", nonnull, &format!("{uses} {later}"));
+    assert_ne!(with(""), with(one), "{nonnull} {later}");
+    for later in ["", later] {
+        let with = |uses: &str| pointer(nonnull, "void g(int *b);", &format!("{uses} {later}"));
+        assert_eq!(with(""), with(one), "{nonnull} first, {later}");
+    }
+    let with = |uses: &str| {
+        of(
+            "void g(int);",
+            "__attribute__((weak)) void g(int);",
+            &format!("{uses} void g(int c) {{ }}"),
+        )
+    };
+    assert_ne!(with(""), with(one));
+    for first in ["__attribute__((weak)) void g(int);", "void g(int = 1);"] {
+        for later in ["", "void g(int c) { }"] {
+            let with = |uses: &str| of(first, "void g(int b);", &format!("{uses} {later}"));
+            assert_eq!(with(""), with(one), "{first} {later}");
+        }
+    }
+}
+
+/// The row `added` for a default argument, for a template, and for a
+/// block-scope declaration.
+#[test]
+fn the_own_unit_holds_a_default_and_what_a_template_adds() {
+    let unit = |src: &str, name: &str| caused(src, name, &[]);
+    let one = "K<int> a;";
+    // A default argument, whose class is in the row. Its friend is a
+    // definition, so an instantiation of it has the finding of WP-631 too.
+    let default = |argument: &str, uses: &str, wanted: &[Cause]| {
+        let friend =
+            format!("template <class T> struct K {{ friend void g(int = {argument}) {{ }} }};");
+        caused(&format!("void g(int); {friend} {uses}"), "g(int)", wanted)
+    };
+    let body = [Cause::Unaccounted("effects/injected-friend")];
+    let (none, some) = (" void g(int);", "K<int> a; void g(int);");
+    assert_ne!(default("1", none, &[]), default("1", some, &body));
+    let size = |uses: &str, wanted: &[Cause]| default("sizeof(T)", uses, wanted);
+    assert_ne!(size("", &[]), size(one, &body));
+    assert_ne!(size("K<char> b;", &body), size(one, &body));
+    // A template, and a block-scope declaration of an instantiated function.
+    let template = |attribute: &str, uses: &str| {
+        let src = format!(
+            "template <class U> void g(U); template <class T> struct K {{ \
+             template <class U> friend {attribute} void g(U); }}; {uses}"
+        );
+        unit(&src, "template <class> void g(type-parameter-0-0)")
+    };
+    let cold = "__attribute__((cold))";
+    assert_eq!(template("", ""), template("", one));
+    assert_ne!(template(cold, ""), template(cold, one));
+    let block = |attribute: &str, uses: &str| {
+        let src = format!(
+            "void g(int); template <class T> void in() {{ extern {attribute} void g(int); }} {uses}"
+        );
+        unit(&src, "g(int)")
+    };
+    let uses = "void use() { in<int>(); }";
+    assert_eq!(block("", ""), block("", uses));
+    assert_ne!(block(cold, ""), block(cold, uses));
+}
+
+/// The row `added` names a parameter by its position, and the friend's own
+/// name for it is not in the row.
+#[test]
+fn an_added_attribute_names_a_parameter_by_its_position() {
+    let of = |friend: &str, read: &str| {
+        let friend = format!(
+            "friend void g({friend}) __attribute__((diagnose_if({read} > 0, \"\", \"warning\")));"
+        );
+        let src =
+            format!("void g(int, int); template <class T> struct K {{ {friend} }}; K<int> k;");
+        caused(&src, "g(int, int)", &[])
+    };
+    let first = of("int a, int b", "a");
+    assert_ne!(first, of("int a, int b", "b"));
+    assert_eq!(first, of("int b, int a", "b"));
+}
+
+/// Only instantiations declare `g`: its unit reads the friends, which add
+/// nothing to themselves, not even a default argument. A block-scope
+/// declaration of an instantiated function is not read, and adds, but its
+/// default argument is its own.
+#[test]
+fn a_friend_that_the_unit_reads_adds_nothing() {
+    let rows = |src: &str| {
+        with_walk(src, |w| {
+            // The pattern of the friend is an entity of its own.
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function)
+                .into_iter()
+                .find(|&d| crate::units::made_by_another(w, d));
+            let g = w.entity(g.expect("a friend that K<int> makes"));
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            !s.as_bytes().is_empty()
+        })
+    };
+    let k = "template <class T> struct K { friend void g(int = 1) { } }; K<int> k;";
+    let cold = "extern __attribute__((cold)) void g(int);";
+    let block = format!("template <class T> void in() {{ {cold} }} void use() {{ in<int>(); }}");
+    assert!(!rows(k));
+    assert!(rows(&format!("void g(int); {k}")));
+    let k = k.replace("(int = 1)", "(int)");
+    assert!(!rows(&k));
+    assert!(rows(&format!("{k} {block}")));
+    // No instantiation made the declaration of a template that is not used.
+    let unused = block.replace("in<int>();", "");
+    assert!(!rows(&format!("void g(int); {k} {unused}")));
+    let plain = block.replace("__attribute__((cold)) ", "");
+    let default = plain.replace("g(int)", "g(int = 1)");
+    for block in [&plain, &default] {
+        assert!(!rows(&format!("{k} {block}")));
+        assert!(!rows(&format!("void g(int); {block}")));
+    }
+    assert!(rows(&format!(
+        "void g(int); {}",
+        default.replace("extern", "extern __attribute__((cold))")
+    )));
+}
+
+/// The row says which parameter gets an attribute.
+#[test]
+fn the_row_says_which_parameter_gets_an_attribute() {
+    let of = |a: &str, b: &str| {
+        let src = format!(
+            "void g(int *, int *); template <class T> struct K {{ \
+             friend void g(int *a {a}, int *b {b}); }}; K<int> k;"
+        );
+        caused(&src, "g(int *, int *)", &[])
+    };
+    let nonnull = "__attribute__((nonnull))";
+    assert_ne!(of(nonnull, ""), of("", nonnull));
+}
+
+/// Two instantiations declare `g`, and its unit reads both friends: the default
+/// argument of the second one is not added.
+#[test]
+fn the_default_of_a_friend_that_the_unit_reads_is_not_added() {
+    let src = "template <class T> struct J { friend void g(int); }; J<int> j; \
+               template <class T> struct K { friend void g(int = 1) { } }; K<int> k;";
+    with_walk(src, |w| {
+        let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function)
+            .into_iter()
+            .find(|&d| crate::units::made_by_another(w, d));
+        let g = w.entity(g.expect("a friend that K<int> makes"));
+        assert!(w.chain(g).len() > 1);
+        let mut s = crate::stream::Stream::scratch();
+        crate::added::write(w, &mut s, g);
+        assert!(s.as_bytes().is_empty());
+    });
+}
+
+/// The attributes are compared before the unit writes any: what the comparison
+/// reads is no name-derived string and no reached expression of the unit.
+#[test]
+fn comparing_attributes_leaves_nothing_in_the_unit() {
+    let read = |attribute: &str| {
+        let src = format!(
+            "{attribute} void g(int); template <class T> struct K {{ \
+             friend {attribute} void g(int); }}; K<int> k;"
+        );
+        with_walk(&src, |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            let g = w.entity(g[0]);
+            w.reach = Some(crate::reach::ReachBits::new(w.ast.exprs.len()));
+            let outer = w.names_start();
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            assert!(s.as_bytes().is_empty(), "{attribute}");
+            let names = w.names_end(outer);
+            (names, w.reach.as_ref().map(crate::reach::ReachBits::reached_count))
+        })
+    };
+    for argument in ["__builtin_FUNCTION()", "sizeof(int) + 1"] {
+        let attribute = format!("__attribute__((annotate(\"a\", {argument})))");
+        assert_eq!(read(&attribute), (None, Some(0)), "{argument}");
+    }
+}
+
+/// A block-scope declaration in the body of a generic lambda, or in a function
+/// inside that body, is made when the call operator is instantiated. One in a
+/// member function that the explicit instantiation of its class makes is
+/// written: every image that has the directive has it. So is one in an
+/// explicit specialisation, also in a generic lambda there that nothing calls.
+#[test]
+fn a_block_scope_declaration_of_a_generic_lambda_adds() {
+    let cold = "extern __attribute__((cold)) void g(int);";
+    let adds = |src: &str| {
+        with_walk(&format!("void g(int); {src}"), |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            let g = w.entity(g[0]);
+            let mut s = crate::stream::Stream::scratch();
+            crate::added::write(w, &mut s, g);
+            !s.as_bytes().is_empty()
+        })
+    };
+    let lambda = format!("inline constexpr auto l = [](auto) {{ {cold} }};");
+    assert!(adds(&format!("{lambda} void use() {{ l(1); }}")));
+    assert!(!adds(&lambda));
+    assert!(!adds(&format!(
+        "inline constexpr auto l = [](int) {{ {cold} }}; void use() {{ l(1); }}"
+    )));
+    let plain = lambda.replace("__attribute__((cold)) ", "");
+    assert!(!adds(&format!("{plain} void use() {{ l(1); }}")));
+    for inside in [
+        format!("struct S {{ static void f() {{ {cold} }} }}; S::f();"),
+        format!("struct S {{ static void f() {{ [] {{ {cold} }}(); }} }}; S::f();"),
+        format!("[](auto) {{ {cold} }}(1);"),
+        format!("[] {{ {cold} }}();"),
+        format!("[] {{ [] {{ {cold} }}(); }}();"),
+    ] {
+        let lambda = format!("inline constexpr auto l = [](auto) {{ {inside} }};");
+        assert!(adds(&format!("{lambda} void use() {{ l(1); }}")), "{inside}");
+        assert!(!adds(&lambda), "{inside}");
+        let plain = lambda.replace("__attribute__((cold)) ", "");
+        assert!(!adds(&format!("{plain} void use() {{ l(1); }}")), "{inside}");
+        let written =
+            format!("template <class T> void f(T); template <> void f(int) {{ {inside} }}");
+        assert_eq!(adds(&written), inside.starts_with("[](auto)"), "{inside}");
+    }
+    let written = format!(
+        "template <class T> void f(T); template <> void f(int) {{ auto l = [](auto) {{ {cold} }}; }}"
+    );
+    assert!(!adds(&written));
+    // The class is instantiated, and its member function is written.
+    let member = format!("template <> void K<int>::f() {{ auto l = [](auto) {{ {cold} }}; }}");
+    assert!(!adds(&format!("template <class T> struct K {{ void f(); }}; {member}")));
+    let class = format!("template <class T> struct K {{ void f() {{ {cold} }} }};");
+    assert!(adds(&format!("{class} void use() {{ K<int>().f(); }}")));
+    assert!(!adds(&format!("{class} template struct K<int>;")));
+    // The call instantiates the body first.
+    let first = "void use() { K<int>().f(); } template struct K<int>;";
+    assert!(!adds(&format!("{class} {first}")));
+}
+
+/// KNOWN WRONG, owner Kiln WP-5751. Clang 19 and 22 link the friend to the
+/// block-scope declaration. Kiln does so only where the friend is not the
+/// later one of the two, so an attribute of the block-scope declaration is not
+/// in the unit of the function that the friend declares.
+#[test]
+fn a_friend_after_a_block_scope_declaration_is_not_linked() {
+    let block = "void f() { extern int g(int); }";
+    let friend = "struct S { friend int g(int); };";
+    for (src, linked) in [
+        (format!("{block} {friend}"), 1),
+        (format!("{friend} {block}"), 2),
+        (format!("{block} int g(int);"), 2),
+    ] {
+        with_walk(&src, |w| {
+            let g = decls_named(w, "g", slip_kiln::kiln::ast::decl::DeclKind::Function);
+            assert_eq!(g.len(), 2, "{src}");
+            assert_eq!(w.chain(g[0]).len(), linked, "{src}");
+        });
+    }
+}
+
+/// What the row `added` relies on: Kiln marks a default argument that a
+/// friend of an instantiated class gives, used or not, and gives the
+/// attributes of a function template to its pattern.
+#[test]
+fn kiln_marks_a_friends_default_and_keeps_attributes_on_the_pattern() {
+    use slip_kiln::kiln::ast::decl::{DeclKind, ParamData};
+    use slip_kiln::kiln::ast::{DeclId, ListId};
+    for (declared, friend, call) in [
+        ("void g(int);", "friend void g(int = 1) { }", ""),
+        ("void g(int);", "friend void g(int = sizeof(T)) { }", ""),
+        ("", "friend void g(K, int = 1) { }", "void use() { g(k); }"),
+    ] {
+        with_walk(
+            &format!("{declared} template <class T> struct K {{ {friend} }}; K<int> k; {call}"),
+            |w| {
+                let made: Vec<DeclId> = decls_named(w, "g", DeclKind::Function)
+                    .into_iter()
+                    .filter(|&d| crate::units::made_by_another(w, d))
+                    .collect();
+                let [d] = made[..] else { panic!("{friend}: {made:?}") };
+                let params = w.ast.decls.function(d).unwrap().params;
+                let last = w.ast.lists.iter::<DeclId>(params).last().unwrap();
+                let last = w.ast.decls.param(last).unwrap();
+                assert_ne!(last.flags & ParamData::DEFAULT_ARG_PENDING, 0, "{friend}");
+                assert_eq!(last.default_arg.is_some(), !call.is_empty(), "{friend}");
+            },
+        );
+    }
+    let friend = "template <class U> friend __attribute__((cold)) void g(U);";
+    with_walk(&format!("template <class T> struct K {{ {friend} }}; K<int> k;"), |w| {
+        for d in decls_named(w, "g", DeclKind::FunctionTemplate) {
+            let pattern = w.ast.template_info(d).unwrap().pattern.unwrap();
+            assert_eq!(w.ast.attrs.of_decl(d), ListId::EMPTY);
+            assert_ne!(w.ast.attrs.of_decl(pattern), ListId::EMPTY);
+        }
+    });
+}

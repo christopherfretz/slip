@@ -237,7 +237,8 @@ no part of a declared unit: everything a declared unit reads over the
 redeclaration chain (the declarations merged, the definition, the
 pattern an entity was instantiated from) leaves it out, so a use that
 instantiates a class does not change the units of the entities it
-befriends (rule 5 of §1). An entity all of whose declarations are
+befriends (rule 5 of §1), but for what such a declaration says and no
+other does (the row `added`, `digest-kinds.md` §1.7, WP-696). An entity all of whose declarations are
 instantiated outside their class is a derived unit; it is keyed as a
 friend is (§3: a member-like friend in the class specialisation that
 declares it, any other in its namespace). Its unit is read from one
@@ -263,7 +264,8 @@ class) is no declaration a unit reads, and an entity declared only by
 such declarations is no unit. Kiln chains the pattern's declaration to no
 other ([temp.spec.general]/2), and an instantiation's declaration repeats
 the pattern's: the entity it names is the one its pattern's declaration
-names. Instantiating the function makes or moves no unit.
+names. Instantiating the function makes or moves no unit; an attribute it
+adds to a function is in the row `added`.
 
 What an instantiation adds to an
 entity that also has written declarations (a friend's definition) is the
@@ -3390,7 +3392,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  11; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3884,6 +3886,10 @@ and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
 
+WP-696 adds the row `added` (`digest-kinds.md` §1.7), which makes `scheme`
+**11**. The digests move of the functions to which an instantiation of
+another entity adds something, and of no other unit.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -4333,7 +4339,8 @@ true by mechanism, not by review alone.
 - **Demand independence** (`tests/demand/`): a source, and the same source
   with an added declaration that only *uses* existing entities (forcing
   implicit members and instantiations); every unit present in both must
-  be equal. One pair at least per `demand` row.
+  be equal, but for the row `added`, which follows what is instantiated
+  (`digest-kinds.md` §1.7, WP-696). One pair at least per `demand` row.
 - **Indeterminate** (`tests/indeterminate/`): a source holding a construct
   decided `unsupported`; the unit that holds it must have the flag.
 - **Inert rules** (§3.4, `tests/inert.rs`): every source of every pair

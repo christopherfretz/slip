@@ -395,6 +395,11 @@ pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static s
     if let Some(&(label, _)) = at.checked_sub(1).map(|i| &ta.sections[i]) {
         return label;
     }
+    // Only the post-image's unit has the row `added` (WP-696).
+    let at = tb.sections.partition_point(|&(_, offset)| offset <= d);
+    if let Some(&(label, _)) = at.checked_sub(1).map(|i| &tb.sections[i]) {
+        return label;
+    }
     let at = ta.marks.partition_point(|m| m.offset <= d);
     at.checked_sub(1).map_or(UNTRACED, |i| ta.marks[i].node)
 }
