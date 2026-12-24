@@ -2616,6 +2616,8 @@ mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
 
+#[path = "migrate_run/skipped_includes.rs"]
+mod skipped_includes;
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 #[path = "migrate_run/wp477_ownership.rs"]
@@ -3241,6 +3243,9 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/refused_openings.rs"]
+mod refused_openings;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
@@ -3446,12 +3451,22 @@ mod wp610_equal_texts;
 #[path = "migrate_run/wp610_many_readers.rs"]
 mod wp610_many_readers;
 
+#[path = "migrate_run/derived_rows.rs"]
+mod derived_rows;
+#[path = "migrate_run/wp609_gate.rs"]
+mod wp609_gate;
+
+#[path = "migrate_run/defaulted_comparison.rs"]
+mod defaulted_comparison;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
+#[path = "migrate_run/header_included_twice.rs"]
+mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
@@ -3661,6 +3676,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/trait_builtin_constrained.rs"]
+mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]

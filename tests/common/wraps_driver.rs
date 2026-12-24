@@ -290,7 +290,7 @@ fn cure_until(
     );
 }
 
-fn case_scratch(tag: &str) -> Scratch {
+pub fn case_scratch(tag: &str) -> Scratch {
     Scratch::from_root(crate::common::work_root, tag).unwrap()
 }
 
@@ -398,7 +398,6 @@ pub fn observe_rebuilt(v: &Variant<'_>, rebuilt: &[&str]) -> String {
 #[derive(Clone, Copy)]
 enum Observation<'a> {
     Converged,
-    DeclareFailure(&'a str),
     TerminalRefusal(&'a str),
 }
 
@@ -410,13 +409,6 @@ pub fn observe_terminal_refusal(
     refusal: &str,
 ) -> String {
     observe_case(v, rule, check, Observation::TerminalRefusal(refusal), &[])
-}
-
-/// Pin a known slip declare command failure while recording the cured image.
-pub fn observe_with_declare_failure(v: &Variant<'_>, rule: &MigrateRule, error: &str) -> String {
-    let command = "the run failed: slip declare: ";
-    assert!(error.starts_with(command), "expected failure of the declare command");
-    observe_case(v, rule, None, Observation::DeclareFailure(error), &[])
 }
 
 fn default_views(files: Files<'_>) -> Vec<(&str, &[&str])> {
@@ -477,7 +469,7 @@ fn observe_case(
     }
     let terminal = match expected {
         Observation::TerminalRefusal(refusal) => Some(refusal),
-        _ => None,
+        Observation::Converged => None,
     };
     let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal, rebuilt);
     let result = rounds.last().unwrap();
@@ -525,22 +517,11 @@ fn observe_case(
         })
         .collect::<Vec<_>>();
     let clang = clang_observers(v, &pre, &result.actual_post, views, &stays, check);
-    let declare_failure = match expected {
-        Observation::DeclareFailure(error) => Some(error),
-        _ => None,
-    };
-    let verify = match (
-        verify_check(v.name, v.files, result, views, rule, &policy, rebuilt),
-        declare_failure,
-    ) {
-        (Outcome::Verified, None) => "verified".into(),
-        (Outcome::Rejected(rejection), None) => format!("{:?}", rejection.lines),
-        (Outcome::Failed(error), Some(expected)) => {
-            assert_eq!(error, expected, "{}: declare failure changed", v.name);
-            format!("declare-failed {error:?}")
-        }
-        (outcome, expected) => {
-            panic!("{}: unexpected verification outcome {outcome:?}; expected {expected:?}", v.name)
+    let verify = match verify_check(v.name, v.files, result, views, rule, &policy, rebuilt) {
+        Outcome::Verified => "verified".into(),
+        Outcome::Rejected(rejection) => format!("{:?}", rejection.lines),
+        outcome @ Outcome::Failed(_) => {
+            panic!("{}: unexpected verification outcome {outcome:?}", v.name)
         }
     };
     format!(

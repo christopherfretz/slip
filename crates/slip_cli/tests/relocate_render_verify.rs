@@ -822,6 +822,25 @@ fn signature_refuses_an_unknown_report_member() {
     );
 }
 
+/// The `agreement.skipped_includes` member (WP-242): a listing alone adds no line, a
+/// refused reader does, and an unknown member inside it is refused as elsewhere.
+#[test]
+fn signature_reads_the_skipped_includes() {
+    let with = |refused: u32, extra: &str| {
+        let member = format!(
+            r#""unused":[],"skipped_includes":{{"named":[{{"file":"/r/d.h","line":2,"column":1,"directive":"include","written":"X","target":null,"found":false,"answer":"macro","observers":1,"first":"/r/a.cpp"{extra}}}],"refused_observers":{refused},"unread_files":[]}}"#
+        );
+        report("", FINDINGS, &AGREEMENT.replace(r#""unused":[]"#, &member))
+    };
+    let plain = verify_cli::signature(&report("", FINDINGS, AGREEMENT), "/r").unwrap();
+    assert_eq!(verify_cli::signature(&with(0, ""), "/r").unwrap(), plain);
+    let refused = verify_cli::signature(&with(2, ""), "/r").unwrap();
+    let new: Vec<&String> = refused.iter().filter(|l| !plain.contains(l)).collect();
+    assert_eq!(new, ["skipped includes refused=2"]);
+    let e = verify_cli::signature(&with(0, r#","zz":1"#), "/r").unwrap_err();
+    assert!(e.contains("does not read: agreement.skipped_includes.named[].zz"), "{e}");
+}
+
 /// Re-check b Q4 (`zz_r220b_q4_c1v_friend_spec_right_image_verifies`), the right image
 /// of `c1v_friend_spec_stay_a` (`A`, `MB` stay; `fs`, `Other` move). clang 19 and gcc:
 /// `struct MB` in `friend int ::acme::fs<>(struct MB *);` inside `legacy::A` is
