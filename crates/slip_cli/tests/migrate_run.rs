@@ -3437,6 +3437,8 @@ mod using_enum;
 mod one_image_addition;
 #[path = "migrate_run/one_image_definition.rs"]
 mod one_image_definition;
+#[path = "migrate_run/zz_block_scope_declarations.rs"]
+mod zz_block_scope_declarations;
 
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
