@@ -3440,6 +3440,8 @@ mod lost_calls;
 mod argument_texts;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
+#[path = "migrate_run/zz_rooted_argument.rs"]
+mod zz_rooted_argument;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
