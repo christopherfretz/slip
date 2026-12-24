@@ -6,10 +6,10 @@ use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::*;
 use std::io::Write as _;
 
-/// The judged engine moves a name `legacy::In::Base` after `.` or `->` when the class
-/// is a known base of the object, although the object's type is dependent. `this` in a
-/// class template with a dependent base beside it, and an object of a local class of a
-/// template, are the two carriers.
+/// The judged engine and the site ladders move a name `legacy::In::Base` after `.` or `->`
+/// when the class is a known base of the object, although the object's type is
+/// dependent. `this` in a class template with a dependent base beside it, and an object
+/// of a local class of a template, are the two carriers.
 ///
 /// Each program moves as a whole, `slip verify` says `verified`, and the image returns
 /// 4 as before, with Clang and GCC. That is the answer of Kiln `93c1f65b6`.
@@ -17,7 +17,11 @@ use std::io::Write as _;
 /// `301d44dbb` gave such a name no lookup route (Kiln's WP-5523) and nothing in its
 /// place. It kept `legacy::`, and the engine rejected each image (`use of undeclared
 /// identifier 'legacy'`). Kiln's WP-5764 records what the definition finds, and the
-/// judge may try it.
+/// judge may try it. The ladders published some with the old name and an alias, and
+/// nothing where `legacy` also has a namespace alias or a using-directive for `In`, or
+/// `In` is inline.
+///
+/// The ordinary mode has no judge. It publishes nothing for any of them.
 #[test]
 fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
     let nested = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n";
@@ -63,21 +67,32 @@ fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
         ] {
             let source = format!("{declared}{class}\nint main() {{ return {result}; }}\n");
             for standard in standards {
-                let tag = format!("known-base-{carrier}-{name}-{standard}");
-                let (patch, report, summary) = run(&tag, standard, ENGINE, &source, "");
-                let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
-                if stop == "refusal_free" {
-                    wp343_verified(&tag, &report, &patch);
-                    for line in source.lines().filter(|line| line.contains("legacy")) {
-                        let moved = format!("+{}", line.replace("legacy", "acme"));
-                        assert!(patch.contains(&moved), "{tag}: `{moved}`:\n{patch}");
+                for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])]
+                {
+                    let tag = format!("known-base-{carrier}-{name}-{mode}-{standard}");
+                    let (patch, report, summary) = run(&tag, standard, options, &source, "");
+                    let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
+                    if mode == "ordinary" {
+                        // Verify withdraws the file where the directive is.
+                        let end =
+                            if name == "directive" { "verify_rejected" } else { "base_verified" };
+                        assert_eq!((stop.as_str(), patch.as_str()), (end, ""), "{tag}");
+                        assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}");
+                        continue;
                     }
+                    if stop == "refusal_free" {
+                        wp343_verified(&tag, &report, &patch);
+                        for line in source.lines().filter(|line| line.contains("legacy")) {
+                            let moved = format!("+{}", line.replace("legacy", "acme"));
+                            assert!(patch.contains(&moved), "{tag}: `{moved}`:\n{patch}");
+                        }
+                    }
+                    ends.push((tag, stop));
                 }
-                ends.push((tag, stop));
             }
         }
     }
-    assert_eq!(ends.len(), 14);
+    assert_eq!(ends.len(), 28);
     ends.retain(|(_, stop)| stop != "refusal_free");
     assert!(ends.is_empty(), "nothing is published for {ends:#?}");
 }
@@ -200,7 +215,9 @@ const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
 /// These programs turned round with the pin move: Kiln `93c1f65b6` gave the name a
 /// proven route, and the engine published the wrong image.
 ///
-/// `this` keeps its proposal. Clang does not look its qualifier up in the base again.
+/// `this` keeps its proposal, and here it is right: Clang does not look the qualifier up in
+/// the base again. It does so behind some other objects that the front end calls the
+/// current instantiation too (`wp630_definition_proposals.rs`, the known wrong ones).
 #[test]
 fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
     for (form, bases, class) in [

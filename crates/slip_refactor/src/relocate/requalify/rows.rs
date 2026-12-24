@@ -1153,6 +1153,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         start: Start,
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Proposal> {
+        // Another cause says that Kiln could not verify the path of the first component,
+        // or that two of its records disagree: nothing is tried then. No program is
+        // known that has one beside these records. They exist only where Kiln stores no
+        // route set, so a qualified component answers with a missing route. A name
+        // without a cause is not refused, and this answer is read for refused ones only.
         let last = anchor.filter(|_| unseen == Some(Cause::RouteMissing))?;
         let chain = &chain[..=last];
         let marks = (cx.through.len(), cx.route_decls.len(), cx.bringers.len(), cx.applied.len());
@@ -1180,7 +1185,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .ok()
         });
-        // These routes are no evidence for the claim's pins or for A-applied.
+        // These routes are no evidence for the claim's pins or for A-applied. The order
+        // sees to that: the row's own entries were drained before this walk, and each
+        // later row reads from marks of its own. Cutting these off only tidies up.
         cx.through.truncate(marks.0);
         cx.route_decls.truncate(marks.1);
         cx.bringers.truncate(marks.2);
@@ -2808,8 +2815,14 @@ pub(super) fn exposes(kind: FoundKind) -> bool {
 /// names them is not looked up in the object's class again, so a base that hides the
 /// written one there turns into another value.
 ///
-/// - The current instantiation (`this->`): yes. Clang does not look the qualifier up
-///   in a dependent base again, and neither does GCC.
+/// - The current instantiation (`this->`): yes. This is safe where the front end's
+///   binding equals that of the compiler that judges. Both agree for `this` and for a
+///   pointer or a reference to it, and GCC 13 and 14 for every form tried. Clang looks the
+///   qualifier up in a dependent base again when the object is a data member of a
+///   member or a local class of the template: `h.p->`, `(h.p)->`, `(*h.p).`, `hp->p->`,
+///   `h.a[0]->`, `H{this}.p->`, `l.p->` with a local class, and `h.r.` with a
+///   reference. A base that hides the name there makes the image wrong under Clang
+///   (known wrong, `docs/wp/WP-630.md`). Nothing here reads how the object is spelled.
 /// - A local or a member class of a template: only when Kiln says that this class has
 ///   no dependent base. A base of an explicit specialization is not covered.
 /// - An object of a dependent type: no. Its class is any class.
@@ -4469,8 +4482,8 @@ mod tests {
         }
     }
 
-    /// The records that may be proposed: `this`, whatever Kiln says of its bases, and
-    /// an object of a local or a member class without a dependent base.
+    /// The records that may be proposed: the current instantiation, whatever Kiln says
+    /// of its bases, and an object of a local or a member class without a dependent base.
     const PROPOSABLE: [(DefOnlySite, DependentBaseAnswer); 4] = [
         (DefOnlySite::DependentBase, DependentBaseAnswer::Yes),
         (DefOnlySite::DependentBase, DependentBaseAnswer::No),
@@ -4480,7 +4493,8 @@ mod tests {
 
     /// What the definition context found is read for a proposal at these records and at
     /// no other (Kiln `spec/ast.md` §18.16.9). A base that Kiln cannot tell counts as a
-    /// dependent one.
+    /// dependent one. "Can hide" is by the front end's binding; Clang's differs for some
+    /// objects of the current instantiation ([`proposable`]).
     #[test]
     fn wp630_definition_only_routes_are_proposed_where_no_base_can_hide_the_name() {
         for site in DefOnlySite::ALL {
