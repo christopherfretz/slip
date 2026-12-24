@@ -418,8 +418,7 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
     let run = bound(5, "wrong", "namespace msys { }", JUDGED[0]);
-    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
-    assert_eq!(left, [("finding", false)]);
+    assert_eq!(unpublished(&run.summary, &run.patch, "/m.cpp"), [("finding", false)]);
 }
 
 /// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
