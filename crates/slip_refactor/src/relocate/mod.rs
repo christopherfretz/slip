@@ -1063,6 +1063,7 @@ impl FriendTies {
 }
 
 /// Collects the ties from Kiln's resolved friends in this observer.
+#[allow(clippy::too_many_lines, reason = "the reasons that end a friend's tie, in order")]
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,

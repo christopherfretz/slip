@@ -1019,6 +1019,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// outcome, P0's outcome, the sides its walk demands, the name's class and
     /// claim site, and whether it has a hold gap. [`Self::name`] makes the rows;
     /// `carried` asks a using-declarator's outcome and site (253r3 §4).
+    #[allow(clippy::too_many_lines, reason = "one walk, its outcome and its records in order")]
     fn name_outcome(
         &self,
         chain: &[WrittenRefId],

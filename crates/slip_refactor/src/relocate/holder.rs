@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use slip_digest::query::Keys;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, DeclNode, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     REF_GROUP, RefRole, TokenLessSelection, WrittenRef, WrittenRefId, WrittenRefs,
@@ -468,7 +468,7 @@ pub(super) fn friend_around(ast: &Ast, cache: &mut HolderCache, d: DeclId) -> Op
             matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
                 || n.misc().friend() != FriendKind::None
         })
-        .map(|n| n.loc())
+        .map(DeclNode::loc)
 }
 
 #[cfg(test)]
