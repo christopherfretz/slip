@@ -918,6 +918,73 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
     }
 }
 
+/// WP-751: a worker that exited with status 0 has answered. The coordinator
+/// waits for that answer, and starts the observer once.
+#[test]
+fn wp751_a_late_answer_does_not_start_the_observer_twice() {
+    let dir = scratch("late-answer");
+    let obs = observers(&["held:1500"]);
+    let opts = options(1, config(0, None));
+    let sampler = FakeSampler::new(Mode::Real);
+    let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    let jobs = records_of(&s.run, &obs[0]);
+    let ends: Vec<_> = jobs.iter().map(|j| (j.attempt, j.end)).collect();
+    assert_eq!(ends, [(1, End::Completed)]);
+    assert!(jobs[0].wall_ns >= 1_500_000_000, "{}", jobs[0].wall_ns);
+    assert_eq!(shard_of(&r.store, &obs[0]).outcome.status, Status::Ok);
+}
+
+/// WP-751: the wait has a bound, and only status 0 gets it. A worker that
+/// exited with another status wrote no answer worth the wait.
+#[test]
+fn wp751_an_answer_that_never_comes_is_given_up_at_the_bound() {
+    assert_eq!(Options::new(1, config(0, None)).answer_wait, Duration::from_secs(30));
+    let sampler = FakeSampler::new(Mode::Real);
+    // (exit status, the option, least and most for one attempt)
+    for (status, wait, least, most) in [("0", 2, 2, 7), ("3", 20, 1, 15)] {
+        let dir = scratch("no-answer");
+        let obs = [observer(0, &["held:40000", status])];
+        let mut opts = options(1, config(0, None));
+        opts.answer_wait = Duration::from_secs(wait);
+        let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+        let s = r.result.unwrap();
+        check_run(&s, &r.store, &obs, 1);
+        let jobs = records_of(&s.run, &obs[0]);
+        let ends: Vec<_> = jobs.iter().map(|j| (j.attempt, j.end)).collect();
+        assert_eq!(ends, [(1, End::Crashed), (2, End::Crashed)], "status {status}");
+        for job in &jobs {
+            let wall = Duration::from_nanos(job.wall_ns);
+            let range = Duration::from_secs(least)..Duration::from_secs(most);
+            assert!(range.contains(&wall), "status {status}: {wall:?}");
+        }
+        let message = shard_of(&r.store, &obs[0]).outcome.message;
+        let want = format!("the worker ended without answering (exit status: {status})");
+        assert!(message.starts_with(&want), "{message}");
+    }
+}
+
+/// WP-751: the store has a shard of this observer, phase and round, and the
+/// answer names another. The answer is refused, so a run record never names
+/// a shard that its worker did not write its evidence for.
+#[test]
+fn wp751_an_answer_that_names_another_shard_is_refused() {
+    let dir = scratch("other-shard");
+    let obs = [observer(0, &["other-shard"])];
+    let opts = options(1, config(0, None));
+    let sampler = FakeSampler::new(Mode::Real);
+    let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    let ends: Vec<_> = records_of(&s.run, &obs[0]).iter().map(|j| (j.attempt, j.end)).collect();
+    assert_eq!(ends, [(1, End::Crashed), (2, End::Crashed)]);
+    let shard = shard_of(&r.store, &obs[0]);
+    assert_eq!(shard.outcome.status, Status::Failed);
+    let message = shard.outcome.message;
+    assert!(message.contains("Done names shard ") && message.contains(", but the store holds "));
+}
+
 // ---------------------------------------------------------------------------
 // §5.3, §3: -j, tokens, plan order
 

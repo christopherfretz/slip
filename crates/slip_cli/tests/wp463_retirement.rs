@@ -54,9 +54,12 @@ impl Task for Probe {
         if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
             // Keep the original missing-attribution control. Deliver the
             // actual diagnostic without its sites to force the terminal
-            // comparison. Successful rechecks keep their placement data.
+            // comparison: a file that does not decode is not a lost one.
+            // Successful rechecks keep their placement data.
             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
-            fs::remove_file(self.diagnostics.join(format!("{id}.ladder"))).unwrap();
+            let file = self.diagnostics.join(format!("{id}.ladder"));
+            assert!(file.exists());
+            fs::write(file, b"cut").unwrap();
         }
         if self.mode == "missing_placement" && job.round == START + 3 {
             // Drop just the retired reader's final sidecar. The live
@@ -64,6 +67,7 @@ impl Task for Probe {
             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
             fs::remove_file(self.diagnostics.join(format!("{id}.placement"))).unwrap();
         }
+        let written = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
         let PostImage::Overlay(id) = &job.post.as_ref().unwrap().image else { panic!() };
         let store = Store::open(job.store_path(), Access::Shared).unwrap();
         let bytes = store.read_object(Object::Overlay, id).unwrap().unwrap();
@@ -145,7 +149,29 @@ impl Task for Probe {
                 .publish_shard(&job.plan, Phase::Map, 1, &job.observer.id, &original.to_bytes())
                 .unwrap();
         }
+        self.keep_evidence(job, written, &shard);
         Ok(shard)
+    }
+}
+
+impl Probe {
+    /// The worker wrote its evidence for the shard as it was. A changed
+    /// shard has another content id, so its evidence is written again.
+    fn keep_evidence(&self, job: &Job, written: Digest, shard: &Shard) {
+        use slip_model::wire::Encoder;
+        let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+        for kind in ["placement", "points"] {
+            let file = self.diagnostics.join(format!("{written}.{kind}"));
+            let Ok(bytes) = fs::read(file) else { continue };
+            let head = |id: &Digest| {
+                let mut e = Encoder::new();
+                e.digest(&job.plan).digest(id);
+                e.into_bytes()
+            };
+            let rows = bytes.strip_prefix(&head(&written)[..]).unwrap();
+            let bytes = [&head(&id)[..], rows].concat();
+            fs::write(self.diagnostics.join(format!("{id}.{kind}")), bytes).unwrap();
+        }
     }
 }
 
@@ -291,9 +317,28 @@ fn check(mode: &str) {
         .arg(root.join("patch"))
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lost = matches!(mode, "gate_missing" | "missing_placement");
+    assert_eq!(output.status.code(), Some(if lost { 70 } else { 0 }), "{stderr}");
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("patch")).unwrap();
+    if lost {
+        // The reader answered and its placement file is gone (WP-751).
+        assert_eq!(result.get("stop_reason").unwrap().as_str(), Some("evidence_incomplete"));
+        let [reader] = rows(&result, "evidence_lost") else { panic!("{result:?}") };
+        let main = reader.get("main").unwrap().as_str().unwrap();
+        let file = if gate { "/b.cpp" } else { "/m.cpp" };
+        assert!(main.ends_with(file), "{main}");
+        assert!(stderr.contains(reader.get("observer").unwrap().as_str().unwrap()), "{stderr}");
+        for name in ["stayer_census", "sides"] {
+            assert_eq!(result.get(name), Some(&Value::Null), "{name}");
+        }
+        for round in rows(&result, "rounds") {
+            assert_eq!([round.get("movers"), round.get("stayers")], [Some(&Value::Null); 2]);
+        }
+    } else {
+        assert!(result.get("evidence_lost").is_none());
+    }
     if gate {
         assert_gate(mode, &result, &patch);
         let image = result.get("overlay").unwrap().as_str().unwrap();
@@ -305,7 +350,9 @@ fn check(mode: &str) {
 
 fn assert_gate(mode: &str, result: &Value, patch: &str) {
     let [a, b] = rows(result, "passes") else { panic!("{result:?}") };
-    assert_eq!(a.get("movers_gained").unwrap().as_u64(), Some(2));
+    if mode != "gate_missing" {
+        assert_eq!(a.get("movers_gained").unwrap().as_u64(), Some(2));
+    }
     assert_eq!([a, b].map(|p| p.get("state").unwrap().as_str()), [Some("banked"); 2]);
     assert!(rows(result, "replays").is_empty());
     assert!(
@@ -313,14 +360,16 @@ fn assert_gate(mode: &str, result: &Value, patch: &str) {
         "{patch}"
     );
     let [first, last] = rows(result, "rounds") else { panic!("{result:?}") };
-    assert_eq!(first.get("movers").unwrap().as_u64(), Some(2));
     assert_eq!(last.get("publication").unwrap().get("verify_round").unwrap().as_u64(), Some(FINAL));
-    let expected = match mode {
-        "gate_complete" => 2,
-        "gate_stay" => 1,
-        "gate_missing" => 0,
-        _ => unreachable!(),
-    };
+    assert_eq!(
+        last.get("site_ladders").unwrap().get("placement_missing"),
+        Some(&Value::Bool(mode == "gate_missing"))
+    );
+    if mode == "gate_missing" {
+        return;
+    }
+    assert_eq!(first.get("movers").unwrap().as_u64(), Some(2));
+    let expected = if mode == "gate_stay" { 1 } else { 2 };
     let census = result.get("stayer_census").unwrap();
     assert_eq!(census.get("movers").unwrap().as_u64(), Some(expected), "{census:?}");
     assert_eq!(census.get("stayers").unwrap().as_u64(), Some(3 - expected));
@@ -336,10 +385,6 @@ fn assert_gate(mode: &str, result: &Value, patch: &str) {
             "{census:?}"
         );
     }
-    assert_eq!(
-        last.get("site_ladders").unwrap().get("placement_missing"),
-        Some(&Value::Bool(mode == "gate_missing"))
-    );
 }
 
 fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
@@ -367,10 +412,12 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         return;
     }
     let stopped = matches!(mode, "wrong_map" | "changed_post");
-    assert_eq!(
-        result.get("stop_reason").unwrap().as_str(),
-        Some(if stopped { "pass_abandoned" } else { "refusal_free" })
-    );
+    if mode != "missing_placement" {
+        assert_eq!(
+            result.get("stop_reason").unwrap().as_str(),
+            Some(if stopped { "pass_abandoned" } else { "refusal_free" })
+        );
+    }
     assert_eq!(patch.is_empty(), stopped);
     if stopped {
         let census = result.get("stayer_census").unwrap();
@@ -438,21 +485,17 @@ fn assert_retirement(
     assert!(rows(ladders, "shared_writes").is_empty());
     let [step] = rows(ladders, "replans") else { panic!("expected a fresh map") };
     assert_eq!(rows(step, "pins"), std::slice::from_ref(binding.get("key").unwrap()));
-    let sides = result.get("sides").unwrap();
-    assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
-    if mode == "missing_placement" {
-        // WP-501 counts only moves with complete evidence. Losing one
-        // sidecar changes the census but leaves the retirement and patch.
-        assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(true)));
-        assert!(rows(sides, "movers").is_empty());
-        let census = result.get("stayer_census").unwrap();
-        assert_eq!(census.get("by_rule").unwrap().get("-:unexplained").unwrap().as_u64(), Some(1));
-        assert_eq!(census.get("unexplained").unwrap().as_u64(), Some(1));
-    } else {
+    // Losing one sidecar leaves the retirement and the patch as they are.
+    // The run no longer knows the sides (WP-751).
+    let sides = (mode != "missing_placement").then(|| result.get("sides").unwrap());
+    if let Some(sides) = sides {
+        assert!(rows(sides, "stayers").contains(binding.get("key").unwrap()));
         assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
         if !stopped {
             assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(false)));
         }
+    } else {
+        assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(true)));
     }
     assert_eq!(ladders.get("terminal_verify_round").unwrap().as_u64(), Some(START + 1));
     let withdrawal = ladders.get("withdrawal").unwrap();
@@ -468,7 +511,7 @@ fn assert_retirement(
     assert_eq!(held.len(), 2 + extra);
     assert_eq!(held, rows(withdrawal, "entities"));
     for key in held {
-        assert!(rows(sides, "stayers").contains(key));
+        assert!(sides.is_none_or(|sides| rows(sides, "stayers").contains(key)));
         assert_ne!(binding.get("key"), Some(key));
     }
     assert_eq!(writes.get("verify_round").unwrap().as_u64(), Some(START + 1));

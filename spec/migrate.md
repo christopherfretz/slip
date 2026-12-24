@@ -3066,6 +3066,10 @@ WP-252), since a new leading `::` can continue the nested-name of the type
 before it (`Expected<T> ::ns::f()`); the gate contains any other image that
 does not parse.
 
+A run that lost evidence of a reader that answered ends with the stop
+`evidence_incomplete` and exit status 70, whatever it decided without it
+([WP-751](landed/migrate/WP-751.md)).
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`

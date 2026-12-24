@@ -69,6 +69,7 @@ use census::{StayerCensus, Unpublished, check_mover_writes};
 
 mod blame;
 mod census;
+mod evidence;
 mod issues;
 mod judge;
 mod judge_pairs;
@@ -2247,6 +2248,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    // The files above stand as they were decided. What the run would say of
+    // them rests on evidence that it does not have.
+    let lost = &judge_driver.lost;
+    if !lost.is_empty() {
+        evidence::STOP.clone_into(&mut final_stop_reason);
+        if let Some(last) = rounds.last_mut() {
+            last.stop_reason.clone_from(&final_stop_reason);
+        }
+    }
+
     // A completed sweep already reconciled even its identity and abandoned
     // images. Without a fold both drivers fall back to survey ownership.
     let unpublished =
@@ -2264,6 +2275,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
         }
         write_round_record(a.rounds_dir.as_deref(), last)?;
+    }
+    if !lost.is_empty() {
+        lost.write_rounds(a.rounds_dir.as_deref(), &rounds)?;
     }
 
     let apply_metrics =
@@ -2330,13 +2344,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             pass_log.append(&mut doc, a.passes, a.judge_rounds);
         }
+        if !lost.is_empty() {
+            lost.withhold(&mut doc, &tracks);
+        }
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
     let mut share = String::new();
-    if a.site_ladders
+    if !lost.is_empty() {
+        share.push_str(", figures not known");
+        lost.report(&tracks, err);
+    } else if a.site_ladders
         && let Some(fold) = &final_fold
     {
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
@@ -2402,6 +2422,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
     placement_report.write_excluded(out);
+    if !lost.is_empty() {
+        return Ok(status::INTERNAL);
+    }
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
@@ -3881,11 +3904,14 @@ fn publish_files(
 }
 
 fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()> {
+    write_round_json(rounds_dir, rs.round, &round_to_json(rs))
+}
+
+fn write_round_json(rounds_dir: Option<&Path>, round: u64, doc: &Value) -> Result<()> {
     let Some(dir) = rounds_dir else { return Ok(()) };
-    let path = dir.join(format!("round-{}.json", rs.round));
-    let doc = round_to_json(rs);
-    let text = json::write_pretty(&doc)
-        .map_err(|e| Failure::Input(format!("round {} json: {e}", rs.round)))?;
+    let path = dir.join(format!("round-{round}.json"));
+    let text =
+        json::write_pretty(doc).map_err(|e| Failure::Input(format!("round {round} json: {e}")))?;
     write_file_atomic(&path, text.as_bytes())
 }
 

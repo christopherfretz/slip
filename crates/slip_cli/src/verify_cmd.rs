@@ -156,7 +156,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     };
     let migration = a.harness_selection.is_some()
         && image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
-    let (summary, report) = verify_pass(
+    let (summary, report, _) = verify_pass(
         a,
         &store,
         (&plan, plan_id),
@@ -242,7 +242,8 @@ fn observation_args(
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
-/// shards.
+/// shards. The set has the readers whose evidence was lost
+/// ([`lost_evidence`]).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
@@ -257,7 +258,7 @@ pub(crate) fn verify_pass(
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
-) -> Result<(pool::Summary, Report)> {
+) -> Result<(pool::Summary, Report, BTreeSet<Digest>)> {
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
@@ -280,7 +281,8 @@ pub(crate) fn verify_pass(
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
-    let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
+    let wanted = migration || evidence.is_some();
+    let diagnostics = diagnostic_dir(store, &mut worker.args, wanted);
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         ..JobExtra::default()
@@ -327,8 +329,15 @@ pub(crate) fn verify_pass(
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
     let mut ownership_fold = OwnershipFolder::new(store);
+    let mut lost = BTreeSet::new();
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        if wanted
+            && let (Some(shard), Some(&Some(id))) = (&verify, last.get(&o.id))
+            && lost_evidence(sidecars.as_ref(), id, shard, evidence.is_some())
+        {
+            lost.insert(o.id);
+        }
         if let Some(evidence) = &mut evidence {
             let overlay = image.overlay_id();
             let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
@@ -366,7 +375,7 @@ pub(crate) fn verify_pass(
         report.set_ownership_counters(peak.counters());
     }
 
-    Ok((summary, report))
+    Ok((summary, report, lost))
 }
 
 /// Tells the verify workers that the plan declares its closed world
@@ -702,6 +711,35 @@ impl<'a> Sidecars<'a> {
         let id = (*last.get(observer)?)?;
         crate::verify_diagnostics::read(self.dir, self.plan, id, shard)
     }
+}
+
+/// Whether the worker of `shard`, whose content id is `id`, wrote evidence
+/// that this run cannot use because it was lost on the way. Its observer was
+/// started more than once, so nothing binds a file to the shard, or a file
+/// is not there. A file that is there and does not decode is unusable, not
+/// lost. A `failed` shard has no evidence: the comparison itself is
+/// incomplete.
+fn lost_evidence(
+    sidecars: Option<&Sidecars<'_>>,
+    id: Digest,
+    shard: &Shard,
+    ladders: bool,
+) -> bool {
+    let expected = match (&shard.verdict, shard.outcome.status) {
+        (Some(verdict), _) if ladders => {
+            let points = (!verdict.findings.is_empty()).then(|| format!("{id}.points"));
+            [Some(format!("{id}.placement")), points]
+        }
+        (None, Status::Diagnosed | Status::Rejected) if ladders => {
+            [Some(format!("{id}.ladder")), None]
+        }
+        (_, Status::Diagnosed) if !ladders => [Some(id.to_string()), None],
+        _ => return false,
+    };
+    sidecars.is_none_or(|s| {
+        s.single.get(&shard.observer) != Some(&true)
+            || expected.iter().flatten().any(|name| !s.dir.join(name).exists())
+    })
 }
 
 // Eviction can restart a job with the same attempt number. Only a
@@ -1067,6 +1105,102 @@ mod tests {
         unit.diagnostics.remove(0);
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), binding));
+    }
+
+    /// WP-751: a reader that answered and whose evidence is gone is lost. One
+    /// whose file does not decode is not, nor one with nothing to say.
+    #[test]
+    fn wp751_lost_is_a_second_start_or_no_file_and_not_an_unusable_one() {
+        use crate::verify_diagnostics::{
+            Diagnostic, Kind, Placement, Site, UnitEvidence, read, read_ladder, read_placement,
+            write, write_ladder, write_placement,
+        };
+        use slip_model::FileRef;
+        use slip_model::verdict::{Verdict, VerdictKind};
+
+        let scratch = case_scratch::Scratch::in_temp("wp751-lost").unwrap();
+        let (dir, plan) = (&*scratch, Digest([9; 32]));
+        let observer = Digest([1; 32]);
+        let file = FileRef { path: b"/s/a.cpp".to_vec(), size: 8, content: Digest([7; 32]) };
+        let mut diagnosed = Shard::from_bytes(&shard(observer, "error")).unwrap();
+        diagnosed.outcome.status = Status::Diagnosed;
+        diagnosed.outcome.errors = 1;
+        diagnosed.inputs = Some(vec![file]);
+        let id = content_id(&diagnosed.to_bytes()).unwrap();
+        let lost = |jobs: Vec<slip_model::Job>, shard: &Shard, ladders| {
+            let id = content_id(&shard.to_bytes()).unwrap();
+            lost_evidence(Some(&Sidecars::new(dir, plan, &record(jobs))), id, shard, ladders)
+        };
+        let once = || vec![job(observer, None)];
+        let twice = || {
+            let crashed = slip_model::Job { end: End::Crashed, ..job(observer, None) };
+            vec![crashed, slip_model::Job { attempt: 2, ..job(observer, None) }]
+        };
+
+        // The ordinary comparison: the file is named by the shard alone.
+        assert!(lost(once(), &diagnosed, false), "no file");
+        assert!(lost_evidence(None, id, &diagnosed, false), "no directory");
+        write(dir, plan, &diagnosed, &[]).unwrap();
+        assert_eq!(read(dir, plan, id, &diagnosed), None);
+        assert!(!lost(once(), &diagnosed, false), "a diagnosis without a place");
+        assert!(lost(twice(), &diagnosed, false), "a second start");
+        std::fs::write(dir.join(id.to_string()), b"cut").unwrap();
+        assert!(!lost(once(), &diagnosed, false), "an unusable file");
+
+        // Ladders, a reader that refuses. Its site is in no input.
+        assert!(lost(once(), &diagnosed, true), "no file");
+        let elsewhere = FileRef { path: b"/s/b.cpp".to_vec(), size: 8, content: plan };
+        let sites = vec![Site { kind: Kind::Frame, file: elsewhere, lo: 0, hi: 1 }];
+        let unit = UnitEvidence {
+            diagnostics: vec![Diagnostic { message: "error".into(), sites }],
+            ..UnitEvidence::default()
+        };
+        assert!(write_ladder(dir, plan, &diagnosed, &unit).is_err());
+        assert_eq!(read_ladder(dir, plan, id, &diagnosed), None);
+        assert!(!lost(once(), &diagnosed, true), "an unusable file");
+        assert!(lost(twice(), &diagnosed, true), "a second start");
+        let rejected = Outcome { status: Status::Rejected, ..diagnosed.outcome.clone() };
+        let rejected = Shard { outcome: rejected, ..diagnosed.clone() };
+        assert!(lost(once(), &rejected, true) && !lost(once(), &rejected, false));
+
+        // Ladders, a reader that accepts.
+        let verdict = Verdict {
+            kind: VerdictKind::Verified,
+            pre: plan,
+            rules: plan,
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: 0,
+            findings: vec![],
+        };
+        let mut accepted = diagnosed.clone();
+        accepted.outcome =
+            Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() };
+        accepted.binding =
+            Some(slip_model::Binding { overlay: None, declared: Digest([3; 32]), pre: 1 });
+        accepted.names = Some(slip_model::names::Names::default());
+        accepted.digests = Some(slip_model::digests::Digests {
+            scheme: slip_model::digests::SCHEME,
+            tu: slip_model::digests::tu_digest(&[]),
+            groups: vec![],
+            alt: None,
+        });
+        accepted.verdict = Some(verdict);
+        let id = content_id(&accepted.to_bytes()).unwrap();
+        assert!(lost(once(), &accepted, true), "no file");
+        assert!(!lost(twice(), &accepted, false), "the ordinary gate asks nothing of it");
+        write_placement(dir, plan, &accepted, &Placement::default()).unwrap();
+        assert!(!lost(once(), &accepted, true), "no row");
+        assert!(lost(twice(), &accepted, true), "a second start");
+        std::fs::write(dir.join(format!("{id}.placement")), b"cut").unwrap();
+        assert!(read_placement(dir, plan, id).is_none());
+        assert!(!lost(once(), &accepted, true), "an unusable file");
+
+        // A reader that never answered left nothing to lose.
+        let failed = Shard::from_bytes(&shard(observer, "gone")).unwrap();
+        assert!(!lost(twice(), &failed, true) && !lost(twice(), &failed, false));
     }
 
     /// The files that a reader opened are known only from a finished shard of

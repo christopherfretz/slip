@@ -244,7 +244,7 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
-        let (_, report) = crate::verify_cmd::verify_pass(
+        let (_, report, lost) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
             (self.plan, self.plan_id),
@@ -257,6 +257,7 @@ impl Basis<'_> {
             None,
             err,
         )?;
+        driver.lost.add(round, lost);
         let (_, verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),

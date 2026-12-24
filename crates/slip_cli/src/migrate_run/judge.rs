@@ -54,6 +54,7 @@ pub(super) struct Driver {
     accepted: BTreeSet<Digest>,
     /// The readers verify does not accept of the other images, for the report.
     unaccepted: BTreeMap<Digest, Unaccepted>,
+    pub(super) lost: super::evidence::Lost,
 }
 
 impl Default for Driver {
@@ -66,6 +67,7 @@ impl Default for Driver {
             every_reader: false,
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
+            lost: super::evidence::Lost::default(),
         }
     }
 }
@@ -592,7 +594,7 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
-        let (verification, report) = crate::verify_cmd::verify_pass(
+        let (verification, report, lost) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
             (self.plan, self.plan_id),
@@ -605,6 +607,7 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
+        driver.lost.add(round, lost);
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };

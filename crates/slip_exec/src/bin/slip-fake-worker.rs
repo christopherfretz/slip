@@ -34,6 +34,8 @@
 //! | `wrong-work` | reports verify measurements for a map job |
 //! | `wrong-observer` | publishes the `ok` shard, answers `Done` naming another observer (the id with its first byte inverted), exits 0 |
 //! | `no-shard` | answers `Done` with a shard id that is not in the store, without publishing, exits 0 |
+//! | `other-shard` | publishes the `ok` shard, answers `Done` with the id of `no-shard`, exits 0 |
+//! | `held:<ms>` | publishes the `ok` shard and exits with status `argv[2]` (0 if absent). A child holds standard output and writes the `Done` there `<ms>` milliseconds later |
 //! | `late-output` | as `ok`; after `serve` returns (on `Exit` or end of input) writes `late output\n` to standard output, exits 0 |
 //!
 //! The worker speaks protocol 6 (`spec/exec.md` §5.2). Every shard it makes
@@ -63,6 +65,9 @@ use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, PostImage, ServeOptions, Task, ToCoordinator, serve, write_frame};
 use slip_model::hash::content_digest;
 use slip_model::{Counter, Outcome, Shard, Status};
+
+/// Its content id names no shard.
+const NO_SHARD: &[u8] = b"slip-fake-worker: no such shard";
 
 /// `late-output` ran: write after `serve` returns.
 static LATE: AtomicBool = AtomicBool::new(false);
@@ -286,7 +291,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             let _ = out.flush();
             std::process::exit(0)
         }
-        "wrong-observer" | "wrong-work" => {
+        "wrong-observer" | "wrong-work" | "other-shard" => {
             let shard = ok_shard(job);
             let store = Store::open(job.store_path(), Access::Shared)
                 .map_err(|e| format!("cannot open the store: {e}"))?;
@@ -300,7 +305,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             }
             answer_and_exit(&ToCoordinator::Done {
                 observer,
-                shard: id,
+                shard: if name == "other-shard" { content_digest(NO_SHARD) } else { id },
                 cpu_ns: 0,
                 peak_rss: 0,
                 verify: (name == "wrong-work").then(slip_model::VerifyWork::default),
@@ -308,11 +313,50 @@ fn behave(job: &Job) -> Result<Shard, String> {
         }
         "no-shard" => answer_and_exit(&ToCoordinator::Done {
             observer: job.observer.id,
-            shard: content_digest(b"slip-fake-worker: no such shard"),
+            shard: content_digest(NO_SHARD),
             cpu_ns: 0,
             peak_rss: 0,
             verify: None,
         }),
+        "held" => {
+            let ms: u64 = value.parse().map_err(|_| format!("held: bad time {value:?}"))?;
+            let status = arg(2).map_or(Ok(0), |s| s.parse::<i32>());
+            let status = status.map_err(|_| "held: bad status".to_owned())?;
+            let store = Store::open(job.store_path(), Access::Shared)
+                .map_err(|e| format!("cannot open the store: {e}"))?;
+            let shard = store
+                .publish_shard(
+                    &job.plan,
+                    job.phase,
+                    job.round,
+                    &job.observer.id,
+                    &ok_shard(job).to_bytes(),
+                )
+                .map_err(|e| format!("cannot publish: {e}"))?;
+            // Not an entry of this process, which the coordinator removes.
+            let answer = store.root().join(format!("held-{}", std::process::id()));
+            drop(store);
+            let done = ToCoordinator::Done {
+                observer: job.observer.id,
+                shard,
+                cpu_ns: 0,
+                peak_rss: 0,
+                verify: None,
+            };
+            let mut frame = Vec::new();
+            write_frame(&mut frame, &done.encode())
+                .and_then(|()| std::fs::write(&answer, frame))
+                .map_err(|e| format!("held: {e}"))?;
+            let seconds = Duration::from_millis(ms).as_secs_f64();
+            std::process::Command::new("sh")
+                .args(["-c", &format!("sleep {seconds}; cat \"$0\"")])
+                .arg(&answer)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| format!("held: {e}"))?;
+            std::process::exit(status)
+        }
         "late-output" => {
             LATE.store(true, Ordering::SeqCst);
             Ok(ok_shard(job))

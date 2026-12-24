@@ -52,13 +52,19 @@ use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
 
-/// `--observer-timeout` by default (§5.4).
+/// `--observer-timeout` by default (§5.6).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
 
 /// How long after a worker is reaped the coordinator waits for its output
 /// and error streams to end (a descendant may hold them) before it
-/// finishes the attempt with what it has.
+/// finishes the attempt with what it has. [`Options::answer_wait`] is the
+/// bound while an answer is due.
 const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// How long the coordinator waits for the answer of a worker that exited
+/// with status 0 and whose output is still open, by default. Such a worker
+/// wrote its answer: on a busy machine the thread that reads it is late.
+pub const DEFAULT_ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 /// How long a worker whose input was closed may take to exit before it is
 /// killed.
@@ -100,6 +106,9 @@ pub struct Options {
     pub worker_jobs: u64,
     /// §4 sampling interval (at least 1 ms).
     pub sample_interval: Duration,
+    /// How long the answer of a worker that exited with status 0 may take
+    /// to arrive (§5.6).
+    pub answer_wait: Duration,
     /// The run record's `tool_slip` and `tool_kiln`.
     pub tool_slip: String,
     pub tool_kiln: String,
@@ -117,6 +126,7 @@ impl Options {
             observer_timeout: Some(DEFAULT_OBSERVER_TIMEOUT),
             worker_jobs: 1,
             sample_interval: process::SAMPLE_INTERVAL,
+            answer_wait: DEFAULT_ANSWER_WAIT,
             tool_slip: String::new(),
             tool_kiln: String::new(),
             image_identity: None,
@@ -1034,6 +1044,11 @@ impl Coordinator<'_> {
                     // Before anything else is started, so its pid cannot
                     // be one of ours again yet.
                     clean_worker(&self.active, w);
+                    if let Some(key) = w.answer_due() {
+                        // It has no memory to give back. A kill would only
+                        // throw its answer away.
+                        self.admission.stopping(key);
+                    }
                 } else if w.closed_at.is_some_and(|t| t.elapsed() >= EXIT_GRACE)
                     || w.stdout_done_at.is_some_and(|t| t.elapsed() >= PIPE_GRACE)
                 {
@@ -1042,8 +1057,9 @@ impl Coordinator<'_> {
                     w.child.kill(Killed::Signal);
                 }
             }
+            let wait = if w.answer_due().is_some() { self.options.answer_wait } else { PIPE_GRACE };
             let gone = w.reaped_at.is_some_and(|t| {
-                (w.stdout_done_at.is_some() && w.stderr_done) || t.elapsed() >= PIPE_GRACE
+                (w.stdout_done_at.is_some() && w.stderr_done) || t.elapsed() >= wait
             });
             if !gone {
                 i += 1;
@@ -1350,6 +1366,15 @@ impl Worker {
             && !self.spent
             && self.status.is_none()
             && self.stdout_done_at.is_none()
+    }
+
+    /// The job whose answer this worker wrote and the coordinator has not
+    /// read: it exited with status 0, and its output is still open.
+    fn answer_due(&self) -> Option<JobKey> {
+        if !self.status.is_some_and(|s| s.success()) || self.stdout_done_at.is_some() {
+            return None;
+        }
+        self.job.as_ref().filter(|a| a.ending.is_none()).map(|a| a.key)
     }
 
     /// Known to be on its way out: the loop polls it more often.
