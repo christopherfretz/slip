@@ -68,6 +68,35 @@ impl Refusals {
         }
     }
 
+    /// What the refusals of a name that no plan writes would keep back.
+    pub(super) fn named(&self, at: &Site) -> impl Iterator<Item = Digest> + '_ {
+        let (path, lo, ..) = coordinates(at);
+        let refused = self.0.get(path).and_then(|file| file.get(&lo));
+        refused.into_iter().flat_map(|refused| refused.named.iter().copied())
+    }
+
+    /// What is declared in the openings of a file that keep their text for one
+    /// of `stayers`.
+    pub(super) fn beside(
+        &self,
+        survey: &blame::Survey,
+        file: &[u8],
+        roots: &[DeclarationRoot],
+        stayers: &BTreeSet<String>,
+    ) -> BTreeSet<Digest> {
+        let mut beside = BTreeSet::new();
+        for root in roots {
+            let units = survey.within(file, root.open, root.end);
+            let opening = Unwritten { file, root, units };
+            let kept = |r: &Refused| r.why.iter().any(|w| w.starts_with("stay_not_honoured"));
+            let holds = opening.units.iter().any(|key| stayers.contains(&key.to_string()));
+            if holds && self.of(&opening).any(kept) {
+                beside.extend(opening.units);
+            }
+        }
+        beside
+    }
+
     /// The refusals of an opening. They are at its first token or its name.
     fn of<'a>(&'a self, opening: &'a Unwritten) -> impl Iterator<Item = &'a Refused> {
         let root = opening.root;

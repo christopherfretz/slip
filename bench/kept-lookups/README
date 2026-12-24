@@ -1,0 +1,18 @@
+Programs and run scripts for the kept-lookup rule (WP-755). Throwaway: the
+paths are tokens. Replace them before a run:
+  @WORK@    a scratch directory that holds these files
+  @BIN@     the directory of the slip binaries the scripts name
+  @TREE@    a copy of llvm-project, @RUN@ the store of a finished migration of it
+  @ACCEPT@  a directory for the two builds of the acceptance run
+Each script needs SLIP_HARNESS=1. clang++-19, g++-13 and g++-14 build the images.
+  look.py            the ten programs lost today, the price programs, the
+                     twins with a rival overload, chains in one file
+                     (it reads the programs of keep.py, rev.py and rev2.py)
+  far.py             chains through several files, and files that fail together
+  inv.py             the ends with the rule on and off, compared
+  adlook.py          the readers found by argument-dependent lookup
+  h1.py twin.py tv.py  twins whose plain rename changes the value
+  dense/             a destination that already has an unconstrained hook
+  unused_macros.py   macros that no unit uses
+  acceptance/        library and unit tests of the published image, against the
+                     unchanged tree and a rename by text

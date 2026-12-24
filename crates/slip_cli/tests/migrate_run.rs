@@ -3462,6 +3462,9 @@ mod wp636_stays;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/kept_lookups.rs"]
+mod kept_lookups;
+
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
