@@ -150,12 +150,18 @@ fn trait_builtin_constrained_ctor_publishes_right_twin_and_preserves_shadowed_va
             assert!(patch.contains("namespace acme"), "{right_tag}:\n{patch}");
 
             // 2. Shadowed `acme::cv = false` (constexpr & non-const forms):
-            //    neither mode publishes a value-changing image (exit stays 1).
+            //    both modes publish the right image (G moves and its constraint
+            //    is qualified to `::legacy::cv`, exit stays 1).
             for (kind, src) in [("constexpr", SHADOWED_CV), ("no-eval", SHADOWED_CV_NO_EVAL)] {
                 let tag = format!("trait-run-shadow-{kind}-{mode}-{standard}");
-                let (_summary, _patch) =
+                let (summary, patch) =
                     run_and_check_value(&tag, standard, src, "stay legacy::cv\n", options, 1);
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                assert!(patch.contains("requires (::legacy::cv)"), "{tag}:\n{patch}");
             }
         }
     }
 }
+
+#[path = "shadowed_constraint_publishes.rs"]
+mod shadowed_constraint_publishes;

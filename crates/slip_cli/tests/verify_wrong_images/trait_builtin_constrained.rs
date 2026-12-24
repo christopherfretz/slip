@@ -37,12 +37,13 @@ struct MigrationTraitCase {
     post_exit: i32,
 }
 
-/// Item 1 (brief's hand image), Item 3 (six constraint-operand shapes + seven
-/// trait/library shapes), and Item 4 (concept + `requires { typename S<T>; }`).
+/// Hand-image trait cases: constexpr variable template, six constraint-operand
+/// shapes, seven trait/library shapes, concept, and `requires { typename S<T>::type; }`
+/// (direct `requires { typename S<T>; }` is in `requires_typename_template_id.rs`).
 const HAND_CASES: &[HandTraitCase] = &[
-    // Item 1: exact brief hand image.
+    // Direct `__is_constructible(T)` through a constexpr variable template.
     HandTraitCase {
-        name: "brief-is-constructible-constexpr-var-template",
+        name: "is-constructible-constexpr-var-template",
         pre: "\
 constexpr bool cv = true;
 template <class T> struct G { G() requires (cv) {} };
@@ -62,7 +63,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3a: constraint reads an enumerator.
+    // Constraint reads an enumerator.
     HandTraitCase {
         name: "constraint-reads-enumerator",
         pre: "\
@@ -84,7 +85,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3b: constraint reads `sizeof`.
+    // Constraint reads `sizeof`.
     HandTraitCase {
         name: "constraint-reads-sizeof",
         pre: "\
@@ -106,7 +107,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3c: constraint reads a static data member.
+    // Constraint reads a static data member.
     HandTraitCase {
         name: "constraint-reads-static-data-member",
         pre: "\
@@ -128,7 +129,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3d: constraint reads a function call.
+    // Constraint reads a function call.
     HandTraitCase {
         name: "constraint-reads-function-call",
         pre: "\
@@ -150,7 +151,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3e: constraint reads a function template specialization.
+    // Constraint reads a function template specialization.
     HandTraitCase {
         name: "constraint-reads-function-template-specialization",
         pre: "\
@@ -172,7 +173,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3f: constraint reads a default argument.
+    // Constraint reads a default argument.
     HandTraitCase {
         name: "constraint-reads-default-argument",
         pre: "\
@@ -194,7 +195,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3g: `__is_assignable`.
+    // `__is_assignable` with a constrained assignment operator.
     HandTraitCase {
         name: "trait-is-assignable",
         pre: "\
@@ -216,7 +217,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3h: `__is_destructible` (constrained destructor; Clang builtin,
+    // `__is_destructible` (constrained destructor; Clang builtin,
     // plus `std::is_destructible_v` below for both Clang 19 and GCC 13).
     HandTraitCase {
         name: "trait-is-destructible-constrained-dtor",
@@ -267,12 +268,12 @@ template <class T> struct G {
 const int r = std::is_destructible_v<G<int>>;
 int main() { return r; }
 ",
-        expected_finding: "r",
+        expected_finding: "std::is_destructible_v<G<int>>",
         pre_exit: 1,
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3i: `__is_convertible` (constrained conversion function).
+    // `__is_convertible` with a constrained conversion function.
     HandTraitCase {
         name: "trait-is-convertible-constrained-conv",
         pre: "\
@@ -296,7 +297,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3j: `__is_nothrow_constructible`.
+    // `__is_nothrow_constructible` with constrained noexcept constructors.
     HandTraitCase {
         name: "trait-is-nothrow-constructible",
         pre: "\
@@ -324,7 +325,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3k: `__is_trivially_constructible`.
+    // `__is_trivially_constructible` with constrained defaulted/user constructors.
     HandTraitCase {
         name: "trait-is-trivially-constructible",
         pre: "\
@@ -352,7 +353,7 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3l: `std::is_default_constructible_v`.
+    // Library `std::is_default_constructible_v` on a constrained constructor.
     HandTraitCase {
         name: "library-is-default-constructible-v",
         pre: "\
@@ -369,12 +370,12 @@ template <class T> struct G { G() requires (cv) {} };
 const int r = std::is_default_constructible_v<G<int>>;
 int main() { return r; }
 ",
-        expected_finding: "r",
+        expected_finding: "std::is_default_constructible_v<G<int>>",
         pre_exit: 1,
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 3m: `std::is_constructible_v`.
+    // Library `std::is_constructible_v` on a constrained constructor.
     HandTraitCase {
         name: "library-is-constructible-v",
         pre: "\
@@ -391,12 +392,12 @@ template <class T> struct G { G() requires (cv) {} };
 const int r = std::is_constructible_v<G<int>>;
 int main() { return r; }
 ",
-        expected_finding: "r",
+        expected_finding: "std::is_constructible_v<G<int>>",
         pre_exit: 1,
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 4a: asked through a concept.
+    // Trait asked through a concept.
     HandTraitCase {
         name: "asked-through-concept",
         pre: "\
@@ -420,8 +421,8 @@ int main() { return r; }
         post_exit: 0,
         gcc13_supported: true,
     },
-    // Item 4b: asked through `requires { typename S<T>; }` (both inside the
-    // constructor's requires-clause and directly as the variable initializer).
+    // Partial specialization probed via `requires { typename S<T>::type; }`
+    // (both inside the constructor requires-clause and as the variable initializer).
     HandTraitCase {
         name: "asked-through-requires-typename",
         pre: "\
@@ -472,7 +473,7 @@ int main() { return r; }
     },
 ];
 
-/// Item 5: the four forms WITHOUT an evaluated value (neither before nor after),
+/// The four forms without an evaluated value (neither before nor after),
 /// where the stored trait result on the instantiated `TypeTraitExpr` is the
 /// sole guard on the trait-bearing unit.
 const NO_EVAL_CASES: &[HandTraitCase] = &[
@@ -577,7 +578,7 @@ int main() { return r; }
     },
 ];
 
-/// Item 2: migration forms where NO initialiser is edited — the move makes
+/// Migration forms where no initializer is edited — the move makes
 /// either the constraint or the trait's argument find another entity, plus the
 /// right twin that keeps the same resolution and is accepted.
 const MIGRATION_CASES: &[MigrationTraitCase] = &[
@@ -966,3 +967,46 @@ fn trait_builtin_migration_forms_reject_wrong_and_accept_right_twin() {
         }
     }
 }
+
+/// Pre-existing fail-closed limit on direct `slip verify`: moving an empty
+/// struct whose `std::is_swappable_v` is queried emits an indeterminate
+/// base-clause binding row on libstdc++ 14 (`derived_indeterminate`), so
+/// direct `slip verify` refuses closed while the program returns 1 before
+/// and after on both Clang 19 and GCC 13.
+#[test]
+fn library_is_swappable_v_empty_struct_direct_verify_refuses_closed_today() {
+    const PRE: &str = "\
+#include <type_traits>
+namespace legacy { struct G {}; }
+int main() { return std::is_swappable_v<legacy::G>; }
+";
+    const POST: &str = "\
+#include <type_traits>
+namespace acme { struct G {}; }
+int main() { return std::is_swappable_v<acme::G>; }
+";
+    for standard in STANDARDS {
+        let tag = format!("trait-is-swappable-v-empty-{standard}");
+        let work = Scratch::from_root(common::work_root, &tag).unwrap().canonicalized().unwrap();
+        let (code, stdout, stderr) =
+            verify_pair(&work, standard, PRE, POST, Some("relocate legacy => :: acme\n"));
+        assert_compiled_exits(&format!("{tag}-pre"), standard, &work.join("pre"), 1, true);
+        assert_compiled_exits(&format!("{tag}-post"), standard, &work.join("post"), 1, true);
+        assert_ne!(code, Some(0), "{tag}: direct verify unexpectedly accepted\n{stdout}\n{stderr}");
+        assert!(
+            stdout.contains("observer mismatch 1"),
+            "{tag}: expected observer mismatch 1:\n{stdout}"
+        );
+        let findings = finding_rows(&stdout);
+        assert!(
+            findings.iter().any(|(kind, name)| {
+                kind == "derived_indeterminate"
+                    && name.contains("bindings in the base-clause of std::is_swappable<legacy::G>")
+            }),
+            "{tag}: expected derived_indeterminate base-clause row in {findings:?}\n{stdout}"
+        );
+    }
+}
+
+#[path = "requires_typename_template_id.rs"]
+mod requires_typename_template_id;
