@@ -80,6 +80,9 @@ pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 pub mod body;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Fact kind 40 (WP-739): the subset of the same blob's primary links that only
+/// friend declarations write whose name can take the path of its namespace.
+pub const FACT_KIND_PATH_FRIENDS: u64 = 40;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -1003,7 +1006,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_MEMBERS => {
             MembersFact::from_bytes(payload)?;
         }
-        FACT_KIND_PRIMARIES | FACT_KIND_PHYSICAL_FRIENDS => {
+        FACT_KIND_PRIMARIES | FACT_KIND_PHYSICAL_FRIENDS | FACT_KIND_PATH_FRIENDS => {
             PrimariesFact::from_bytes(payload)?;
         }
         FACT_KIND_EXISTING => {
@@ -2182,6 +2185,11 @@ impl PrimariesFact {
     /// Annotates links also present in this blob's ordinary primaries row.
     pub fn into_physical_friends_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_PHYSICAL_FRIENDS, payload: self.to_bytes() }
+    }
+
+    /// Annotates links also present in this blob's ordinary primaries row.
+    pub fn into_path_friends_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_PATH_FRIENDS, payload: self.to_bytes() }
     }
 }
 

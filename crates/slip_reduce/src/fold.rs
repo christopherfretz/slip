@@ -21,14 +21,14 @@ use slip_model::migrate::{
     DefinedFact, DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix,
     DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION,
     FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES,
-    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PATH_FRIENDS,
     FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MacroRootCut, MacroRootCuts, MemberBarrier, MemberUnit,
     MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact,
-    ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
+    ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
     consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
     consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
     local_unit_key, normalise_signature, parse_namespace_path,
@@ -1273,6 +1273,8 @@ fn fold_from_summary(
     // WA4: reverse map for S7 "iff" propagation (dependent -> primary).
     let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut physical_friends: HashSet<(Digest, Digest)> = HashSet::new();
+    // Each link, and whether every blob that writes it annotates it (kind 40).
+    let mut takes_path: BTreeMap<PrimaryLink, bool> = BTreeMap::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
@@ -1372,6 +1374,7 @@ fn fold_from_summary(
         }
 
         let mut blob_primaries = Vec::new();
+        let mut blob_path_friends = Vec::new();
         for row in &blob.rows {
             row_visits += 1;
             match row.kind {
@@ -1741,24 +1744,15 @@ fn fold_from_summary(
                     blob_primaries = fact.links;
                 }
                 FACT_KIND_PHYSICAL_FRIENDS => {
-                    let fact = PrimariesFact::from_bytes(&row.payload).map_err(|e| {
-                        FoldError::BadBlob {
-                            blob: blob_id,
-                            detail: format!("physical friends row: {e}"),
-                        }
-                    })?;
-                    for link in fact.links {
-                        if blob_primaries.binary_search(&link).is_err() {
-                            return Err(FoldError::BadBlob {
-                                blob: blob_id,
-                                detail: format!(
-                                    "physical friends row: link {} -> {} is missing from this blob's primaries row",
-                                    link.dependent, link.primary
-                                ),
-                            });
-                        }
+                    for link in annotated_links(row, &blob_primaries, "physical friends")
+                        .map_err(|detail| FoldError::BadBlob { blob: blob_id, detail })?
+                    {
                         physical_friends.insert(unordered_link(link.dependent, link.primary));
                     }
+                }
+                FACT_KIND_PATH_FRIENDS => {
+                    blob_path_friends = annotated_links(row, &blob_primaries, "path friends")
+                        .map_err(|detail| FoldError::BadBlob { blob: blob_id, detail })?;
                 }
                 FACT_KIND_EXISTING => {
                     let fact = ExistingFact::from_bytes(&row.payload).map_err(|e| {
@@ -1904,6 +1898,10 @@ fn fold_from_summary(
                 }
             }
         }
+        for link in blob_primaries {
+            let annotated = blob_path_friends.binary_search(&link).is_ok();
+            *takes_path.entry(link).or_insert(true) &= annotated;
+        }
         if let Some(seeds) = frozen_blob {
             frozen_blobs.insert(blob_idx, seeds);
         }
@@ -2031,6 +2029,24 @@ fn fold_from_summary(
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
         check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+    }
+
+    // A friend that a dependency declares in any observer stays in all of them. Its class
+    // need not, if every observer can write the friend's name with its path.
+    for (link, _) in takes_path.iter().filter(|(_, every)| **every) {
+        let friend = &link.dependent;
+        let info = entities
+            .get(friend)
+            .or_else(|| scoped_to_local.get(friend).and_then(|key| local_entities.get(key)));
+        if !info.is_some_and(|info| info.ever_dependency) {
+            continue;
+        }
+        if let Some(friends) = primary_to_dependents.get_mut(&link.primary) {
+            friends.remove(friend);
+        }
+        if let Some(classes) = dependent_to_primaries.get_mut(friend) {
+            classes.remove(&link.primary);
+        }
     }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -4188,6 +4204,24 @@ fn resolve_policy(
 
     notes.dedup();
     Ok(Resolved { stay, moves, only, bindings, notes })
+}
+
+/// The links of an annotation row, each of which the blob's primaries row must have.
+fn annotated_links(
+    row: &FactRow,
+    primaries: &[PrimaryLink],
+    name: &str,
+) -> Result<Vec<PrimaryLink>, String> {
+    let fact = PrimariesFact::from_bytes(&row.payload).map_err(|e| format!("{name} row: {e}"))?;
+    for link in &fact.links {
+        if primaries.binary_search(link).is_err() {
+            return Err(format!(
+                "{name} row: link {} -> {} is missing from this blob's primaries row",
+                link.dependent, link.primary
+            ));
+        }
+    }
+    Ok(fact.links)
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {

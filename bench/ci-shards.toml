@@ -39,6 +39,12 @@ kiln = 295.0
 # Tests of split binaries heavy enough to place by name (at least 10 s of
 # CPU); the others share what is left of their binary's seconds.
 [tests]
+"slip_cli::test::migrate_run::dependency_friend_readers::a_class_template_moves_if_each_reader_finds_the_function_it_befriends" = 17.3
+"slip_cli::test::migrate_run::dependency_friend_readers::a_friend_function_moves_with_a_parameter_of_another_owned_class" = 12.1
+"slip_cli::test::migrate_run::dependency_friend_readers::a_template_that_the_dependency_declares_and_an_owned_file_defines_stays" = 11.2
+"slip_cli::test::migrate_run::dependency_friend_readers::each_form_moves_whatever_a_reader_sees_of_the_dependency" = 18.3
+"slip_cli::test::migrate_run::dependency_friend_readers::known_limit_the_engine_rejects_a_function_template_behind_a_nearer_name" = 11.5
+"slip_cli::test::migrate_run::dependency_friend_readers::the_destinations_template_of_that_name_is_not_befriended" = 11.4
 "slip_cli::test::migrate_run::lost_calls::known_wrong_a_staying_call_that_finds_another_function_is_published" = 29.2
 "slip_cli::test::migrate_run::using_enum::a_using_enum_through_a_moved_alias_stays_with_it" = 11.9
 "slip_cli::test::migrate_run::wp218_split_lookup::wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read" = 11.6
@@ -128,7 +134,7 @@ kiln = 295.0
 "slip_cli::test::insertions" = 0.1
 "slip_cli::test::locate" = 0.2
 "slip_cli::test::m4_multipass" = 0.1
-"slip_cli::test::migrate_run" = 2850.4
+"slip_cli::test::migrate_run" = 2963.8
 "slip_cli::test::migrate_survey" = 48.0
 "slip_cli::test::names_relocation" = 0.1
 "slip_cli::test::negatives_cost" = 0.1

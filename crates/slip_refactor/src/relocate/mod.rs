@@ -296,8 +296,8 @@ pub fn extract_with_declarations(
     for (file, fact) in mem_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
-    for (file, fact) in pri_rows {
-        by_file.entry(file).or_default().push(fact.into_row());
+    for (file, rows) in pri_rows {
+        by_file.entry(file).or_default().extend(rows);
     }
     let mut physical_by_file = BTreeMap::<_, Vec<_>>::new();
     for (dependent, primary, file) in ties.physical_links {
@@ -1018,6 +1018,9 @@ impl<'a> FileCache<'a> {
 pub(super) struct FriendTies {
     /// `(tied entity's unit key, writing unit's key, file of the declaration)`.
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
+    /// Friend links whose name can take the path of its namespace. The fold drops one
+    /// if every reader says so and a dependency declares the friend.
+    pub path_links: BTreeSet<(Digest, Digest, Vec<u8>)>,
     /// Links in `links` backed by a definition inside the class's text.
     physical_links: BTreeSet<(Digest, Digest, Vec<u8>)>,
     /// Writing unit key (the class, or the block declaration's function's unit) -> the
@@ -1089,21 +1092,27 @@ pub(super) fn friend_ties(
         let binding = ast.friend_binding(d);
         let written_target = ast.decls.friend_target(d);
         let qualified = binding.rule == FriendBindingRule::Qualified;
-        // An ordinary reference: its name has a path, or gets the one to a unit that
-        // stays. Every other name in a function's declarator then needs its path too.
-        if (qualified
-            || befriends_dependency(unit, file_cache, d)
-                && qualifiable_friend(unit, &mut friend_names, d, written_target))
-            && !(requalify::befriends_function(ast, d)
-                && without_path
+        // Every other name in a function's declarator needs its path too.
+        let mut paths_for_all = || {
+            !requalify::befriends_function(ast, d)
+                || !without_path
                     .get_or_insert_with(|| {
                         requalify::friends_without_path(unit, ns_cache, file_cache)
                     })
-                    .contains(&node.loc()))
-        {
+                    .contains(&node.loc())
+        };
+        // An ordinary reference: its name has a path already.
+        if qualified && paths_for_all() {
             continue;
         }
-        let written_member = written_friend_member(unit, d, class, written_target);
+        let takes_path = !qualified
+            && finds_friend(ast, d)
+            && qualifiable_friend(unit, &mut friend_names, d, written_target)
+            && paths_for_all();
+        // The friend in the pattern of a class template looks like a first declaration
+        // written there, whatever its name finds.
+        let written_member =
+            (!takes_path).then(|| written_friend_member(unit, d, class, written_target)).flatten();
         if let Some((member, definition)) = written_member {
             let member = ast.described_template(member).unwrap_or(member);
             let member_ent = holder::unit_or_closure(ast, keys, &mut holders, member);
@@ -1153,7 +1162,11 @@ pub(super) fn friend_ties(
                 keys,
                 file_cache,
                 &mut out,
-                FriendPlacement::Binding(node.loc()),
+                if takes_path {
+                    FriendPlacement::Path(node.loc())
+                } else {
+                    FriendPlacement::Binding(node.loc())
+                },
                 friend_ent,
                 class_ent,
             );
@@ -1180,16 +1193,25 @@ pub(super) fn friend_ties(
     Ok(out)
 }
 
-/// Whether friend declaration `d` names an entity that a read-only file also
-/// declares ([`declared_in_dependency`]).
-fn befriends_dependency(unit: &Unit<'_>, file_cache: &mut FileCache<'_>, d: DeclId) -> bool {
-    let ast = unit.ast();
+/// Whether a lookup at friend declaration `d` finds its entity, or the template of
+/// that: some declaration before `d` is no friend and not at block scope. This asks
+/// Kiln's chain of declarations and not the friend status of the function that `d`
+/// declares, which is `Undeclared` for each friend in the pattern of a class
+/// template, as in Clang ([temp.friend]/1).
+fn finds_friend(ast: &Ast, d: DeclId) -> bool {
+    let binding = ast.friend_binding(d);
     let entity = match ast.friend_entity(d) {
         FriendEntity::Redeclares(entity) => Some(entity),
-        FriendEntity::Type => ast.friend_binding(d).bound,
+        FriendEntity::Type => binding.bound,
         FriendEntity::NewFriendOnly(_) | FriendEntity::NamedPerSpecialization(_) => None,
     };
-    entity.is_some_and(|e| declared_in_dependency(ast, unit.sm(), file_cache, e))
+    let Some(entity) = entity.filter(|_| !binding.introduces) else { return false };
+    let named = ast.spec_info(entity).map_or(entity, |(_, info)| info.template);
+    ast.redecls_of(ast.entity_key(named)).any(|r| {
+        r < d
+            && ast.decls.get(r).misc().friend() == FriendKind::None
+            && !is_block_scope_namespace_member(ast, r)
+    })
 }
 
 /// Whether a read-only file declares `d`'s entity where a lookup in its
@@ -1304,6 +1326,8 @@ fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Opt
 enum FriendPlacement {
     Written(Option<Loc>),
     Binding(Loc),
+    /// A binding edge whose name can take a path.
+    Path(Loc),
 }
 
 /// Records a written member and its physical definition, or a binding edge
@@ -1354,14 +1378,18 @@ fn record_friend_unit(
             let Some(loc) = definition else { return };
             loc
         }
-        FriendPlacement::Binding(loc) => loc,
+        FriendPlacement::Binding(loc) | FriendPlacement::Path(loc) => loc,
     };
     let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
     let link = (fk, ck, file);
     if matches!(placement, FriendPlacement::Written(_)) {
         out.physical_links.insert(link.clone());
     }
-    out.links.insert(link);
+    if matches!(placement, FriendPlacement::Path(_)) {
+        out.path_links.insert(link);
+    } else {
+        out.links.insert(link);
+    }
     out.endpoints.entry(fk).or_insert(friend_ent);
     out.endpoints.entry(ck).or_insert(class_ent);
 }
