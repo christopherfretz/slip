@@ -20,18 +20,21 @@ struct Whole {
 }
 
 impl Projection {
-    /// Pin what is to stay after the search's last image `m` was rejected,
-    /// and give the round of that judgment. None if nothing is left to stay,
-    /// or if the fold refuses that plan.
-    pub(super) fn stay(
+    /// Pin what is to stay after the search's last image was rejected, and
+    /// give the round of that judgment. None if the search ended for another
+    /// reason, if nothing is left to stay, or if the fold refuses that plan.
+    pub(super) fn stay<I>(
         &mut self,
-        (m, judgments): (&Measured, u64),
-        rejected: &protocol::Readers,
+        result: &protocol::Outcome<I, Measured>,
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
         driver: &Driver,
     ) -> Option<u64> {
+        let ended = result.forward_stop == "nothing_to_propose"
+            && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
+        let control = result.control.as_ref().filter(|_| ended)?;
+        let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
         // The units that are named come first, then those around the names,
@@ -81,7 +84,7 @@ impl Projection {
         let why = m.unpublished(rejected, basis.tracks, self);
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
-            ("judgments", json_u64(judgments)),
+            ("judgments", json_u64(result.judgments)),
             ("units", rows),
             ("files", files),
             ("unpublished", why),

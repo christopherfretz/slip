@@ -454,33 +454,93 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     }
 }
 
-/// The next plan starts at the image that was rejected. A trial after it that
-/// was refused leaves no pin and no spelling to that plan or to the report.
-#[test]
-fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
-    let (unit, pinned, tried) = (Digest([2; 32]), Digest([3; 32]), Digest([4; 32]));
-    let mut p = projection();
-    p.pins.insert(pinned);
-    let units = BTreeMap::from([(unit, "finding")]);
-    let m = Measured { units, ..measured(&p, &[], &[]) };
-    let control = p.ladders.clone();
-    assert!(p.ladders.advance(&at(10)));
-    p.pins.insert(tried);
-    let asked = std::cell::RefCell::new(BTreeSet::new());
-    with_basis("wp636-next-plan", |basis| {
+/// The end of a search whose last image has the answer `m`.
+fn ended(
+    m: Measured,
+    stop: protocol::Stop,
+    forward_stop: &'static str,
+) -> protocol::Outcome<(), Measured> {
+    let id = protocol::ImageId { overlay: [0; 32], declared: [0; 32], plan: [0; 32] };
+    let judgment = protocol::Judgment { evidence: m, readers: BTreeMap::new() };
+    protocol::Outcome {
+        control: Some(protocol::Control {
+            image: (),
+            id,
+            judgment: Rc::new(judgment),
+            accepted: BTreeSet::new(),
+        }),
+        ledger: protocol::Ledger::default(),
+        generations: vec![],
+        judgments: 1,
+        reuses: 0,
+        reader_retries: 0,
+        states: vec![],
+        stop,
+        forward_stop,
+        failure_readers: protocol::Readers::new(),
+    }
+}
+
+const UNIT: Digest = Digest([2; 32]);
+
+/// Whether a unit stays after `result`, and the pins that the fold was asked
+/// about.
+fn next_plan(
+    p: &mut Projection,
+    result: &protocol::Outcome<(), Measured>,
+) -> (bool, Option<BTreeSet<Digest>>) {
+    let asked = std::cell::RefCell::new(None);
+    let again = with_basis("wp636-next-plan", |basis| {
         let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
-            asked.borrow_mut().clone_from(pins);
+            *asked.borrow_mut() = Some(pins.clone());
             Ok(())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        let none = protocol::Readers::new();
-        let movers = BTreeSet::from([unit, tried]);
-        assert!(p.stay((&m, 1), &none, &movers, &table, &basis, &driver).is_some());
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver).is_some()
     });
-    let kept = BTreeSet::from([unit, pinned]);
-    assert_eq!((&p.pins, asked.into_inner()), (&kept, kept.clone()));
-    assert_eq!(p.ladders, control);
+    (again, asked.into_inner())
+}
+
+/// Only an image that was rejected, with no step left to try, asks for a unit
+/// to stay. The answer names one in every case here.
+#[test]
+fn wp636_only_a_search_without_a_step_left_makes_a_unit_stay() {
+    use protocol::Stop;
+    let left = "nothing_to_propose";
+    for (stop, forward_stop, again) in [
+        (Stop::Rejected, left, true),
+        (Stop::GateRejected, left, true),
+        (Stop::Published, left, false),
+        (Stop::Rejected, "judgments_disagreed", false),
+        (Stop::GateRejected, "budget", false),
+        (Stop::RegressionWithoutDifference, "regression_without_difference", false),
+    ] {
+        let mut p = projection();
+        let around = BTreeMap::from([(UNIT, "finding")]);
+        let m = Measured { around, ..measured(&p, &[], &[]) };
+        let asked = again.then(|| BTreeSet::from([UNIT]));
+        let result = ended(m, stop, forward_stop);
+        assert_eq!(next_plan(&mut p, &result), (again, asked), "{stop:?} {forward_stop}");
+    }
+}
+
+/// The next plan starts at the image that was rejected. A trial after it that
+/// was refused leaves no pin and no spelling to that plan or to the report.
+#[test]
+fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
+    let (pinned, tried) = (Digest([3; 32]), Digest([4; 32]));
+    let mut p = projection();
+    p.pins.insert(pinned);
+    let units = BTreeMap::from([(UNIT, "finding")]);
+    let m = Measured { units, ..measured(&p, &[], &[]) };
+    let control = p.ladders.clone();
+    assert!(p.ladders.advance(&at(10)));
+    p.pins.insert(tried);
+    let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let kept = BTreeSet::from([UNIT, pinned]);
+    assert_eq!(next_plan(&mut p, &result), (true, Some(kept.clone())));
+    assert_eq!((&p.pins, &p.ladders), (&kept, &control));
 }
 
 /// The spellings that `wanted` offers, by site.

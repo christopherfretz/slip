@@ -1015,6 +1015,7 @@ mod tests {
                     buffer: content(PRE),
                     offset,
                     spelled: None,
+                    directive: None,
                 }),
                 ..Mark::default()
             });
