@@ -972,3 +972,6 @@ fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
         }
     }
 }
+
+#[path = "zz_block_attribute.rs"]
+mod zz_block_attribute;
