@@ -10,25 +10,27 @@
 use super::built::{gcc, with_linker};
 use super::*;
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ORDINARY: &[&str] = &[];
-const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
-const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
-const ASSUME: &str = "--placement-assumptions";
+pub(super) const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
+pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
+pub(super) const ASSUME: &str = "--placement-assumptions";
 
 /// Read-only. It declares `Fn` and the primary `Info`, so a definition of `Fn`
-/// and a specialization of `Info` stay. `tell` is defined for what moves too.
+/// and a specialization of `Info` stay. `tell` is defined for what moves too, and
+/// `put` has other overloads in the sources.
 const DEP: &str = "#pragma once
 namespace legacy {
 class Fn;
 template <class T> struct Info { static int id() { return 1; } };
 template <class T> int tell(const T &t) { return t.bits; }
+inline int put(long) { return 2; }
 }
 #define WRAP(ty, ref) inline ty *unwrap(ref p) { return reinterpret_cast<ty *>(p); }
 typedef struct Opaque *Ref;
 ";
-const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";
-const MASK: &str = "class Mask {\npublic:\n  int bits = 1;\n};\n";
+pub(super) const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";
+pub(super) const MASK: &str = "class Mask {\npublic:\n  int bits = 1;\n};\n";
 const SPECIAL: &str = "template <> struct Info<Mask> { static int id() { return 2; } };\n";
 /// Its friend declaration names a class that stays.
 const TIED: &str = "class Tied {\n  friend class Fn;\npublic:\n  int t = 1;\n};\n";
@@ -54,12 +56,12 @@ enum class Kind {
 ";
 /// One directive that declares a class that stays and one that moves.
 const LIST: &str = "ITEM(Fn)\nITEM(Mask)\n#undef ITEM\n";
-const LISTED: &str = "#define ITEM(C) class C;\n#include \"list.def\"\n";
+pub(super) const LISTED: &str = "#define ITEM(C) class C;\n#include \"list.def\"\n";
 
-type Files = Vec<(&'static str, String)>;
+pub(super) type Files = Vec<(&'static str, String)>;
 
 /// `a.h` holds `body` in one opening. `after_table` puts the table before it.
-fn header(body: &str, after_table: bool) -> Files {
+pub(super) fn header(body: &str, after_table: bool) -> Files {
     let table = if after_table { "#include \"kind.h\"\n" } else { "" };
     let a = format!("#pragma once\n#include \"dep.h\"\n{table}namespace legacy {{\n{body}}}\n");
     let mut files = vec![("a.h", a)];
@@ -112,10 +114,10 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
     files
 }
 
-struct Ran {
+pub(super) struct Ran {
     root: case_scratch::Scratch,
     summary: Value,
-    out: String,
+    pub(super) out: String,
 }
 
 impl Ran {
@@ -146,7 +148,8 @@ impl Ran {
     }
 
     /// Each plan that was made again for an opening that is not written, as
-    /// `file: units (reason)`, and `+ units` for those tied to them.
+    /// `file: units (reason)`, with `named` if the refusal names the unit and
+    /// not all of its opening stays, and `+ units` for those tied to them.
     fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
         let ladders = rows(&self.summary, "rounds")[0].get("site_ladders").unwrap();
@@ -155,10 +158,19 @@ impl Ran {
             let units = rows(step, "units").iter().map(|unit| {
                 let path = get_str(unit.get("opening").unwrap(), "path").unwrap();
                 let file = path.rsplit('/').next().unwrap();
-                format!("{file}: {} ({})", short(unit), get_str(unit, "reason").unwrap())
+                let step = match get_str(unit, "step") {
+                    Some("named_in_the_refusal") => ", named",
+                    Some("whole_opening") => "",
+                    other => panic!("{other:?}"),
+                };
+                format!("{file}: {} ({}{step})", short(unit), get_str(unit, "reason").unwrap())
             });
             let tied = rows(step, "followers").iter().map(|unit| format!("+ {}", short(unit)));
-            units.chain(tied).collect::<Vec<_>>().join(", ")
+            let mut units: Vec<_> = units.collect();
+            units.sort_unstable();
+            let mut tied: Vec<_> = tied.collect();
+            tied.sort_unstable();
+            [units, tied].concat().join(", ")
         });
         steps.collect()
     }
@@ -166,7 +178,7 @@ impl Ran {
 
 /// One run. The program returns 3 before it, and after it if it publishes,
 /// when Clang builds it and when GCC does.
-fn run(
+pub(super) fn run(
     tag: &str,
     files: &Files,
     standard: &str,
@@ -222,14 +234,21 @@ fn run(
 }
 
 /// What a mode ends with: its stop reason and the files that it changes.
-type End = (&'static str, &'static [&'static str]);
+pub(super) type End = (&'static str, &'static [&'static str]);
 
 /// Some opening cannot be cut at its stayer. The engine and the ladders make
 /// `kept` stay, plan again and publish `changed` at the first judgment, or end
 /// with the sources if nothing is left to move. The ordinary mode learns of the
 /// refusal after its first round and keeps every mover of the file then. It
 /// ends with `ordinary`.
-fn kept(tag: &str, files: &Files, extra: &[&str], kept: &[&str], changed: &[&str], ordinary: End) {
+pub(super) fn kept(
+    tag: &str,
+    files: &Files,
+    extra: &[&str],
+    kept: &[&str],
+    changed: &[&str],
+    ordinary: End,
+) {
     let gcc = gcc("the value of an image beside a refused opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS] {
@@ -266,7 +285,7 @@ fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str]) {
 /// `Mask` stays: the front end refuses the cut, or the planner has none.
 const CUT: &str = "a.h: Mask (stay_not_honoured:placement:conditional_arm_changes_scope)";
 const NONE: &str = "a.h: Mask (stay_not_honoured)";
-const ALL: [&str; 4] = ["a.h", "b.h", "c.h", "m.cpp"];
+pub(super) const ALL: [&str; 4] = ["a.h", "b.h", "c.h", "m.cpp"];
 
 /// Nothing refuses the cut: the opening is split round a class that a
 /// dependency declares, a specialization of its template, and a class that

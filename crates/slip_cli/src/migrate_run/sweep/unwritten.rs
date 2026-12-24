@@ -4,13 +4,49 @@
 //! writes a refused opening. It needs a new plan, as a unit does that stays
 //! after a rejection. A mover with no written opening needs none: the map that
 //! refused its opening has the old name at each use.
+//!
+//! One text, such as a directive, can declare a stayer and movers. The refusal
+//! names only those movers then. They stay first, and the rest of the opening
+//! only if it is refused again.
+use slip_reduce::fold::DeclarationRoot;
+
 use super::*;
 use crate::migrate_run::census::Follows;
 
-/// Every refusal of the planner by file and first byte: the reason, and the
-/// certificate's word for it if there is one.
+/// Every refusal of the planner by file and first byte.
 #[derive(Default)]
-pub(super) struct Refusals(BTreeMap<Vec<u8>, BTreeMap<u64, BTreeSet<String>>>);
+pub(super) struct Refusals(BTreeMap<Vec<u8>, BTreeMap<u64, Refused>>);
+
+/// The reasons, each with the certificate's word for it if there is one, and
+/// the movers that would have to stay for the opening to be written.
+#[derive(Default)]
+struct Refused {
+    why: BTreeSet<String>,
+    named: BTreeSet<Digest>,
+}
+
+/// An opening that the edits leave as it is, and the units that it leaves.
+pub(super) struct Unwritten<'t> {
+    pub file: &'t [u8],
+    pub root: &'t DeclarationRoot,
+    pub units: BTreeSet<Digest>,
+}
+
+impl Unwritten<'_> {
+    pub(super) fn at(&self) -> Site {
+        let root = self.root;
+        let (lo, hi) = root.sites.first().copied().unwrap_or((root.open, root.open));
+        site(self.file, lo, hi)
+    }
+}
+
+/// Why a mover stays: the opening, the planner's word for its refusal, and
+/// if that names the mover (`named`) or the whole opening stays.
+struct Held {
+    at: Site,
+    reason: String,
+    named: bool,
+}
 
 impl Refusals {
     pub(super) fn observe(&mut self, shard: &Shard) {
@@ -26,22 +62,20 @@ impl Refusals {
             if !self.0.contains_key(path) {
                 self.0.insert(path.clone(), BTreeMap::new());
             }
-            self.0.get_mut(path).unwrap().entry(c.lo).or_default().insert(why);
+            let refused = self.0.get_mut(path).unwrap().entry(c.lo).or_default();
+            refused.why.insert(why);
+            refused.named.extend(&c.subjects);
         }
     }
 
-    /// Why the opening with this name was refused. The refusal is at its first
-    /// token.
-    fn why(&self, table: &Physical, at: &Site) -> &str {
-        let (path, lo, hi, _) = coordinates(at);
-        let root = table.roots.get(path).into_iter().flatten();
-        let mut root = root.filter(|root| root.open == lo || root.sites.contains(&(lo, hi)));
-        let found = root.next().and_then(|root| {
-            let file = self.0.get(path)?;
-            let names = root.sites.iter().map(|site| site.0);
-            std::iter::once(root.open).chain(names).find_map(|lo| file.get(&lo)?.first())
-        });
-        found.map_or("no_refusal", String::as_str)
+    /// The refusals of an opening. They are at its first token or its name.
+    fn of<'a>(&'a self, opening: &'a Unwritten) -> impl Iterator<Item = &'a Refused> {
+        let root = opening.root;
+        let names = root.sites.iter().map(|site| site.0);
+        let mut places = BTreeSet::new();
+        let places = std::iter::once(root.open).chain(names).filter(move |&lo| places.insert(lo));
+        let file = self.0.get(opening.file);
+        places.filter_map(move |lo| file?.get(&lo))
     }
 }
 
@@ -72,9 +106,13 @@ impl Projection {
             return Ok(false);
         }
         let Ok((_, set, _)) = self.edits(basis, Some(first_id))? else { return Ok(false) };
-        let (mut unwritten, moved) = Self::openings(table, &set);
-        unwritten
-            .retain(|key, _| moved.contains(key) && plan.mover_units.binary_search(key).is_ok());
+        let mut unwritten = BTreeMap::new();
+        let (openings, moved) = Self::openings(table, &set);
+        for opening in openings {
+            for (key, held) in self.held(&opening, &moved, plan) {
+                unwritten.entry(key).or_insert(held);
+            }
+        }
         if unwritten.is_empty() {
             return Ok(false);
         }
@@ -85,12 +123,14 @@ impl Projection {
             Ok(follows) => (follows, None),
             Err(why) => (Follows::new(), Some(why)),
         };
-        let units = unwritten.iter().map(|(key, at)| {
+        let units = unwritten.iter().map(|(key, held)| {
+            let step = if held.named { NAMED } else { "whole_opening" };
             json_obj(vec![
                 ("key", Value::Str(key.to_string())),
                 ("name", Value::Str(name(key))),
-                ("reason", Value::Str(self.refusals.why(table, at).into())),
-                ("opening", blame::location(at)),
+                ("reason", Value::Str(held.reason.clone())),
+                ("step", Value::Str(step.into())),
+                ("opening", blame::location(&held.at)),
             ])
         });
         let followers = follows.iter().map(|(key, (name, of))| {
@@ -109,8 +149,8 @@ impl Projection {
         row.extend(refused.map(|why| ("refused", Value::Str(why))));
         self.trace.unwritten.push(json_obj(row));
         if kept {
-            for (key, at) in unwritten {
-                let reason = format!("unwritten_opening:{}", self.refusals.why(table, &at));
+            for (key, held) in unwritten {
+                let reason = format!("unwritten_opening:{}", held.reason);
                 let _ = writeln!(self.explain, "adopted\t{key}\topening\t0\t{reason}\tunit");
                 self.pins.insert(key);
                 self.trace.causes.insert(key, reason);
@@ -119,7 +159,40 @@ impl Projection {
         }
         Ok(kept)
     }
+
+    /// The movers of this opening that have to stay, as another opening of each
+    /// is written. The first time that is only those that the refusal names, if
+    /// it does not name every mover and each of them has such an opening. One
+    /// that has none would keep back what is tied to it, which moves as it is.
+    fn held(
+        &mut self,
+        opening: &Unwritten,
+        moved: &BTreeSet<Digest>,
+        plan: &FoldOutput,
+    ) -> Vec<(Digest, Held)> {
+        let mut movers = opening.units.clone();
+        movers.retain(|key| plan.mover_units.binary_search(key).is_ok());
+        let split: BTreeSet<_> = movers.intersection(moved).copied().collect();
+        if split.is_empty() {
+            return Vec::new();
+        }
+        let refused = self.refusals.of(opening);
+        let named: BTreeSet<_> = refused.flat_map(|r| &r.named).copied().collect();
+        let named: BTreeSet<_> = named.intersection(&movers).copied().collect();
+        let why = self.refusals.of(opening).find_map(|r| r.why.first());
+        let reason = why.map_or("no_refusal", String::as_str).to_owned();
+        let place = (opening.file.to_vec(), opening.root.open);
+        let first = self.trace.refused_before.insert(place);
+        let some = !named.is_empty() && named.len() < movers.len();
+        let named_only = first && some && named.is_subset(&split);
+        let stay = if named_only { named } else { split };
+        let held = || Held { at: opening.at(), reason: reason.clone(), named: named_only };
+        stay.into_iter().map(|key| (key, held())).collect()
+    }
 }
+
+/// The step of a mover that stays since the refusal names it.
+const NAMED: &str = "named_in_the_refusal";
 
 /// What a run with more than one pass prints, since the rule is off in it.
 pub(in super::super) const OFF: &str =
@@ -137,10 +210,13 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
             let at = unit.get("opening");
             let lo = at.and_then(|at| at.get("lo")).and_then(Value::as_u64).unwrap_or_default();
             let path = at.map(|at| field(at, "path")).unwrap_or_default();
-            *openings.entry((path, lo, field(&unit, "reason"))).or_default() += 1;
+            let named = field(&unit, "step") == NAMED;
+            *openings.entry((path, lo, field(&unit, "reason"), named)).or_default() += 1;
         }
-        for ((path, lo, reason), units) in openings {
-            let _ = writeln!(out, "not written {path}:{lo}: {units} mover(s) stay, {reason}");
+        for ((path, lo, reason, named), units) in openings {
+            let step = if named { "named in the refusal" } else { "the whole opening" };
+            let _ =
+                writeln!(out, "not written {path}:{lo}: {units} mover(s) stay, {reason} ({step})");
         }
         let followers = rows(&step, "followers").len();
         if followers != 0 {

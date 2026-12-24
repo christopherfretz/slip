@@ -36,6 +36,7 @@ pub(super) mod unwritten;
 mod withdraw;
 use image::Built;
 use transition::{Batch, Impact, Source, Transition};
+use unwritten::Unwritten;
 
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
@@ -349,6 +350,8 @@ pub(super) struct Trace {
     /// The movers that stay since their opening was not written, for each plan.
     unwritten: Vec<Value>,
     unwritten_off: bool,
+    /// The openings that kept a mover back in a plan before.
+    refused_before: BTreeSet<(Vec<u8>, u64)>,
     /// Why each of them stays, and what each unit that stays with them is tied to.
     pub causes: BTreeMap<Digest, String>,
     pub follows: BTreeMap<Digest, Option<Digest>>,
@@ -1056,12 +1059,18 @@ impl Projection {
         table: &Physical,
         set: &EditSet,
     ) -> BTreeMap<Digest, Site> {
-        Self::openings(table, set).0
+        let mut unchanged = BTreeMap::new();
+        for opening in Self::openings(table, set).0 {
+            for &key in &opening.units {
+                unchanged.entry(key).or_insert_with(|| opening.at());
+            }
+        }
+        unchanged
     }
 
-    /// The units with an opening that these edits leave as it is, and those
-    /// with an opening that they write. A unit can be both.
-    fn openings(table: &Physical, set: &EditSet) -> (BTreeMap<Digest, Site>, BTreeSet<Digest>) {
+    /// The openings that these edits leave as they are, and the units with an
+    /// opening that they write. A unit can be in both.
+    fn openings<'t>(table: &'t Physical, set: &EditSet) -> (Vec<Unwritten<'t>>, BTreeSet<Digest>) {
         let path = |file: u64| set.files[file as usize].path.as_slice();
         let written: BTreeSet<_> = set
             .edits
@@ -1086,21 +1095,19 @@ impl Projection {
                 }
             }
         }
-        let (mut unchanged, mut moved) = (BTreeMap::new(), BTreeSet::new());
+        let (mut unchanged, mut moved) = (Vec::new(), BTreeSet::new());
         for (file, roots) in &table.roots {
             for root in roots {
                 if root.sites.iter().any(|&(lo, hi)| written.contains(&(file.as_slice(), lo, hi))) {
                     moved.extend(&root.units);
                     continue;
                 }
-                let (lo, hi) = root.sites.first().copied().unwrap_or((root.open, root.open));
-                for &key in &root.units {
-                    if delivered.contains(&(file.as_slice(), root.open, key)) {
-                        moved.insert(key);
-                    } else {
-                        unchanged.entry(key).or_insert_with(|| site(file, lo, hi));
-                    }
-                }
+                let (written, units): (BTreeSet<_>, _) = root
+                    .units
+                    .iter()
+                    .partition(|&&key| delivered.contains(&(file.as_slice(), root.open, key)));
+                moved.extend(written);
+                unchanged.push(Unwritten { file, root, units });
             }
         }
         (unchanged, moved)
