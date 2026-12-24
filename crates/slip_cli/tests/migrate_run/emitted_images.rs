@@ -228,6 +228,42 @@ int main() { return n; }
     }
 }
 
+/// §2, a limit: clang writes the kind of the `auto` parameter into the name of
+/// `h`, which `c++filt` does not read. `h` moves, and `k`, which the name
+/// holds shortened, stays. So this right image is refused by name with
+/// clang, and published with g++.
+#[test]
+fn wp713_known_loss_a_symbol_that_the_demangler_does_not_read() {
+    let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
+    let main = "constexpr int g(int) { return 7; }
+namespace legacy {
+template <auto F> int h() { return F(); }
+inline int k() { return h<[] { return g(0); }>(); }
+}
+int main() { return legacy::k(); }
+";
+    let program = Program { tag: "unread", dep, main };
+    let mut compilers = gccs("a lambda as a template argument");
+    compilers.push(clang());
+    for standard in STANDARDS {
+        for compiler in &compilers {
+            let ran = program.run(compiler, standard, "--judged-control");
+            let at = &ran.at;
+            if compiler.name == "clang" {
+                assert_eq!(ran.patch, "", "{at}");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                let first = get_str(reader, "first").unwrap();
+                assert!(why.contains("the entity map does not tell whether it moved"), "{why}");
+                assert!(first.starts_with("_ZN6legacy1hITnDa"), "{at}: {first}");
+            } else {
+                ran.published(compiler, standard, [7, 7]);
+                assert!(ran.patch.contains("inline int k()"), "{at}: {}", ran.patch);
+            }
+        }
+    }
+}
+
 const RIGHT: &str = "namespace legacy { struct E { int v; }; }
 int main() { return legacy::E{7}.v; }
 ";

@@ -86,7 +86,7 @@ namespace llvm::msys { namespace closure_argument_23 { struct Dep { int v; }; co
 constexpr int g(int) { return 7; }
 namespace llvm::sys { namespace closure_argument_23 { template <class F> struct S { static int r() { return F{}(); } }; using L = S<decltype([] { return g(0); })>; } }
 int main() { return llvm::sys::closure_argument_23::L::r(); }
-//== closure_value_23 c++23 7 -/-/-+7 derived_changed llvm::sys::closure_value_23::k()::local(0)
+//== closure_value_23 c++23 7 -/-/- derived_changed llvm::sys::closure_value_23::k()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace closure_value_23 { struct Dep { int v; }; constexpr int g(int) { return 1; } } }
 //-- m.cpp

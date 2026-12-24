@@ -142,6 +142,42 @@ pub(crate) struct Judge {
 /// The program that reads mangled names.
 pub(super) const FILTER: &str = "c++filt";
 
+/// Pairs of functions that only the kind or the constraint of a template
+/// parameter tells apart, as clang 19 writes them. A demangler may leave a
+/// symbol as it is, but not print one name for both: a call that took the
+/// other overload would not be seen. `llvm-cxxfilt` 19 does so with all but
+/// the last.
+const APART: [[&str; 2]; 8] = [
+    // `template <Cx T> int f(T)` and `Cy T`; `auto N` and `int N`.
+    ["_Z1fITk2CxiEiT_", "_Z1fITk2CyiEiT_"],
+    ["_Z1pITnDaLi1EEiv", "_Z1pILi1EEiv"],
+    ["_Z1rIiQ2CxIT_EEiS0_", "_Z1rIiQ2CyIT_EEiS0_"],
+    // `template <class...> class T` and `template <class> class T`.
+    ["_Z1tITtTpTyE1SEiv", "_Z1tI1SEiv"],
+    // The same with packs.
+    ["_Z1vITpTnDaJLi1EEEiv", "_Z1vIJLi1EEEiv"],
+    ["_Z1wIJiEEiDpT_", "_Z1wITpTk2CxJiEEiDpT_"],
+    ["_Z1xITpTk2CxJiEEiDpT_", "_Z1xITpTk2CzIiEJiEEiDpT_"],
+    ["_Z1yIiEiT_Q2CxIS0_E", "_Z1yIiEiT_Q2CyIS0_E"],
+];
+
+/// Refuses a demangler that prints one name for two functions of [`APART`].
+pub(super) fn tells_apart(filter: &Path) -> Result<(), String> {
+    let read = demangle(filter, APART.as_flattened())?;
+    for ([a, b], read) in APART.iter().zip(read.chunks(2)) {
+        if read[0] == read[1] {
+            return Err(format!(
+                "{} prints `{}` for both `{a}` and `{b}`: with it a call that takes the other \
+                 overload in the image is not seen. The comparison of what is emitted needs a \
+                 `{FILTER}` that keeps them apart, as that of binutils 2.44 does",
+                filter.display(),
+                read[0]
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What one compile is taken to need before one was seen, in bytes.
 const FIRST_PEAK: u64 = 512 << 20;
 
@@ -160,6 +196,7 @@ impl Judge {
     ) -> Result<Self, String> {
         let filter = find_program(OsStr::new(FILTER), Path::new("/"))
             .ok_or_else(|| format!("the comparison of what is emitted needs `{FILTER}`"))?;
+        tells_apart(&filter)?;
         let mut commands: BTreeMap<Named, u64> = BTreeMap::new();
         for observer in observers {
             *commands.entry(named(observer)).or_default() += 1;

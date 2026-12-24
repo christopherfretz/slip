@@ -78,7 +78,8 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip --version
        slip --help
 <size> is a decimal number with an optional suffix K, M, G or T (powers of 1024).
-exit status: 0 done, 1 findings, 2 usage error, 3 input error, 4 incomplete,
+exit status: 0 done, 1 findings, 2 usage error, 3 input error,
+             4 incomplete, or a migration is published with commands that were not compiled,
              5 a migration is published with a reader that is not confirmed, 70 internal error
 ";
 

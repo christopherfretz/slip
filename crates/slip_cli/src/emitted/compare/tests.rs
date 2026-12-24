@@ -252,6 +252,50 @@ fn wp713_two_lambdas_of_one_type_swapped_differ() {
     assert!(matches!(swapped.verdict, Verdict::Differs { .. }), "{swapped:?}");
 }
 
+/// §3: a local function of a class that moved, with a lambda that no entity
+/// tells whether it moved. What is known of its name holds in the image, and
+/// the rest is compared by what it points to.
+#[test]
+fn wp713_a_local_function_of_a_moved_class_with_a_lambda_is_compared() {
+    let program = |class: &str, lambda: &str, value: u8| {
+        let local = |symbol: &str, body: &[&str]| {
+            function(symbol, body).replace(&format!("\t.globl\t{symbol}\n"), "")
+        };
+        let (r, call) = (format!("_ZR{class}_{lambda}"), format!("_ZC{lambda}"));
+        let own = local(&r, &[&format!("callq\t{call}"), "ret"]);
+        let inner = local(&call, &[&format!("movl\t${value}, %eax"), "ret"]);
+        function("main", &[&format!("callq\t{r}"), "ret"]) + &own + &inner
+    };
+    // As clang numbers a lambda outside of a function.
+    let read = |names: &[&str]| {
+        let read = names.iter().map(|name| match name.as_bytes().get(2) {
+            Some(b'R') => {
+                let (class, lambda) = name[3..].split_once('_').unwrap();
+                format!("{class}::S<{lambda}::$_0>::r()")
+            }
+            Some(b'C') => format!("{}::$_0::operator()() const", &name[3..]),
+            _ => (*name).to_owned(),
+        });
+        Ok(read.collect())
+    };
+    let source = program("legacy", "legacy", 7);
+    let said = |image: &str, map: &Moved| compare(&source, image, map, read).unwrap().verdict;
+    let (moved, stayed) = (map(&["legacy::S"], &[]), map(&[], &["legacy::S"]));
+    for lambda in ["legacy", "acme"] {
+        assert_eq!(said(&program("acme", lambda, 7), &moved), Verdict::Equal, "{lambda}");
+        assert_eq!(said(&program("legacy", lambda, 7), &stayed), Verdict::Equal, "{lambda}");
+        let wrong = [
+            (program("acme", lambda, 50), &moved),
+            (program("legacy", lambda, 7), &moved),
+            (program("acme", lambda, 7), &stayed),
+        ];
+        for (image, map) in wrong {
+            let found = said(&image, map);
+            assert!(matches!(found, Verdict::Differs { .. }), "{lambda}: {found:?}");
+        }
+    }
+}
+
 /// §4: two uses of one text share a constant, and two texts do not.
 #[test]
 fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
