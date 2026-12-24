@@ -1173,6 +1173,8 @@ fn written_friend_member(
             let definition = owner
                 .filter(|owner| ast.decls.lexical_ctx(decl) == Some(*owner))
                 .and_then(|_| written_friend_definition(ast, unit.sm(), decl));
+            // `Undeclared` only keeps a redeclaring friend out early. Its tie
+            // does not depend on that: `tie_to` writes the same link for it.
             (definition.is_some()
                 || (ast.decls.get(decl).misc().friend() == FriendKind::Undeclared
                     && ast.decls.lexical_ctx(decl) == Some(class)))
