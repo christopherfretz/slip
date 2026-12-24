@@ -269,8 +269,8 @@ pub struct Row {
     /// name found in every specialization what it finds in its definition context
     /// ([`Classifier::definition_only`]). A proposal and nothing else: only a run
     /// whose images are judged reads it, for the offers of a name in the file and,
-    /// in the engine, as the proposal of a name that a macro writes. No certificate, keep or pin may
-    /// rest on it.
+    /// in the engine, as the proposal of a name that a macro writes. No certificate,
+    /// keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
 }
 
