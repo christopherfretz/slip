@@ -17,3 +17,13 @@
 - **Findings:** `0` (`Changed=0`, `Removed=0`, `Added=0`).
 - **First diagnostic per non-parsing reader (92):** `expected namespace name` (89), `no member named 'DarwinTargetVariantSDKVersion' in 'TargetOptions'` (2), `use of undeclared identifier 'clang'` (1).
 - **Pins / openings / `TokenKinds.def`:** `pins=0`, `unwritten_openings=0`, `TokenKinds.def_changed=0`.
+
+### jr=2 (`mr=1`, `vr=9223372036854775809`)
+- **Readers:** `60/104` accepted, `44/104` refused (`44/104` not parsed, `0` parsed readers refused).
+- **Refutations:** `total=1984`; by blame/reason: `unattributed/diagnostic=1935`, `unit/diagnostic=46`, `unit/ownership_merge=1`, `edited/diagnostic=1`, `unedited/diagnostic=1`.
+- **Findings:** `0` (`Changed=0`, `Removed=0`, `Added=0`).
+- **First diagnostic per non-parsing reader (44):** `no member named 'DarwinTargetVariantSDKVersion' in 'TargetOptions'` (35), `no member named 'CodeModel' in 'TargetOptions'` (3), `redefinition of 'isASCII'` (2), `no member named 'CPU' in 'TargetOptions'` (1), `no member named 'ABI' in 'element_type' (aka 'llvm::TargetOptions')` (1), `no type named 'DiagnosticsTestHelper' in namespace 'llvm'` (1), `no member named 'AllowAMDGPUUnsafeFPAtomics' in 'TargetOptions'` (1).
+- **Pins / openings / `TokenKinds.def`:** `pins=0` in `jr=2`; `unwritten_openings=0`; `TokenKinds.def_changed=0`.
+- **`stay-explain.2` (2 lines, all `S6`, 0 `S7`, 0 `adl_reach_lost`):**
+  - `clang::TargetOptions` (`493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c`)
+  - `clang::isASCII(char)` (`56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6`)
