@@ -477,6 +477,9 @@ fn compare_live(
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, &reason),
     };
+    // This and the macro bodies' answers below come from one parse and can
+    // stand in either order: this writes the unit lists of `post.digests`,
+    // that `post.spellings`, and neither reads what the other writes.
     let homes = std::mem::take(&mut pre_image.homes);
     for group in std::mem::take(&mut pre_image.equal) {
         let same = |g: &&mut Group| (g.class, &g.file) == (group.class, &group.file);
