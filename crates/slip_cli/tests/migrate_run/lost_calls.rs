@@ -1,17 +1,12 @@
-//! A dependent call, resolved by argument-dependent lookup where its
-//! template is instantiated, that chooses another function or none in the
-//! image. The call stays, and its function or its argument's type moves.
+//! With `--site-ladders` a dependent call, resolved by argument-dependent
+//! lookup where its template is instantiated, can choose another function or
+//! none: the call stays, and its function or its argument's type moves. The
+//! template as written compares equal. A `derived_changed` row on an
+//! instantiated entity says that it changed, and the publication gate rejects
+//! the image (WP-609).
 //!
 //! These are the wrong images of WP-620's measurement. All but one hold no
-//! `using enum`; that one has a twin without it, which is as wrong. Verify
-//! refuses each image for a `derived_changed` row on an instantiated entity.
-//! With `--site-ladders` no reader with such a row is accepted, so nothing is
-//! published (WP-571).
-//!
-//! KNOWN WRONG, not a wanted result: the ordinary run publishes the two images
-//! in which the argument's type moves. Its publication gate does not count the
-//! row. The owner is WP-609. When its gate counts the row, that expectation
-//! changes.
+//! `using enum`; that one has a twin without it.
 
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
@@ -269,7 +264,7 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
 /// Two migrations of all programs, a file each, at each standard: with ladders
 /// and without.
 #[test]
-fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
+fn a_staying_call_that_finds_another_function_is_refused() {
     let programs = programs();
     let mut main = "extern \"C\" int printf(const char *, ...);\n".to_owned();
     let (mut calls, mut policy, mut destination) = (String::new(), String::new(), String::new());
@@ -295,35 +290,30 @@ fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
     let all = |value: i32| -> Vec<String> {
         programs.iter().map(|(name, ..)| format!("{name} {value}")).collect()
     };
-    let mut names: Vec<_> = programs.iter().map(|(name, ..)| format!("{name}.cpp")).collect();
-    names.sort();
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("lost-calls-{standard}"));
         let options = ["--site-ladders"];
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &options, standard);
         assert_eq!(printed(&root, standard, "pre", false), all(7), "{standard}");
-        assert_eq!(get_str(&summary, "stop_reason"), Some("reader_not_accepted"), "{standard}");
-        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{standard}");
-        let listed = get_field(&summary, "not_accepted").unwrap();
-        let readers = get_field(listed, "readers").and_then(Value::as_array).unwrap();
-        let mut refused = Vec::new();
-        for reader in readers {
-            let reason = get_field(reader, "reason").unwrap();
-            assert_eq!(get_str(reason, "kind"), Some("derived_changed"), "{standard}: {reader:?}");
-            let file = Path::new(get_str(reader, "main").unwrap()).file_name().unwrap();
-            refused.push(file.to_str().unwrap().to_owned());
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
+        // Not a run that proposed nothing: the gate rejected every image, or
+        // the judge pinned the function that the call lost.
+        let census = summary.get("stayer_census").unwrap();
+        let rows = census.get("rows").and_then(Value::as_array).unwrap();
+        let text = |row: &Value, key: &str| row.get(key).unwrap().as_str().unwrap().to_owned();
+        for (name, ..) in &programs {
+            let stopped = rows.iter().any(|row| {
+                text(row, "name").starts_with(&format!("legacy::{name}::"))
+                    && ["S6:pin", "S8:verify_rejected"].contains(&text(row, "rule").as_str())
+            });
+            assert!(stopped, "{standard}, {name}: {rows:?}");
         }
-        assert_eq!(refused, names, "{standard}");
 
+        // Without ladders the call moves with its template. Until WP-609 the
+        // programs with `DESTINATION` were published, and printed 50.
         let root = test_root(&format!("lost-calls-ordinary-{standard}"));
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
-        let known_wrong: Vec<_> = programs
-            .iter()
-            .map(|(name, outside, ..)| {
-                format!("{name} {}", if outside == DESTINATION { 50 } else { 7 })
-            })
-            .collect();
-        assert_eq!(printed(&root, standard, "post", true), known_wrong, "{standard}: {summary:?}");
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
 }
 

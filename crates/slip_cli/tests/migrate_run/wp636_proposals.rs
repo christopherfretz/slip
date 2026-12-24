@@ -210,7 +210,7 @@ const ENDS: &[(&str, Then)] = &[
         "later-local-rejected",
         Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all of m.cpp: llvm::W; llvm::pick"],
+            stays: &["finding: DerivedChanged: all of m.cpp: llvm::W; llvm::pick"],
             value: 1,
         },
     ),
@@ -290,7 +290,7 @@ const ENDS: &[(&str, Then)] = &[
         "later-result-rejected",
         Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all of m.cpp: llvm::W; llvm::pick"],
+            stays: &["finding: DerivedChanged: all of m.cpp: llvm::W; llvm::pick"],
             value: 1,
         },
     ),
@@ -338,7 +338,7 @@ const ENDS: &[(&str, Then)] = &[
         "position-control-dependent-call",
         Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all of m.cpp: llvm::pick"],
+            stays: &["finding: DerivedChanged: all of m.cpp: llvm::pick"],
             value: 1,
         },
     ),
@@ -346,7 +346,7 @@ const ENDS: &[(&str, Then)] = &[
         "position-control-builtin-as-the-default-argument-of-another-call",
         Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all of m.cpp: llvm::pick"],
+            stays: &["finding: DerivedChanged: all of m.cpp: llvm::pick"],
             value: 59,
         },
     ),
@@ -354,7 +354,7 @@ const ENDS: &[(&str, Then)] = &[
         "position-control-location",
         Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all of m.cpp: llvm::here; llvm::pick"],
+            stays: &["finding: DerivedChanged: all of m.cpp: llvm::here; llvm::pick"],
             value: 53,
         },
     ),

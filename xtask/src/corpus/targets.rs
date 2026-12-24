@@ -2787,6 +2787,12 @@ state = \"planned\"
         let files =
             Ownership { owned: bytes(owned), readonly: bytes(readonly), rebuilt: bytes(rebuilt) };
         files.validate().unwrap();
+        // An unlisted file is read-only too, so the rows below cannot tell
+        // whether these two are listed.
+        for dir in ["src/llvm", "src/third-party"] {
+            let dir = layout.dir.join(dir).as_os_str().as_encoded_bytes().to_vec();
+            assert!(files.readonly.contains(&dir));
+        }
         for (file, class) in [
             ("src/llvm/include/llvm/IR/Value.h", FileClass::Owned),
             ("src/llvm/lib/IR/Value.cpp", FileClass::Owned),
@@ -2798,6 +2804,9 @@ state = \"planned\"
             ("src/llvm/lib/Support/APInt.cpp", FileClass::ReadOnly),
             ("build/include/llvm/CodeGen/GenVT.inc", FileClass::ReadOnly),
             ("build/include/llvm/Config/llvm-config.h", FileClass::ReadOnly),
+            ("build/include/llvm/Frontend/OpenACC/ACC.inc", FileClass::ReadOnly),
+            ("build/include/llvm/Support/Extension.def", FileClass::ReadOnly),
+            ("build/include/llvm/TargetParser/ARMTargetParserDef.inc", FileClass::ReadOnly),
         ] {
             let path = layout.dir.join(file);
             assert_eq!(files.class(path.as_os_str().as_encoded_bytes()), class, "{file}");

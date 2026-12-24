@@ -237,7 +237,7 @@ fn an_opening_that_is_refused_again_stays_whole() {
     chain.push(("low.def", "ITEM(Low)\nITEM(High)\n#undef ITEM\n".into()));
     kept("again-named", &chain, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"], NOTHING);
     for mode in [ENGINE, LADDERS] {
-        let run = run("again-text", &again, STANDARDS[0], &[mode, &[ASSUME]].concat(), None);
+        let run = run("again-text", &again, STANDARDS[0], &[mode, &[ASSUME]].concat(), &[]);
         for step in ["named in the refusal", "the whole opening"] {
             let line = format!(": 1 mover(s) stay, stay_not_honoured ({step})\n");
             assert_eq!(run.out.matches(&line).count(), 1, "{}", run.out);

@@ -2915,8 +2915,10 @@ no bytes. The refused edit set stays refused and is never applied.
 A successful check of that candidate gives `base_verified`. Both the
 identity candidate and any image after a fixed-point withdrawal require
 a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. If the ordinary gate would publish and this stricter
-check fails, withdraw the still-contributing readers that verify marked
+unverified reader. Under the judged control a reader that is `unchanged`
+(`spec/landed/migrate/WP-623.md`) is not an unverified reader: no edit
+reaches any reader of the identity candidate. If the ordinary gate would
+publish and this stricter check fails, withdraw the still-contributing readers that verify marked
 unverified, including those with only a cleared nomination. Their causes
 are `unverified` and `nomination_only` respectively. Re-fold and verify the
 remainder, including the inputs of every withdrawn reader. Only a new
@@ -2966,15 +2968,75 @@ in an unvouched file when all of its readers still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
-is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed`, `added` or `side_effect_unplaced` finding (its *direct* findings)
-outside the outcome tier. The last kind is never in that tier and never
-cleared: Kiln's tables do not order the effect against what reads it
+is *rejected* when its post-image does not parse, or when it has a *definite*
+finding outside the outcome tier, one that says that something changed: a
+`changed`, `removed` or `added` unit, or a derived unit that is
+`derived_changed`, `derived_only_pre` or `derived_only_post` (WP-609). A
+template that a dependent use makes choose another function compares equal as
+written; only its instantiation differs, so the derived row is the only
+witness. No derived unit is exempt. An operand or a substitution unit is no
+entity, but it names the entities an answer was made of, and for a lambda in
+an unevaluated operand it is the one unit that says what the lambda calls.
+The rule is one predicate over the report, the same for an ordinary run, the
+site ladders, the judge's image and the repairs below. A conservative row
+costs a move, as a conservative `changed` row of plain code does: verify
+compares an entity by what it names, so a changed callee inside `sizeof`
+rejects although the size is the same. The tier is the reader's own (section
+49), also when another reader's failure voids it for the run.
+
+A `side_effect_unplaced` finding is definite too, never in the outcome tier and
+never cleared: Kiln's tables do not order the effect against what reads it
 (`verify.md` §4 step 1b, WP-631), so no mode publishes it. In the
 first pass a reader that reads no edited file does not have it (`verify.md`
 §5.5). In a later pass of `--passes` it keeps it, because the image before is
-itself an edited one, and that pass is not published. Derived and
-indeterminate findings and residue remain report evidence. The gate also
+itself an edited one, and that pass is not published.
+
+An `indeterminate` or `derived_indeterminate` finding also rejects when both
+images have the unit indeterminate and its *recorded part differs*
+(`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
+both, so something that was recorded is not the same. It rejects too when one
+image alone has a definition that is not recorded completely and that a program
+can miss although nothing names it (the mark *emitted unreferenced*): what is
+not recorded of it does not matter, for all of it is new. The row names either
+`recorded_part_differs`, apart from the changed kinds, because what changed is
+not known by name. The relaxed comparison of step 2r is no way out of it: it
+accepts a changed string (`strings_changed`), and beside an unrecorded part
+nothing else speaks for the reader.
+
+Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
+only that something was not recorded. They are report evidence and do not
+reject: without site ladders the image is published, and the reader is
+*published, not verified*. With site ladders, or once an image split a mover,
+such a reader withholds the run instead
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+whose findings are all indeterminate, and that verify does not accept by
+outcome, is published only when no unit that is indeterminate in both images
+has a recorded part that differs, and no marked definition is in one image
+only: in a unit indeterminate in both images, a
+part that is not recorded does not hide the rest
+(`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
+
+**Limit: what the recorded parts cannot show.** Without site ladders the image
+is published although the program means something else in three cases, each
+pinned in `wp609_gate` as known wrong:
+
+- a unit of both images is indeterminate in one of them only. The other has no
+  recorded part to compare with, so the whole unit can have changed (WP-667);
+- the changed name is inside the part that is not recorded, as the element type
+  of an array of variable length (WP-644 records it);
+- a reflection (`^^e`) is used only as a template argument. It is recorded
+  neither by entity nor by name, and the program can depend on which
+  specialisation it makes (its static, its address, its type) (WP-691).
+
+The summary never leaves such a reader out. `publication.unverified` counts
+them, also in a round whose image is not published. In the last round
+`publication.published_not_verified` has one row for each whose image the run
+published, which is each that reads a file of the final edit; the run's last
+lines name the same ones. In every other round the member is empty. A row has
+the reader (`observer`, `main`), the `reasons` it is not accepted by itself
+(`verify.md` §7.1), its `findings` by kind, listed or not, and the `causes` of
+its listed findings that have one (`verify.md` §4 step 5) with their number. A row of
+`publication.rejected` has the same members. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
@@ -2989,7 +3051,7 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-Outside the outcome tier a reader whose only direct findings are cleared
+Outside the outcome tier a reader whose only definite findings are cleared
 nominations is unverified. Outside the strict rollback above, and without
 [site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
@@ -3002,10 +3064,10 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    subjects to pin, except those already pinned or staying. For a parsed
    mismatch, a failed ordinary spelling with a recorded answering key in
    the bound post-image also supplies such a point. When no point identifies
-   a subject, intersect the direct finding keys with subjects of edits in
+   a subject, intersect the definite finding keys with subjects of edits in
    files the reader read. These repairs use an existing rejection. Missing
    coverage or a displayed source location alone supplies no such evidence.
-2. With no such subject, a reader whose listed direct findings name a unit
+2. With no such subject, a reader whose listed definite findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the
@@ -3043,8 +3105,10 @@ did not check, and one such reader does not withhold the rest.
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
-`publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`publication` object reports `checked`, `verify_round`, `rejected` (observer,
+main file, `reasons`, `findings` and `causes`), `no_pre_image` (observer and
+main file), `nomination_only`, `unverified`, `published_not_verified` (the
+members of `rejected`), `pins_added`, `pins_withdrawn`,
 `frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
 `side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
 file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
@@ -4170,7 +4234,7 @@ routes_of(c):
       a complete set of Member routes → keep its class lookup with no namespace placement need
       a complete empty set → read as NotInScope, below, over the declarations the row records
   route_state(c) == NotInScope:
-      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)   (a Kiln defect)
+      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)
       c's leader link is a specifier (decltype, splice) and c is not local → Unseen(specifier)
       c's lookup is unqualified:                                           the first-path record
           for each found declaration f (the row's, or each candidate of a dependent row's definition set):
@@ -4181,6 +4245,11 @@ routes_of(c):
               Complete(p): G2: using_directive(c) names a written directive not in p → Unseen(record_disagree)
                            route (f, Udir(d) for d in p)
 ```
+
+`route_missing` has two sources. For a component after `.` or `->` on a
+type-dependent object Kiln records no route on purpose (WP-5523): the class of
+the object is searched too, at instantiation (`spec/landed/migrate/WP-567.md`,
+"Known limits"). For any other component it is a Kiln defect.
 
 G1 and G2 compare two Kiln records that must agree; a disagreement is
 `unseen` and a Kiln defect to report, never a choice between them
@@ -4246,7 +4315,7 @@ retarget (WP-245) removes it.
 **Causes of `unseen`** (design 253r2 §2.6), counted over class D and N names
 as `m4.rq.unseen.<cause>`: `route_incomplete` (a set Kiln marks incomplete or
 ambiguous), `route_missing` (a qualified or global component that found
-something with no route set: a Kiln defect), `path_fail_closed` (Kiln's
+something with no route set, see above), `path_fail_closed` (Kiln's
 first-path record failed closed), `record_disagree` (guard G1 or G2),
 `specifier` (after `decltype(…)::` or a splice, the anchor not local),
 `placement` (θ or π and the view part), `alias_dead` (a `denotes` target dead as
@@ -4497,7 +4566,10 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
-spelling, and a directive its original text.
+spelling, and a directive its original text. Both modes also offer a spelling for some
+`refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
+look up again, by what the template's definition finds
+([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
 
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice

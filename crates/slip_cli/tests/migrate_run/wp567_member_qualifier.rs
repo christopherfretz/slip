@@ -97,6 +97,32 @@ fn held(tag: &str, body: &str, result: i32, refused: u64) {
     );
 }
 
+/// Nothing of the file is edited, also not [`MOVER`]. Kiln gives a namespace behind
+/// `.` or `->` on a dependent object, and the names after it, no lookup route since
+/// WP-5523. Slip refuses the name (`route_unseen`), and again when what it finds
+/// stays, so the file is kept: a known loss (`wp630_kiln_pin`). The name is not
+/// rewritten, as before.
+fn held_with_its_file(tag: &str, body: &str, result: i32) {
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let (patch, _, summary) = wp343_run_image(
+        &format!("wp567-{tag}"),
+        &[("a.cpp", &source), ("dep/dep.h", DEP)],
+        &["a.cpp"],
+        false,
+        None,
+        &[],
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
+            assert_eq!(clang_runs_fixture(&main, &program, Some(vfs)), result, "{tag}: after");
+        },
+    );
+    assert_eq!(patch, "", "{tag}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
+    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap();
+    assert_eq!(get_u64(sites, "route_unseen"), Some(1), "{tag}: {sites:?}");
+}
+
 /// The object's class has a member template `X` of its own, beside the base
 /// `legacy::X<…>` the definition's lookup finds.
 fn own_template(arg: &str) -> String {
@@ -148,7 +174,7 @@ fn wp567_member_template_qualifier_is_never_respelled() {
 fn wp567_member_class_qualifier_is_never_respelled() {
     held("class", &template("p->B::k()", "legacy::S"), 4, 1);
     held("alias", &template("p->A::k()", "legacy::S"), 4, 1);
-    held("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5, 1);
+    held_with_its_file("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5);
     held("dot", &template("(*p).B::k()", "legacy::S"), 4, 1);
     held("function-template", &template("p->B::template tk<int>()", "legacy::S"), 2, 1);
     held("data", &template("p->B::d", "legacy::S"), 9, 1);
@@ -202,11 +228,11 @@ fn wp567_leading_namespace_name_is_never_renamed() {
     let body = "namespace legacy { struct M { static int k() { return 8; } };\n\
                 template <class T> int f(T *p) { return p->legacy::M::k(); } }\n\
                 int main() { legacy::M s; return legacy::f(&s); }";
-    held("leading-namespace", body, 8, 1);
+    held_with_its_file("leading-namespace", body, 8);
     let outside = "namespace legacy { struct M { static int k() { return 8; } }; }\n\
                    template <class T> int f(T *p) { return p->legacy::M::k(); }\n\
                    int main() { legacy::M s; return f(&s); }";
-    held("leading-namespace-outside", outside, 8, 1);
+    held_with_its_file("leading-namespace-outside", outside, 8);
 }
 
 /// The same form written in a macro's argument and in its replacement list.
@@ -344,7 +370,7 @@ const OTHER: &str = "namespace other { inline int h(double) { return 2; } }";
 /// either (`QualifierUnstable`, asserted for these rows in `spell.rs`), and the
 /// whole set moves with `legacy`: it is respelled. These four images are right.
 /// The answer does not promise that: see
-/// [`wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode`] and
+/// [`wp567_c_linkage_redeclared_in_the_target_is_refused`] and
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 #[test]
 fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
@@ -628,17 +654,16 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
     End { results: results.get(), lines, report: report.into_inner(), summary }
 }
 
-/// A KNOWN LIMIT, not a wanted result: the published image is wrong. `cf` is one
-/// C-linkage function, which the read-only `acme` redeclares with a default
-/// argument. All that `legacy::cf` finds moves, Kiln answers `QualifierUnstable`
-/// and the name is written `acme::cf`; `acme::cf(t)` is valid where
-/// `legacy::cf(t)` was not, so the program returns 3 for 4. Ordinary mode
-/// publishes the image and counts it as unverified, and only a separate
-/// `slip verify` rejects it. When Slip or Kiln learns to refuse this name, this
-/// expectation changes. With ladders WP-571 holds the image back: verify does
-/// not accept its reader.
+/// `cf` is one C-linkage function, which the read-only `acme` redeclares with a
+/// default argument. All that `legacy::cf` finds moves, Kiln answers
+/// `QualifierUnstable` and the name is written `acme::cf`; `acme::cf(t)` is
+/// valid where `legacy::cf(t)` was not, so the image would return 3 for 4.
+/// WP-567 published it, in both modes. The `requires` expression of
+/// `app::f<int>` is a changed row, which rejects the image since WP-609
+/// (`tests/wrong-images/wp609`, and `derived_rows/entity.txt` in C++20 and
+/// C++23). The name is still written, so the whole file pays for it.
 #[test]
-fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
+fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let source = format!(
         "#include \"dep/dep.h\"\n\
@@ -648,33 +673,28 @@ fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
          int main() {{ return app::f(1); }}\n// apart\n// apart\n{MOVER}\n"
     );
     for (mode, options) in MODES {
-        let end = end_state(&format!("limit-c-linkage-{mode}"), dep, &source, options);
-        let publication = end.publication();
-        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
-        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
-        let stop = get_str(&end.summary, "stop_reason");
-        if mode == "ladders" {
-            assert_eq!(stop, Some("reader_not_accepted"), "{mode}: {:?}", end.summary);
-            assert_eq!(end.lines, [] as [&str; 0], "{mode}");
-            assert_eq!(end.report, Value::Null, "{mode}: an image was written");
-            continue;
+        let end = end_state(&format!("c-linkage-{mode}"), dep, &source, options);
+        assert_eq!(end.results, (4, 4), "{mode}: before and after");
+        assert_eq!(end.lines, [] as [&str; 0], "{mode}");
+        assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"), "{mode}");
+        let [frozen] = array(&end.summary, "frozen_observers") else {
+            panic!("{mode}: {:?}", end.summary)
+        };
+        assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{mode}");
+        // The row: the gate counts it by kind, the judge of the ladders names it.
+        if mode == "ordinary" {
+            let gate = get_field(&rounds_of(&end.summary)[0], "publication").unwrap();
+            let [reader] = array(gate, "rejected") else { panic!("{gate:?}") };
+            let findings = get_field(reader, "findings").unwrap();
+            assert_eq!(get_u64(findings, "derived_changed"), Some(1), "{findings:?}");
+        } else {
+            let first = &array(wp463_ladders::report(&end.summary), "blame")[0];
+            let [failure] = array(first, "refutations") else { panic!("{first:?}") };
+            let row = get_field(failure, "evidence").unwrap();
+            assert_eq!(get_str(row, "kind"), Some("DerivedChanged"));
+            let node = get_str(get_field(row, "post").unwrap(), "node");
+            assert_eq!(node, Some("RequiresExpr"));
         }
-        assert_eq!(end.results, (4, 3), "{mode}: before and after");
-        assert_eq!(
-            end.lines,
-            [
-                "namespace acme { extern \"C\" int cf(int x, int y) { return x + y; } }",
-                "namespace app { template <class T> int f(T t) \
-                 { if constexpr (requires { acme::cf(t); }) return 3; else return 4; } }",
-                MOVED,
-            ],
-            "{mode}"
-        );
-        assert_eq!(stop, Some("refusal_free"), "{mode}");
-        assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
-        let classes: Vec<_> =
-            array(&end.report, "classes").iter().map(|c| get_str(c, "class").unwrap()).collect();
-        assert_eq!(classes, ["derived_changed RequiresExpr"], "{mode}");
     }
 }
 

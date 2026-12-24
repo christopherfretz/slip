@@ -57,6 +57,8 @@ kiln_abi    = { path = "kiln/crates/kiln_abi" }
 # justified here (docs/AGENTS.md rule 7).
 # signal-hook (WP-004): SIGINT/SIGTERM cleanup that kills the children and returns the jobserver tokens (spec/exec.md §7) while slip stays forbid(unsafe_code).
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+# rustix (WP-637): poll(2), so that the thread that waits for a jobserver slot can be ended without losing one, and open(2) with O_NOCTTY (spec/exec.md §3) while slip stays forbid(unsafe_code).
+rustix = { version = "=1.1.7", default-features = false, features = ["std", "event", "fs"] }
 
 # Kiln's lint levels (kiln/Cargo.toml), unchanged.
 [workspace.lints.rust]

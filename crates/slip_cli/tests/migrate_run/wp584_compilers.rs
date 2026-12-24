@@ -11,12 +11,13 @@
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
 //! the compilers agree are lost with them. WP-613 is to bring them back. With
-//! the engine `f` then stays (WP-636), and what refuses the program is the
-//! lambda in the array bound, which verify cannot decide.
+//! the engine `f` then stays (WP-636), and nothing is left to publish. Verify
+//! still cannot decide the lambda in the array bound, but no edit reaches it
+//! (WP-623).
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::causes;
+use super::wp636_stays::{causes, first_rejection};
 use super::*;
 use std::process::Command;
 
@@ -77,7 +78,8 @@ pub(super) fn code_at(
 }
 
 /// The read-only `acme` has a function that is named `k` or not. With `k`
-/// the two compilers disagree on the moved program, else they agree.
+/// the image is WRONG with GCC, 50 and not 7, and right with Clang. Without it
+/// both give 7. In neither case is anything published.
 fn limit(tag: &str, main: &str) {
     let gcc = gcc("the two-compiler limit");
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
@@ -91,6 +93,10 @@ fn limit(tag: &str, main: &str) {
         disagree(&format!("{tag}-{i}-k"), main, &dep("k"), gcc.as_ref(), 50);
         disagree(&format!("{tag}-{i}-other"), main, &dep("other"), gcc.as_ref(), 7);
     }
+}
+
+fn movers(summary: &Value) -> Option<u64> {
+    get_u64(get_field(summary, "stayer_census").unwrap(), "movers")
 }
 
 /// The published `m.cpp`, the only file that these runs change.
@@ -113,15 +119,23 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
         assert!(patch.is_empty(), "{at}: {patch}");
         let stop = get_str(&summary, "stop_reason").unwrap();
         if mode == ["--judged-control"] {
-            assert_eq!(stop, "rejected", "{at}");
+            assert_eq!(stop, "base_verified", "{at}");
+            assert_eq!(movers(&summary), Some(0), "{at}");
             let control = report(&summary).get("judged_control").unwrap();
-            let readers = rows(control.get("unpublished").unwrap(), "readers");
-            let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
-            let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
+            let [reader] = rows(control, "overruled") else { panic!("{at}: {control:?}") };
+            let rows = rows(reader, "rows");
             assert!(!rows.is_empty(), "{at}");
+            // The generic lambda with the constraint is not recorded completely,
+            // and its recorded part differs.
+            let first = first_rejection(&summary);
+            let changed = |row: &String| row.starts_with("m.cpp: finding: Changed");
+            let open = |row: &String| row.starts_with("m.cpp: finding: DerivedIndeterminate");
+            assert!(first.iter().any(changed), "{at}: {first:?}");
+            assert!(first.iter().all(|row| changed(row) || open(row)), "{at}: {first:?}");
             // `f` stays for the finding, and the lambda is still undecided (WP-636).
             assert_eq!(causes(&root, &summary), ["finding: Changed: all of m.cpp: legacy::f()"]);
-            assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");
+            let kind = |r| get_str(r, "kind") == Some("DerivedIndeterminate");
+            assert!(rows.iter().all(kind), "{rows:?}");
         } else {
             let ladders = !mode.is_empty();
             assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");
@@ -168,8 +182,9 @@ int main() { return legacy::g(); }
 /// The limit where a mode still publishes: the ordinary run, whose image gives
 /// 50 with GCC. That is the old loop's, and no package owns it.
 ///
-/// The engine and the ladders publish neither the program nor its right twin,
-/// for the same rows: verify cannot decide the lambda in the array bound. So
+/// With `k` the image is WRONG with GCC, 50 and not 7, and right with Clang.
+/// Its twin is right with both. The engine and the ladders publish neither, for
+/// the same rows: verify cannot decide the lambda in the array bound. So
 /// their refusal does not show that they see the fault. If a change lets the
 /// twin through, look here at what happens to the program.
 #[test]
@@ -189,11 +204,15 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                 (root, summary, patch)
             };
+            // The first image is refused, and then all that `m.cpp` reads stays.
             let (_, summary, patch) = run(&["--judged-control"]);
-            assert_eq!((get_str(&summary, "stop_reason"), &*patch), (Some("rejected"), ""), "{at}");
+            let stop = (get_str(&summary, "stop_reason"), &*patch);
+            assert_eq!(stop, (Some("base_verified"), ""), "{at}");
+            assert_eq!(movers(&summary), Some(0), "{at}");
             let control = report(&summary).get("judged_control").unwrap();
-            let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
-                panic!("{at}: {control:?}")
+            let [stay] = rows(control, "stays") else { panic!("{at}: {control:?}") };
+            let [reader] = rows(stay.get("unpublished").unwrap(), "readers") else {
+                panic!("{at}: {stay:?}")
             };
             let mut found: Vec<_> = rows(reader, "rows")
                 .iter()

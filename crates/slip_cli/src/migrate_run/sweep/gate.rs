@@ -71,8 +71,7 @@ impl Projection {
             let stop = Some("incomplete_verification");
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
-        let mut base_readers = report.migration_base_readers();
-        withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, overlay);
+        let base_readers = report.migration_base_readers();
         if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
             let stop = Some("pass_abandoned");
             return Judged { verdict, blame, stop, ..Judged::default() };
@@ -102,7 +101,9 @@ impl Projection {
             report,
             &evidence.diagnosed,
         );
-        for (at, &why) in &blame.failures {
+        // What a diagnostic holds back is decided by the first error of
+        // its reader (`Index::around`), not by every place that has one.
+        for (at, &why) in blame.failures.iter().filter(|(_, why)| **why != "diagnostic") {
             let (path, lo, ..) = coordinates(at);
             let near = self.survey.enclosing(path, lo, movers);
             blame.around.extend(near.into_iter().map(|key| (key, why)));

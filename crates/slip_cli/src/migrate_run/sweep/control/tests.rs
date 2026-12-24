@@ -14,6 +14,7 @@ use slip_model::migrate::MigrateRule;
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
+use slip_verify::run::IdenticalFold;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 use std::os::unix::ffi::OsStringExt as _;
@@ -451,6 +452,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         evidence: Evidence::new(),
         publishes: false,
         unverified: vec![],
+        unchanged: IdenticalFold::default(),
     }
 }
 
@@ -497,7 +499,7 @@ fn next_plan(
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver).is_some()
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
     });
     (again, asked.into_inner())
 }

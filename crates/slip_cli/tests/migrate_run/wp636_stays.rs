@@ -134,8 +134,16 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
 }
 
 /// The rejection that the first stay of a run answers.
-fn first_rejection(summary: &Value) -> Vec<String> {
+pub(super) fn first_rejection(summary: &Value) -> Vec<String> {
     rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())
+}
+
+/// The run refused an image before anything stayed. Its end alone does not say
+/// so: a run that has nothing to move ends `base_verified` too.
+pub(super) fn refused_an_image(tag: &str, summary: &Value) {
+    let first = rows(control(summary), "stays").first();
+    let refused = first.map(|stay| rejection(stay.get("unpublished").unwrap()));
+    assert!(refused.is_some_and(|rows| !rows.is_empty()), "{tag}: {summary:?}");
 }
 
 /// A run that went on after a rejection: `first` has the rows of that one, and
@@ -298,7 +306,7 @@ pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
 }
 
 /// GCC 14, and GCC 13 where it is installed.
-fn gccs() -> impl Iterator<Item = Command> {
+pub(super) fn gccs() -> impl Iterator<Item = Command> {
     let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
     gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
@@ -645,7 +653,8 @@ const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 /// The rejection names no moving unit, only a place in one. That unit stays,
 /// and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9.
+/// and with the unit staying it would call the other one: 5 instead of 9. In
+/// the last two programs `g` moves with that overload, and the value stays 9.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
@@ -658,11 +667,11 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
-            (name, text, "", 4, vec!["legacy::u()"], 2)
+            (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
         })
         .collect();
     // The opening of `f` is written and that of its declaration is not, so `f`
-    // stays before any judgment. So do `FE` and `make` below, and `g` after one.
+    // stays before any judgment (WP-726). So do `FE` and `make` below.
     programs.push((
         "opening",
         "#define BODY(N) namespace legacy { } int N::f() { return 4 + MORE; }
@@ -672,7 +681,7 @@ int main() { return legacy::f(); }\n"
             .into(),
         "",
         4,
-        vec!["legacy::f()"],
+        vec![vec!["legacy::f()"]],
         2,
     ));
     let kept = "#define UE(x) using FE::x;
@@ -684,11 +693,13 @@ int main() { return legacy::g(); }\n";
         ("kept-lambda", "auto make = [] { enum E { a = 4 }; return a; };", "legacy::make"),
         ("kept-function", "auto make() { enum E { a = 4 }; return a; }", "legacy::make()"),
     ] {
-        let units = vec!["legacy::FE", "legacy::g()", unit];
-        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, units, 2));
+        // `FE` has the first error. With it stays the opening of `UE(a)`, and
+        // `g` moves and names `::legacy::a` (since the front end of WP-630).
+        let steps = vec![vec!["legacy::FE", unit]];
+        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, steps, 3));
     }
     let beside = "namespace legacy { int unrelated() { return 0; } }\n";
-    for (name, text, policy, value, units, movers) in programs {
+    for (name, text, policy, value, steps, movers) in programs {
         let main = format!("#include \"dep/dep.h\"\n{PICK}\n{text}{beside}");
         for standard in STANDARDS {
             let extra = [("dep/dep.h", EXT)];
@@ -698,24 +709,47 @@ int main() { return legacy::g(); }\n";
             let right = run_of("0", "around");
             assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
             assert_eq!(right.code, value, "{name}");
-            let stayed = stays(&right.summary);
-            let kept: Vec<_> = stayed.iter().map(|stay| &stay.0[..]).collect();
-            let all: BTreeSet<_> = kept.iter().copied().flatten().copied().collect();
-            assert_eq!(all, units.iter().copied().collect(), "{name}");
-            let why: Vec<_> = stayed.iter().map(|stay| (stay.1, &stay.2[..])).collect();
-            let (opening, judged) = (("opening", &[][..]), ("diagnostic", &["m.cpp"][..]));
-            let expected = match name {
-                "opening" => vec![opening],
-                "kept-lambda" | "kept-function" => vec![opening, judged],
-                _ => vec![judged],
-            };
-            assert_eq!(why, expected, "{name}");
+            let mut kept = Vec::new();
+            for (mut units, reason, mains) in stays(&right.summary) {
+                units.sort_unstable();
+                let judged = name == "plain" || name == "using-enum";
+                let why =
+                    if judged { ("diagnostic", &["m.cpp"][..]) } else { ("opening", &[][..]) };
+                assert_eq!((reason, &mains[..]), why, "{name}");
+                kept.push(units);
+            }
+            assert_eq!(kept, steps, "{name}");
+            if name.starts_with("kept-") {
+                // GCC refuses these sources at C++17, where a using-declaration
+                // cannot name an enumeration's scope.
+                let g = "+namespace acme { inline int g() \
+                         { return static_cast<int>(::legacy::a) + 0; } }";
+                assert!(right.patch.lines().any(|l| l == g), "{name}: {}", right.patch);
+                // The image of a run in which the policy keeps the same units
+                // from the start.
+                let by_policy = format!("{policy}stay legacy::FE\nstay legacy::make\n");
+                let tag = format!("around-policy-{name}");
+                let at_once = run(&tag, standard, &main.replace("MORE", "0"), &extra, &by_policy);
+                assert!(stays(&at_once.summary).is_empty(), "{name}: {:?}", at_once.summary);
+                let edits = |patch: &str| -> Vec<String> {
+                    patch.lines().skip(2).map(str::to_owned).collect()
+                };
+                assert_eq!(edits(&right.patch), edits(&at_once.patch), "{name}");
+            }
             assert_eq!(right.side("movers").len(), movers, "{name}");
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
+            if name.starts_with("kept-") {
+                assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
+                assert_eq!(stays(&wrong.summary), stays(&right.summary), "{name}");
+                gcc_agrees(standard, &wrong);
+                continue;
+            }
             let file = ["legacy::pick(int)", "legacy::unrelated()"];
-            is_refused(&wrong, name, &kept, "finding", &file);
+            let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
+            let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
+            is_refused(&wrong, name, &steps, "finding", &file);
         }
     }
 }
@@ -828,13 +862,12 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             let why = rows(control(&run.summary), "stays").last().unwrap().get("unpublished");
             assert_eq!(rejection(why.unwrap()), [lost], "{name}");
             // With `Bits` staying no name is written, so the choice is read from
-            // a run that ends before it stays.
-            let spent = rows(control(&run.summary), "stays").iter();
-            let spent: u64 = spent.map(|stay| get_u64(stay, "judgments").unwrap()).sum();
+            // a run that ends before it stays: one judgment, and the policy keeps
+            // what stayed before.
             let flags = [&*format!("-std={standard}")];
             let tag = format!("wp636-pair-{name}-spent-{standard}");
-            let budget = spent.to_string();
-            let run = migrate_limited(&budget, &flags, &tag, main, &extra, stay, JUDGED);
+            let stay = if stay.is_empty() { "stay legacy::Q\n" } else { stay };
+            let run = migrate_limited("1", &flags, &tag, main, &extra, stay, JUDGED);
             assert_eq!(run.stop(), "budget_exhausted", "{name}");
             let why = control(&run.summary).get("unpublished").unwrap();
             assert_eq!(rejection(why), [lost], "{name}");

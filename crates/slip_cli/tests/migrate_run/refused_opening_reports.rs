@@ -52,7 +52,7 @@ fn a_mover_with_no_written_opening_is_named_with_the_refusal() {
         for mode in [ENGINE, LADDERS] {
             for passes in ["1", "2"] {
                 let mode = [mode, &["--passes", passes]].concat();
-                let ran = run("no-written", &files, standard, &mode, gcc.as_ref());
+                let ran = run("no-written", &files, standard, &mode, gcc.as_slice());
                 let word = "-:stay_not_honoured".to_owned();
                 let both = ["Mask", "Other"].map(|name| (name.to_owned(), word.clone()));
                 assert_eq!(rules(&ran), both, "{standard} {mode:?}");
@@ -87,7 +87,7 @@ fn a_mover_of_two_openings_that_are_not_written_is_named_with_the_first() {
         let expected = [("Mask", mask), ("Other", "-:macro_body")];
         for standard in STANDARDS {
             for mode in [ENGINE, LADDERS] {
-                let ran = run(tag, &files, standard, mode, gcc.as_ref());
+                let ran = run(tag, &files, standard, mode, gcc.as_slice());
                 let expected = expected.map(|(name, rule)| (name.to_owned(), rule.to_owned()));
                 assert_eq!(rules(&ran), expected, "{tag} {standard} {mode:?}");
                 assert_eq!(ran.stop(), "base_verified", "{tag} {standard} {mode:?}");
@@ -110,7 +110,7 @@ fn limit_one_refused_header_moves_only_in_the_ordinary_mode() {
     ];
     for standard in STANDARDS {
         for (mode, end) in ends {
-            let ran = run("one-header", &files, standard, mode, gcc.as_ref());
+            let ran = run("one-header", &files, standard, mode, gcc.as_slice());
             assert_eq!((ran.stop(), &ran.published(&files)[..]), end, "{standard} {mode:?}");
         }
     }
@@ -139,7 +139,7 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
     let gcc = gcc("operators in a refused opening");
     for standard in STANDARDS {
         for (mode, moved, end) in ends {
-            let ran = run("operators", &files, standard, mode, gcc.as_ref());
+            let ran = run("operators", &files, standard, mode, gcc.as_slice());
             let at = format!("{standard} {mode:?}");
             assert_eq!((ran.stop(), &ran.published(&files)[..]), end, "{at}");
             let census = ran.summary.get("stayer_census").unwrap();
@@ -157,7 +157,7 @@ fn only_the_named_stay(tag: &str, files: &Files, kept: &str, changed: &[&str]) {
     let gcc = gcc("two refused openings");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS] {
-            let ran = run(tag, files, standard, mode, gcc.as_ref());
+            let ran = run(tag, files, standard, mode, gcc.as_slice());
             assert_eq!(ran.kept(), [kept], "{standard} {mode:?}");
             assert_eq!(ran.published(files), changed, "{standard} {mode:?}");
         }
@@ -252,10 +252,10 @@ fn a_run_without_every_reader_keeps_no_mover_back() {
     files.extend([("c.h", SIZES.into()), main, ("../b.cpp", "int g() { return 0; }\n".into())]);
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS] {
-            let whole = run("every-reader", &files, standard, mode, None);
+            let whole = run("every-reader", &files, standard, mode, &[]);
             assert_eq!(whole.kept(), ["a.h: Mask (stay_not_honoured, named)"], "{standard}");
             let part = [mode, &["--only", "src/m.cpp"]].concat();
-            let part = run("one-reader", &files, standard, &part, None);
+            let part = run("one-reader", &files, standard, &part, &[]);
             assert_eq!(part.kept(), [""; 0], "{standard} {mode:?}");
             let stop = if mode == ENGINE { "incomplete_verification" } else { "verify_rejected" };
             assert_eq!(part.stop(), stop, "{standard} {mode:?}");

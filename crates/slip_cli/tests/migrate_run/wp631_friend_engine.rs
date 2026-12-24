@@ -10,7 +10,7 @@
 //! five with a guide are written here again: only here does a test show that
 //! the engine does not publish them.
 
-use super::super::wp636_stays::causes;
+use super::super::wp636_stays::{causes, first_rejection};
 use super::*;
 
 const MODES: [(&str, &[&str]); 2] =
@@ -111,7 +111,18 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                     // The class stays for it, and nothing is left to move (WP-636).
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(stop, Some("base_verified"), "{}", p.name);
-                    assert_eq!(causes(&root, &summary), [STAY], "{} {std}", p.name);
+                    // Where the built-in asks, the image after the move alone
+                    // has the friend, which is a row too (WP-609).
+                    let kinds: &[&str] = if p.name.ends_with("_builtin") {
+                        &["DerivedOnlyPost", "SideEffectUnplaced"]
+                    } else {
+                        &["SideEffectUnplaced"]
+                    };
+                    let stay = STAY.replace("SideEffectUnplaced", kinds[0]);
+                    assert_eq!(causes(&root, &summary), [stay], "{} {std}", p.name);
+                    let found: Vec<_> =
+                        kinds.iter().map(|k| format!("m.cpp: finding: {k}")).collect();
+                    assert_eq!(first_rejection(&summary), found, "{} {std}", p.name);
                 }
                 if refused(&summary, mode) == 1 {
                     refused_for_it.push(p.name);
@@ -170,6 +181,10 @@ int main() { return sub::g(); }
             let stay = STAY.replace("m.cpp", "a.cpp");
             let stays = if name == "reached" { vec![stay] } else { Vec::new() };
             assert_eq!(causes(&root, &summary), stays, "{name} {std}");
+            if name == "reached" {
+                let first = first_rejection(&summary);
+                assert_eq!(first, ["a.cpp: finding: SideEffectUnplaced"], "{name} {std}");
+            }
             assert_eq!(patch.contains("return ::acme::f(1);"), name == "step", "{patch}");
             let value = || {
                 let clang = exit(&root, "src", units, oracle::oracle().link(), std);

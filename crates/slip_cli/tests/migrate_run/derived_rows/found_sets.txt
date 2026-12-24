@@ -1,0 +1,388 @@
+What differs is only which candidates a lookup met. `q(E)` is a deduction that
+fails before and after: `opt<E>` has no `!=` for an `N`. The move adds a
+candidate (`gained_`) or takes one away (`missed_`); it is never chosen, and in
+the `_failed` forms it is a template whose own deduction fails, a delegation of
+the attempt. To try it instantiates `K<int>`, and this decides whether
+`St<long>` or `St<int>` is initialised first, which is what the program reads.
+No row says `changed`, no callee, outcome or value differs in any record. This
+is why the found sets and the failed delegations of a unit that is not recorded
+completely count as its recorded part (`spec/verify.md` §4 step 3): without
+them each of these programs is published with another value. The order of these
+variables is unspecified in the standard; the values are those of clang++ 19
+and g++ 14. The `right_` twins write 7 from both variables: nothing tells them
+from the others, and that is the cost.
+//== control_found c++20 7 7
+namespace llvm::sys { namespace control_found { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_found::f(); }
+//== gained_20 c++20 7 - recorded_part_differs bindings in alias gained_20::ne<llvm::sys::gained_20::E, gained_20::N>
+//-- ../dep.h
+#pragma once
+namespace gained_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace gained_20 { struct Dep { int v; }; constexpr bool operator!=(const ::gained_20::K<int> &, const ::gained_20::N &) { return true; } } }
+//-- m.cpp
+#include "../gained_20_dep.h"
+namespace llvm::sys { namespace gained_20 { struct E { int v; }; } }
+namespace gained_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::gained_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return gained_20::n; }
+//== gained_23 c++23 7 - recorded_part_differs bindings in alias gained_23::ne<llvm::sys::gained_23::E, gained_23::N>
+//-- ../dep.h
+#pragma once
+namespace gained_23 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace gained_23 { struct Dep { int v; }; constexpr bool operator!=(const ::gained_23::K<int> &, const ::gained_23::N &) { return true; } } }
+//-- m.cpp
+#include "../gained_23_dep.h"
+namespace llvm::sys { namespace gained_23 { struct E { int v; }; } }
+namespace gained_23 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::gained_23::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return gained_23::n; }
+//== gained_failed_20 c++20 7 - recorded_part_differs bindings in alias gained_failed_20::ne<llvm::sys::gained_failed_20::E, gained_failed_20::N>
+//-- ../dep.h
+#pragma once
+namespace gained_failed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace gained_failed_20 { struct Dep { int v; }; template <class T> constexpr typename ::gained_failed_20::en<(sizeof(::gained_failed_20::K<typename ::gained_failed_20::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::gained_failed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../gained_failed_20_dep.h"
+namespace llvm::sys { namespace gained_failed_20 { struct E { int v; }; } }
+namespace gained_failed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::gained_failed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return gained_failed_20::n; }
+//== gained_failed_23 c++23 7 - recorded_part_differs bindings in alias gained_failed_23::ne<llvm::sys::gained_failed_23::E, gained_failed_23::N>
+//-- ../dep.h
+#pragma once
+namespace gained_failed_23 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace gained_failed_23 { struct Dep { int v; }; template <class T> constexpr typename ::gained_failed_23::en<(sizeof(::gained_failed_23::K<typename ::gained_failed_23::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::gained_failed_23::N &) { return true; } } }
+//-- m.cpp
+#include "../gained_failed_23_dep.h"
+namespace llvm::sys { namespace gained_failed_23 { struct E { int v; }; } }
+namespace gained_failed_23 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::gained_failed_23::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return gained_failed_23::n; }
+//== missed_20 c++20 7 - recorded_part_differs bindings in alias missed_20::ne<llvm::sys::missed_20::E, missed_20::N>
+//-- ../dep.h
+#pragma once
+namespace missed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace missed_20 { struct Dep { int v; }; constexpr bool operator!=(const ::missed_20::K<int> &, const ::missed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../missed_20_dep.h"
+namespace llvm::sys { namespace missed_20 { struct E { int v; }; } }
+namespace missed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::missed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return missed_20::n; }
+//== missed_23 c++23 7 - recorded_part_differs bindings in alias missed_23::ne<llvm::sys::missed_23::E, missed_23::N>
+//-- ../dep.h
+#pragma once
+namespace missed_23 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace missed_23 { struct Dep { int v; }; constexpr bool operator!=(const ::missed_23::K<int> &, const ::missed_23::N &) { return true; } } }
+//-- m.cpp
+#include "../missed_23_dep.h"
+namespace llvm::sys { namespace missed_23 { struct E { int v; }; } }
+namespace missed_23 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::missed_23::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return missed_23::n; }
+//== missed_failed_20 c++20 7 - recorded_part_differs bindings in alias missed_failed_20::ne<llvm::sys::missed_failed_20::E, missed_failed_20::N>
+//-- ../dep.h
+#pragma once
+namespace missed_failed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace missed_failed_20 { struct Dep { int v; }; template <class T> constexpr typename ::missed_failed_20::en<(sizeof(::missed_failed_20::K<typename ::missed_failed_20::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::missed_failed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../missed_failed_20_dep.h"
+namespace llvm::sys { namespace missed_failed_20 { struct E { int v; }; } }
+namespace missed_failed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::missed_failed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return missed_failed_20::n; }
+//== missed_failed_23 c++23 7 - recorded_part_differs bindings in alias missed_failed_23::ne<llvm::sys::missed_failed_23::E, missed_failed_23::N>
+//-- ../dep.h
+#pragma once
+namespace missed_failed_23 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace missed_failed_23 { struct Dep { int v; }; template <class T> constexpr typename ::missed_failed_23::en<(sizeof(::missed_failed_23::K<typename ::missed_failed_23::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::missed_failed_23::N &) { return true; } } }
+//-- m.cpp
+#include "../missed_failed_23_dep.h"
+namespace llvm::sys { namespace missed_failed_23 { struct E { int v; }; } }
+namespace missed_failed_23 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::missed_failed_23::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return missed_failed_23::n; }
+//== right_gained_20 c++20 7 - recorded_part_differs bindings in alias right_gained_20::ne<llvm::sys::right_gained_20::E, right_gained_20::N>
+//-- ../dep.h
+#pragma once
+namespace right_gained_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace right_gained_20 { struct Dep { int v; }; constexpr bool operator!=(const ::right_gained_20::K<int> &, const ::right_gained_20::N &) { return true; } } }
+//-- m.cpp
+#include "../right_gained_20_dep.h"
+namespace llvm::sys { namespace right_gained_20 { struct E { int v; }; } }
+namespace right_gained_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::right_gained_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return right_gained_20::n; }
+//== right_gained_failed_20 c++20 7 - recorded_part_differs bindings in alias right_gained_failed_20::ne<llvm::sys::right_gained_failed_20::E, right_gained_failed_20::N>
+//-- ../dep.h
+#pragma once
+namespace right_gained_failed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::msys { namespace right_gained_failed_20 { struct Dep { int v; }; template <class T> constexpr typename ::right_gained_failed_20::en<(sizeof(::right_gained_failed_20::K<typename ::right_gained_failed_20::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::right_gained_failed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../right_gained_failed_20_dep.h"
+namespace llvm::sys { namespace right_gained_failed_20 { struct E { int v; }; } }
+namespace right_gained_failed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::right_gained_failed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return right_gained_failed_20::n; }
+//== right_missed_20 c++20 7 - recorded_part_differs bindings in alias right_missed_20::ne<llvm::sys::right_missed_20::E, right_missed_20::N>
+//-- ../dep.h
+#pragma once
+namespace right_missed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace right_missed_20 { struct Dep { int v; }; constexpr bool operator!=(const ::right_missed_20::K<int> &, const ::right_missed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../right_missed_20_dep.h"
+namespace llvm::sys { namespace right_missed_20 { struct E { int v; }; } }
+namespace right_missed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::right_missed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return right_missed_20::n; }
+//== right_missed_failed_20 c++20 7 - recorded_part_differs bindings in alias right_missed_failed_20::ne<llvm::sys::right_missed_failed_20::E, right_missed_failed_20::N>
+//-- ../dep.h
+#pragma once
+namespace right_missed_failed_20 {
+template <class T, class U> struct same { using type = U; };
+template <bool, class T> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+inline int n = 9;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 7);
+template <class T> struct K { static constexpr int *p = &St<typename same<T, long>::type>::v; char c[p ? 1 : 2]; };
+template <class T> T &&decl() noexcept;
+struct N { };
+template <class T> constexpr typename en<(sizeof(T) > 99), bool>::type operator!=(const T &, const N &) { return true; }
+}
+namespace llvm::sys { namespace right_missed_failed_20 { struct Dep { int v; }; template <class T> constexpr typename ::right_missed_failed_20::en<(sizeof(::right_missed_failed_20::K<typename ::right_missed_failed_20::same<T, int>::type>) > 99), bool>::type operator!=(const T &, const ::right_missed_failed_20::N &) { return true; } } }
+//-- m.cpp
+#include "../right_missed_failed_20_dep.h"
+namespace llvm::sys { namespace right_missed_failed_20 { struct E { int v; }; } }
+namespace right_missed_failed_20 {
+template <class T, class U> using ne = typename en<sizeof(decltype(decl<const T &>() != decl<const U &>())) == 1, bool>::type;
+template <class T> struct opt { T *t; };
+template <class T, class U> constexpr auto operator!=(const opt<T> &, const U &) -> ne<T, U> { return true; }
+constexpr int q(...) { return 0; }
+template <class T> constexpr auto q(T) -> decltype(int(opt<T>{} != N{})) { return 1; }
+int w = q(llvm::sys::right_missed_failed_20::E{});
+int *pa = &St<int>::v;
+int *pb = &St<long>::v;
+int z = sizeof(K<int>);
+}
+int main() { return right_missed_failed_20::n; }

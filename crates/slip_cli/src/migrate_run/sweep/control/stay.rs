@@ -23,6 +23,10 @@ impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
+    /// The searches so far took `judges` of the budget. If two more like the one
+    /// before the latest stay do not fit in it, then all that the rejected
+    /// readers read stays: a chain of stays does not take from the run what it
+    /// does not touch.
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
@@ -30,7 +34,11 @@ impl Projection {
         table: &Physical,
         basis: &Basis<'_>,
         driver: &Driver,
+        judges: u64,
     ) -> Option<u64> {
+        let left = basis.args.judge_rounds.saturating_sub(judges);
+        let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
+        let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
         let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
@@ -39,7 +47,13 @@ impl Projection {
         m.frame.restore(self);
         // The units that are named come first, then those around the names,
         // then whole files.
-        let (mut units, mut files) = (m.units.clone(), Vec::new());
+        let (mut units, mut files) = (Units::new(), Vec::new());
+        if last {
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if units.is_empty() {
+            units.clone_from(&m.units);
+        }
         if units.is_empty() {
             units.clone_from(&m.around);
             // An error can cause others, so the first one is tried alone. If
@@ -50,7 +64,7 @@ impl Projection {
             self.trace.erred.extend(m.errors.keys());
         }
         if units.is_empty() {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks);
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
         }
         if units.is_empty() {
             return None;
@@ -106,13 +120,15 @@ impl Projection {
     /// its own file goes first: less can cure the difference, and what
     /// accepts the reader then may not mind the cause. If all this keeps
     /// nothing back, then every mover of all that the rejected readers read
-    /// stays. Nothing wider is ever asked for.
+    /// stays, and at once if this is the `last` stay. Nothing wider is ever
+    /// asked for.
     fn whole_files(
         &self,
         m: &Measured,
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
+        last: bool,
     ) -> (Units, Vec<Whole>) {
         let read = |track: &UnitTrack| {
             let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
@@ -127,13 +143,13 @@ impl Projection {
                 None => (id, "file", m.rows.cause(id), own),
             }
         });
-        let mut held: Vec<_> = first.collect();
+        let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
-            let last = rejected().map(|track| {
+            let all = rejected().map(|track| {
                 let id = track.observer;
                 (id, "inputs", m.rows.cause(id), read(track))
             });
-            held = last.collect();
+            held = all.collect();
         }
         held.retain(|(.., units)| !units.is_empty());
         let (mut units, mut files) = (Units::new(), Vec::new());

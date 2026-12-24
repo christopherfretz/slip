@@ -1,0 +1,573 @@
+An entity that one image alone has, and that runs or is emitted without a
+call: `pre_` before the move only, `post_` after it only. Published before
+WP-609 with another exit value or as a program that does not link. The
+`_mangled_weak_ref` programs refer to the entity by its mangled name, the
+`_order` ones read the order in which static members are initialized.
+//== control_one_image c++20 7 7
+namespace llvm::sys { namespace control_one_image { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_one_image::f(); }
+//== pre_sizeof c++17 50 - derived_changed h<llvm::msys::pre_sizeof::E>(llvm::msys::pre_sizeof::E)::<definition>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_sizeof { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_sizeof { inline int f(const msys::pre_sizeof::E&) { return 0; } } } }
+using E = llvm::msys::pre_sizeof::E;
+template<class T> int h(T x) { return sizeof(f(x)); }
+int main() { h(E{}); return count; }
+//== pre_decltype c++17 50 - derived_changed h<llvm::msys::pre_decltype::E>(llvm::msys::pre_decltype::E)::<definition>::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_decltype { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_decltype { inline int f(const msys::pre_decltype::E&) { return 0; } } } }
+using E = llvm::msys::pre_decltype::E;
+template<class T> int h(T x) { decltype(f(x)) y = 0; return y; }
+int main() { h(E{}); return count; }
+//== pre_noexcept c++17 50 - derived_changed h<llvm::msys::pre_noexcept::E>(llvm::msys::pre_noexcept::E)::<definition>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_noexcept { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_noexcept { inline int f(const msys::pre_noexcept::E&) { return 0; } } } }
+using E = llvm::msys::pre_noexcept::E;
+template<class T> int h(T x) { return noexcept(f(x)); }
+int main() { h(E{}); return count; }
+//== pre_sfinae c++17 50 - derived_changed k<llvm::msys::pre_sfinae::E>(llvm::msys::pre_sfinae::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_sfinae { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_sfinae { inline int f(const msys::pre_sfinae::E&) { return 0; } } } }
+using E = llvm::msys::pre_sfinae::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== pre_defarg c++17 50 - derived_changed h<llvm::msys::pre_defarg::E, 4>(llvm::msys::pre_defarg::E)::<definition>::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_defarg { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_defarg { inline int f(const msys::pre_defarg::E&) { return 0; } } } }
+using E = llvm::msys::pre_defarg::E;
+template<class T, int N = sizeof(f(T{}))> int h(T) { return N; }
+int main() { h(E{}); return count; }
+//== pre_dmi c++17 50 - derived_changed C<llvm::msys::pre_dmi::E>::n::<default_argument 0>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_dmi { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_dmi { inline int f(const msys::pre_dmi::E&) { return 0; } } } }
+using E = llvm::msys::pre_dmi::E;
+template<class T> struct C { int n = sizeof(f(T{})); };
+template<class T> int h(T) { return C<T>().n; }
+int main() { h(E{}); return count; }
+//== post_sizeof c++17 7 - derived_changed h<llvm::msys::post_sizeof::E>(llvm::msys::post_sizeof::E)::<definition>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace post_sizeof { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_sizeof { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_sizeof::E;
+template<class T> int h(T x) { return sizeof(f(&x)); }
+int main() { h(E{}); return count; }
+//== post_decltype c++17 7 - derived_changed h<llvm::msys::post_decltype::E>(llvm::msys::post_decltype::E)::<definition>::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace post_decltype { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_decltype { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_decltype::E;
+template<class T> int h(T x) { decltype(f(&x)) y = 0; return y; }
+int main() { h(E{}); return count; }
+//== post_sfinae c++17 7 - derived_changed k<llvm::msys::post_sfinae::E>(llvm::msys::post_sfinae::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace post_sfinae { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_sfinae { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_sfinae::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== post_defarg c++17 7 - derived_changed h<llvm::msys::post_defarg::E, 4>(llvm::msys::post_defarg::E)::<definition>::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace post_defarg { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_defarg { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_defarg::E;
+template<class T, int N = sizeof(f((T*)0))> int h(T) { return N; }
+int main() { h(E{}); return count; }
+//== pre_dyn_init c++17 50 - derived_changed k<llvm::msys::pre_dyn_init::E>(llvm::msys::pre_dyn_init::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace pre_dyn_init { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_dyn_init { inline int f(const msys::pre_dyn_init::E&) { return 0; } } } }
+using E = llvm::msys::pre_dyn_init::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== post_dyn_init c++17 7 - derived_changed k<llvm::msys::post_dyn_init::E>(llvm::msys::post_dyn_init::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+namespace llvm { namespace msys { namespace post_dyn_init { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_dyn_init { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_dyn_init::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== pre_used_fn_section c++17 50 - derived_changed k<llvm::msys::pre_used_fn_section::E>(llvm::msys::pre_used_fn_section::E)::<operands>
+extern "C" char __start_code[], __stop_code[];
+__attribute__((used, section("code"))) static void first() { }
+template<class T> struct Reg { __attribute__((used, section("code"))) static void r() { asm(".skip 4096"); } };
+namespace llvm { namespace msys { namespace pre_used_fn_section { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_used_fn_section { inline int f(const msys::pre_used_fn_section::E&) { return 0; } } } }
+using E = llvm::msys::pre_used_fn_section::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return __stop_code - __start_code < 4096 ? 7 : 50; }
+//== post_used_fn_section c++17 7 - derived_changed k<llvm::msys::post_used_fn_section::E>(llvm::msys::post_used_fn_section::E)::<operands>
+extern "C" char __start_code[], __stop_code[];
+__attribute__((used, section("code"))) static void first() { }
+template<class T> struct Reg { __attribute__((used, section("code"))) static void r() { asm(".skip 4096"); } };
+namespace llvm { namespace msys { namespace post_used_fn_section { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_used_fn_section { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_used_fn_section::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return __stop_code - __start_code < 4096 ? 7 : 50; }
+//== pre_ctor_fn c++17 50 - derived_changed k<llvm::msys::pre_ctor_fn::E>(llvm::msys::pre_ctor_fn::E)::<operands>
+int count = 7;
+template<class T> struct Reg { __attribute__((constructor)) static void r() { count = 50; } };
+namespace llvm { namespace msys { namespace pre_ctor_fn { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_ctor_fn { inline int f(const msys::pre_ctor_fn::E&) { return 0; } } } }
+using E = llvm::msys::pre_ctor_fn::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== post_ctor_fn c++17 7 - derived_changed k<llvm::msys::post_ctor_fn::E>(llvm::msys::post_ctor_fn::E)::<operands>
+int count = 7;
+template<class T> struct Reg { __attribute__((constructor)) static void r() { count = 50; } };
+namespace llvm { namespace msys { namespace post_ctor_fn { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_ctor_fn { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_ctor_fn::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== pre_dtor_fn c++17 50 - derived_changed k<llvm::msys::pre_dtor_fn::E>(llvm::msys::pre_dtor_fn::E)::<operands>
+extern "C" void _exit(int);
+template<class T> struct Reg { __attribute__((destructor)) static void r() { _exit(50); } };
+namespace llvm { namespace msys { namespace pre_dtor_fn { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_dtor_fn { inline int f(const msys::pre_dtor_fn::E&) { return 0; } } } }
+using E = llvm::msys::pre_dtor_fn::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return 7; }
+//== post_dtor_fn c++17 7 - derived_changed k<llvm::msys::post_dtor_fn::E>(llvm::msys::post_dtor_fn::E)::<operands>
+extern "C" void _exit(int);
+template<class T> struct Reg { __attribute__((destructor)) static void r() { _exit(50); } };
+namespace llvm { namespace msys { namespace post_dtor_fn { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_dtor_fn { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_dtor_fn::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return 7; }
+//== pre_dyn_vartmpl c++17 50 - derived_changed k<llvm::msys::pre_dyn_vartmpl::E>(llvm::msys::pre_dyn_vartmpl::E)::<operands>
+int count = 7;
+template<class T> int reg = (count = 50);
+namespace llvm { namespace msys { namespace pre_dyn_vartmpl { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&reg<T>; return 0; } } } namespace sys { namespace pre_dyn_vartmpl { inline int f(const msys::pre_dyn_vartmpl::E&) { return 0; } } } }
+using E = llvm::msys::pre_dyn_vartmpl::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== post_dyn_vartmpl c++17 7 - derived_changed k<llvm::msys::post_dyn_vartmpl::E>(llvm::msys::post_dyn_vartmpl::E)::<operands>
+int count = 7;
+template<class T> int reg = (count = 50);
+namespace llvm { namespace msys { namespace post_dyn_vartmpl { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_dyn_vartmpl { template<class T> inline auto f(T*) { (void)&reg<T>; return 0; } } } }
+using E = llvm::msys::post_dyn_vartmpl::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== pre_inline_static c++17 50 - derived_changed k<llvm::msys::pre_inline_static::E>(llvm::msys::pre_inline_static::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static inline int r = (count = 50); };
+namespace llvm { namespace msys { namespace pre_inline_static { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_inline_static { inline int f(const msys::pre_inline_static::E&) { return 0; } } } }
+using E = llvm::msys::pre_inline_static::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== post_inline_static c++17 7 - derived_changed k<llvm::msys::post_inline_static::E>(llvm::msys::post_inline_static::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static inline int r = (count = 50); };
+namespace llvm { namespace msys { namespace post_inline_static { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_inline_static { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_inline_static::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return count; }
+//== pre_friend_auto_tmpl c++17 50 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::pre_friend_auto_tmpl::E>
+template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
+template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
+template<class T, class = decltype(flag(Tag<T>{}))> constexpr int is(int) { return 50; }
+template<class T> constexpr int is(long) { return 7; }
+namespace llvm { namespace msys { namespace pre_friend_auto_tmpl { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_auto_tmpl { inline int f(const msys::pre_friend_auto_tmpl::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_auto_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return is<T>(0); }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== post_friend_auto_tmpl c++17 7 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::post_friend_auto_tmpl::E>
+template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
+template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
+template<class T, class = decltype(flag(Tag<T>{}))> constexpr int is(int) { return 50; }
+template<class T> constexpr int is(long) { return 7; }
+namespace llvm { namespace msys { namespace post_friend_auto_tmpl { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_auto_tmpl { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_auto_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return is<T>(0); }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== pre_friend_constant_p_tmpl c++17 50 - derived_changed flag(Tag<llvm::msys::pre_friend_constant_p_tmpl::E>)
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+namespace llvm { namespace msys { namespace pre_friend_constant_p_tmpl { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_constant_p_tmpl { inline int f(const msys::pre_friend_constant_p_tmpl::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_constant_p_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return __builtin_constant_p(flag(Tag<T>{})) ? 50 : 7; }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== post_friend_constant_p_tmpl c++17 7 - derived_changed flag(Tag<llvm::msys::post_friend_constant_p_tmpl::E>)
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+namespace llvm { namespace msys { namespace post_friend_constant_p_tmpl { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_constant_p_tmpl { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_constant_p_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return __builtin_constant_p(flag(Tag<T>{})) ? 50 : 7; }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== pre_friend_nontype c++17 50 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::pre_friend_nontype::E>
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+template<int N> struct I { };
+template<class T, class = I<flag(Tag<T>{})>> constexpr int is(int) { return 50; }
+template<class T> constexpr int is(long) { return 7; }
+namespace llvm { namespace msys { namespace pre_friend_nontype { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_nontype { inline int f(const msys::pre_friend_nontype::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_nontype::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return is<T>(0); }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== post_friend_nontype c++17 7 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::post_friend_nontype::E>
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+template<int N> struct I { };
+template<class T, class = I<flag(Tag<T>{})>> constexpr int is(int) { return 50; }
+template<class T> constexpr int is(long) { return 7; }
+namespace llvm { namespace msys { namespace post_friend_nontype { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_nontype { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_nontype::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+template<class T> int u() { return is<T>(0); }
+int g() { return u<E>(); }
+int main() { h(E{}); return g(); }
+//== pre_friend_weak c++17 50 - derived_changed k<llvm::msys::pre_friend_weak::E>(llvm::msys::pre_friend_weak::E)::<operands>
+__attribute__((weak)) int hook(int);
+template<class T> struct Set { friend int hook(int) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_weak { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_weak { inline int f(const msys::pre_friend_weak::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_weak::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+int g() { return hook ? hook(0) : 7; }
+int main() { h(E{}); return g(); }
+//== post_friend_weak c++17 7 - derived_changed k<llvm::msys::post_friend_weak::E>(llvm::msys::post_friend_weak::E)::<operands>
+__attribute__((weak)) int hook(int);
+template<class T> struct Set { friend int hook(int) { return 50; } };
+namespace llvm { namespace msys { namespace post_friend_weak { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_weak { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_weak::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return h(E{}); }
+int g() { return hook ? hook(0) : 7; }
+int main() { h(E{}); return g(); }
+//== pre_asm_label_var c++17 50 - derived_changed k<llvm::msys::pre_asm_label_var::E>(llvm::msys::pre_asm_label_var::E)::<operands>
+extern "C" __attribute__((weak)) int hook;
+template<class T> struct Reg { static int r __asm__("hook"); }; template<class T> int Reg<T>::r = 50;
+namespace llvm { namespace msys { namespace pre_asm_label_var { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_asm_label_var { inline int f(const msys::pre_asm_label_var::E&) { return 0; } } } }
+using E = llvm::msys::pre_asm_label_var::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return &hook ? hook : 7; }
+//== post_asm_label_var c++17 7 - derived_changed k<llvm::msys::post_asm_label_var::E>(llvm::msys::post_asm_label_var::E)::<operands>
+extern "C" __attribute__((weak)) int hook;
+template<class T> struct Reg { static int r __asm__("hook"); }; template<class T> int Reg<T>::r = 50;
+namespace llvm { namespace msys { namespace post_asm_label_var { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_asm_label_var { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_asm_label_var::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return &hook ? hook : 7; }
+//== pre_friend_auto_req_os3 c++20 50 - derived_changed flag(Tag<llvm::msys::pre_friend_auto_req_os3::E>)
+template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
+template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
+template<class T> constexpr int is() { if constexpr (requires { flag(Tag<T>{}) + 1; }) return 50; else return 7; }
+namespace llvm { namespace msys { namespace pre_friend_auto_req_os3 { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_auto_req_os3 { inline int f(const msys::pre_friend_auto_req_os3::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_auto_req_os3::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return is<E>(); }
+int main() { h(E{}); return g(); }
+//== post_friend_auto_req_os3 c++20 7 - derived_changed flag(Tag<llvm::msys::post_friend_auto_req_os3::E>)
+template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
+template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
+template<class T> constexpr int is() { if constexpr (requires { flag(Tag<T>{}) + 1; }) return 50; else return 7; }
+namespace llvm { namespace msys { namespace post_friend_auto_req_os3 { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_auto_req_os3 { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_auto_req_os3::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return is<E>(); }
+int main() { h(E{}); return g(); }
+//== pre_friend_constant_p_os3 c++17 50 - derived_changed flag(Tag<llvm::msys::pre_friend_constant_p_os3::E>)
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+namespace llvm { namespace msys { namespace pre_friend_constant_p_os3 { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_constant_p_os3 { inline int f(const msys::pre_friend_constant_p_os3::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_constant_p_os3::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return __builtin_constant_p(flag(Tag<E>{})) ? 50 : 7; }
+int main() { h(E{}); return g(); }
+//== post_friend_constant_p_os3 c++17 7 - derived_changed flag(Tag<llvm::msys::post_friend_constant_p_os3::E>)
+template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
+template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
+namespace llvm { namespace msys { namespace post_friend_constant_p_os3 { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_constant_p_os3 { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_constant_p_os3::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return __builtin_constant_p(flag(Tag<E>{})) ? 50 : 7; }
+int main() { h(E{}); return g(); }
+//== pre_friend_two_units c++17 50 - pre_friend_two_units_m.cpp: derived_changed k<llvm::msys::pre_friend_two_units::E>(llvm::msys::pre_friend_two_units::E)::<operands>
+//-- m.cpp
+int hook(int);
+template<class T> struct Set { friend int hook(int) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_two_units { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_two_units { inline int f(const msys::pre_friend_two_units::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_two_units::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(0); }
+int main() { first(); return g(); }
+//-- z.cpp
+__attribute__((weak)) int hook(int) { return 7; }
+//== post_friend_two_units c++17 7 - post_friend_two_units_m.cpp: derived_changed k<llvm::msys::post_friend_two_units::E>(llvm::msys::post_friend_two_units::E)::<operands>
+//-- m.cpp
+int hook(int);
+template<class T> struct Set { friend int hook(int) { return 50; } };
+namespace llvm { namespace msys { namespace post_friend_two_units { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_two_units { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_two_units::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(0); }
+int main() { first(); return g(); }
+//-- z.cpp
+__attribute__((weak)) int hook(int) { return 7; }
+//== pre_vtable_init c++17 50 - derived_changed k<llvm::msys::pre_vtable_init::E>(llvm::msys::pre_vtable_init::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+template<class T> struct Set { virtual int go() { return Reg<T>::r; } };
+namespace llvm { namespace msys { namespace pre_vtable_init { struct E { int v; }; template<class T> inline auto f(const T&) { Set<T> s; (void)s; return 0; } } } namespace sys { namespace pre_vtable_init { inline int f(const msys::pre_vtable_init::E&) { return 0; } } } }
+using E = llvm::msys::pre_vtable_init::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return count; }
+int main() { first(); return g(); }
+//== post_vtable_init c++17 7 - derived_changed k<llvm::msys::post_vtable_init::E>(llvm::msys::post_vtable_init::E)::<operands>
+int count = 7;
+template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
+template<class T> struct Set { virtual int go() { return Reg<T>::r; } };
+namespace llvm { namespace msys { namespace post_vtable_init { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_vtable_init { template<class T> inline auto f(T*) { Set<T> s; (void)s; return 0; } } } }
+using E = llvm::msys::post_vtable_init::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return count; }
+int main() { first(); return g(); }
+//== pre_asm_label_fn c++17 50 - derived_changed k<llvm::msys::pre_asm_label_fn::E>(llvm::msys::pre_asm_label_fn::E)::<operands>
+extern "C" __attribute__((weak)) int hook();
+template<class T> struct Reg { static int r() __asm__("hook") { return 50; } };
+namespace llvm { namespace msys { namespace pre_asm_label_fn { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_asm_label_fn { inline int f(const msys::pre_asm_label_fn::E&) { return 0; } } } }
+using E = llvm::msys::pre_asm_label_fn::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== post_asm_label_fn c++17 7 - derived_changed k<llvm::msys::post_asm_label_fn::E>(llvm::msys::post_asm_label_fn::E)::<operands>
+extern "C" __attribute__((weak)) int hook();
+template<class T> struct Reg { static int r() __asm__("hook") { return 50; } };
+namespace llvm { namespace msys { namespace post_asm_label_fn { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_asm_label_fn { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_asm_label_fn::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== pre_used_section2 c++17 50 - derived_changed k<llvm::msys::pre_used_section2::E>(llvm::msys::pre_used_section2::E)::<operands>
+extern "C" int __start_regs[], __stop_regs[];
+template<class T> struct Reg { static int r; };
+template<class T> __attribute__((used, section("regs"))) int Reg<T>::r = 1;
+__attribute__((used, section("regs"))) int first = 1;
+namespace llvm { namespace msys { namespace pre_used_section2 { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_used_section2 { inline int f(const msys::pre_used_section2::E&) { return 0; } } } }
+using E = llvm::msys::pre_used_section2::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return __stop_regs - __start_regs == 1 ? 7 : 50; }
+//== post_used_section2 c++17 7 - derived_changed k<llvm::msys::post_used_section2::E>(llvm::msys::post_used_section2::E)::<operands>
+extern "C" int __start_regs[], __stop_regs[];
+template<class T> struct Reg { static int r; };
+template<class T> __attribute__((used, section("regs"))) int Reg<T>::r = 1;
+__attribute__((used, section("regs"))) int first = 1;
+namespace llvm { namespace msys { namespace post_used_section2 { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_used_section2 { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_used_section2::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return __stop_regs - __start_regs == 1 ? 7 : 50; }
+//== pre_used_asm_label c++17 50 - derived_changed k<llvm::msys::pre_used_asm_label::E>(llvm::msys::pre_used_asm_label::E)::<operands>
+extern "C" __attribute__((weak)) int hook;
+template<class T> struct Reg { __attribute__((used)) static int r __asm__("hook"); }; template<class T> int Reg<T>::r = 50;
+namespace llvm { namespace msys { namespace pre_used_asm_label { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_used_asm_label { inline int f(const msys::pre_used_asm_label::E&) { return 0; } } } }
+using E = llvm::msys::pre_used_asm_label::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return &hook ? hook : 7; }
+//== post_used_asm_label c++17 7 - derived_changed k<llvm::msys::post_used_asm_label::E>(llvm::msys::post_used_asm_label::E)::<operands>
+extern "C" __attribute__((weak)) int hook;
+template<class T> struct Reg { __attribute__((used)) static int r __asm__("hook"); }; template<class T> int Reg<T>::r = 50;
+namespace llvm { namespace msys { namespace post_used_asm_label { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_used_asm_label { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_used_asm_label::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int main() { h(E{}); return &hook ? hook : 7; }
+//== pre_friend_undefined c++17 50 - derived_changed k<llvm::msys::pre_friend_undefined::E>(llvm::msys::pre_friend_undefined::E)::<operands>
+int hook(int);
+template<class T> struct Set { friend int hook(int) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_undefined { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_undefined { inline int f(const msys::pre_friend_undefined::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_undefined::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(0); }
+int main() { first(); return g(); }
+//== pre_friend_undefined_tag c++17 50 - derived_changed k<llvm::msys::pre_friend_undefined_tag::E>(llvm::msys::pre_friend_undefined_tag::E)::<operands>
+struct Key { };
+int hook(Key);
+template<class T> struct Set { friend int hook(Key) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_undefined_tag { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_undefined_tag { inline int f(const msys::pre_friend_undefined_tag::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_undefined_tag::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(Key{}); }
+int main() { first(); return g(); }
+//== pre_friend_split c++17 50 - derived_changed hook(Tag<llvm::msys::pre_friend_split::E>)
+template<class T> struct Tag { friend int hook(Tag<T>); };
+template<class T> struct Set { friend int hook(Tag<T>) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_split { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_split { inline int f(const msys::pre_friend_split::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_split::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(Tag<E>{}); }
+int main() { first(); return g(); }
+//== key_other_tmpl c++17 7 - key_other_tmpl_k.cpp: derived_changed D<llvm::msys::key_other_tmpl::E>::go()::<definition>
+//-- h.h
+#pragma once
+extern int count;
+namespace llvm { namespace msys { namespace key_other_tmpl { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace key_other_tmpl { inline int f(const msys::key_other_tmpl::E&) { return 50; } } } }
+using E = llvm::msys::key_other_tmpl::E;
+struct B { virtual int go() = 0; };
+template<class T> struct D : B { int go() override { return f(T{}); } };
+struct K : D<E> { virtual void key(); };
+//-- k.cpp
+#include "key_other_tmpl_h.h"
+void K::key() { }
+namespace llvm { namespace sys { namespace key_other_tmpl { int x; } } }
+B* mk() { static K s; return &s; }
+//-- main.cpp
+#include "key_other_tmpl_h.h"
+int count = 7;
+B* mk();
+int main() { return mk()->go(); }
+//== pre_key_local c++17 50 - derived_changed k<llvm::msys::pre_key_local::E>(llvm::msys::pre_key_local::E)::<operands>
+int count = 7;
+template<class T> int v = (count = 50);
+namespace llvm { namespace msys { namespace pre_key_local { struct E { int v; }; template<class T> inline auto f(const T&) { struct L { virtual int go() { return (void)&v<T>, 1; } }; static L s; return 0; } } } namespace sys { namespace pre_key_local { inline int f(const msys::pre_key_local::E&) { return 0; } } } }
+using E = llvm::msys::pre_key_local::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+struct K { virtual int key(); };
+int K::key() { return count; }
+int main() { h(E{}); K s; return s.key(); }
+//== post_key_local c++17 7 - derived_changed k<llvm::msys::post_key_local::E>(llvm::msys::post_key_local::E)::<operands>
+int count = 7;
+template<class T> int v = (count = 50);
+namespace llvm { namespace msys { namespace post_key_local { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_key_local { template<class T> inline auto f(T*) { struct L { virtual int go() { return (void)&v<T>, 1; } }; static L s; return 0; } } } }
+using E = llvm::msys::post_key_local::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+struct K { virtual int key(); };
+int K::key() { return count; }
+int main() { h(E{}); K s; return s.key(); }
+//== pre_friend_tmpl c++17 50 - derived_changed k<llvm::msys::pre_friend_tmpl::E>(llvm::msys::pre_friend_tmpl::E)::<operands>
+template<class U> int hook(U);
+template<class T> struct Set { template<class U> friend int hook(U) { return 50; } };
+namespace llvm { namespace msys { namespace pre_friend_tmpl { struct E { int v; }; template<class T> inline auto f(const T&) { (void)sizeof(Set<T>); return 0; } } } namespace sys { namespace pre_friend_tmpl { inline int f(const msys::pre_friend_tmpl::E&) { return 0; } } } }
+using E = llvm::msys::pre_friend_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(0); }
+int main() { first(); return g(); }
+//== post_friend_tmpl c++17 unlinked - derived_changed k<llvm::msys::post_friend_tmpl::E>(llvm::msys::post_friend_tmpl::E)::<operands>
+template<class U> int hook(U);
+template<class T> struct Set { template<class U> friend int hook(U) { return 50; } };
+namespace llvm { namespace msys { namespace post_friend_tmpl { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_friend_tmpl { template<class T> inline auto f(T*) { (void)sizeof(Set<T>); return 0; } } } }
+using E = llvm::msys::post_friend_tmpl::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook(0); }
+int main() { first(); return g(); }
+//== pre_order c++17 16 - derived_changed k<llvm::msys::pre_order::E>(llvm::msys::pre_order::E)::<operands>
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace pre_order { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&A<T>::r; return 0; } } } namespace sys { namespace pre_order { inline int f(const msys::pre_order::E&) { return 0; } } } }
+using E = llvm::msys::pre_order::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== post_order c++17 15 - derived_changed k<llvm::msys::post_order::E>(llvm::msys::post_order::E)::<operands>
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace post_order { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_order { template<class T> inline auto f(T*) { (void)&A<T>::r; return 0; } } } }
+using E = llvm::msys::post_order::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== pre_mangled_weak_ref c++17 50 - derived_changed k<llvm::msys::pre_mangled_weak_ref::E>(llvm::msys::pre_mangled_weak_ref::E)::<operands>
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys20pre_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace pre_mangled_weak_ref { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_mangled_weak_ref { inline int f(const msys::pre_mangled_weak_ref::E&) { return 0; } } } }
+using E = llvm::msys::pre_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== post_mangled_weak_ref c++17 7 - derived_changed k<llvm::msys::post_mangled_weak_ref::E>(llvm::msys::post_mangled_weak_ref::E)::<operands>
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys21post_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace post_mangled_weak_ref { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_mangled_weak_ref { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }

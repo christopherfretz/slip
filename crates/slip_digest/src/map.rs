@@ -11,7 +11,9 @@
 //! - **Subject paths.** A buffer that is one of the shard's `inputs` has
 //!   `subject(real path)`; a buffer that is not an input and whose name
 //!   starts with `<` (the predefines `<built-in>`, the command line's
-//!   macros) has that name; any other buffer the walk asks for is `Err`
+//!   macros) has that name; a file Kiln only identified (a skipped
+//!   `#include` or an `#embed` names it) has `subject(real path)`; any
+//!   other buffer the walk asks for is `Err`
 //!   (`a declaration lies in <name>, which is not an input`). The walk
 //!   cannot fail, so the first such buffer is kept in a cell and returned
 //!   once the walk is done; its result is then dropped.
@@ -138,8 +140,8 @@ pub const NO_RECORD: &str =
 ///   needs <STACK_SIZE>`, or `no stack guard on the front end's thread`:
 ///   `f` is not called.
 /// - `a declaration lies in <name>, which is not an input`: the first
-///   buffer `f` asked the subject path of that is neither an input nor
-///   named `<…>`. `f` ran; its result is dropped.
+///   buffer `f` asked the subject path of that is neither an input, nor a
+///   file Kiln identified, nor named `<…>`. `f` ran; its result is dropped.
 pub fn with_input<R>(
     unit: &Unit<'_>,
     subject: &dyn Fn(&[u8]) -> Vec<u8>,
@@ -160,6 +162,17 @@ pub fn with_input<R>(
     let subject_path = |file: FileId| -> Vec<u8> {
         if let Some(real) = unit.real_path(file) {
             return subject(real);
+        }
+        if let Some(path) = unit.identified_path(file) {
+            // A skipped `#include` or an `#embed` names it (WP-242): its
+            // class is asked, and no declaration lies in it.
+            match path {
+                Ok(real) => return subject(&real),
+                Err(e) => {
+                    not_an_input.borrow_mut().get_or_insert(e);
+                    return Vec::new();
+                }
+            }
         }
         let name = sm.file_name(file);
         if name.starts_with('<') {

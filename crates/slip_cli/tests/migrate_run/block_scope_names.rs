@@ -2,7 +2,11 @@
 //! its function (`spec/digest-kinds.md` §2.4; WP-602): a run does not publish
 //! one that names another entity, and still publishes the right ones. The
 //! exceptions are the tests called `known_wrong_*` and `lost_move_*`.
+use slip_model::Shard;
+
+use super::derived_rows::rejecting;
 use super::wp329_retained_spelling::verify;
+use super::wp463_ladders::{report, rows};
 use super::*;
 
 #[path = "../common/block_scope_closures.rs"]
@@ -116,6 +120,7 @@ fn run_mode(
         ("--store", root.join("store")),
         ("--declared", root.join("declared.decl")),
         ("--vfs", root.join("vfs.json")),
+        ("--patch", root.join("final.patch")),
         ("--summary", root.join("summary.json")),
     ] {
         args.extend([OsString::from(flag), path.into()]);
@@ -130,6 +135,8 @@ fn run_mode(
 }
 
 impl Ran {
+    /// Whether the run ended with an overlay. One that changes no file is not a
+    /// publication: [`Ran::assert_source_kept`].
     fn published(&self) -> bool {
         self.summary.get("overlay") != Some(&Value::Null)
     }
@@ -199,6 +206,49 @@ impl Ran {
             for (name, text) in files {
                 assert_eq!(self.image(name), *text, "{tag} {name}");
             }
+        }
+    }
+
+    /// The rows for which the judged engine rejected its first image, so that a
+    /// unit stays (WP-636): why, and the kind of finding.
+    fn engine_rows(&self) -> Vec<(&str, &str)> {
+        let control = report(&self.summary).get("judged_control").unwrap();
+        let first = &rows(control, "stays")[0];
+        let readers = rows(first.get("unpublished").unwrap(), "readers");
+        let row = |r| {
+            let kind = get_field(r, "evidence").and_then(|e| get_str(e, "kind"));
+            (get_str(r, "reason").unwrap(), kind.unwrap_or_default())
+        };
+        readers.iter().flat_map(|reader| rows(reader, "rows")).map(row).collect()
+    }
+
+    /// Of each reader that the run gave up, the first row that verify rejected
+    /// it for.
+    fn rejecting(&self) -> Vec<String> {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
+        let frozen = self.summary.get("frozen_observers").unwrap().as_array().unwrap();
+        let row = |reader: &Value| {
+            let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
+            (0..100u64).find_map(|n| {
+                let shard = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
+                rejecting(&Shard::from_bytes(&shard.unwrap()?).unwrap())
+            })
+        };
+        frozen.iter().filter_map(row).collect()
+    }
+
+    /// The run ended with the program as it was. The gate accepted the source
+    /// itself, so there is an overlay, but it changes no byte: this is not a
+    /// publication.
+    fn assert_source_kept(&self, standard: &str, files: &[(&str, &str)], tag: &str) {
+        assert_eq!(self.stop(), "base_verified", "{tag} {standard}");
+        assert!(self.published(), "{tag} {standard}");
+        self.assert_unmoved(files, tag);
+        let patch = fs::read_to_string(self.root.join("final.patch")).unwrap();
+        assert_eq!(patch, "", "{tag} {standard}");
+        for image in [false, true] {
+            assert_eq!(value(&self.root, standard, files, image), 7, "{tag} {standard}");
         }
     }
 
@@ -463,42 +513,66 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
     }
 }
 
-/// KNOWN WRONG RESULTS of site ladders and of verify, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602; WP-611 is to cure them). `operator==` moves,
-/// the directive stays at the old namespace, which a member that stays or a
-/// dependency keeps, and the local class's explicitly defaulted comparison
-/// picks the template. `==` stands here for all of them
-/// (`known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`
-/// in `verify_wrong_images`). The image returns 50 and verifies. Site ladders
-/// published it before WP-602 too.
+/// `operator==` moves, the directive stays at the old namespace, which a
+/// member that stays or a dependency keeps, and the local class's explicitly
+/// defaulted comparison would pick the template: the image would return 50.
+/// The unit of the comparison's body says so (WP-611), and nothing is
+/// published. `==` stands here for all of them
+/// (`a_directive_at_the_other_half_that_rebinds_any_defaulted_comparison_is_rejected`
+/// in `verify_wrong_images`).
 #[test]
-fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison() {
-    let program = |include: &str, stayer: &str| {
-        format!(
+fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison() {
+    const PICKED: &str = "derived_changed g()::local(0)::operator==(const L &) const::<definition>";
+    // The program, and the image that would be wrong.
+    let programs = |include: &str, stayer: &str| {
+        let equal = "inline bool operator==(E, E) { return true; }";
+        [
+            format!("namespace sys {{ {equal} {stayer} }}"),
+            format!("namespace msys {{ {equal} }} namespace sys {{ {stayer} }}"),
+        ]
+        .map(|namespaces| format!(
             "{include}struct E {{ int v; }};\n\
              namespace fb {{ template<class T> bool operator==(const T&, const T&) {{ return false; }} }}\n\
-             namespace llvm {{ namespace sys {{ inline bool operator==(E, E) {{ return true; }} {stayer}}} }}\n\
+             namespace llvm {{ {namespaces} }}\n\
              int g() {{ using namespace fb; using namespace llvm::sys; \
              struct L {{ E e; bool operator==(const L&) const = default; }}; \
              return L{{}} == L{{}} ? 7 : 50; }}\n\
              int main() {{ return g(); }}\n"
-        )
+        ))
     };
-    let stays = program("", "int s() { return 4; } ");
-    let read = program("#include \"dep.h\"\n", "");
+    let stays = programs("", "int s() { return 4; }");
+    let read = programs("#include \"dep.h\"\n", "");
     let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { }; } }\n";
-    let split = [("m.cpp", stays.as_str())];
-    let beside = [("dep.h", dep), ("m.cpp", read.as_str())];
-    for (tag, files, policy, movers) in [
-        ("split-eq", &split[..], Some("stay llvm::sys::s\n"), (1, 1)),
-        ("dependency-eq", &beside[..], None, (1, 0)),
-    ] {
+    let split = stays.each_ref().map(|text| [("dep.h", "#pragma once\n"), ("m.cpp", text)]);
+    let beside = read.each_ref().map(|text| [("dep.h", dep), ("m.cpp", text)]);
+    for (tag, [files, wrong], policy) in
+        [("split-eq", split, Some("stay llvm::sys::s\n")), ("dependency-eq", beside, None)]
+    {
+        let files = &files[..];
         for standard in ["c++20", "c++23"] {
-            run_in(standard, 7, tag, LL, files, policy, false).assert_unmoved(files, tag);
-            let ran = run_in(standard, 50, tag, LL, files, policy, true);
-            assert!(ran.published(), "{tag} {standard}");
-            assert_eq!(ran.movers(), movers, "{tag} {standard}");
-            assert_eq!(ran.verified(), 0, "{tag} {standard}");
+            for (mode, options) in [
+                ("ordinary", &[][..]),
+                ("ladders", &["--site-ladders", "--judge-rounds", "20"][..]),
+                ENGINE,
+            ] {
+                let ran = run_mode(standard, tag, LL, files, policy, (mode, options));
+                let tag = format!("{tag} {standard} {mode}");
+                assert_eq!(value(&ran.root, standard, files, false), 7, "{tag}");
+                ran.assert_unmoved(files, &tag);
+                match mode {
+                    "ladders" => assert_eq!(ran.rejecting(), [PICKED], "{tag}"),
+                    "engine" => {
+                        assert_eq!(ran.stop(), "base_verified", "{tag}");
+                        assert!(
+                            ran.engine_rows().contains(&("finding", "DerivedChanged")),
+                            "{tag}"
+                        );
+                    }
+                    _ => assert_eq!(ran.stop(), "refusal_free", "{tag}"),
+                }
+                fs::write(place(&ran.root, "m.cpp"), wrong[1].1).unwrap();
+                assert_eq!(value(&ran.root, standard, files, false), 50, "{tag}: the wrong image");
+            }
         }
     }
 }
@@ -509,10 +583,11 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
 /// (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one` in
 /// `verify_wrong_images`). Here the namespace that the directive names moves,
 /// and the wrong image would return 50. Site ladders withhold both images
-/// because verify accepts neither reader (WP-571), and not for a finding. The
-/// ordinary mode moves nothing in these programs. It does publish a wrong image
-/// where the closure's own namespace moves:
-/// `known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`.
+/// because verify accepts neither reader (WP-571). Where the wrong image has a
+/// row that says that something changed, they give the edit up for that row
+/// (WP-609). The ordinary mode moves nothing in these programs. It does publish
+/// a wrong image where the namespace of a local class moves:
+/// `known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode`.
 #[test]
 fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     let programs = closures::of_a_type();
@@ -570,23 +645,57 @@ fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
     }
 }
 
-/// KNOWN WRONG, not a wanted result: the eight closures of `of_a_type`, where
-/// the namespace that holds them moves and not the one the directive names. The
-/// unedited `using namespace sys;` finds the destination's `sys`. No finding
-/// says so (`spec/verify.md` §8), and the ordinary mode publishes the image,
-/// which returns 50. Site ladders withhold it (WP-571).
+/// Whether a wrong image of `program` has a row that says that something
+/// changed: the operand unit of the namespace, or the collided unit of the two
+/// assertions.
+fn has_a_row(program: &closures::Program) -> bool {
+    program.operands || program.tag.starts_with("assertions-")
+}
+
+/// The namespace that holds the closure moves, and not the one the directive
+/// names: the unedited `using namespace sys;` finds the destination's `sys`.
+/// The ordinary mode published these images before WP-609, and those of
+/// `of_a_type` return 50.
 #[test]
-fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
-    let programs = closures::of_a_type();
-    assert_eq!(programs.len(), 8);
+fn a_moved_closure_with_a_changed_row_is_refused() {
+    let mut programs = closures::of_a_type();
+    let [equal, other_lambda, _] = closures::assertions();
+    programs.extend([equal, other_lambda]);
+    programs.retain(has_a_row);
+    assert_eq!(programs.len(), 7);
+    for program in &programs {
+        let text = holder_moves(program);
+        let files = [("m.cpp", text.as_str())];
+        let tag = format!("{}-moved", program.tag);
+        for standard in program.standards {
+            for (ladders, stop) in [(false, "verify_rejected"), (true, "base_verified")] {
+                let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, ladders);
+                ran.assert_unmoved(&files, &tag);
+                assert_eq!(ran.stop(), stop, "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: the same move for the three closures of
+/// `of_a_type` in a base or a member's type of a local class. No row says that
+/// something changed (`spec/verify.md` §8), and the image returns 50 with
+/// clang++-19 and with g++-13. Ordinary mode only; engine and ladders publish
+/// nothing; no owner, no fix. For the engine,
+/// `the_engine_withholds_an_undecided_closure_that_moves` holds that.
+#[test]
+fn known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode() {
+    let mut programs = closures::of_a_type();
+    programs.retain(|program| !has_a_row(program));
+    assert_eq!(programs.len(), 3);
     for program in &programs {
         published_by_the_ordinary_mode(program, 50);
     }
 }
 
-/// KNOWN WRONG as in the test above, for a closure that a type measures and for
-/// two assertions with one key. No value depends on the directive, which names
-/// the destination's `sys` in the image.
+/// KNOWN WRONG as in the test above, for a closure that a type measures. No
+/// value depends on the directive, which names the destination's `sys` in the
+/// image.
 #[test]
 fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode() {
     // Nothing moves in the two programs with a specialisation on the closure.
@@ -594,8 +703,6 @@ fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode
     let mut programs = closures::measured();
     programs.retain(|program| !kept.contains(&program.tag.as_str()));
     assert_eq!(programs.len(), 5);
-    let [equal, other_lambda, _] = closures::assertions();
-    programs.extend([equal, other_lambda]);
     for program in &programs {
         published_by_the_ordinary_mode(program, 7);
     }
@@ -639,8 +746,13 @@ fn withheld(program: &closures::Program) {
         let files = [("m.cpp", text.as_str())];
         for standard in program.standards {
             let ran = run_in(standard, 7, &tag, LL, &files, None, true);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+            if text != &rooted && has_a_row(program) {
+                ran.assert_unmoved(&files, &tag);
+                assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
+            } else {
+                assert!(!ran.published(), "{tag} {standard}");
+                assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+            }
         }
     }
     let files = [("m.cpp", program.text.as_str())];
@@ -661,42 +773,56 @@ fn undecided() -> Vec<closures::Program> {
     programs
 }
 
-/// The judged engine publishes no form of these programs, right or wrong. The
-/// tests above check that the programs return 7, but for the form that only
-/// the engine runs.
+/// The programs where the closure is in the key of a member that would move.
+/// The plan refuses such a member (`unkeyed_unit`), and with it the namespace.
+fn closure_in_a_key(program: &closures::Program) -> bool {
+    ["closure-parameter-function-pointer", "measured-specialization", "measured-partial"]
+        .contains(&program.tag.as_str())
+}
+
+/// The judged engine publishes no form of these programs, right or wrong. It
+/// refuses the image that has the edit: for a finding where a wrong image has a
+/// row that says so ([`has_a_row`]), else for undecided rows alone. Then all that
+/// `m.cpp` declares stays, and the run ends with the program as it was: no edit
+/// reaches the reader any more, which is `unchanged` (WP-623). Each program
+/// returns 7.
 fn rejected_by_the_engine(
     form: &str,
     names: [&str; 2],
+    programs: &[closures::Program],
     text: impl Fn(&closures::Program) -> String,
 ) {
-    for program in undecided() {
-        let text = text(&program);
+    for program in programs {
+        let text = text(program);
         let files = [("m.cpp", text.as_str())];
         let tag = format!("{}-{form}", program.tag);
         for standard in ["c++20", "c++23"] {
             let ran = run_mode(standard, &tag, names, &files, None, ENGINE);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "rejected", "{tag} {standard}");
-            if form == "alone" {
-                assert_eq!(value(&ran.root, standard, &files, false), 7, "{tag} {standard}");
-            }
+            ran.assert_source_kept(standard, &files, &tag);
+            let first = ran.engine_rows();
+            assert!(!first.is_empty(), "{tag} {standard}");
+            let changes = matches!(form, "wrong" | "moved") && has_a_row(program);
+            let reason = if changes { "finding" } else { "unverified" };
+            assert!(first.iter().all(|row| row.0 == reason), "{tag} {standard}: {first:?}");
+            let control = report(&ran.summary).get("judged_control").unwrap();
+            assert_eq!(rows(control, "overruled").len(), 1, "{tag} {standard}");
         }
     }
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_that_finds_another_namespace() {
-    rejected_by_the_engine("wrong", LL, |program| program.text.clone());
+    rejected_by_the_engine("wrong", LL, &undecided(), |program| program.text.clone());
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_written_in_full() {
-    rejected_by_the_engine("rooted", LL, |program| program.directive("llvm::sys"));
+    rejected_by_the_engine("rooted", LL, &undecided(), |program| program.directive("llvm::sys"));
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
-    rejected_by_the_engine("alone", LL, |program| {
+    rejected_by_the_engine("alone", LL, &undecided(), |program| {
         let lines = program.text.lines().filter(|line| !line.starts_with("namespace msys {"));
         let text = lines.collect::<Vec<_>>().join("\n");
         assert!(text.len() < program.text.len(), "{}", program.tag);
@@ -706,7 +832,78 @@ fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
 
 #[test]
 fn the_engine_withholds_an_undecided_closure_that_moves() {
-    rejected_by_the_engine("moved", ["legacy", "acme"], holder_moves);
+    let mut programs = undecided();
+    programs.retain(|program| !closure_in_a_key(program));
+    assert_eq!(programs.len(), 15);
+    rejected_by_the_engine("moved", ["legacy", "acme"], &programs, holder_moves);
+}
+
+/// The other three programs of that form. The plan refuses the only edit before
+/// anything is judged, so the engine judges the source itself. No edit reaches
+/// its reader, which is `unchanged` (WP-623), and the run ends with the program
+/// as it was.
+///
+/// The report still says that something was withheld: the reason, the namespace
+/// block that keeps its name, and what stays. It has the place of the member
+/// with the closure as an undecided row of the reader. It does not say that this
+/// member is why the block was refused.
+#[test]
+fn the_engine_keeps_the_source_when_an_undecided_closure_is_in_a_key_that_would_move() {
+    let mut programs = undecided();
+    programs.retain(closure_in_a_key);
+    // For each program, the member with the closure in its key and what stays.
+    let pointer = "legacy::W<int (*)(void (*)(type-parameter-0-0 *))>";
+    let expected: [(&str, &[&str]); 3] = [
+        ("h(void (*)(", &["legacy::W", pointer, "legacy::g()", "legacy::z()"]),
+        ("W<decltype(", &["legacy::W", "legacy::z()"]),
+        ("W<T, sizeof(", &["legacy::W", "legacy::z()"]),
+    ];
+    assert_eq!(programs.len(), expected.len());
+    for (program, (member, stayers)) in programs.iter().zip(expected) {
+        let text = holder_moves(program);
+        let files = [("m.cpp", text.as_str())];
+        let tag = format!("{}-moved", program.tag);
+        for standard in ["c++20", "c++23"] {
+            let ran = run_mode(standard, &tag, ["legacy", "acme"], &files, None, ENGINE);
+            ran.assert_source_kept(standard, &files, &tag);
+            withheld_for_the_key(&ran.summary, &text, member, stayers, &tag);
+        }
+    }
+}
+
+/// What the report of an engine run that kept the source says of the refused
+/// block and of `member`, whose key has the closure.
+fn withheld_for_the_key(summary: &Value, text: &str, member: &str, stayers: &[&str], tag: &str) {
+    let rows = |v: &Value, name: &str| v.get(name).unwrap().as_array().unwrap().to_vec();
+    let [unit] = &rows(summary, "units")[..] else { panic!("{tag}") };
+    assert_eq!(unit.get("edited"), Some(&Value::Bool(false)), "{tag}");
+    let reasons = rows(unit, "final_refusal_reasons");
+    assert_eq!(reasons, [Value::Str("unkeyed_unit".into())], "{tag}");
+    let census = summary.get("stayer_census").unwrap();
+    let names = rows(census, "rows");
+    let mut names: Vec<_> = names.iter().map(|r| get_str(r, "name").unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, stayers, "{tag}");
+
+    let ladders = rows(summary, "rounds")[0].get("site_ladders").unwrap().clone();
+    let refused = [Value::Str("unkeyed_unit".into())];
+    let mut sites = rows(&ladders, "sites");
+    sites.retain(|site| rows(site, "classes") == refused);
+    let [site] = &sites[..] else { panic!("{tag}: {sites:?}") };
+    let at = usize::try_from(get_u64(site, "lo").unwrap()).unwrap();
+    assert!(text[at..].starts_with("namespace legacy {"), "{tag}");
+
+    let control = ladders.get("judged_control").unwrap();
+    assert_eq!(get_u64(control, "unchanged"), Some(1), "{tag}");
+    let [reader] = &rows(control, "overruled")[..] else { panic!("{tag}") };
+    let undecided = &rows(reader, "rows")[0];
+    let place = undecided.get("pre").unwrap();
+    assert_eq!(get_str(undecided, "kind"), Some("Indeterminate"), "{tag}");
+    assert_eq!(get_str(place, "what"), Some("unsupported local/closure-owner"), "{tag}");
+    let [line, column] =
+        ["line", "column"].map(|k| usize::try_from(get_u64(place, k).unwrap()).unwrap());
+    let line = text.lines().nth(line - 1).unwrap();
+    assert!(line[column - 1..].starts_with(member), "{tag}: {line}");
 }
 
 /// A loss against the runs before WP-602 (`spec/verify.md` §8): the function
