@@ -74,7 +74,8 @@ fn assert_values_with_clang_and_gcc13(
     if let Some(gcc) = oracle::find_subject(&["g++-13"]) {
         let mut g_pre = gcc.command();
         g_pre.env("PATH", std::env::var_os("PATH").unwrap());
-        let pre_gcc = compile_and_exit_code(&mut g_pre, &src_dir, &pre, &run.root.join("pre-gcc13"));
+        let pre_gcc =
+            compile_and_exit_code(&mut g_pre, &src_dir, &pre, &run.root.join("pre-gcc13"));
         assert_eq!(pre_gcc, expected_gcc, "{tag}: g++-13 pre-image exit code");
 
         let mut g_post = gcc.command();
@@ -120,7 +121,7 @@ fn operator_operands_with_braced_temporaries_publish_and_preserve_values() {
 /// mode publish with preserved values on `clang++-19` and `g++-13`.
 #[test]
 fn known_loss_explicit_qualified_operator_call_rejected_in_engine_published_in_ladders_and_ordinary()
-{
+ {
     let cases = [
         (
             "expl-op-plain",

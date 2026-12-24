@@ -252,11 +252,7 @@ fn known_limit_braced_temp_arguments_are_not_editable_in_replace_and_swap() {
 fn known_limit_short_ranges_emit_edits_refused_as_not_parsed_by_check() {
     let cases = [
         ("ser-ra-newb", "return f1p(new B<Id<21>>);", replace_arg_script("f1p", 0, "nullptr")),
-        (
-            "ser-ra-anewb",
-            "return f2p(a, new B<Id<21>>);",
-            replace_arg_script("f2p", 1, "nullptr"),
-        ),
+        ("ser-ra-anewb", "return f2p(a, new B<Id<21>>);", replace_arg_script("f2p", 1, "nullptr")),
         ("ser-sw-anewb", "return f2p(a, new B<Id<21>>);", swap_args_script("f2p", "f2p2")),
         ("ser-wc-ccm", "return C{C{}}.m();", wrap_call_script("C::m")),
         ("ser-wc-cpcm", "return C{(C{})}.m();", wrap_call_script("C::m")),
@@ -295,8 +291,7 @@ fn known_limit_swap_args_on_two_new_nested_template_ids_succeeds_by_accident() {
     assert_eq!(check.code(), Some(0), "{check:?}");
     assert!(check.has_line("state verified"), "{check:?}");
     let result_id = check.id("result");
-    let apply =
-        r.tree.slip(&["apply", "--result", &result_id, "--write", "--store", "store"], &[]);
+    let apply = r.tree.slip(&["apply", "--result", &result_id, "--write", "--store", "store"], &[]);
     assert_eq!(apply.code(), Some(0), "{apply:?}");
     let after = r.tree.read("src/m.cpp");
     assert!(
