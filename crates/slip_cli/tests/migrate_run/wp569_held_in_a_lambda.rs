@@ -850,11 +850,10 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
 /// A right move the site ladders lose, named in `spec/landed/migrate/WP-569.md`.
 /// A tie says `make` stays, and the ladders move it all the same. That image
 /// compiles and returns the same value, but the run's declaration still says
-/// `make` stays, so verify reports a stale row for it (`kept_via`). `make` is a
-/// mover of the plan, so the row refutes it (WP-571): it is pinned, the other
-/// lines stay as they were, and image and declaration agree. The pin's cause
-/// reads `split` although nothing is split; that name is part of the limit. Without WP-571 the
-/// run published `make` moved, and `slip verify` of that image with that
+/// `make` stays. `make` is a mover of the plan, and one of its openings is not
+/// written, so it stays before that image is judged (WP-726): the other lines
+/// stay as they were, and image and declaration agree. Without WP-571 the run
+/// published `make` moved, and `slip verify` of that image with that
 /// declaration was `not_verified`. `name` is the function's name; that of the
 /// variable has no `()`.
 fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) {
@@ -864,10 +863,13 @@ fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) 
         let Some(Value::Array(rows)) = get_field(&run.summary, "refutations") else {
             panic!("{tag}: {:?}", run.summary);
         };
-        let [row] = &rows[..] else { panic!("{tag}: {rows:?}") };
-        let text = ["cause", "why", "name"].map(|key| get_str(row, key));
-        assert_eq!(text, [Some("split"), Some("kept_via"), Some(name)], "{tag}: {row:?}");
-        assert_eq!(get_str(row, "pin"), get_str(row, "entity"), "{tag}: {row:?}");
+        assert!(rows.is_empty(), "{tag}: {rows:?}");
+        let ladders = super::wp463_ladders::report(&run.summary);
+        let [step] = super::wp463_ladders::rows(ladders, "unwritten_openings") else {
+            panic!("{tag}: {ladders:?}")
+        };
+        let units = super::wp463_ladders::rows(step, "units");
+        assert!(units.iter().any(|u| get_str(u, "name") == Some(name)), "{tag}: {step:?}");
     }
 }
 
@@ -886,14 +888,14 @@ const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 #[test]
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
-    a_lost_move("using", &body, "stay legacy::a\n", &[G_KEPT, MOVED], "acme::make()");
+    a_lost_move("using", &body, "stay legacy::a\n", &[G_KEPT, MOVED], "legacy::make()");
 }
 
 /// Everything but `make` is kept by name, and `make` stays with it.
 #[test]
 fn wp569_ladder_limit_everything_else_kept() {
     let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "acme::make()");
+    a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "legacy::make()");
 }
 
 /// The using-declaration is kept by a wildcard, and `make` stays with it.
@@ -906,7 +908,7 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
         G.replace("(a)", "(in2::a)")
     );
     let lines = [&G_KEPT.replace("(a)", "(in2::a)"), MOVED];
-    a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "acme::in::make()");
+    a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "legacy::in::make()");
 }
 
 /// A name the same macro stringizes keeps nothing: it is respelled

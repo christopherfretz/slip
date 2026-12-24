@@ -19,8 +19,17 @@ pub(super) fn control(summary: &Value) -> &Value {
     report(summary).get("judged_control").unwrap()
 }
 
+/// The units that stay because their opening is not written (WP-726), for each
+/// plan. No image was judged before.
+fn unwritten(summary: &Value) -> Vec<Vec<&str>> {
+    let steps = rows(report(summary), "unwritten_openings").iter();
+    let names = |step| rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+    steps.map(names).collect()
+}
+
 /// The units that the control kept back, in the order of the judgments, with
-/// the reason of the rejection and the readers it came from.
+/// the reason of the rejection and the readers it came from. Before them, the
+/// units of openings that are not written, for `opening` and from no reader.
 pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
     let stays = rows(control(summary), "stays").iter().map(|stay| {
         let units = rows(stay, "units");
@@ -30,7 +39,8 @@ pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
         let mains = readers.map(|r| get_str(r, "main").unwrap().rsplit_once('/').unwrap().1);
         (units.iter().map(|u| get_str(u, "name").unwrap()).collect(), reason, mains.collect())
     });
-    stays.collect()
+    let unwritten = unwritten(summary).into_iter().map(|units| (units, "opening", vec![]));
+    unwritten.chain(stays).collect()
 }
 
 /// How a run ends after its first image was rejected, in a pin.
@@ -81,7 +91,11 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
         let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
         format!("{}: {}", files.join("; "), names.join("; "))
     };
-    rows(control(summary), "stays").iter().map(cause).collect()
+    let unwritten = unwritten(summary).into_iter().map(|names| {
+        said(format!(": {} mover(s) stay, ", names.len()));
+        names.iter().map(|name| format!("opening: {name}")).collect::<Vec<_>>().join("; ")
+    });
+    unwritten.chain(rows(control(summary), "stays").iter().map(cause)).collect()
 }
 
 /// Why each reader was rejected: its file, and the reason, the kind and the
@@ -487,7 +501,7 @@ namespace legacy {{ int unrelated() {{ return 0; }} }}
             let run = run(&format!("behind-{name}"), standard, &main, &[], policy);
             assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
             assert_eq!(run.code, 7, "{name}");
-            assert_eq!(stays(&run.summary), [(vec![unit], "split", vec!["m.cpp"])], "{name}");
+            assert_eq!(stays(&run.summary), [(vec![unit], "opening", vec![])], "{name}");
             assert_eq!(pinned(&run), [unit], "{name}");
             assert_eq!(run.side("movers").len(), 1, "{name}");
             gcc_agrees(standard, &run);
@@ -507,7 +521,7 @@ BOTH(legacy)
     for standard in STANDARDS {
         let run = run("empty", standard, main, &[("b.cpp", user)], "");
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "split", vec!["b.cpp"])]);
+        assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "opening", vec![])]);
         assert!(run.side("movers").is_empty(), "{:?}", run.summary);
         let edits: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
         let edits = &edits[2..];
@@ -561,6 +575,8 @@ int main() {{ return legacy::u(); }}\n"
             (name, text, "", 4, vec!["legacy::u()"], 2)
         })
         .collect();
+    // The opening of `f` is written and that of its declaration is not, so `f`
+    // stays before any judgment.
     programs.push((
         "opening",
         "#define BODY(N) namespace legacy { } int N::f() { return 4 + MORE; }
@@ -597,9 +613,13 @@ int main() { return legacy::g(); }\n";
             assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
             assert_eq!(right.code, value, "{name}");
             let stayed = stays(&right.summary);
-            let [(kept, "diagnostic", mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
+            let [(kept, why, mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
             assert_eq!(BTreeSet::from_iter(kept), BTreeSet::from_iter(&units), "{name}");
-            assert_eq!(*mains, ["m.cpp"], "{name}");
+            let expected = match name {
+                "opening" => ("opening", vec![]),
+                _ => ("diagnostic", vec!["m.cpp"]),
+            };
+            assert_eq!((*why, mains), (expected.0, &expected.1), "{name}");
             assert_eq!(right.side("movers").len(), movers, "{name}");
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");

@@ -518,10 +518,10 @@ namespace legacy { int spare(){return 4;} }
     assert_eq!(left, expected);
 }
 
-/// The plan moves `make(int)`, and the image keeps it, because a macro writes
-/// a using-declaration that names its type. The set that `legacy::make(t)`
-/// may name is read again for that image, so the call is refuted too. No pin
-/// and no withdrawal takes part.
+/// The plan moves `make(int)`, and its image would keep it, because a macro
+/// writes a using-declaration that names its type. So `make(int)` stays before
+/// the first judgment (WP-726), and the set that `legacy::make(t)` may name is
+/// divided. The first judged image is rejected at that call.
 #[test]
 fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
     let main = "#define UE(x) using FE::x;
@@ -536,8 +536,10 @@ namespace legacy { inline int g() { return a; } }
 int main() { return legacy::g() + u(0) - 7; }
 ";
     let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    let stays =
-        &["split: legacy::make(int)", "finding: Changed: all of m.cpp: legacy::make(const char *)"];
+    let stays = &[
+        "opening: legacy::make(int)",
+        "finding: Changed: all of m.cpp: legacy::make(const char *)",
+    ];
     let then = Then { stop: "base_verified", stays, value: 7 };
     let run = first_answer("c++23", &then, parts, |rounds, mark| {
         let tag = format!("wp584-read-again-{mark}");
@@ -546,6 +548,5 @@ int main() { return legacy::g() + u(0) - 7; }
     assert!(run.patch.is_empty(), "{}", run.patch);
     let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
     let call = main.find("legacy::make(t)").unwrap() as u64;
-    let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
-    assert_eq!(binding, [&("binding".to_owned(), vec![("m.cpp".to_owned(), call)])], "{rows:?}");
+    assert_eq!(rows[..], [("finding".to_owned(), vec![("m.cpp".to_owned(), call)])]);
 }

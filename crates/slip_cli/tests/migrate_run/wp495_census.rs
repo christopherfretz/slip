@@ -86,8 +86,7 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
     let root = test_root("wp495-partial");
     let source =
         "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
-    let summary =
-        run_with_options(&root, "10", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "10", source, "stay legacy::x\n", &[], REPAIR);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
     let gate = round.get("publication").unwrap();
@@ -110,6 +109,10 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
     );
     assert_split_diagnosis(&summary, 1);
 }
+
+/// The ladders with two passes, where a judgment finds that an opening of a
+/// mover is not written. With one pass the mover stays before it (WP-726).
+const REPAIR: &[&str] = &["--site-ladders", "--passes", "2"];
 
 fn assert_split_diagnosis(summary: &Value, n: u64) {
     use super::wp463_ladders::{report, rows};
@@ -152,8 +155,7 @@ fn assert_split_diagnosis(summary: &Value, n: u64) {
 fn wp502_split_declarator_holds_an_indivisible_neighbour_only() {
     let root = test_root("wp502-tied");
     let source = "namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace legacy{int spare;}\n";
-    let summary =
-        run_with_options(&root, "5", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "5", source, "stay legacy::x\n", &[], REPAIR);
     check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 1), ("-:stay_not_honoured", 1)]);
     assert_split_diagnosis(&summary, 1);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -173,7 +175,7 @@ fn wp502_two_split_declarators_in_both_observer_orders() {
             source,
             "stay legacy::x\n",
             &[("api.h", header), ("b.cpp", source)],
-            &["--site-ladders"],
+            REPAIR,
             |db| {
                 if reverse {
                     write_cdb(

@@ -14,6 +14,9 @@ pub(super) const WRAP: &str =
 /// one that is also stringized.
 const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy { void f() {} })\n";
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
+/// Two passes, where a judgment finds the split. With one pass a mover with an
+/// opening that is not written stays before it (WP-726).
+const REPAIR: &[&str] = &["--site-ladders", "--passes", "2"];
 
 pub(super) struct Run {
     pub(super) root: case_scratch::Scratch,
@@ -411,7 +414,7 @@ fn wp571_a_refused_opening_keeps_the_declaration() {
     ];
     for (name, main, other, header, policy) in programs {
         let extra: Vec<_> = [("b.cpp", other.as_str())].into_iter().chain(header).collect();
-        let run = migrate(&format!("wp571-refused-{name}"), &main, &extra, policy, LADDERS, None);
+        let run = migrate(&format!("wp571-refused-{name}"), &main, &extra, policy, REPAIR, None);
         run.refuted_to_nothing("acme::user()");
     }
 }
@@ -431,7 +434,7 @@ fn wp571_a_definition_named_by_an_argument() {
         );
         let main = format!("#include \"fwd.h\"\nnamespace legacy {{ {define} }}\n");
         let extra = [("fwd.h", header.as_str()), user];
-        for (mode, options) in [("plain", &[][..]), ("ladder", LADDERS)] {
+        for (mode, options) in [("plain", &[][..]), ("ladder", REPAIR)] {
             let tag = format!("wp571-argument-{name}-{mode}");
             let run = migrate(&tag, &main, &extra, "stay legacy::keep\n", options, None);
             if mode == "ladder" {

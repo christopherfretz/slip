@@ -256,50 +256,27 @@ fn wp584_a_split_entity_rejects_its_reader() {
     });
 }
 
-/// The halves of `f` are in two files. Each reader agrees with its own
-/// pre-image, so verify accepts both, but the program does not link. Only
-/// the split verdict holds this image back. The run has no judgment left for a
-/// stay of `f`.
+/// The halves of `f` are in two files. Each reader would agree with its own
+/// pre-image, so verify would accept both, but the program does not link. `f`
+/// stays before any judgment (WP-726), and the opening without a declaration is
+/// written.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
-    let run = migrate_within(
-        2,
-        "wp584-two-readers",
-        &format!("{OPEN}{both}"),
-        &[("b.cpp", USER)],
-        "",
-        JUDGED,
-        None,
-    );
-    let reader = held_back(&run.summary, &run.patch, "/b.cpp", SPENT);
-    assert_eq!(reader, [("split", true)]);
-    let c = control_at(&run.summary, "budget");
-    // Verify accepts the reader with the stale row, and has nothing against
-    // the other one.
-    let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
-    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
-    assert_eq!(get_str(reader, "reasons"), Some("stale"));
-    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
-    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
-    let [issue] = rows(c.get("unpublished").unwrap(), "issues") else { panic!("{c:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("split"));
+    let main = format!("{OPEN}{both}");
+    let run = migrate_within(2, "wp584-two-readers", &main, &[("b.cpp", USER)], "", JUDGED, None);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(super::wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
+    let written: Vec<_> = run.patch.lines().filter(|l| l.starts_with("+")).skip(1).collect();
+    assert_eq!(written, ["+#define OPEN namespace acme"]);
 
-    // The first image the run judged, written out.
-    let image = rows(report(&run.summary), "blame")[0].get("overlay").unwrap().as_str().unwrap();
-    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
-    let id = Digest::from_hex(image).unwrap();
-    let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
-    let overlay = Overlay::from_bytes(&overlay).unwrap();
-    let moved = run.root.join("image");
+    // The image that names `f` as moved, written out.
+    let moved = run.root.join("split");
     fs::create_dir(&moved).unwrap();
     for (file, text) in [
         ("b.cpp", USER.replace("legacy", "acme")),
         ("m.cpp", format!("{}{both}", OPEN.replace("legacy", "acme"))),
     ] {
-        let at = overlay.find(run.root.join("src").join(file).as_os_str().as_bytes()).unwrap();
-        let post = store.read_blob(&overlay.files[at].post.content).unwrap().unwrap();
-        assert_eq!(String::from_utf8(post).unwrap(), text);
         fs::write(moved.join(file), text).unwrap();
     }
     let mut clang = oracle::oracle().link();
