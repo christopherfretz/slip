@@ -5,6 +5,7 @@
 //!
 //! Every program returns 7 before and after the move, as C++20 and C++23.
 use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp584_compilers::code_at;
 use super::wp630_flipped_value::hand_image;
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
@@ -512,6 +513,77 @@ int main() { return L::f() + L::g(1); }
         assert_eq!(values, row(53), "{tag}: the edit changes the value");
         assert_eq!(verdict, "not_verified", "{tag}");
         assert_eq!(findings, ["changed main()"], "{tag}");
+    }
+}
+
+/// One line is read twice, and `legacy::v` is `legacy::inner::v` where an alias is in scope.
+/// The planner proposes `acme::v` for both readings, which is wrong for the first: the program
+/// would return 11 and not 21. A WRONG PROPOSAL THAT THE COMPARISON REFUTES IS THE DESIGN, so
+/// the comparison must keep refusing this image. If this test turns, the planner has to be
+/// changed and not the judge. The site ladders are refused the same line, and then find
+/// another image, which is right.
+#[test]
+fn an_alias_that_makes_one_line_two_names_is_refused_by_the_judge() {
+    let body = "inline int g() { return legacy::v; }\n";
+    let source = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
+namespace other { namespace legacy = ::legacy::inner; }
+namespace other {
+#include \"body.inc\"
+}
+#include \"body.inc\"
+int main() { return other::g() * 10 + g(); }
+";
+    let gcc = both_gcc();
+    // What the program in `src` returns with each compiler, or its image `vfs` with Clang.
+    let values = |standard: &str, src: &Path| {
+        let main = src.join("a.cpp");
+        let mut row: Vec<_> =
+            gcc.iter().map(|gcc| code_at(standard, src, gcc.command(), &main).unwrap()).collect();
+        row.push(clang_runs_standard(standard, &main, &src.join("program"), None));
+        row
+    };
+    for standard in STANDARDS {
+        let root = test_root(&format!("alias-twice-{standard}-wrong"));
+        let wrong = source.replacen("namespace legacy", "namespace acme", 1);
+        let wrong = wrong.replace("::legacy::inner", "::acme::inner");
+        fs::write(root.join("a.cpp"), wrong).unwrap();
+        fs::write(root.join("body.inc"), body.replace("legacy", "acme")).unwrap();
+        assert_eq!(values(standard, &root), vec![11; gcc.len() + 1], "{standard}: the wrong image");
+        for (mode, options, end, image) in [
+            ("engine", JUDGED, "rejected", None),
+            ("ordinary", &[][..], "base_verified", None),
+            ("ladders", LADDERS, "refusal_free", Some(21)),
+        ] {
+            let tag = format!("alias-twice-{standard}-{mode}");
+            let after = std::cell::RefCell::new(None);
+            let (patch, _, summary) = wp343_run_standard(
+                &test_root(&tag),
+                &tag,
+                standard,
+                &[("a.cpp", source), ("body.inc", body)],
+                &["a.cpp"],
+                false,
+                None,
+                options,
+                &|src, vfs| {
+                    assert_eq!(values(standard, src), vec![21; gcc.len() + 1], "{tag}: before");
+                    if vfs.exists() {
+                        let program = src.join("program");
+                        let main = src.join("a.cpp");
+                        let code = clang_runs_standard(standard, &main, &program, Some(vfs));
+                        after.replace(Some(code));
+                    }
+                },
+            );
+            assert_eq!(get_str(&summary, "stop_reason"), Some(end), "{tag}: {patch}");
+            assert_eq!((patch.is_empty(), after.take()), (image.is_none(), image), "{tag}");
+            if mode != "ordinary" {
+                let report = format!("{summary:?}");
+                for name in ["refers to legacy::inner::v", "refers to acme::v"] {
+                    assert!(report.contains(name), "{tag}: {report}");
+                }
+            }
+        }
     }
 }
 

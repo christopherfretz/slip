@@ -5408,6 +5408,20 @@ fn rq_denotes_unseen_target_passes_its_cause() {
     assert_eq!(s.counters["m4.rq.unseen.alias_dead"], 0, "{d}");
 }
 
+/// The program above without the use of `L::ka`: only movers are found through the alias, so
+/// it denotes the new namespace, and `L::gm` keeps its text.
+#[test]
+fn rq_denotes_a_respelled_target_that_is_unseen_as_written() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace b { namespace a { inline int ka() { return 7; } } } }\nnamespace legacy {\nnamespace b { namespace a { inline int gm() { return 1; } } }\nnamespace q { using namespace b; using namespace ::legacy::b; }\nnamespace L = q::a;\ninline int h() { return L::gm(); }\n}\nint main() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-denotes-respelled", &files, None, "stay legacy::b::a::ka\n");
+    let d = dump(&s);
+    let r = s.row(6, "L::gm");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("keep", None), "{d}");
+}
+
 /// Design 253r2 §2.2 (mutant N1 on a parsed unit): a namespace outside the
 /// root sets the view to `Out`. `x::a::gm()` in a moving `h`, `x` holding
 /// `using namespace ::legacy;`: `a` is found in `x` through that written
@@ -7197,6 +7211,22 @@ fn rq_t1_claim_refusals_union_their_pins() {
     assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
 }
 
+/// The program above where all of `legacy::inner` moves. The alias names `::acme::inner`, so the
+/// landing in `other` keeps its text and has nothing to refuse. The one at file scope
+/// still refuses, with its own pin alone.
+#[test]
+fn rq_t1_claim_refusal_beside_a_landing_that_a_respelled_alias_keeps() {
+    let c = t1_claim(
+        "rq-t1-refusal-alias",
+        "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return V(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n",
+        "",
+        "legacy::v",
+    );
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
+    assert_eq!(c.pins, ["legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
+}
+
 /// A3: a site whose fates refuse (`v` is a paste edge through `P`) and whose
 /// other landing refuses on its own (`__VA_OPT__` through `V`): the landing's
 /// refusal is named (it writes nothing either way), and the site's guard is a
@@ -7228,6 +7258,22 @@ fn rq_t1_claim_site_guard_beside_own_refusal_counted() {
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
     assert_eq!(counters.get("m4.rq.t1.va_opt"), Some(&1), "{counters:?}");
+}
+
+/// The two programs above where all of `legacy::inner` moves. The alias names
+/// `::acme::inner`, and the landing in `other`, behind `__VA_OPT__`, keeps its text. The
+/// site's own guard still refuses it, and is the only cause that is noted and counted.
+#[test]
+fn rq_t1_claim_site_guard_beside_a_landing_that_a_respelled_alias_keeps() {
+    let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
+    let s = one("rq-t1-site-alias", &[("m.cpp", src)], None, "");
+    let c = s.claim("m.cpp", "legacy::v");
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
+    assert_eq!(c.pins, ["legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["cause paste_edge"], "{c:?}");
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.t1.va_opt"), None, "{counters:?}");
 }
 
 /// A keep raised by rule 3 written through a guarded landing (`By::Through`,
@@ -7418,6 +7464,35 @@ fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
         dump(&s)
     );
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+}
+
+/// The program above where all of `legacy::inner` moves. The alias names `::acme::inner`, so
+/// the reading in `other` keeps its text, and the one at file scope writes `acme::v`. Tier 0
+/// writes it for both, and that is WRONG in `other`. A proposal is not a promise: the
+/// comparison refuses this image, and that is the design. `slip verify` must go on refusing
+/// it (`an_alias_that_makes_one_line_two_names_is_refused_by_the_judge` in `migrate_run`,
+/// with the values).
+#[test]
+fn rq_claim_tier0_twice_one_kept_by_a_respelled_alias_proposes_the_other() {
+    let s = one(
+        "rq-t0-twice-alias",
+        &[
+            ("body.inc", "inline int g() { return legacy::v; }\n"),
+            (
+                "m.cpp",
+                "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
+            ),
+        ],
+        None,
+        "",
+    );
+    let c = s.claim("body.inc", "legacy::v");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "acme::v", tiers::T0),
+        "{c:?}\n{}",
+        dump(&s)
+    );
 }
 
 /// `lookup.h` of the C-linkage cases below: `legacy::sys::c_fn` has C language

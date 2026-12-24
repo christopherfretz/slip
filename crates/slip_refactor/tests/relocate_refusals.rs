@@ -694,31 +694,70 @@ fn wp394_nested_rule_inline_from_is_renamed_in_place() {
     );
 }
 
-/// WP-394 (the `nested-*` family; follow-ups, not nested shapes), the same under
-/// the root rule (`legacy => acme`) as under the nested one.
-/// - An alias chain (`namespace L = outer::legacy; namespace M = L;`) to a
-///   namespace that moves whole: `L` is respelled (U3), `M` and each use keep their
-///   text, and clang accepts the image. The alias was kept before, naming a
-///   namespace that no longer exists.
-/// - A shape the plan finishes refusal-free with an image clang rejects. It fails
-///   closed: `slip verify` rejects the image (`not_parsed`, "expected namespace
-///   name"). Pinned so that the flip is seen when the plan stops writing it. A
-///   using-directive for `--from` in one unit while another unit declares
-///   the destination already: the directive is kept and the uses through it are
-///   respelled, so the kept directive names nothing.
+/// What `main` returns from `file` in `dir`, with GCC 13 where the host has it and Clang.
+fn returned(dir: &std::path::Path, file: &str) -> Vec<Option<i32>> {
+    let gcc = oracle::find_subject(&["g++-13"]).map(|gcc| gcc.command());
+    let compilers = gcc.into_iter().chain([oracle::oracle().link()]);
+    compilers
+        .map(|mut compiler| {
+            let exe = dir.join("program");
+            let out = compiler.arg("-std=c++20").arg(dir.join(file)).arg("-o").arg(&exe);
+            let out = out.output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            proc::built(&exe).status().unwrap().code()
+        })
+        .collect()
+}
+
+/// WP-394 (the `nested-*` family; a follow-up, not a nested shape), the same under the root
+/// rule (`legacy => acme`) as under the nested one. An alias chain (`namespace L =
+/// outer::legacy; namespace M = L;`) to a namespace that moves whole: `L` is respelled (design
+/// 09 U3), `M` and each use keep their text, and the program returns 2 as before. The alias
+/// was kept before, and named a namespace that no longer exists.
 #[test]
-fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination() {
+fn wp394_alias_chain_to_a_moved_namespace_is_respelled() {
+    for (from, to, target) in
+        [("outer::legacy", "outer::acme", "outer::acme"), ("legacy", "acme", "::acme")]
+    {
+        let r = MigrateRule::parse(from, to).unwrap();
+        let (open, close) =
+            if from == "legacy" { ("", "") } else { ("namespace outer {\n", "}\n") };
+        let program = |name: &str, target: &str| {
+            format!(
+                "{open}namespace {name} {{\ninline int f() {{ return 1; }}\n}}\n{close}\
+                 namespace L = {target};\nnamespace M = L;\n\
+                 int main() {{ return L::f() + M::f(); }}\n"
+            )
+        };
+        let name = format!("wp394-alias-chain-{}", from.len());
+        let before = program("legacy", from);
+        let lp = pin_loop(&name, &r, "", &[("a.cpp", &before)], None);
+        assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+        assert_eq!(post(&lp, "a.cpp"), program("acme", target), "{name}");
+        let image = lp.last.as_ref().unwrap().actual_post.clone();
+        let (_scratch, tree, compiled) = compile(&name, &image, None);
+        compiled.unwrap();
+        std::fs::write(tree.root().join("before.cpp"), &before).unwrap();
+        for file in ["before.cpp", "a.cpp"] {
+            let codes = returned(tree.root(), file);
+            assert!(codes.iter().all(|&code| code == Some(2)), "{name}: {file}: {codes:?}");
+        }
+    }
+}
+
+/// WP-394, a shape that the plan finishes refusal-free with an image that clang rejects, under
+/// both rules. It fails closed: `slip verify` rejects the image (`not_parsed`, "expected
+/// namespace name"). Pinned so that the flip is seen when the plan stops writing it. A
+/// using-directive for `--from` in one unit while another unit declares the destination
+/// already: the directive is kept and the uses through it are respelled, so the kept
+/// directive names nothing.
+#[test]
+fn wp394_known_fail_closed_directive_beside_destination() {
     for (from, to, parent) in [("outer::legacy", "outer::acme", "outer::"), ("legacy", "acme", "")]
     {
         let r = MigrateRule::parse(from, to).unwrap();
-        // A new root is written from the global namespace.
-        let target = if parent.is_empty() { format!("::{to}") } else { to.to_owned() };
         let (open, close) =
             if parent.is_empty() { ("", "") } else { ("namespace outer {\n", "}\n") };
-        let alias = format!(
-            "{open}namespace legacy {{\ninline int f() {{ return 1; }}\n}}\n{close}\
-             namespace L = {parent}legacy;\nnamespace M = L;\nint use() {{ return L::f() + M::f(); }}\n"
-        );
         let dest = format!(
             "{open}namespace acme {{ inline int e() {{ return 6; }} }}\nnamespace legacy {{\ninline int f() {{ return 1; }}\n}}\n{close}\
              int u() {{ return {parent}legacy::f() + {parent}acme::e(); }}\n"
@@ -727,37 +766,20 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
             "{open}namespace legacy {{\ninline int g() {{ return 1; }}\n}}\n{close}\
              using namespace {parent}legacy;\nint w() {{ return g(); }}\n"
         );
-        for (tag, files, kept) in [
-            (
-                "alias",
-                vec![("a.cpp", alias.as_str())],
-                format!("namespace L = {target};\nnamespace M = L;\n"),
-            ),
-            (
-                "directive",
-                vec![("a.cpp", dest.as_str()), ("b.cpp", directive.as_str())],
-                format!("using namespace {parent}legacy;"),
-            ),
-        ] {
-            let name = format!("wp394-fail-closed-{tag}-{}", from.len());
-            let lp = pin_loop(&name, &r, "", &files, None);
-            assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
-            let image = lp.last.as_ref().unwrap().actual_post.clone();
-            let main = files.last().unwrap().0;
-            let text = post(&lp, main);
-            assert!(
-                text.contains(&kept)
-                    && (tag == "alias" || text.contains(&format!("::{parent}acme::"))),
-                "{name}: {text}"
-            );
-            let (_scratch, _tree, compiled) = compile(&name, &image, None);
-            if tag == "alias" {
-                compiled.unwrap();
-                continue;
-            }
-            let err = compiled.unwrap_err();
-            assert!(err.contains("expected namespace name"), "{name}: {err}");
-        }
+        let name = format!("wp394-fail-closed-directive-{}", from.len());
+        let files = [("a.cpp", dest.as_str()), ("b.cpp", directive.as_str())];
+        let lp = pin_loop(&name, &r, "", &files, None);
+        assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+        let image = lp.last.as_ref().unwrap().actual_post.clone();
+        let text = post(&lp, "b.cpp");
+        assert!(
+            text.contains(&format!("using namespace {parent}legacy;"))
+                && text.contains(&format!("::{parent}acme::")),
+            "{name}: {text}"
+        );
+        let (_scratch, _tree, compiled) = compile(&name, &image, None);
+        let err = compiled.unwrap_err();
+        assert!(err.contains("expected namespace name"), "{name}: {err}");
     }
 }
 
