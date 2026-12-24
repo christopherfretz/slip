@@ -1,4 +1,5 @@
 declare ok
 states mismatch
-findings 1
+findings 2
 finding changed main()
+finding changed x::c(int)
