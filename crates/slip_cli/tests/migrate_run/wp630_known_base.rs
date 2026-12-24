@@ -431,7 +431,7 @@ fn wp630_known_wrong_a_specialization_adds_a_base_that_hides_the_qualifier() {
     }
 }
 
-/// Known wrong (WP-698), at Kiln `93c1f65b6` and `301d44dbb` as well. `k->AL::m()` names
+/// Known wrong (WP-698) in all three modes, and at Kiln `93c1f65b6` as well. `k->AL::m()` names
 /// an alias of a class, and an explicit specialization of the member class `K` has a
 /// base with an `AL` of its own. Clang finds that one at instantiation, which leads to
 /// 2. Slip writes the name in full for all specializations, `k->::legacy::AL::m()`,
@@ -454,7 +454,7 @@ fn wp630_known_wrong_a_specialization_rebinds_an_alias_before_a_member() {
                  int main() {{\nusing Q = legacy::Q<{argument}>;\n\
                  Q::K k;\nreturn Q{{}}.g(&k);\n}}\n"
             );
-            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
                 let tag = format!("rebound-{argument}-{standard}-{mode}");
                 let (patch, report, summary, values) =
                     migrated(&tag, standard, options, &source, dependency);

@@ -1,5 +1,5 @@
 //! WP-630 (`docs/wp/WP-630.md`): programs whose end changes with the move of the
-//! Kiln pin to `301d44dbb8`. The names that move again since Kiln's WP-5578 are in
+//! Kiln pin to `69eb598d4`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
 use super::wp463_ladders::{report, rows};
 use super::wp630_known_base::{both_gcc, migrated_with};
