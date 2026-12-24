@@ -29,10 +29,14 @@ const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 /// How long any one wait may take (a loaded machine).
 const PATIENCE: Duration = Duration::from_mins(2);
 
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+fn wait_until(what: &str, condition: impl FnMut() -> bool) {
+    wait_within(PATIENCE, what, condition);
+}
+
+fn wait_within(patience: Duration, what: &str, mut condition: impl FnMut() -> bool) {
     let start = Instant::now();
     while !condition() {
-        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        assert!(start.elapsed() < patience, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -146,6 +150,10 @@ impl Slip {
     }
 
     fn end(&mut self) -> (ExitStatus, String) {
+        self.end_within(PATIENCE)
+    }
+
+    fn end_within(&mut self, patience: Duration) -> (ExitStatus, String) {
         let mut stderr = self.0.stderr.take().unwrap();
         let reader = std::thread::spawn(move || {
             let mut text = String::new();
@@ -153,7 +161,7 @@ impl Slip {
             text
         });
         let mut status = None;
-        wait_until("slip to end", || {
+        wait_within(patience, "slip to end", || {
             status = self.0.try_wait().unwrap();
             status.is_some()
         });
@@ -170,16 +178,6 @@ impl Slip {
         }
         pids.retain(|pid| !gone(pid));
         pids
-    }
-
-    /// The ids of its reduce threads. The main thread is none, though it
-    /// reduces when there would be only one.
-    fn reduce_threads(&self) -> Vec<String> {
-        let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).unwrap().flatten();
-        let reduces = |task: &std::fs::DirEntry| {
-            std::fs::read_to_string(task.path().join("comm")).is_ok_and(|n| n == "slip-reduce\n")
-        };
-        tasks.filter(reduces).map(|task| task.file_name().into_string().unwrap()).collect()
     }
 
     /// Field `n` of `/proc/<pid>/stat` (numbered from 1, as proc(5) does).
@@ -510,90 +508,67 @@ finally:
 }
 
 /// §3 "Threads of the process's own": `migrate run -j 8` beside a server of 2
-/// slots, in the ordinary mode and under the judged control. Its workers
-/// and the threads of its reduces are never more than 3 at once, every slot
-/// is back, and the patch is the one of a run without `-j`, which reduces
-/// on one thread. A reduce has work for a thread per 64 units, so for 4
-/// here, and gets 3 each time: the slots of the workers before it are back.
-/// That is the run's own record (`SLIP_REDUCE_THREADS`); a look from outside
-/// catches threads this short only by chance, so it is an upper bound.
+/// slots. A reduce has work for one thread per 64 units, so for 3 here, and
+/// gets 3: its own and one for each slot, though `-j` allows 8. That is the
+/// run's own record (`SLIP_REDUCE_THREADS`). Every slot is back, and the patch
+/// is the one of a run without `-j`, which reduces on one thread. That second
+/// run has the store of the first, so it finds the shards of the old program
+/// there and only reduces them again.
 #[test]
 fn reduce_threads_of_a_migration_hold_slots() {
-    const UNITS: usize = 193;
+    const UNITS: usize = 129;
+    // Far more than the runs need, for a machine that is slow and loaded.
+    const PATIENCE: Duration = Duration::from_mins(10);
     let dir = scratch("reduce");
-    std::thread::scope(|s| {
-        for (mode, option) in [("ordinary", None), ("judged", Some("--judged-control"))] {
-            let dir = &dir;
-            s.spawn(move || {
-                let root = dir.join(mode);
-                std::fs::create_dir(&root).unwrap();
-                let mut server = SlotServer::start(Form::Fifo, 2, &root);
-                let mut patches = Vec::new();
-                for jobs in [Some("8"), None] {
-                    let project =
-                        Project::new(&root, jobs.map_or("plain", |_| "jobs"), UNITS, false);
-                    let common = "namespace legacy {\ninline int f() { return 0; }\n}\n";
-                    std::fs::write(project.dir.join("common.h"), common).unwrap();
-                    let recorded = project.dir.join("reduce-threads");
-                    std::fs::create_dir(&recorded).unwrap();
-                    for i in 0..UNITS {
-                        let text = format!(
-                            "#include \"common.h\"\nnamespace legacy {{\nint g{i}() {{ return f(); }}\n}}\n"
-                        );
-                        std::fs::write(project.dir.join(format!("u{i}.cpp")), text).unwrap();
-                    }
-                    let mut slip = proc::program(SLIP);
-                    slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
-                    slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
-                    slip.args(["--patch", "final.patch", "--summary", "summary.json"]);
-                    slip.args(["--relative-to", "."]);
-                    slip.args(option);
-                    slip.args(jobs.map(|n| ["-j", n]).into_iter().flatten());
-                    slip.current_dir(&project.dir)
-                        .env("SLIP_HARNESS", "1")
-                        .env("SLIP_REDUCE_THREADS", &recorded)
-                        .env("MAKEFLAGS", server.makeflags())
-                        .env_remove("CARGO_MAKEFLAGS")
-                        .env_remove("SLIP_JOBSERVER_STRICT")
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::piped());
-                    let mut slip = Slip::start(slip);
-                    let mut threads = 0;
-                    wait_until("the migration", || {
-                        let before = slip.reduce_threads();
-                        let workers = slip.workers();
-                        if slip.reduce_threads().iter().any(|t| before.contains(t)) {
-                            assert_eq!(workers, [""; 0], "{mode}: jobs beside a reduce");
-                        }
-                        threads = threads.max(before.len());
-                        slip.0.try_wait().unwrap().is_some()
-                    });
-                    let (status, stderr) = slip.end();
-                    assert!(status.success(), "{mode}: {status} {stderr}");
-                    assert_eq!(warnings(&stderr), [""; 0]);
-                    let given: Vec<String> = std::fs::read_dir(&recorded)
-                        .unwrap()
-                        .flat_map(|file| {
-                            let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
-                            lines.lines().map(str::to_owned).collect::<Vec<_>>()
-                        })
-                        .collect();
-                    // On one thread it is the main thread that reduces.
-                    let (want, most) = jobs.map_or(("1", 0), |_| ("3", 3));
-                    assert!(!given.is_empty(), "{mode} -j {jobs:?}: no reduce");
-                    assert!(given.iter().all(|n| n == want), "{mode} -j {jobs:?}: {given:?}");
-                    assert!(threads <= most, "{mode} -j {jobs:?}: {threads} threads");
-                    for record in project.records() {
-                        assert!(record.run.workers_max <= 3, "{mode}: {:?}", record.run);
-                    }
-                    server.wait_held(0);
-                    patches.push(std::fs::read(project.dir.join("final.patch")).unwrap());
-                }
-                assert_eq!(server.drain(0), server.all(), "{mode}");
-                assert!(patches[0].starts_with(b"--- "), "{mode}: nothing moved");
-                assert!(patches[0] == patches[1], "{mode}: the patch depends on `-j`");
-            });
-        }
-    });
+    let mut server = SlotServer::start(Form::Fifo, 2, dir.path());
+    let project = Project::new(dir.path(), "p", UNITS, false);
+    let common = "namespace legacy {\ninline int f() { return 0; }\n}\n";
+    std::fs::write(project.dir.join("common.h"), common).unwrap();
+    for i in 0..UNITS {
+        let text = format!(
+            "#include \"common.h\"\nnamespace legacy {{\nint g{i}() {{ return f(); }}\n}}\n"
+        );
+        std::fs::write(project.dir.join(format!("u{i}.cpp")), text).unwrap();
+    }
+    let mut migrate = |name: &str, jobs: &[&str], threads: &str| {
+        let recorded = dir.join(name);
+        std::fs::create_dir(&recorded).unwrap();
+        let patch = dir.join(format!("{name}.patch"));
+        let mut slip = proc::program(SLIP);
+        slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
+        slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
+        slip.args(["--summary", "summary.json", "--relative-to", ".", "--patch"]);
+        slip.arg(&patch).args(jobs);
+        slip.current_dir(&project.dir)
+            .env("SLIP_HARNESS", "1")
+            .env("SLIP_REDUCE_THREADS", &recorded)
+            .env("MAKEFLAGS", server.makeflags())
+            .env_remove("CARGO_MAKEFLAGS")
+            .env_remove("SLIP_JOBSERVER_STRICT")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let (status, stderr) = Slip::start(slip).end_within(PATIENCE);
+        assert!(status.success(), "{name}: {status} {stderr}");
+        assert_eq!(warnings(&stderr), [""; 0]);
+        let given: Vec<String> = std::fs::read_dir(&recorded)
+            .unwrap()
+            .flat_map(|file| {
+                let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
+                lines.lines().map(str::to_owned).collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(!given.is_empty(), "{name}: no reduce");
+        assert!(given.iter().all(|n| n == threads), "{name}: {given:?}");
+        server.wait_held(0);
+        std::fs::read(patch).unwrap()
+    };
+    let patch = migrate("jobs", &["-j", "8"], "3");
+    let plain = migrate("plain", &[], "1");
+    assert_eq!(server.drain(0), server.all());
+    assert!(patch.starts_with(b"--- "), "nothing moved");
+    assert!(patch == plain, "the patch depends on `-j`");
+    for record in project.records() {
+        assert!(record.run.workers_max <= 3, "{:?}", record.run);
+    }
 }

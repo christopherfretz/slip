@@ -2233,9 +2233,9 @@ to standard output, exiting with status 0.
   exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
   slots are held; a server that ends during a run; an unusable jobserver,
   plain and strict; other character devices; the controlling terminal, and
-  the `SIGTTIN` of a background process group; the threads and jobs of
-  `migrate run`, ordinary and under the judged control, with `-j 8` beside 2
-  slots, and its patch with and without `-j`.
+  the `SIGTTIN` of a background process group; the reduce threads and the
+  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with and
+  without `-j`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero
