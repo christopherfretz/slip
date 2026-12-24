@@ -17,13 +17,14 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::lex::{LexOptions, Lexer, Punct, Std, TokKind};
+use slip_kiln::kiln::lex::{LexOptions, Lexer, Punct, Std, TokFlags, TokKind, Token};
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefIx, ExpIx, IncOutcome, Origin, PpRecord};
+use slip_kiln::kiln::source::symbol::{Interner, Symbol};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::written::DetailedRef;
 use slip_model::Digest;
 use slip_model::migrate::{
-    MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, MigrateRule,
+    BeforeName, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, MigrateRule,
     StringsRttiEntry, StringsRttiFact, StringsRttiKind, UncoveredCause, UncoveredFact,
     UncoveredRange,
 };
@@ -192,10 +193,11 @@ fn collect_macro_names(
             if text == from_leaf {
                 names_root_in_body = true;
                 if let Some((lo, hi)) = token_file_offsets(sm, tok.span) {
-                    body_tokens.entry((lo, hi)).or_insert(MacroBodyToken {
+                    body_tokens.entry((lo, hi)).or_insert_with(|| MacroBodyToken {
                         lo,
                         hi,
                         spelling: text.to_vec(),
+                        before: before_name(&body_toks, i, &params, syms, &rule.from),
                     });
                 }
                 // Check for `<from> :: <param>` crossing pattern (`09` §9.2 item 5, §9.3).
@@ -265,6 +267,61 @@ fn collect_macro_names(
             }
         })
         .collect()
+}
+
+/// WP-773: what stands before the token at `at`, which spells the last component
+/// of `from`, in the replacement list `body`.
+fn before_name(
+    body: &[Token],
+    mut at: usize,
+    params: &HashSet<Symbol>,
+    syms: &Interner,
+    from: &[Vec<u8>],
+) -> BeforeName {
+    let kind = |i: usize| body.get(i).map(|t| t.kind);
+    let punct = |i: usize, p: Punct| kind(i) == Some(TokKind::Punct(p));
+    let before = |i: usize, p: Punct| i > 0 && punct(i - 1, p);
+    if matches!(kind(at), Some(TokKind::Identifier(name)) if params.contains(&name)) {
+        return BeforeName::Other;
+    }
+    if before(at, Punct::HashHash) || punct(at + 1, Punct::HashHash) {
+        return BeforeName::Unclear;
+    }
+    // `x.legacy` is a member, `x.legacy::Base::f()` names a base.
+    if (before(at, Punct::Period) || before(at, Punct::Arrow)) && !punct(at + 1, Punct::ColonColon)
+    {
+        return BeforeName::Other;
+    }
+    // `outer ::` of `--from outer::legacy` is a part of the name.
+    let mut parents = from.iter().rev().skip(1);
+    while before(at, Punct::ColonColon) {
+        let colons = at - 1;
+        let written = colons.checked_sub(1).and_then(kind);
+        let name = match written {
+            Some(TokKind::Identifier(name)) if !is_cxx_keyword(syms.as_str(name)) => name,
+            // `decltype(x)::legacy` and `(void)::legacy::f()` end alike.
+            Some(TokKind::Punct(
+                Punct::RParen
+                | Punct::RSquare
+                | Punct::Greater
+                | Punct::GreaterGreater
+                | Punct::HashHash,
+            )) => return BeforeName::Unclear,
+            // `::legacy` is not `outer::legacy`.
+            _ if parents.next().is_some() => return BeforeName::Other,
+            _ => return BeforeName::Global,
+        };
+        if params.contains(&name) {
+            return BeforeName::Unclear;
+        }
+        if parents.next().is_none_or(|parent| syms.as_str(name).as_bytes() != parent.as_slice()) {
+            // `API ::legacy::f()` can hold a macro in front of a global name.
+            let apart = body[colons].flags.contains(TokFlags::LEADING_SPACE);
+            return if apart { BeforeName::Unclear } else { BeforeName::Other };
+        }
+        at = colons - 1;
+    }
+    BeforeName::Start
 }
 
 // ---------------------------------------------------------------------------
@@ -813,6 +870,31 @@ fn span_with_fid_in_owned_file(
     Some((file, f1, u64::from(o1), u64::from(o2)))
 }
 
+/// WP-773: whether `text`, which an edit wrote, names the root `from`.
+pub fn names_root(text: &str, from: &[Vec<u8>]) -> bool {
+    let sm = SourceManager::new();
+    let Ok(fid) = sm.add_virtual("<written>", text.to_owned()) else { return false };
+    let syms = Interner::new();
+    let base = sm.loc(fid, 0);
+    let mut lexer = Lexer::new(&sm, &syms, fid, base, LexOptions::new(Std::Cxx26));
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next();
+        if token.kind == TokKind::Eof {
+            break;
+        }
+        tokens.push(token);
+    }
+    let leaf = from.last().map_or(&[][..], Vec::as_slice);
+    (0..tokens.len()).any(|i| {
+        matches!(tokens[i].kind, TokKind::Identifier(s) if syms.as_str(s).as_bytes() == leaf)
+            && matches!(
+                before_name(&tokens, i, &HashSet::new(), &syms, from),
+                BeforeName::Start | BeforeName::Global
+            )
+    })
+}
+
 /// Lexes `[lo..hi)` of `source` with Kiln's C++ lexer and returns distinct
 /// non-keyword identifier tokens in sorted byte order (`09` §9.4).
 fn lex_raw_identifiers(source: &str, lo: usize, hi: usize) -> Vec<Vec<u8>> {
@@ -825,7 +907,7 @@ fn lex_raw_identifiers(source: &str, lo: usize, hi: usize) -> Vec<Vec<u8>> {
     let Ok(fid) = sm.add_virtual("<uncovered>", slice.to_owned()) else {
         return Vec::new();
     };
-    let syms = slip_kiln::kiln::source::symbol::Interner::new();
+    let syms = Interner::new();
     let base = sm.loc(fid, 0);
     let mut lexer = Lexer::new(&sm, &syms, fid, base, LexOptions::new(Std::Cxx26));
     let mut out: BTreeSet<Vec<u8>> = BTreeSet::new();

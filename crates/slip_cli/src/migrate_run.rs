@@ -64,6 +64,7 @@ use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
 use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
+use slip_reduce::macro_bodies::{MacroBodiesCollector, MacroBodiesHandle};
 
 use census::{StayerCensus, Unpublished, check_mover_writes};
 
@@ -73,6 +74,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod macro_bodies;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
@@ -639,6 +641,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-250: a round the publication gate sends back adds a pin or a frozen
     // reader (finitely many) and does not count toward `max_rounds`.
     let mut gate_rounds = 0u64;
+    // WP-773: joined by the first fold, over the unchanged sources.
+    let macro_bodies = MacroBodiesHandle::default();
     let mut round = 0u64;
     // The ladder command has one logical sweep. A change to the pinned
     // input uses a fresh map round and the remaining judge budget.
@@ -681,6 +685,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         fold_opts.bringer_holders =
             BringerHolders { units: bringer_holders.iter().copied().collect() };
+
+        if round == 1 {
+            fold_opts.rules.push(Box::new(MacroBodiesCollector::new(macro_bodies.clone())));
+        }
 
         let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -2153,6 +2161,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         final_declared.as_ref().map(|d| d.created().to_vec()).unwrap_or_default();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut published = None;
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
     let mut line_counts = slip_apply::LineCounts::default();
 
@@ -2248,6 +2257,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     Ok(())
                 },
             )?;
+            published = Some(built);
         } else {
             // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
             // and mark any observer whose edits were withheld by the refused set.
@@ -2316,6 +2326,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         a.site_ladders,
     );
     let alias_count = published_alias_count(overlay_id, &aliases);
+    let macro_bodies = macro_bodies::Report::new(
+        &macro_bodies.take().unwrap_or_default(),
+        &macro_bodies::Ended {
+            store: &store,
+            rule: &rule,
+            fold: final_fold.as_ref(),
+            of_the_sources: a.passes <= 1,
+            overlay: published.as_deref().filter(|_| !changed_files.is_empty()),
+        },
+    );
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2348,6 +2368,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if let Value::Object(fields) = &mut doc {
+            fields.push(("macro_bodies".into(), macro_bodies.json()));
+        }
         if a.site_ladders
             && let Value::Object(fields) = &mut doc
         {
@@ -2403,6 +2426,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    macro_bodies.text(out);
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&mut lines);

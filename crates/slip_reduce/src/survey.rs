@@ -334,7 +334,10 @@ impl FoldRule for SurveyCollector {
 ///
 /// Any byte range that one observer parsed (absent from either list) disappears
 /// from the intersection.
-fn intersect_uncovered_ranges(a: &[UncoveredRange], b: &[UncoveredRange]) -> Vec<UncoveredRange> {
+pub(crate) fn intersect_uncovered_ranges(
+    a: &[UncoveredRange],
+    b: &[UncoveredRange],
+) -> Vec<UncoveredRange> {
     if a.is_empty() || b.is_empty() {
         return Vec::new();
     }
