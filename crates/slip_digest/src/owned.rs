@@ -1314,11 +1314,19 @@ impl Walk<'_> {
         lies && self.c_linkage_entity(d)
     }
 
-    /// Whether `d` has a name token of its own: not an implicit
-    /// declaration, and its name is not empty.
+    /// Whether `d` has a name token of its own that says who declares it:
+    /// not an implicit declaration, and its name is not empty.
+    ///
+    /// A using-declaration at namespace scope, and a shadow it introduces,
+    /// has none (`spec/verify.md` §2.1, WP-783): it declares no entity and
+    /// has no linkage, so no binary holds its name and no other translation
+    /// unit names it. It is a member of the namespace its expansion is in,
+    /// whoever wrote the macro.
     fn has_name_token(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
-        if n.has(DeclFlags::IMPLICIT) {
+        if n.has(DeclFlags::IMPLICIT)
+            || matches!(n.kind(), DeclKind::Using | DeclKind::UsingShadow)
+        {
             return false;
         }
         match self.ast.names.view(n.name()) {
