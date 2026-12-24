@@ -1089,6 +1089,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
+        let outcome = match outcome.proposal {
+            Proposal::Spell { view, .. } if self.declares_outside(chain, view) => {
+                Outcome::of(Proposal::Keep)
+            }
+            _ => outcome,
+        };
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -2301,6 +2307,29 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         };
         Ok(class)
+    }
+
+    /// Whether the written name `chain` is the unqualified name of a
+    /// declaration outside the namespace `view`, a friend's included. It is not
+    /// a reference: `extern "C" int cf(int);` at file scope declares `cf` there,
+    /// whichever namespace also declares the function, and `legacy::cf` there
+    /// would be another declaration (`spec/migrate.md` §11.3). A declaration in
+    /// `view` is spelled like a reference: when its entity stays and the text
+    /// around it moves, the bare name declares another entity.
+    fn declares_outside(&self, chain: &[WrittenRefId], view: DeclId) -> bool {
+        let &[id] = chain else { return false };
+        let refs = &self.ast.written_refs;
+        let r = refs.get(id);
+        let declarator = match r.role {
+            RefRole::Redecl => true,
+            RefRole::Elaborated => is_friend_declarator(self.ast, r),
+            _ => false,
+        };
+        declarator
+            && r.qualifier.link() == QualLink::None
+            && refs.declared(id).is_some_and(|d| {
+                self.ast.enclosing_namespace(d) != self.ast.primary_context(view)
+            })
     }
 
     /// Whether a name's terminal row makes the name class D (§11.3, RQ-14): a
