@@ -111,6 +111,7 @@ impl BodyChecks {
             options,
             None,
             |unit, subject| {
+                // Saves the walk. With an error the status below is not `Ok`.
                 (unit.errors() == 0)
                     .then(|| with_input(unit, subject, |input| self.compare(unit, input, overlay)))
             },

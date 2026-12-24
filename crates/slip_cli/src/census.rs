@@ -184,13 +184,6 @@ pub(crate) fn main(a: &CensusArgs, out: &mut dyn Write, err: &mut dyn Write) -> 
         let _ = writeln!(err, "slip: census: {done} unit(s) are counted already");
     }
 
-    if let Some(form) = other_job_server(&std::env::var("MAKEFLAGS").unwrap_or_default()) {
-        let _ = writeln!(
-            err,
-            "slip: warning: only a job server `--jobserver-auth=fifo:<path>` is followed, not \
-             `{form}`; -j is the only limit"
-        );
-    }
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
@@ -237,14 +230,6 @@ pub(crate) fn main(a: &CensusArgs, out: &mut dyn Write, err: &mut dyn Write) -> 
         .map_err(|e| io_failure(&root.join("summary.txt"), &e))?;
     let _ = write!(out, "\n{text}\n{}\n", root.join("summary.txt").display());
     Ok(status::OK)
-}
-
-/// The job server of `flags` (`MAKEFLAGS`) that is not followed: the forms
-/// with descriptors.
-fn other_job_server(flags: &str) -> Option<&str> {
-    let server = |w: &&str| w.starts_with("--jobserver-auth=") || w.starts_with("--jobserver-fds=");
-    let last = flags.split_ascii_whitespace().rfind(server)?;
-    (!last.starts_with("--jobserver-auth=fifo:")).then_some(last)
 }
 
 /// Refuses a directory that another build of Slip has counted in.
@@ -866,20 +851,6 @@ mod tests {
                 let read = Answer { library, parse: Parse::Read(StartUp::default()) };
                 assert_eq!(Answer::decode(&read.encode()), Some(read));
             }
-        }
-    }
-
-    #[test]
-    fn a_job_server_with_descriptors_is_named() {
-        for (flags, expected) in [
-            ("", None),
-            ("-j8", None),
-            ("-j --jobserver-auth=fifo:/tmp/f", None),
-            ("-j --jobserver-auth=3,4", Some("--jobserver-auth=3,4")),
-            ("--jobserver-fds=3,4 -j", Some("--jobserver-fds=3,4")),
-            ("--jobserver-auth=3,4 --jobserver-auth=fifo:/tmp/f", None),
-        ] {
-            assert_eq!(other_job_server(flags), expected, "{flags}");
         }
     }
 }

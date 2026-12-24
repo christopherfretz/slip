@@ -1,0 +1,230 @@
+A macro makes a string of its argument, and the move writes a longer name into
+it. The string is an operand of `<<`, and for it a template is tried whose
+deduction fails for `char[N]`, before and after with another N. Verify accepts
+such a pair when it accepts the function that holds the attempt (`plain_`,
+which moves). In a lambda (`right_lambda_`) and in a member function of a local
+class (`right_member_`) the recorded holder has no unit of its own. Verify does
+not go on to the function around it: both rows stay `derived_changed`, reason
+`place/no-holder-unit`, and the program is refused although it is right. That
+is a known defect of verify, not a rule of the gate. In the `wrong_` twins the
+length of the string chooses the overload: 50 before the move, 7 after. They
+have to be refused whatever is done about the holder.
+//== control_holder c++17 7 7
+namespace llvm::sys { namespace control_holder { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_holder::f(); }
+//== plain_17 c++17 7 7
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace plain_17 { inline int open(int x) { return x; } } }
+namespace plain_17 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; CHECK(llvm::sys::plain_17::open(1)) return r; }
+}
+int main() { return plain_17::t(); }
+//== plain_20 c++20 7 7
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace plain_20 { inline int open(int x) { return x; } } }
+namespace plain_20 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; CHECK(llvm::sys::plain_20::open(1)) return r; }
+}
+int main() { return plain_20::t(); }
+//== plain_23 c++23 7 7
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace plain_23 { inline int open(int x) { return x; } } }
+namespace plain_23 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; CHECK(llvm::sys::plain_23::open(1)) return r; }
+}
+int main() { return plain_23::t(); }
+//== right_lambda_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_17::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_lambda_17 { inline int open(int x) { return x; } } }
+namespace right_lambda_17 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_17::open(1)) }; l(); return r; }
+}
+int main() { return right_lambda_17::t(); }
+//== right_lambda_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_20::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_lambda_20 { inline int open(int x) { return x; } } }
+namespace right_lambda_20 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_20::open(1)) }; l(); return r; }
+}
+int main() { return right_lambda_20::t(); }
+//== right_lambda_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_23::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_lambda_23 { inline int open(int x) { return x; } } }
+namespace right_lambda_23 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_23::open(1)) }; l(); return r; }
+}
+int main() { return right_lambda_23::t(); }
+//== right_member_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_17::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_member_17 { inline int open(int x) { return x; } } }
+namespace right_member_17 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_17::open(1)) return r; } }; return G().f(); }
+}
+int main() { return right_member_17::t(); }
+//== right_member_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_20::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_member_20 { inline int open(int x) { return x; } } }
+namespace right_member_20 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_20::open(1)) return r; } }; return G().f(); }
+}
+int main() { return right_member_20::t(); }
+//== right_member_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_23::os &, char[44]>
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace right_member_23 { inline int open(int x) { return x; } } }
+namespace right_member_23 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_23::open(1)) return r; } }; return G().f(); }
+}
+int main() { return right_member_23::t(); }
+//== wrong_lambda_17 c++17 50 - changed wrong_lambda_17::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_lambda_17 { inline int open(int x) { return x; } } }
+namespace wrong_lambda_17 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_17::open(1)) }; l(); return r; }
+}
+int main() { return wrong_lambda_17::t(); }
+//== wrong_lambda_20 c++20 50 - changed wrong_lambda_20::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_lambda_20 { inline int open(int x) { return x; } } }
+namespace wrong_lambda_20 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_20::open(1)) }; l(); return r; }
+}
+int main() { return wrong_lambda_20::t(); }
+//== wrong_lambda_23 c++23 50 - changed wrong_lambda_23::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_lambda_23 { inline int open(int x) { return x; } } }
+namespace wrong_lambda_23 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_23::open(1)) }; l(); return r; }
+}
+int main() { return wrong_lambda_23::t(); }
+//== wrong_member_17 c++17 50 - changed wrong_member_17::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_member_17 { inline int open(int x) { return x; } } }
+namespace wrong_member_17 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_17::open(1)) return r; } }; return G().f(); }
+}
+int main() { return wrong_member_17::t(); }
+//== wrong_member_20 c++20 50 - changed wrong_member_20::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_member_20 { inline int open(int x) { return x; } } }
+namespace wrong_member_20 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_20::open(1)) return r; } }; return G().f(); }
+}
+int main() { return wrong_member_20::t(); }
+//== wrong_member_23 c++23 50 - changed wrong_member_23::t()
+#define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
+namespace llvm::sys { namespace wrong_member_23 { inline int open(int x) { return x; } } }
+namespace wrong_member_23 {
+template <bool, class T = void> struct en { };
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct lvalue { static constexpr bool value = false; };
+template <class T> struct lvalue<T &> { static constexpr bool value = true; };
+struct base { int n = 0; base &operator<<(const char *) { n = 7; return *this; } };
+struct os : base { };
+template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<<(S &&s, const T &) { return static_cast<S &&>(s); }
+template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os &o, const char (&)[N]) { o.n = 50; return o; }
+int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_23::open(1)) return r; } }; return G().f(); }
+}
+int main() { return wrong_member_23::t(); }

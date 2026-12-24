@@ -517,6 +517,13 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
     }
 }
 
+/// Drops what [`unit_class_cached`] keeps of `e`.
+pub(crate) fn forget_class(w: &mut Walk<'_>, e: DeclId) {
+    if let Some(slot) = w.unit_class_cache.get_mut((e.raw() as usize).saturating_sub(1)) {
+        *slot = 0;
+    }
+}
+
 /// Memoised [`unit_class`] backed by `Walk::unit_class_cache` (WP-210):
 /// avoids recomputing `class_of` + `chain` in `holding_unit` (ledger build)
 /// and `demand`.
@@ -743,6 +750,10 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         | Role::InParent
         | Role::Unsupported(_) => return None,
     }
+    // A local type an operand declares (digest §4.3).
+    if crate::local::operand_type(w, e) {
+        return Some(UnitClass::Derived);
+    }
     // A local entity is no unit, but for what would be a derived unit
     // were its local type not local (digest §4.3).
     if w.is_local(e) && !w.is_local_extern(e) && !crate::local::derived_under_local(w, e) {
@@ -798,6 +809,11 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         && let Some((_, i)) = ast.spec_info(e)
     {
         return spec_class(i.kind);
+    }
+    // A defaulted member of a local class, for the same reason before
+    // `in_builtin` (the class may be in a closure's call operator).
+    if crate::local::defaulted_member(w, e) {
+        return Some(UnitClass::Derived);
     }
     if in_builtin(w, e) {
         return Some(UnitClass::OnDemand);
@@ -1264,7 +1280,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // `local::stream_source`, which numbering an owner reads from.
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
-        w.unit.local.holder = Some(e);
+        crate::local::begin_unit(w, e);
         crate::operands::begin(w, e, Some(from));
         let mut s = Stream::new();
         w.relax_begin(&s);
@@ -1698,9 +1714,12 @@ pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u
 }
 
 /// Marks `u` as in a collision: `collided`, and `Collision` merged into
-/// its cause.
+/// its cause. It is `emitted` too (`spec/digest.md` §11, "The mark"): which
+/// declarations are one entity is not known, so neither is whether a
+/// declaration elsewhere makes a program miss the definition.
 pub(crate) fn collide(u: &mut Written) {
     u.collided = true;
+    u.emitted = true;
     u.add_cause(Cause::Collision);
 }
 

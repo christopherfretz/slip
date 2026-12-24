@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, LetData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, NonOdrUse};
 use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::stmt::StmtKind;
@@ -133,6 +133,9 @@ struct Record {
     params: WorkStack<DeclId>,
     others: WorkStack<DeclId>,
     objects_seen: HashSet<DeclId>,
+    /// The local type of an operand whose stream is being walked
+    /// ([`LocalState::operand_types`]).
+    operand: Option<DeclId>,
 }
 
 /// The walk's state for local entities: the memo of numberings and what
@@ -155,6 +158,11 @@ pub(crate) struct LocalState {
     sealed: bool,
     /// Numberings asked for after [`number_all`] (none: a test checks).
     pub late: u64,
+    /// The local types that only an operand of their owner declares (a
+    /// lambda in a written type or a template argument, digest §4.3 "A
+    /// local type in an operand"), each to itself, and the owner's other
+    /// local types their streams declare, each to the one around it.
+    operand_types: crate::walk::FastMap<DeclId, DeclId>,
     /// How many type digests are being written ([`LAMBDA_IN_TYPE`]).
     pub in_type: u32,
     /// The template of each template parameter, built on first use.
@@ -634,6 +642,11 @@ pub(crate) fn number_all(w: &mut Walk<'_>) {
         }
     }
     w.local.sealed = true;
+    // The units it found among the local types, classified before as none.
+    let units: Vec<DeclId> = w.local.operand_types.keys().copied().collect();
+    for t in units {
+        crate::units::forget_class(w, t);
+    }
 }
 
 /// `o`, or a declaration on its semantic context chain, is a template, a
@@ -788,6 +801,17 @@ pub(crate) fn known_number(w: &Walk<'_>, t: DeclId) -> Option<(DeclId, u64)> {
     Some((o, n))
 }
 
+/// Local type `t` has no number: no owner, or its owner's numbering did
+/// not find it. An owner that nothing numbered says neither, so `t` is
+/// not numberless then (the count of the bodies must not excuse one).
+pub(crate) fn numberless(w: &Walk<'_>, t: DeclId) -> bool {
+    let t = w.ast.first(t);
+    match owner_res(w, t) {
+        Ok(o) => w.local.numberings.get(&o).is_some_and(|n| n.type_of(t).is_err()),
+        Err(_) => true,
+    }
+}
+
 /// The unit whose stream holds the declaration of the local entity `d`:
 /// its owner, or the owner's own unit when the owner is written in
 /// place.
@@ -803,6 +827,9 @@ pub(crate) fn unit_of(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
 
 fn find_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
     let ast = w.ast;
+    if let Some(u) = operand_home(w, d) {
+        return Some(u);
+    }
     let mut x = owner_of(w, d).ok()?;
     for _ in 0..CHAIN_LIMIT {
         if crate::units::unit_class(w, x).is_some() {
@@ -812,6 +839,9 @@ fn find_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
         // nested in one.
         let c = w.entity(ast.decls.get(x).ctx()?);
         if is_local_type(w, c) {
+            if let Some(u) = operand_home(w, c) {
+                return Some(u);
+            }
             x = owner_of(w, c).ok()?;
         } else if ast.decls.record(c).is_some() && w.is_local(c) {
             x = c;
@@ -822,12 +852,60 @@ fn find_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
     None
 }
 
+/// The unit that holds local type `t` when an operand declares it
+/// ([`LocalState::operand_types`]): `t` itself, or the one around it.
+fn operand_home(w: &Walk<'_>, t: DeclId) -> Option<DeclId> {
+    w.local.operand_types.get(&w.ast.first(t)).copied()
+}
+
+/// `t` is a local type that only an operand of its owner declares: a unit
+/// of its own (digest §4.3 "A local type in an operand"). An operand unit
+/// says what a lookup found, and a use of the type evaluates its bodies.
+pub(crate) fn operand_type(w: &Walk<'_>, t: DeclId) -> bool {
+    operand_home(w, t).is_some_and(|u| u == w.ast.first(t))
+}
+
+/// The unit that holds the declaration `d`, or where that is an operand's
+/// local type ([`operand_type`]), a derived unit, the unit that declares it.
+pub(crate) fn declaring_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
+    let mut u = crate::units::holding_unit(w, d)?;
+    for _ in 0..CHAIN_LIMIT {
+        if !operand_type(w, u) {
+            return Some(u);
+        }
+        let owner = owner_of(w, u).ok()?;
+        u = crate::units::holding_unit(w, owner)?;
+    }
+    None
+}
+
+/// The state of the unit of `e` before its stream, in both of its
+/// writings: `e` holds it, and an operand's local type ([`operand_type`]),
+/// which is a closure, leaves what [`local_type`] and [`lambda_expr`] leave
+/// for one written in place. A type that a statement declares, the only one
+/// with a name, is in the stream of what declares it.
+pub(crate) fn begin_unit(w: &mut Walk<'_>, e: DeclId) {
+    w.unit.local.holder = Some(e);
+    if !operand_type(w, e) {
+        return;
+    }
+    let t = w.ast.first(e);
+    if let (Ok(o), Ok(n)) = (owner_of(w, t), type_number(w, t)) {
+        w.unit.local.next.insert(o, n + 1);
+    }
+    if is_closure(w, t) && generic_closure(w, t) {
+        w.unit.has_templated_stream = true;
+        w.unit.local.generic += 1;
+    }
+}
+
 /// `e` is an entity under a local type that is a derived unit all the
 /// same (digest §4.3): a specialisation of a member template of a local
 /// type (a generic lambda's call operator, conversion function or
-/// invoker), or an implicit member of a local class (a special member,
+/// invoker), an implicit member of a local class (a special member,
 /// a closure's conversion function or invoker), which `units::unit_class`
-/// makes a unit once defined or used. A closure's capture fields are not
+/// makes a unit once defined or used, or a member defaulted on its first
+/// declaration ([`defaulted_member`]). A closure's capture fields are not
 /// units.
 pub(crate) fn derived_under_local(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
@@ -842,6 +920,26 @@ pub(crate) fn derived_under_local(w: &Walk<'_>, e: DeclId) -> bool {
     }
     ast.spec_info(e).is_some()
         || w.redecls(e).iter().all(|&x| ast.decls.get(x).has(DeclFlags::IMPLICIT))
+        || defaulted_member(w, e)
+}
+
+/// `e` is a member of a local class explicitly defaulted on its first
+/// declaration, in no pattern. Kiln makes its body when it is used, as an
+/// implicit member's, so the stream that holds the class writes the
+/// declaration with no body (`demand::definition_class`), and the member
+/// is a derived unit whose `definition` holds it (digest §2.2 "Every body
+/// is in at least one unit"). A unit used or not: what a reference to one of its
+/// parameters is ([`outer`]) must not depend on a use (digest §1 rule 5).
+/// In a pattern Kiln makes none: each instantiation's member has its own.
+pub(crate) fn defaulted_member(w: &Walk<'_>, e: DeclId) -> bool {
+    let ast = w.ast;
+    let first = w.representative(e);
+    let n = ast.decls.get(first);
+    w.is_local(e)
+        && n.ctx().is_some_and(|c| ast.decls.record(c).is_some())
+        && !n.has(DeclFlags::DEPENDENT_CTX)
+        && !n.has(DeclFlags::IMPLICIT)
+        && ast.decls.function(first).is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit)
 }
 
 /// The ordinal of a local entity of the unit being written: the next
@@ -1248,11 +1346,23 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             return;
         }
         let mine = owner_of(w, t);
+        // What the stream of an operand's local type declares is that
+        // type's, not the operand's; its own operands are entries again.
+        let writing = std::mem::take(&mut w.unit.operands.writing);
+        let around = w.local.record.operand;
         if w.local.record.owner.is_some_and(|o| mine == Ok(o)) {
             w.local.record.types.push(t);
+            if writing > 0 {
+                w.local.operand_types.insert(t, t);
+                w.local.record.operand = Some(t);
+            } else if let Some(u) = around {
+                w.local.operand_types.insert(t, u);
+            }
         }
         let from = crate::units::read_decl(w, t);
         w.decl_stream(s, from, t);
+        w.local.record.operand = around;
+        w.unit.operands.writing = writing;
         return;
     }
     let n = match type_number(w, t) {
@@ -1273,6 +1383,11 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     };
     s.uv(n);
     if !w.unit.local.written.insert(t) {
+        return;
+    }
+    // A unit of its own, which writes what the type is. The operand's type
+    // entry has queued it.
+    if w.unit.operands.writing > 0 && operand_type(w, t) {
         return;
     }
     if let Ok(o) = owner_res(w, t) {
@@ -1691,6 +1806,9 @@ fn block_defaults(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     s.count(params.len());
     for p in params {
         let default = ast.decls.param(p).and_then(|x| x.default_arg);
+        if let Some(x) = default {
+            w.hold_expr(x);
+        }
         crate::expr::child_opt(w, s, default);
         // Its attributes and annotations, which are not the entity's
         // either (`spec/landed/digest-kinds/WP-100.md`).
@@ -1726,20 +1844,25 @@ pub(crate) fn lambda_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         s.uv(0).indeterminate(LAMBDA_IN_TYPE);
         return;
     }
-    let generic = w
-        .ast
-        .decls
-        .record(closure)
-        .and_then(|r| r.lambda)
-        .filter(|l| l.index() as usize <= w.ast.exprs.lambdas.len())
-        .and_then(|l| w.ast.exprs.lambdas.get(l).call_op)
-        .is_none_or(|op| w.ast.described_template(op).is_some());
+    let generic = generic_closure(w, closure);
     if generic {
         w.unit.has_templated_stream = true;
     }
     w.unit.local.generic += u32::from(generic);
     write_decl(w, s, closure);
     w.unit.local.generic -= u32::from(generic);
+}
+
+/// `t` is the closure type of a generic lambda, or of one whose call
+/// operator Kiln does not say.
+fn generic_closure(w: &Walk<'_>, t: DeclId) -> bool {
+    let ast = w.ast;
+    ast.decls
+        .record(t)
+        .and_then(|r| r.lambda)
+        .filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
+        .and_then(|l| ast.exprs.lambdas.get(l).call_op)
+        .is_none_or(|op| ast.described_template(op).is_some())
 }
 
 /// `record LambdaData` (§10.4): the `lambda` row of a closure type's
@@ -1781,6 +1904,9 @@ pub(crate) fn lambda_data(w: &mut Walk<'_>, s: &mut Stream, l: LambdaId) {
     s.opt(inits.is_some());
     if let Some(list) = inits {
         let es: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
+        for &x in &es {
+            w.hold_expr(x);
+        }
         crate::expr::children(w, s, &es);
     }
     // explicit_result, mutable: one flag word.
@@ -2474,7 +2600,7 @@ mod tests {
         for (src, std, b) in pair_sources() {
             let side = if b { "#define B 1\n" } else { "" };
             let files = [("main.cpp", src.as_str()), ("side.h", side), ("meta.h", meta.as_str())];
-            let r = run_files(&files, &std, |w, _, _| {
+            let r = run_files(&files, &std, |w, out, _| {
                 let written = std::mem::take(&mut w.local.written);
                 let mut by_owner: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
                 for (o, t) in written {
@@ -2486,11 +2612,20 @@ mod tests {
                 for o in owners {
                     let got = &by_owner[&o];
                     let n = super::numbering(w, o);
-                    let want = n.types.clone();
+                    let (types, cut) = (n.types.clone(), n.cut.is_some());
+                    // An operand's local type is a unit of its own (WP-611):
+                    // its number is written, its stream is not in place.
+                    let (units, want): (Vec<_>, Vec<_>) =
+                        types.iter().partition(|&&t| super::operand_type(w, t));
+                    for t in units {
+                        if !out.iter().any(|u| u.entity == Some(t)) {
+                            problems.push(format!("{}: no unit of {t:?}", describe(w, o)));
+                        }
+                    }
                     let ok = !want.is_empty()
                         && got.len().is_multiple_of(want.len())
                         && got.chunks(want.len()).all(|c| c == want.as_slice());
-                    if !ok && n.cut.is_none() {
+                    if !ok && !cut {
                         problems
                             .push(format!("{}: wrote {got:?}, numbered {want:?}", describe(w, o)));
                     }
@@ -2562,6 +2697,155 @@ mod tests {
                    auto g() { struct M {}; return M{}; }\nauto x = g();\nauto y = g();\n";
         // f, g and the call operator of f's closure.
         assert_eq!(run(src, |w, _, _| (w.local.numbered, w.local.late)), (3, 0));
+    }
+
+    // digest §4.3 "A local type in an operand": the closure is the unit of
+    // every declaration in it, the types it declares too, and it is
+    // templated where the lambda is generic, as the function that holds a
+    // lambda written in place is.
+    #[test]
+    fn a_closure_in_an_operand_holds_what_it_declares() {
+        for std in ["c++20", "c++23"] {
+            for (params, generic) in [("int", false), ("auto", true)] {
+                let lambda = format!(
+                    "[]({params} x) {{ enum X {{ e }}; struct Q {{ X m; }} q; \
+                     auto in = [x] {{ int b = x; return b; }}; return in(); }}"
+                );
+                for (of_type, src) in [
+                    (false, format!("int g() {{ auto l = {lambda}; return l(7); }}")),
+                    (true, format!("int g() {{ decltype({lambda}) l; return l(7); }}")),
+                ] {
+                    run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                        let g = named(w, "g", DeclKind::Function)[0];
+                        let holder = out
+                            .iter()
+                            .find(|u| {
+                                u.entity.is_some_and(|d| {
+                                    if of_type { super::operand_type(w, d) } else { d == g }
+                                })
+                            })
+                            .expect("the holder's unit");
+                        for (name, kind) in [
+                            ("Q", DeclKind::CXXRecord),
+                            ("X", DeclKind::Enum),
+                            ("q", DeclKind::Var),
+                            ("in", DeclKind::Var),
+                            ("b", DeclKind::Var),
+                        ] {
+                            let d = named(w, name, kind)[0];
+                            assert_eq!(super::unit_of(w, d), holder.entity, "{std}: {name}: {src}");
+                        }
+                        assert_eq!(holder.templated_stream, generic, "{std}: {src}");
+                    })
+                    .expect("the snippet parses without errors");
+                }
+            }
+        }
+    }
+
+    // A lambda in the capture of another is declared by the function around
+    // both, and the unit of the outer one writes it.
+    #[test]
+    fn a_closure_in_a_capture_is_in_the_outer_closures_unit() {
+        for std in ["c++20", "c++23"] {
+            let src = "int g() { using L = decltype([v = [] { int c = 1; return c; }()] \
+                       { return v; }); return sizeof(L); }";
+            run_files(&[("main.cpp", src)], std, |w, out, _| {
+                let units = out.iter().filter_map(|u| u.entity);
+                let units = units.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                assert_eq!(units.len(), 1, "{std}");
+                let c = named(w, "c", DeclKind::Var)[0];
+                assert_eq!(super::unit_of(w, c), Some(units[0]), "{std}");
+                // The inner one follows the outer one in its unit too.
+                for u in out {
+                    assert_eq!(u.cause(), None, "{std}: {:?}", u.entity);
+                }
+            })
+            .expect("the snippet parses without errors");
+        }
+    }
+
+    // What the function declares after an operand's closure is the
+    // function's again, not the closure's: in its body, and in a default
+    // argument, which is numbered after the operands of the body.
+    #[test]
+    fn a_type_after_a_closure_in_an_operand_is_the_functions() {
+        let body = "int g() { decltype([] { struct P { int m; }; return 7; }) l; \
+                    struct Q { int m; } q { 1 }; return l() + q.m; }";
+        let argument = "template<class T> int g(T a = [] { struct Q { int m; } q { 1 }; \
+                        return T(q.m); }()) { decltype([] { struct P { int m; }; return 7; }) l; \
+                        return l() + a; } int h() { return g<int>(); }";
+        for (src, std) in
+            [(body, "c++20"), (body, "c++23"), (argument, "c++20"), (argument, "c++23")]
+        {
+            run_files(&[("main.cpp", src)], std, |w, out, _| {
+                let units = out.iter().filter_map(|u| u.entity);
+                let units = units.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                assert_eq!(units.len(), 1, "{std}: {src}");
+                let owner = super::owner_of(w, units[0]).expect("the closure's owner");
+                let mut of = |name| {
+                    let all = named(w, name, DeclKind::CXXRecord).into_iter();
+                    all.map(|d| super::unit_of(w, d)).collect::<Vec<_>>()
+                };
+                let (p, q) = (of("P"), of("Q"));
+                assert!(p.contains(&Some(units[0])), "{std}: {src}: {p:?}");
+                assert!(q.contains(&Some(owner)), "{std}: {src}: {q:?}");
+                assert!(!q.contains(&Some(units[0])), "{std}: {src}: {q:?}");
+            })
+            .expect("the snippet parses without errors");
+        }
+    }
+
+    // The unit of a generic closure in an operand is a templated stream, as
+    // the closure's body is where a statement holds it: a pseudo-destructor's
+    // qualifier with a dependent argument, which nothing keeps, is
+    // indeterminate there and not silently left out.
+    #[test]
+    fn a_generic_closure_in_an_operand_is_a_templated_stream() {
+        for std in ["c++20", "c++23"] {
+            for (lambda, cause) in [("auto x", true), ("int x", false)] {
+                let src = format!(
+                    "template<class T> using A = T; template<class T, class U> using B = T; \
+                     decltype([]({lambda}) {{ int n = 7; n.B<int, decltype(x)>::~A<int>(); \
+                     return n; }}) l; int g() {{ return l(1); }}"
+                );
+                run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                    let unit = out
+                        .iter()
+                        .find(|u| u.entity.is_some_and(|d| super::operand_type(w, d)))
+                        .expect("the closure's unit");
+                    let expected =
+                        cause.then_some(crate::own_spelling::PSEUDO_DESTRUCTOR_QUALIFIER);
+                    assert_eq!(unit.cause(), expected, "{std}: {src}");
+                })
+                .expect("the snippet parses without errors");
+            }
+        }
+    }
+
+    // digest-kinds §1.7: a closure type has no symbol. A lambda in the type
+    // of a namespace-scope variable has the variable's opening in the
+    // variable's unit, not in its own.
+    #[test]
+    fn a_closure_in_an_operand_has_no_enclosing_row() {
+        for std in ["c++20", "c++23"] {
+            let units = |attribute: &str| {
+                let src = format!("namespace {attribute} n {{ decltype([] {{ return 7; }}) v; }}");
+                run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                    let v = named(w, "v", DeclKind::Var)[0];
+                    let of = |d| out.iter().find(|u| u.entity == Some(d)).expect("a unit").digest;
+                    let closure = out.iter().filter_map(|u| u.entity);
+                    let closure =
+                        closure.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                    assert_eq!(closure.len(), 1, "{std}: {src}");
+                    (of(v), of(closure[0]))
+                })
+                .expect("the snippet parses without errors")
+            };
+            let (plain, hidden) = (units(""), units("__attribute__((visibility(\"hidden\")))"));
+            assert_ne!(plain.0, hidden.0, "{std}: the variable's");
+            assert_eq!(plain.1, hidden.1, "{std}: the closure's");
+        }
     }
 
     /// Every written unit's key and digest, sorted.
@@ -2828,6 +3112,21 @@ mod tests {
         });
     }
 
+    // digest §2.2 "Every body is in one unit": a key or a content digest
+    // that an argument list asks for is not the list, and the list goes on
+    // after it. Asked of the state alone: no program was found whose digest
+    // shows it.
+    #[test]
+    fn a_key_in_an_argument_list_is_not_the_list() {
+        with_walk("int h() { return 0; }\n", |w| {
+            w.own_args = true;
+            let saved = w.take_types();
+            assert!(!w.own_args);
+            w.restore_types(saved);
+            assert!(w.own_args);
+        });
+    }
+
     /// The type the first `friend` befriends.
     fn befriended_type(w: &Walk<'_>) -> QualType {
         let ast = w.ast;
@@ -2933,8 +3232,8 @@ mod tests {
 
     // digest §4.3: what would be a derived unit were the type not local is
     // one (a closure's implicit conversion and invoker, a generic call
-    // operator's specialisation); a capture field and a written member are
-    // not.
+    // operator's specialisation, a defaulted member); a capture field and a
+    // member with a written body are not.
     #[test]
     fn derived_units_under_a_local_type() {
         let src = "int g() { auto k = [] { return 1; }; int (*fp)() = k; struct L { int m; int h() { return m; } }; return k() + fp(); }\n\
@@ -2966,6 +3265,47 @@ mod tests {
             for d in ops {
                 assert!(!super::derived_under_local(w, d), "{}", describe(w, d));
             }
+        });
+    }
+
+    // digest §4.3: a member of a local class defaulted on its first
+    // declaration is a derived unit, used or not; in a pattern it is none,
+    // and each instantiation's is one.
+    #[test]
+    fn defaulted_members_under_a_local_type() {
+        let src = "struct M { M(); M(const M&); };\n\
+                   int used() { struct U { M m; U() = default; U(const U&) = default; }; U a, b(a); return 0; }\n\
+                   int unused() { struct N { M m; N() = default; }; return sizeof(N); }\n\
+                   int written() { struct W { M m; W(); }; return sizeof(W); }\n\
+                   template<class T> int h() { struct P { M m; P() = default; }; P p; return 0; }\n\
+                   int g() { return h<int>(); }\n";
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let of = |w: &Walk<'_>, name: &str| -> Vec<DeclId> {
+                of_kind(w, DeclKind::CXXConstructor)
+                    .into_iter()
+                    .filter(|&d| !ast.decls.get(d).has(super::DeclFlags::IMPLICIT))
+                    .filter(|&d| {
+                        let class = ast.decls.get(d).ctx().expect("its class");
+                        named(w, name, DeclKind::CXXRecord).contains(&class)
+                    })
+                    .collect()
+            };
+            let units = |w: &Walk<'_>, name: &str| {
+                let all = of(w, name);
+                for &d in &all {
+                    let unit = crate::units::unit_class(w, d);
+                    assert_eq!(super::derived_under_local(w, d), unit.is_some());
+                    assert!(unit.is_none_or(|u| u == crate::units::UnitClass::Derived));
+                }
+                let n = all.iter().filter(|&&d| super::defaulted_member(w, d)).count();
+                (n, all.len())
+            };
+            assert_eq!(units(w, "U"), (2, 2));
+            assert_eq!(units(w, "N"), (1, 1));
+            assert_eq!(units(w, "W"), (0, 1));
+            // The pattern's, and `h<int>`'s.
+            assert_eq!(units(w, "P"), (1, 2));
         });
     }
 

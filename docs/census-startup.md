@@ -28,7 +28,8 @@ KILN_DEFAULT_GCC=/path/to/g++ cargo build --release -p slip_cli --bin slip
   ```
 - It writes only to `--out`. The same command again goes on after an interrupt and tries FAILED units again. After a
   change of the files give a new `--out`. `-j N` units at once (default: the cores), fewer under a job server
-  `--jobserver-auth=fifo:<path>`. A unit took 4 s of a core and 130 MiB, at most 360 MiB (300 units of LLVM and clang).
+  `--jobserver-auth=fifo:<path>`, one under a job server of another form. A unit took 4 s of a core and 130 MiB, at
+  most 360 MiB (300 units of LLVM and clang).
 - Send back the lines of `summary.txt` above the line `NAMES FROM YOUR CODE`, every line that the script prints, and the
   commit that `git rev-parse` printed. They hold no text of your code: only fixed sentences, numbers, and the versions
   and the digest of Slip. Below that line are paths, options, texts of errors and names of constants; the other files

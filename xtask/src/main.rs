@@ -64,6 +64,17 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = xtask::repo_root();
     let rest = args.get(1..).unwrap_or_default();
+    // `spec/exec.md` §3 "Strict": the commands that run jobs stop here, before
+    // any work. The others look at a pool, or print, or are a child of one
+    // that was checked.
+    if !matches!(
+        args.first().map(String::as_str),
+        None | Some("jobserver" | "ci-env" | "fscheck-reader" | "help" | "--help" | "-h")
+    ) && let Err(e) = slip_exec::jobserver::check_strict()
+    {
+        eprintln!("xtask: {e}");
+        return ExitCode::from(1);
+    }
     match args.first().map(String::as_str) {
         Some("lint") => xtask::lint::main(&root, rest),
         Some("wp") => xtask::wp::main(&root, rest),

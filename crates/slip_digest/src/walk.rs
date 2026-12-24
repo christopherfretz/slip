@@ -375,6 +375,10 @@ pub(crate) struct DebugChecks {
 
 /// The context of one walk: the memo, the key table, the worklist and the
 /// unit being written.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent states of the walk, each saved alone"
+)]
 pub(crate) struct Walk<'a> {
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
@@ -537,6 +541,10 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
+    /// The argument list a unit writes straight into its stream is being
+    /// written (`Walk::write_args`), which raised `spelling_off` to 1: an
+    /// expression in it is walked in full, and is the unit's own.
+    pub own_args: bool,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -571,6 +579,9 @@ pub(crate) struct Walk<'a> {
     /// instantiations against (WP-158).
     pub held_bodies: FastSet<slip_kiln::kiln::ast::StmtId>,
     pub held_exprs: FastSet<slip_kiln::kiln::ast::ExprId>,
+    /// How often each of them was written after the first time
+    /// (`bodies::count`).
+    pub held_again: FastMap<Hold, u32>,
     /// The local types a unit's stream met and could not number, so wrote
     /// as indeterminate without their members (`local::local_type`): what
     /// they enclose is in that unit, which is unequal to everything
@@ -943,6 +954,7 @@ pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
     spelling_off: u32,
+    own_args: bool,
     head_key_mode: u32,
     head_depth_base: Option<u32>,
     head_claims: bool,
@@ -1049,6 +1061,7 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: FastMap::default(),
             spelling_off: 0,
+            own_args: false,
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1059,6 +1072,7 @@ impl<'a> Walk<'a> {
             hosts_hit: HashSet::new(),
             held_bodies: FastSet::default(),
             held_exprs: FastSet::default(),
+            held_again: FastMap::default(),
             held_types: FastSet::default(),
             hold_pending: None,
             dropped: 0,
@@ -1461,6 +1475,7 @@ impl<'a> Walk<'a> {
             left_out: self.left_out,
             type_nesting: std::mem::take(&mut self.type_nesting),
             spelling_off: std::mem::take(&mut self.spelling_off),
+            own_args: std::mem::take(&mut self.own_args),
             head_key_mode: std::mem::take(&mut self.head_key_mode),
             head_depth_base: self.head_depth_base.take(),
             head_claims: std::mem::take(&mut self.head_claims),
@@ -1472,6 +1487,7 @@ impl<'a> Walk<'a> {
         self.left_out = t.left_out;
         self.type_nesting = t.type_nesting;
         self.spelling_off = t.spelling_off;
+        self.own_args = t.own_args;
         self.head_key_mode = t.head_key_mode;
         self.head_depth_base = t.head_depth_base;
         self.head_claims = t.head_claims;
@@ -1498,17 +1514,32 @@ impl<'a> Walk<'a> {
             return;
         }
         for h in p {
-            match h {
-                Hold::Body(b) => {
-                    self.held_bodies.insert(b);
-                }
-                Hold::Expr(x) => {
-                    self.held_exprs.insert(x);
-                }
-                Hold::Type(t) => {
-                    self.held_types.insert(t);
-                }
+            self.hold(h);
+        }
+    }
+
+    /// Records that a kept stream wrote `h`.
+    pub(crate) fn hold(&mut self, h: Hold) {
+        let new = match h {
+            Hold::Body(b) => self.held_bodies.insert(b),
+            Hold::Expr(x) => self.held_exprs.insert(x),
+            Hold::Type(t) => {
+                // Not a body: any number of units may meet the type.
+                self.held_types.insert(t);
+                true
             }
+        };
+        if !new {
+            *self.held_again.entry(h).or_insert(0) += 1;
+        }
+    }
+
+    /// Whether a kept unit's stream wrote `h`.
+    pub(crate) fn holds(&self, h: Hold) -> bool {
+        match h {
+            Hold::Body(b) => self.held_bodies.contains(&b),
+            Hold::Expr(x) => self.held_exprs.contains(&x),
+            Hold::Type(t) => self.held_types.contains(&t),
         }
     }
 
@@ -1518,7 +1549,7 @@ impl<'a> Walk<'a> {
     /// its resolved units), and only in its own stream
     /// ([`Walk::in_own_stream`]).
     pub(crate) fn hold_body(&mut self, b: slip_kiln::kiln::ast::StmtId) {
-        if self.in_own_stream()
+        if self.in_held_stream()
             && let Some(p) = self.hold_pending.as_mut()
         {
             p.push(Hold::Body(b));
@@ -1528,7 +1559,7 @@ impl<'a> Walk<'a> {
     /// Records that a unit's stream holds default argument or default
     /// member initialiser `x` ([`Walk::hold_body`]'s conditions).
     pub(crate) fn hold_expr(&mut self, x: slip_kiln::kiln::ast::ExprId) {
-        if self.in_own_stream()
+        if self.in_held_stream()
             && let Some(p) = self.hold_pending.as_mut()
         {
             p.push(Hold::Expr(x));
@@ -1563,11 +1594,24 @@ impl<'a> Walk<'a> {
     /// ([`Walk::dropped`]). Read by `emitted::in_place` (rule 1 of the
     /// mark) and by [`Walk::hold_body`] and its siblings (WP-158).
     pub(crate) fn in_own_stream(&self) -> bool {
-        !crate::local::numbering_mode(self)
-            && self.unit_level()
-            && self.unit.expr.profile.is_none()
-            && !self.unit.local.detached
-            && self.dropped == 0
+        self.unit_level() && self.unit.expr.profile.is_none() && self.in_kept_stream()
+    }
+
+    /// [`Walk::in_own_stream`] without the unit level and the profile.
+    fn in_kept_stream(&self) -> bool {
+        !crate::local::numbering_mode(self) && !self.unit.local.detached && self.dropped == 0
+    }
+
+    /// [`Walk::in_own_stream`], and not an entry of the unit's operand
+    /// unit: that unit is what a lookup found, evidence for a report and
+    /// not a comparison of a body (digest §2.2 "Every body is in one
+    /// unit"). An expression in an argument list of the stream is walked
+    /// in full too, also a dependent one, which is a profile there
+    /// ([`Walk::own_args`]); one in a type of the list is in no kept stream
+    /// (`local::detached`), and a key puts the list aside.
+    fn in_held_stream(&self) -> bool {
+        let own = self.unit_level() && self.unit.expr.profile.is_none();
+        (own || self.own_args) && self.in_kept_stream() && self.unit.operands.writing == 0
     }
 
     /// Whether what is written now goes straight into a unit stream: not
@@ -1742,6 +1786,10 @@ pub(crate) fn run_with_reach<R>(
 /// The cause of `<order>` when Kiln instantiated something no unit holds
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
+
+/// The cause of `<order>` when the front end holds a body no unit holds
+/// (`bodies::count`; `spec/digest.md` §2.2 "Every body is in at least one unit").
+pub(crate) const BODY_UNHELD: Cause = Cause::Unaccounted("digest/body-unheld");
 
 /// The cause of `<order>` when the translation unit names a library for
 /// the linker (`kiln_ast::ast::Ast` `dependent_libraries`, decided
@@ -1943,6 +1991,7 @@ pub(crate) fn new_ctad_undeduced(ast: &Ast) -> bool {
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
     Expr(slip_kiln::kiln::ast::ExprId),
@@ -2103,6 +2152,11 @@ fn run_decided<R>(
     if unheld > 0 {
         order.add_cause(UNHELD);
     }
+    // The same for every body the front end holds, however it was made.
+    let bodies = crate::bodies::count(&mut w);
+    if bodies.unheld > 0 {
+        order.add_cause(BODY_UNHELD);
+    }
     if dependent_libraries_refused(w.ast) {
         order.add_cause(DEPENDENT_LIBRARIES);
     }
@@ -2142,7 +2196,7 @@ fn run_decided<R>(
     let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts);
     let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    extra_counters(&mut w, &mut counters);
+    extra_counters(&mut w, bodies, &mut counters);
     if let Some(nc) = net_counts {
         counters.push(slip_model::Counter {
             name: "digest.reach.unowned_unaccounted".to_owned(),
@@ -2359,7 +2413,11 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     }
 }
 
-fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+fn extra_counters(
+    w: &mut Walk<'_>,
+    bodies: crate::bodies::Held,
+    counters: &mut Vec<slip_model::Counter>,
+) {
     // Rule 3 of the second fix round of WP-155: what neither way of the
     // mark placed, always counted (`emitted::unplaced`).
     let unplaced = crate::emitted::unplaced(w);
@@ -2373,6 +2431,14 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         name: "digest.instantiated.unheld".to_owned(),
         value: crate::demand::unheld(w),
     });
+    // Every body the front end holds, against what the units hold.
+    for (name, value) in [
+        ("digest.bodies.unheld", bodies.unheld),
+        ("digest.bodies.unnumbered", bodies.unnumbered),
+        ("digest.bodies.twice", bodies.twice),
+    ] {
+        counters.push(slip_model::Counter { name: name.to_owned(), value });
+    }
     // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
     // invalid declarations without Kiln's `subst_failed` mark. Must be 0
     // in an observer with no error diagnostic.

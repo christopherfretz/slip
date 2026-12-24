@@ -406,21 +406,6 @@ fn fold_verify_observers(
     Ok(())
 }
 
-/// The threads the jobserver gives without waiting, at least one (as
-/// reduce takes them).
-fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
-    let mut held = Vec::new();
-    while held.len() < tokens.jobs() {
-        match tokens.try_acquire() {
-            Some(t) => held.push(t),
-            None => break,
-        }
-    }
-    let value = f(held.len().max(1));
-    drop(held);
-    value
-}
-
 /// Guard G1 (`spec/edits.md` §4.2; WP-174 I0), at the start of [`check`]:
 /// every path to apply's build passes there (`check`, and `rename` after
 /// `reduce_round`; `apply` writes only an overlay `check` built). A set
@@ -509,7 +494,7 @@ fn scan(
     let set = input.set;
     let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
     let ext = extensions(input.options.residue_ext.as_deref());
-    let mut found = with_threads(input.tokens, |threads| {
+    let mut found = commands::with_threads(input.tokens, |threads| {
         residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;

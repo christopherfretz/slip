@@ -1,0 +1,86 @@
+A function with C linkage that two namespaces declare with different default
+arguments: it has one unit, which writes the default argument of its first
+declaration. The one of the second declaration is in no unit, a difference in it is no
+row, and `<order>` is `unaccounted` for it. Ordinary mode only, no owner:
+the gate does not reject the reader for that cause, and the image that gives 50 is
+published, named as not verified. The site ladders and the engine publish nothing. In
+`namespace_` the first declaration is in another namespace, in `global_` at
+global scope.
+//== namespace_17 c++17 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace namespace_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::namespace_17::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace namespace_17 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace namespace_17 { char f(msys::namespace_17::E&&, long); inline int other() { return 1; } } }
+namespace namespace_17_a { extern "C" int namespace_17_c(int = 5); }
+namespace namespace_17_b { extern "C" int namespace_17_c(int = M().v); }
+extern "C" int namespace_17_c(int x) { return x; }
+int g() { return namespace_17_b::namespace_17_c(); }
+int main() { return g(); }
+//== global_17 c++17 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace global_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::global_17::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace global_17 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace global_17 { char f(msys::global_17::E&&, long); inline int other() { return 1; } } }
+extern "C" int global_17_c(int = 5);
+namespace global_17_b { extern "C" int global_17_c(int = M().v); }
+extern "C" int global_17_c(int x) { return x; }
+int g() { return global_17_b::global_17_c(); }
+int main() { return g(); }
+//== namespace_20 c++20 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace namespace_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::namespace_20::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace namespace_20 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace namespace_20 { char f(msys::namespace_20::E&&, long); inline int other() { return 1; } } }
+namespace namespace_20_a { extern "C" int namespace_20_c(int = 5); }
+namespace namespace_20_b { extern "C" int namespace_20_c(int = M().v); }
+extern "C" int namespace_20_c(int x) { return x; }
+int g() { return namespace_20_b::namespace_20_c(); }
+int main() { return g(); }
+//== global_20 c++20 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace global_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::global_20::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace global_20 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace global_20 { char f(msys::global_20::E&&, long); inline int other() { return 1; } } }
+extern "C" int global_20_c(int = 5);
+namespace global_20_b { extern "C" int global_20_c(int = M().v); }
+extern "C" int global_20_c(int x) { return x; }
+int g() { return global_20_b::global_20_c(); }
+int main() { return g(); }
+//== namespace_23 c++23 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace namespace_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::namespace_23::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace namespace_23 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace namespace_23 { char f(msys::namespace_23::E&&, long); inline int other() { return 1; } } }
+namespace namespace_23_a { extern "C" int namespace_23_c(int = 5); }
+namespace namespace_23_b { extern "C" int namespace_23_c(int = M().v); }
+extern "C" int namespace_23_c(int x) { return x; }
+int g() { return namespace_23_b::namespace_23_c(); }
+int main() { return g(); }
+//== global_23 c++23 7 50/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace global_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::global_23::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace global_23 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace global_23 { char f(msys::global_23::E&&, long); inline int other() { return 1; } } }
+extern "C" int global_23_c(int = 5);
+namespace global_23_b { extern "C" int global_23_c(int = M().v); }
+extern "C" int global_23_c(int x) { return x; }
+int g() { return global_23_b::global_23_c(); }
+int main() { return g(); }
