@@ -207,6 +207,7 @@ struct RoundSummary {
 #[derive(Clone, Debug, Default)]
 struct GateRecord {
     carried: Vec<Value>,
+    skipped_includes: slip_verify::run::skipped_includes::Fold,
     issues: Vec<issues::Issue>,
     issue_pins: BTreeMap<Digest, BTreeSet<String>>,
     checked: bool,
@@ -2392,6 +2393,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
+        let mut lines = String::new();
+        gate.skipped_includes.text(&mut lines);
+        let _ = out.write_all(lines.as_bytes());
+    }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::control::text(out, ladders);
     }
@@ -2661,6 +2667,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         checked: verdict.checked,
         issues: verdict.issues.clone(),
         carried: verdict.carried.clone(),
+        skipped_includes: verdict.skipped_includes.clone(),
         verify_round: verdict.verify_round,
         why: verdict.why.clone(),
         nomination_only: verdict.nomination_only.len() as u64,
