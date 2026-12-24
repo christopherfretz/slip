@@ -9,7 +9,7 @@ use super::*;
 
 /// What becomes of a program in one mode.
 #[derive(Clone, Copy)]
-enum End {
+pub(super) enum End {
     /// The class moves and its friend is written like this.
     Moves(&'static str),
     /// The class stays and the other file is published.
@@ -21,11 +21,18 @@ enum End {
 }
 use End::{Moves, Nothing, Stays, StaysAlone};
 
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// Runs one program in each mode. `ends` are those of `--judged-control`, of
 /// `--site-ladders` and of the ordinary run.
-fn check(standard: &str, tag: &str, dep: &str, main: &str, files: Files<'_>, ends: [End; 3]) {
+pub(super) fn check(
+    standard: &str,
+    tag: &str,
+    dep: &str,
+    main: &str,
+    files: Files<'_>,
+    ends: [End; 3],
+) {
     check_main(standard, tag, dep, &format!("#include \"dep/dep.h\"\n{main}"), files, ends);
 }
 

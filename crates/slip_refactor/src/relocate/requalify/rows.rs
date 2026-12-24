@@ -40,7 +40,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_kiln::Tokens;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use slip_kiln::kiln::ast::friend_form::FriendFormKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
@@ -48,7 +49,7 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
-use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::tiers;
@@ -56,7 +57,7 @@ use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
 use super::super::holder;
-use super::super::{FileCache, NsCache, namespace_scope_unit_by};
+use super::super::{FileCache, NsCache, SpellTier, Spelled, namespace_scope_unit_by};
 use super::world::{Side, World};
 
 /// A written name's file and byte range.
@@ -265,6 +266,11 @@ pub struct Row {
     /// of the unit that holds the name makes that unit a bringer holder
     /// ([`super::Survey::brought`]).
     pub past_bringer: bool,
+    /// On the row that carries its name's outcome: a name that the walk keeps gets
+    /// its path because it is written in the declarator of a friend that the move
+    /// parts from its class ([`Classifier::friend_path`]). As written it is no
+    /// choice for the judge.
+    pub friend_path: bool,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -410,6 +416,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// `using-decl` it holds (`enclosing`, Kiln §18.3), built once (253r3 §4).
     /// More than one for one declaration is "more than one name": not carried.
     declarators: HashMap<DeclId, Vec<WrittenRefId>>,
+    /// Each written friend and the terminal row of its name, by the location of
+    /// the friend, built once.
+    friends: HashMap<Loc, (DeclId, WrittenRefId)>,
     /// U1's after-image directive set (WP-305, [`super::udir`]): each directive the
     /// image retargets or pairs. Every other directive is as written.
     udirs: HashMap<DeclId, DirectiveAfter>,
@@ -662,6 +671,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let spec_adl = spec_adl_entries(&ast.written_refs);
         let targets = targets(ast);
         let declarators = declarators(ast);
+        let friends = friends(ast);
         Classifier {
             unit,
             ast,
@@ -670,6 +680,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             spec_adl,
             targets,
             declarators,
+            friends,
             udirs,
             rooted,
             pair_paths,
@@ -741,6 +752,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             file_cache,
             denotes: HashMap::new(),
             carried: HashMap::new(),
+            parted: HashMap::new(),
             through: Vec::new(),
             route_decls: Vec::new(),
             bringers: Vec::new(),
@@ -920,6 +932,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            friend_path,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -969,6 +982,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route_decls: Vec::new(),
                     bringers: Vec::new(),
                     past_bringer: false,
+                    friend_path: false,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -991,6 +1005,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         route_decls: if routed { route_decls.clone() } else { Vec::new() },
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
+                        friend_path,
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1089,6 +1104,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
+        let path = match &found_set {
+            Some(found) if outcome.proposal == Proposal::Keep => {
+                self.friend_path(chain, classes[last].0, found, cx)?
+            }
+            _ => None,
+        };
+        let friend_path = path.is_some();
+        let outcome = path.map_or(outcome, Outcome::of);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -1121,7 +1144,81 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            friend_path,
         })
+    }
+
+    /// The path of a name that the walk keeps, if the name is written in the
+    /// declarator of a friend that the move parts from its class (WP-718,
+    /// [`Self::parted_friend`]). Every such name that lookup found at the scope of
+    /// a namespace gets it, unless that is around both sides of the move. A name of a
+    /// class or of a template head, an injected class name, a declaring tag and a
+    /// global name stay as written.
+    fn friend_path(
+        &self,
+        chain: &[WrittenRefId],
+        class: RowClass,
+        found: &AnchorFound,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Result<Option<Proposal>, RowsError> {
+        let ast = self.ast;
+        let terminal = chain[chain.len() - 1];
+        if matches!(class, RowClass::L | RowClass::T)
+            || !starts_in_namespace(ast, cx.ns_cache, chain[0])
+        {
+            return Ok(None);
+        }
+        let holder = holder::lexical_writer_of(ast, terminal, &mut self.holders.borrow_mut());
+        let Some(&(friend, name)) = holder
+            .and_then(|h| holder::friend_around(ast, &mut self.holders.borrow_mut(), h))
+            .and_then(|at| self.friends.get(&at))
+        else {
+            return Ok(None);
+        };
+        if name == terminal || !self.parted_friend(friend, name, cx)? {
+            return Ok(None);
+        }
+        let ns_cache = &mut *cx.ns_cache;
+        let path = direct_spelling(found, |v| {
+            ns_cache.path_with_anon(ast, v).starts_with(&self.rule.from)
+        });
+        Ok(Some(path))
+    }
+
+    /// Whether the image writes the name of `friend` with a path and the move puts
+    /// the friend's class and what the friend names on different sides. `name` is
+    /// the terminal row of the friend's name. The edit can write the path, or the
+    /// source has it already.
+    fn parted_friend(
+        &self,
+        friend: DeclId,
+        name: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Result<bool, RowsError> {
+        if let Some(&parted) = cx.parted.get(&name) {
+            return Ok(parted);
+        }
+        let chain = self.chain_of(name)?;
+        let named = self.name_outcome(&chain, cx)?;
+        let wr = &self.ast.written_refs;
+        let path = match named.outcome.proposal {
+            Proposal::Keep => {
+                wr.get(chain[0]).qualifier.link() != QualLink::None || chain.len() > 1
+            }
+            Proposal::Reroot | Proposal::Spell { .. } => true,
+            _ => false,
+        };
+        let class = self.holder_side(friend, cx);
+        let anchor = chain[named.last];
+        let parted = path
+            && class != Side::Out
+            && self.found(anchor, wr.get(anchor)).is_some_and(|found| {
+                found
+                    .iter()
+                    .any(|&d| cx.world.found_side(d).is_some_and(|s| s != Side::Out && s != class))
+            });
+        cx.parted.insert(name, parted);
+        Ok(parted)
     }
 
     /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
@@ -2432,6 +2529,8 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// `carried` of each using-declaration asked; `false` is also the mark of a
     /// walk of its declarator in progress (253r3 §4).
     carried: HashMap<DeclId, bool>,
+    /// [`Classifier::parted_friend`] of each friend asked.
+    parted: HashMap<WrittenRefId, bool>,
     /// The using-declarations whose shadows a walk trusted (`carried` true), in
     /// the order met; each name takes its own share ([`Named::through`]).
     through: Vec<DeclId>,
@@ -2491,6 +2590,8 @@ struct Named {
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
+    /// [`Row::friend_path`].
+    friend_path: bool,
 }
 
 impl Named {
@@ -2510,6 +2611,7 @@ impl Named {
             route_decls: Vec::new(),
             bringers: Vec::new(),
             head: None,
+            friend_path: false,
         }
     }
 }
@@ -2528,6 +2630,105 @@ fn targets(ast: &Ast) -> HashMap<DeclId, WrittenRefId> {
         }
     }
     out
+}
+
+/// Whether `d` is the friend declaration of a function or of a function template. A
+/// friend of a class template has its target only in the instantiated class, and its
+/// written form in the template (Kiln `spec/ast.md` §23).
+pub(in crate::relocate) fn befriends_function(ast: &Ast, d: DeclId) -> bool {
+    if ast.decls.get(d).kind() != DeclKind::Friend {
+        return false;
+    }
+    match ast.decls.friend_target(d) {
+        FriendTarget::Decl(target) => {
+            let kind = ast.decls.get(target).kind();
+            kind.is_function() || kind == DeclKind::FunctionTemplate
+        }
+        FriendTarget::Type { .. } => {
+            ast.decls.friend_form_row(d).is_some_and(|row| row.kind != FriendFormKind::Class)
+        }
+    }
+}
+
+/// Whether the name that starts at `leader` has no qualifier there and lookup finds
+/// it at the scope of a namespace that is not around both sides of the move
+/// ([`NsCache::around_rule`]), as the global one is.
+fn starts_in_namespace(ast: &Ast, ns_cache: &mut NsCache<'_>, leader: WrittenRefId) -> bool {
+    let r = ast.written_refs.get(leader);
+    r.qualifier.link() == QualLink::None
+        && r.how != RefLookup::Injected
+        && found_decls(&ast.written_refs, leader, r).is_some_and(|found| {
+            found.iter().any(|&d| {
+                !is_local(ast, d)
+                    && ast
+                        .decls
+                        .get(d)
+                        .ctx()
+                        .and_then(|c| holding_namespace(ast, c))
+                        .is_some_and(|ns| !ns_cache.around_rule(ast, ns))
+            })
+        })
+}
+
+/// The locations of the friends whose declarator has a name that needs its path
+/// ([`Classifier::friend_path`]) and that no edit gives it: a macro that is not owned
+/// writes the name, it is an operator that only ordinary lookup finds, or it is in an inline or
+/// unnamed namespace that the text does not name.
+pub(in crate::relocate) fn friends_without_path(
+    unit: &Unit<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> HashSet<Loc> {
+    let ast = unit.ast();
+    let refs = &ast.written_refs;
+    let mut holders = holder::HolderCache::default();
+    let mut out = HashSet::new();
+    for (id, r) in refs.iter() {
+        let mut leader = r;
+        let mut at = id;
+        let mut written = Vec::new();
+        for _ in 0..MAX_CHAIN {
+            let QualLink::Entry(q) = leader.qualifier.link() else { break };
+            (at, leader) = (q, refs.get(q));
+            written.extend(leader.found.or(leader.entity).map(|d| ast.entity_key(d)));
+        }
+        let elided = || {
+            let space = r.found.or(r.entity).and_then(|d| ast.decls.get(d).ctx());
+            std::iter::successors(space, |&c| ast.decls.get(c).ctx()).any(|c| {
+                (ast.is_inline_namespace(c) || ast.is_anonymous_namespace(c))
+                    && !written.contains(&ast.entity_key(c))
+            })
+        };
+        let operator = matches!(r.role, RefRole::Operator | RefRole::UdSuffix);
+        if (if operator {
+            r.how == RefLookup::Unqualified
+        } else {
+            elided()
+                || !matches!(
+                    file_cache.spelled_class(unit.sm(), unit.pp_record(), r.range.lo),
+                    Spelled::In(FileClass::Owned, tier) if tier != SpellTier::Made
+                )
+        }) && starts_in_namespace(ast, ns_cache, at)
+            && let Some(h) = holder::lexical_writer_of(ast, id, &mut holders)
+            && let Some(friend) = holder::friend_around(ast, &mut holders, h)
+        {
+            out.insert(friend);
+        }
+    }
+    out
+}
+
+/// Each written friend function that names something, with the terminal row of its
+/// name, by the friend's location. An instantiated friend has the location of the
+/// written one.
+fn friends(ast: &Ast) -> HashMap<Loc, (DeclId, WrittenRefId)> {
+    let refs = &ast.written_refs;
+    refs.iter()
+        .filter_map(|(id, _)| Some((refs.declared(id)?, id)))
+        .map(|(d, id)| (ast.decls.get(d), d, id))
+        .filter(|&(_, d, _)| befriends_function(ast, d))
+        .map(|(node, d, id)| (node.loc(), (d, id)))
+        .collect()
 }
 
 /// Each using-declaration's declarator names (design 253r3 §4): the terminal
@@ -3064,7 +3265,7 @@ pub(super) fn outcome(
     start: Start,
     anchor: Option<&AnchorFound>,
     dismiss: bool,
-    mut under_root: impl FnMut(DeclId) -> bool,
+    under_root: impl FnMut(DeclId) -> bool,
 ) -> Result<Outcome, NoHolder> {
     let anchored = anchor.is_some();
     let unseen = |cause| Outcome {
@@ -3115,13 +3316,18 @@ pub(super) fn outcome(
         return done(Proposal::Reroot);
     }
     let Some(a) = anchor else { return done(Proposal::None) };
-    let Some(&Some(side)) = a.sides.first() else { return done(Proposal::None) };
+    done(direct_spelling(a, under_root))
+}
+
+/// The direct spelling of an anchor's found declarations (design 253r §2.3 row 4).
+fn direct_spelling(a: &AnchorFound, mut under_root: impl FnMut(DeclId) -> bool) -> Proposal {
+    let Some(&Some(side)) = a.sides.first() else { return Proposal::None };
     if a.sides.iter().any(|&s| s != Some(side)) {
-        return done(Proposal::Split);
+        return Proposal::Split;
     }
     match spell_toward(side, a.views.iter().copied()) {
-        Proposal::Spell { side: Side::Out, view } if under_root(view) => done(Proposal::None),
-        p => done(p),
+        Proposal::Spell { side: Side::Out, view } if under_root(view) => Proposal::None,
+        p => p,
     }
 }
 
@@ -3347,7 +3553,6 @@ mod tests {
         FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
         RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
-    use slip_kiln::kiln::source::{Loc, Span};
 
     use super::super::world::Side;
     use super::RowClass;

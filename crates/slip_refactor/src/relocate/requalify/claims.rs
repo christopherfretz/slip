@@ -1790,6 +1790,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
+    let friend_paths: HashSet<_> =
+        rows.iter().filter(|row| row.friend_path).map(|row| row.id).collect();
     for c in by_site.into_values() {
         let At { file, lo, hi, tier, macro_site } = c.at;
         let (votes, claim_notes) = (c.votes, c.notes);
@@ -1978,6 +1980,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 original,
                 start: offer.start,
                 candidates: offer.candidates,
+                edit_only: friend_paths.contains(&c.anchor),
             });
         }
     }
@@ -4148,6 +4151,7 @@ using namespace legacy::fs;
                 route_decls: vec![],
                 bringers: vec![],
                 past_bringer: false,
+                friend_path: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

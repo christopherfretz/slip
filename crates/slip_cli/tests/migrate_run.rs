@@ -3449,6 +3449,8 @@ mod tag_heads;
 #[path = "migrate_run/dependency_friends.rs"]
 mod dependency_friends;
 
+#[path = "migrate_run/dependency_friend_names.rs"]
+mod dependency_friend_names;
 #[path = "migrate_run/dependency_friend_programs.rs"]
 mod dependency_friend_programs;
 
