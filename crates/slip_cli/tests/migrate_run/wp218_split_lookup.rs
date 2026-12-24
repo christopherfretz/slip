@@ -368,7 +368,7 @@ fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
 }
 
 /// WP-585 (C++20 and C++23): in these positions the front end does not prove the
-/// call (the exclusions of its rule R1), and the ordinary run keeps the argument.
+/// call (most are exclusions of its rule R1), and the ordinary run keeps the argument.
 /// Each has a program of its own, because in this fixture one kept argument keeps
 /// the others of its file too.
 #[test]
@@ -397,6 +397,42 @@ fn wp585_positions_the_front_end_does_not_prove_keep_the_argument() {
         "int r = @; return r;",
         (1, 1),
     );
+}
+
+/// WP-585 (C++20 and C++23): forms near the kept ones that the front end does
+/// prove, so the ordinary run respells the argument: `W(E(...))`, a call that
+/// returns the class or the aggregate itself, and `+=` of a class. Each program
+/// reads the text at run time and changes its value: the known limit of the
+/// first test.
+#[test]
+fn wp585_classes_and_a_class_compound_assignment_are_respelled() {
+    let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
+    let class = "struct W { int v; W(int x) : v(x) {} };";
+    let aggregate = "struct P { int a, b; };";
+    for (name, callee, statement) in [
+        ("class_cast", format!("{class}\n{callee}"), "W w = W(@); return w.v;"),
+        (
+            "class_result",
+            format!(
+                "{class}\nW check(int v, const char *s) {{ return W(s[0] == 'd' ? v : v + 5); }}"
+            ),
+            "W w = @; return w.v;",
+        ),
+        (
+            "aggregate_result",
+            format!(
+                "{aggregate}\nP check(int v, const char *s) {{ return P{{s[0] == 'd' ? v : v + 5, 0}}; }}"
+            ),
+            "P p = @; return p.a;",
+        ),
+        (
+            "class_compound_assignment",
+            format!("struct G {{ int v = 0; void operator+=(int x) {{ v += x; }} }};\n{callee}"),
+            "G g; g += @; return g.v;",
+        ),
+    ] {
+        wp585_one_use(name, &callee, statement, (1, 6));
+    }
 }
 
 /// WP-585 (C++20 and C++23), the same known limit: the front end's proof is

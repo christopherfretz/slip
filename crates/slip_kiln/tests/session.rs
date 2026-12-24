@@ -1458,7 +1458,7 @@ fn wp163_kiln_switch_in_environment_refuses_the_compile() {
         assert!(got.as_ref().is_some_and(|m| m.contains(&var)), "{got:?}");
         return;
     }
-    for var in ["KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY"] {
+    for var in ["KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY", "KILN_VERIFY_WRITTEN_REFS"] {
         let out = proc::program(std::env::current_exe().unwrap())
             .args(["wp163_kiln_switch_in_environment_refuses_the_compile", "--exact"])
             .args(["--test-threads=1", "--nocapture"])
@@ -1470,6 +1470,40 @@ fn wp163_kiln_switch_in_environment_refuses_the_compile() {
         assert!(
             out.status.success() && stdout.contains("1 passed"),
             "{var}: the child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn kiln_verify_written_refs_off_values_allow_transform_compile() {
+    const CHILD: &str = "SLIP_KILN_SESSION_WRITTEN_REFS_OFF_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let cmd = transform("written_refs_off", "consteval void transform() {}");
+        let ok = on_stack(&cmd, |opened| opened.is_ok());
+        assert!(ok, "transform compile should succeed when KILN_VERIFY_WRITTEN_REFS is off");
+        return;
+    }
+    for value in [Some("0"), Some(""), Some("yes"), None] {
+        let mut cmd = proc::program(std::env::current_exe().unwrap());
+        cmd.args([
+            "kiln_verify_written_refs_off_values_allow_transform_compile",
+            "--exact",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env_remove("KILN_VERIFY_SUBST_FAILED")
+        .env_remove("KILN_FN_NAMES_VERIFY")
+        .env_remove("KILN_VERIFY_WRITTEN_REFS");
+        if let Some(v) = value {
+            cmd.env("KILN_VERIFY_WRITTEN_REFS", v);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "KILN_VERIFY_WRITTEN_REFS={value:?}: the child failed:\n{stdout}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
     }

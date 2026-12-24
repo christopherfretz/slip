@@ -3238,6 +3238,9 @@ mod split_moving_declarators;
 #[path = "migrate_run/unwritten_roots.rs"]
 mod unwritten_roots;
 
+#[path = "migrate_run/block_scope_names.rs"]
+mod block_scope_names;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
@@ -3415,12 +3418,17 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+#[path = "migrate_run/wp631_friend.rs"]
+mod wp631_friend;
 
 #[path = "migrate_run/wp610_keys.rs"]
 mod wp610_keys;
 
 #[path = "migrate_run/wp610_equal_texts.rs"]
 mod wp610_equal_texts;
+
+#[path = "migrate_run/wp610_many_readers.rs"]
+mod wp610_many_readers;
 
 #[path = "migrate_run/wp623_unedited.rs"]
 mod wp623_unedited;
@@ -3636,3 +3644,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
+
+#[path = "migrate_run/wp526.rs"]
+mod wp526;
+#[path = "migrate_run/wp526_engine.rs"]
+mod wp526_engine;
