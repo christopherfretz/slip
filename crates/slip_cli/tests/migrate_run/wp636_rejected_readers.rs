@@ -100,6 +100,8 @@ namespace legacy { constexpr int only() { return 1; } struct Only { int v = 1; i
 #define TYPE() Only
 ";
 
+const UNRELATED: &str = "inline int unrelated() { return 2; }";
+
 /// `count` functions that each use a macro whose name is lost, and one more.
 fn functions(count: usize) -> String {
     let each: Vec<_> = (0..count).map(|i| format!("int f{i}() {{ return K(); }}\n")).collect();
@@ -130,6 +132,36 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
             assert_eq!(rest, (1..count).map(|i| format!("legacy::f{i}()")).collect());
             assert_eq!(run.side("movers").len(), 1);
             assert_eq!(passes(&run), 3);
+        }
+    }
+}
+
+/// The first error is the one that was reported first, not the one in the file
+/// whose name comes first. `S` loses its base in the header, so its users in
+/// `m.cpp` have errors too. Only `S` stays, whatever the header is called.
+#[test]
+fn wp636_the_first_error_does_not_depend_on_the_name_of_a_file() {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (header, more, moved) in [("a.h", "", 3), ("z.h", "", 3), ("z.h", UNRELATED, 4)] {
+            let owned = format!(
+                "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy {{ struct S : TYPE() {{}}; {more} }}\n"
+            );
+            let last = if more.is_empty() { "" } else { " + legacy::unrelated() - 2" };
+            let main = format!(
+                "#include \"{header}\"
+namespace legacy {{
+int f(S s) {{ return s.v; }}
+int g(S s) {{ return s.v + 1; }}
+int h(S s) {{ return s.v + 2; }}
+}}
+int main() {{ return legacy::f({{}}) + legacy::g({{}}) + legacy::h({{}}){last}; }}
+"
+            );
+            let tag = format!("name-{moved}-{header}");
+            let run = run(&tag, standard, &main, &[(header, &owned), ("dep/dep.h", ONLY)], 6);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::S"], "{tag}");
+            assert_eq!(run.side("movers").len(), moved, "{tag}");
         }
     }
 }
