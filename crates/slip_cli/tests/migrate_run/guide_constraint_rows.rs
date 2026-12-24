@@ -34,6 +34,37 @@ namespace legacy { struct S { int n = 3; }; }
 int main() { legacy::S s; return s.n; }
 ";
 
+/// Other constraints a compiler-made guide can have: the name, and `SMALL` with
+/// that constraint.
+fn forms() -> Vec<(&'static str, String)> {
+    const CONSTRUCTOR: &str = "tuple() requires (dc<E> && ...);";
+    const DEDUCED: &str = "using A = decltype(tuple());";
+    let with = |from: &str, to: &str| {
+        assert_eq!(SMALL.matches(from).count(), 1, "{from}");
+        SMALL.replace(from, to)
+    };
+    let class = SMALL.find("template <class... E>").unwrap()..SMALL.find(DEDUCED).unwrap();
+    let mut aggregate = with(DEDUCED, "using A = decltype(agg{1});");
+    aggregate.replace_range(
+        class,
+        "template <class A, class... C> requires (dc<A> && ... && dc<C>) struct agg { A a; };\n",
+    );
+    vec![
+        ("or", with(CONSTRUCTOR, "tuple() requires (dc<E> || ...);")),
+        ("initial-operand", with(CONSTRUCTOR, "tuple() requires (true && ... && dc<E>);")),
+        // These two find no name that is recorded for the guide's template, so
+        // nothing was unclaimed here before WP-774 either.
+        ("no-pack", with(CONSTRUCTOR, "tuple() requires (dc<int>);")),
+        ("sizeof-pack", with(CONSTRUCTOR, "tuple() requires (sizeof...(E) == 0);")),
+        (
+            "constructor-template",
+            with(CONSTRUCTOR, "template <class... X> tuple(X...) requires (dc<X> && ...);"),
+        ),
+        ("written-guide-beside", with(DEDUCED, &format!("tuple(int) -> tuple<int>;\n{DEDUCED}"))),
+        ("aggregate", aggregate),
+    ]
+}
+
 /// `acme::operator@` is a better match than the global `operator*` when `@` is
 /// `*`, and says no.
 const TUP: &str = "\
@@ -160,6 +191,26 @@ fn a_synthesized_guides_constraint_leaves_only_the_missing_account() {
                     only_the_account(&tag, &summary);
                 }
             }
+        }
+    }
+}
+
+/// Whatever the constraint looks like, the engine refuses for the account
+/// alone, and the ordinary mode publishes the file.
+#[test]
+fn every_form_of_a_guides_constraint_leaves_only_the_missing_account() {
+    for standard in STANDARDS {
+        for (name, source) in forms() {
+            let tag = format!("guide-rows-form-{name}-engine-{standard}");
+            let (summary, patch) = run_and_check_value(&tag, standard, &source, "", ENGINE, 3);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{tag}: {summary:?}");
+            assert!(patch.is_empty(), "{tag}: published\n{patch}");
+            only_the_account(&tag, &summary);
+
+            let tag = format!("guide-rows-form-{name}-ordinary-{standard}");
+            let (summary, patch) = run_and_check_value(&tag, standard, &source, "", ORDINARY, 3);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(!patch.is_empty(), "{tag}: {summary:?}");
         }
     }
 }
