@@ -613,12 +613,7 @@ impl Site {
 }
 
 impl Offers {
-    pub(super) fn propose(
-        &self,
-        proposals: &mut slip_reduce::ladder::Proposals,
-        captured: &BTreeSet<Vec<u8>>,
-    ) {
-        let lift = std::env::var_os("U_KEEP").is_some();
+    pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, texts) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
@@ -648,7 +643,7 @@ impl Offers {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
                     // Throwaway: written first, the full spelling once the
                     // image refutes it. Any other reader's write goes first.
-                    if !lift || readers.values().any(|o| o.original != Stance::Keep) {
+                    if readers.values().any(|o| o.original != Stance::Keep) {
                         continue;
                     }
                     let texts: Vec<_> = offer
@@ -661,11 +656,7 @@ impl Offers {
                         })
                         .filter(|(_, text)| text.len() != (site.hi - site.lo) as usize)
                         .collect();
-                    let first = texts.iter().any(|(_, text)| {
-                        let at = text.windows(2).rposition(|w| w == b"::").map_or(0, |i| i + 2);
-                        captured.contains(&text[at..])
-                    });
-                    if !texts.is_empty() && !first {
+                    if !texts.is_empty() {
                         proposals.later.insert(site.physical());
                     }
                     proposals.add(Proposal {
