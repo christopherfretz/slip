@@ -250,35 +250,67 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
 mod tests {
     use super::*;
 
+    /// A shard with one claim of the golden one, changed to these words.
+    fn claim(stance: Stance, reason: Reason, note: Option<&str>, subject: u8) -> Shard {
+        let raw = include_bytes!("../../../../slip_model/tests/golden/shard-edits.json");
+        let mut shard = Shard::from_json(&slip_model::json::parse(raw).unwrap()).unwrap();
+        let claims = &mut shard.edits.as_mut().unwrap().claims;
+        claims.truncate(1);
+        let claim = &mut claims[0];
+        (claim.stance, claim.reason) = (stance, reason);
+        claim.notes = note.into_iter().map(|note| note.as_bytes().to_vec()).collect();
+        claim.subjects = vec![Digest([subject; 32])];
+        shard
+    }
+
+    /// What the refusals say at the opening of these claims.
+    fn refused(order: [&Shard; 3]) -> Refused {
+        let edits = order[0].edits.as_ref().unwrap();
+        let claim = &edits.claims[0];
+        let mut refusals = Refusals::default();
+        for shard in order {
+            refusals.observe(shard);
+        }
+        let path = &edits.files[claim.file as usize].path;
+        refusals.0.get_mut(path).unwrap().remove(&claim.lo).unwrap()
+    }
+
     /// Spec §2.2, WP-726. What another claim says at an opening is no refusal,
     /// and the reasons of two readers do not depend on their order.
     #[test]
     fn only_a_refusal_says_why_an_opening_is_not_written() {
-        let raw = include_bytes!("../../../../slip_model/tests/golden/shard-edits.json");
-        let shard = Shard::from_json(&slip_model::json::parse(raw).unwrap()).unwrap();
-        let claim = |stance, reason, subject| {
-            let mut shard = shard.clone();
-            let claims = &mut shard.edits.as_mut().unwrap().claims;
-            claims.truncate(1);
-            let claim = &mut claims[0];
-            (claim.stance, claim.reason) = (stance, reason);
-            (claim.notes, claim.subjects) = (vec![], vec![Digest([subject; 32])]);
-            shard
-        };
-        let kept = claim(Stance::Keep, Reason::Crossing, 1);
-        let split = claim(Stance::Refuse, Reason::StayNotHonoured, 2);
-        let body = claim(Stance::Refuse, Reason::MacroBody, 3);
-        let edits = shard.edits.as_ref().unwrap();
-        let first = &edits.claims[0];
-        let path = &edits.files[first.file as usize].path;
+        let kept = claim(Stance::Keep, Reason::Crossing, None, 1);
+        let split = claim(Stance::Refuse, Reason::StayNotHonoured, None, 2);
+        let body = claim(Stance::Refuse, Reason::MacroBody, None, 3);
         for order in [[&kept, &split, &body], [&body, &split, &kept]] {
-            let mut refusals = Refusals::default();
-            for shard in order {
-                refusals.observe(shard);
-            }
-            let refused = &refusals.0[path][&first.lo];
+            let refused = refused(order);
             assert_eq!(refused.why, "macro_body");
             assert_eq!(refused.named, BTreeSet::from([Digest([2; 32]), Digest([3; 32])]));
+        }
+    }
+
+    /// Spec §2.2, WP-726. The certificate's note can name a declaration by its
+    /// number, which another reader or a changed file makes another. The reason
+    /// has only the word before the first bracket or blank.
+    #[test]
+    fn the_reason_of_a_refusal_has_no_number_of_a_declaration() {
+        let word = "anonymous_projection:";
+        for (name, [one, two]) in [
+            (
+                "DirectivePairs",
+                ["(DuplicateDirective(DeclId(17)))", "(OverlappingNominee(DeclId(9)))"],
+            ),
+            ("DirectiveRespelling", ["(PairDirective(DeclId(17)))", "(WrongTarget(DeclId(9)))"]),
+            ("NoEvidence", [" at DeclId(17)", " at DeclId(9)"]),
+        ] {
+            let refusal = |note: &str, subject| {
+                let note = [word, name, note].concat();
+                claim(Stance::Refuse, Reason::StayNotHonoured, Some(&note), subject)
+            };
+            let (one, two) = (refusal(one, 1), refusal(two, 2));
+            for order in [[&one, &one, &one], [&two, &two, &two], [&one, &two, &one]] {
+                assert_eq!(refused(order).why, format!("stay_not_honoured:{word}{name}"));
+            }
         }
     }
 }

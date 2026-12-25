@@ -153,7 +153,7 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 }
 
 pub(super) struct Ran {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) out: String,
 }

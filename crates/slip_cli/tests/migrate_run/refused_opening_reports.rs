@@ -5,6 +5,8 @@ use super::built::gcc;
 use super::refused_openings::{
     ENGINE, End, FN, Files, LADDERS, MASK, ORDINARY, Ran, STANDARDS, header, run,
 };
+use super::wp630_known_base::both_gcc;
+use super::wp636_stays::stays;
 use super::*;
 
 const OTHER: &str = "class Other {\npublic:\n  int o = 2;\n};\n";
@@ -29,6 +31,12 @@ fn one_header() -> Files {
     let main = "int main() { return legacy::Mask().bits + legacy::Other().o; }\n";
     files.push(main_file(&["a.h"], main));
     files
+}
+
+/// How many units move and how many stay.
+fn moves(ran: &Ran) -> [u64; 2] {
+    let census = ran.summary.get("stayer_census").unwrap();
+    ["movers", "stayers"].map(|side| get_u64(census, side).unwrap())
 }
 
 /// Each unit that stays, with its rule in the census.
@@ -138,8 +146,7 @@ fn the_three_modes_can_agree_beside_a_refused_opening() {
             }
             let changed = ["a.h", "frag.h", "kind.h", "m.cpp"];
             assert_eq!(ran.published(&files), changed, "{standard} {mode:?}");
-            let census = ran.summary.get("stayer_census").unwrap();
-            assert_eq!(get_u64(census, "movers"), Some(7), "{standard} {mode:?}");
+            assert_eq!(moves(&ran)[0], 7, "{standard} {mode:?}");
             let overlay = get_str(&ran.summary, "overlay").unwrap();
             changed.map(|name| ran.text(overlay, name))
         });
@@ -173,9 +180,7 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
             let ran = run("operators", &files, standard, mode, gcc.as_slice());
             let at = format!("{standard} {mode:?}");
             assert_eq!((ran.stop(), &ran.published(&files)[..]), end, "{at}");
-            let census = ran.summary.get("stayer_census").unwrap();
-            let sides = ["movers", "stayers"].map(|side| get_u64(census, side).unwrap());
-            assert_eq!(sides, [moved, 6 - moved], "{at}");
+            assert_eq!(moves(&ran), [moved, 6 - moved], "{at}");
             if mode != ORDINARY {
                 assert_eq!(ran.kept(), ["a.h: Mask (stay_not_honoured, named)"], "{at}");
             }
@@ -183,7 +188,124 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
     }
 }
 
-/// Only what the refusals name stays, and the first judgment publishes.
+/// `a.h` cannot be cut and holds `pick` for the first `picks` types of `t.h`,
+/// which nothing calls. `u.h` names a class that stays through a macro of the
+/// dependency, an error in any image that moves its function.
+fn error_elsewhere(picks: usize, types: &str, main: &str) -> Files {
+    let pick = |i| format!("inline int pick(const T{i} &) {{ return 3; }}\n");
+    let picks: String = (0..picks).map(pick).collect();
+    let mut files = header(&[FN, &picks].concat(), true);
+    let kind = "#include \"kind.h\"\n";
+    files[0].1 = files[0].1.replace(kind, &format!("{kind}#include \"t.h\"\n"));
+    let user = "#pragma once\n#include \"made.h\"\n#include \"a.h\"\nnamespace legacy {
+inline int use() { return MADE().n; }\n}\n";
+    let main = format!("int main() {{ return {main} + legacy::use(); }}\n");
+    files.extend([
+        ("../dep/made.h", "#pragma once\n#define MADE() Fn{}\n".into()),
+        ("t.h", format!("#pragma once\nnamespace legacy {{\n{types}}}\n")),
+        ("u.h", user.into()),
+        main_file(&["u.h"], &main),
+    ]);
+    files
+}
+
+/// STATED LIMIT. The engine can publish where the ladders do not. Only it has a
+/// step after a rejection that keeps the unit around an error (`use`).
+#[test]
+fn limit_an_error_elsewhere_ends_the_ladders_and_not_the_engine() {
+    let gcc = both_gcc();
+    let six: String = (0..6).map(|i| format!("struct T{i} {{ int a = {i}; }};\n")).collect();
+    let tied = "struct T0 { int a = 0; };\nstruct T1 { int a = 0; };
+class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; };\n";
+    for (tag, files, moved, stay) in [
+        ("error-six", error_elsewhere(6, &six, "legacy::T1{}.a"), 7, 7),
+        ("error-tied", error_elsewhere(2, tied, "legacy::D0().d + legacy::D1().e"), 5, 3),
+    ] {
+        for standard in STANDARDS {
+            for (mode, sides) in
+                [(ENGINE, [moved, stay]), (LADDERS, [0, moved + stay]), (ORDINARY, [moved, stay])]
+            {
+                let ran = run(tag, &files, standard, mode, &gcc);
+                assert_eq!(moves(&ran), sides, "{tag} {standard} {mode:?}");
+                let all = &["a.h", "kind.h", "m.cpp", "t.h"][..];
+                let changed = if mode == LADDERS { &[] } else { all };
+                assert_eq!(ran.published(&files), changed, "{tag} {standard} {mode:?}");
+                if mode == ENGINE {
+                    let kept = [(vec!["legacy::use()"], "diagnostic", vec!["m.cpp"])];
+                    assert_eq!(stays(&ran.summary), kept, "{tag} {standard}");
+                }
+            }
+        }
+    }
+}
+
+/// STATED LIMIT, and a KNOWN LOSS of this rule with `--site-ladders`. The cut of
+/// `a.h` is refused, so `Mask` stays before the first image. Then verify finds
+/// another meaning of `hb`, which a concept over `Mask` constrains. The finding
+/// names no edit, and the ladders have no step for it. With two passes the rule
+/// is off. The first image does not compile then, the ladders make `cc` and `hb`
+/// stay for the error, and 8 of the 12 units are published, seven of them classes
+/// that have nothing to do with `Mask`. The engine publishes 8 with the rule. The
+/// ordinary mode publishes nothing, with or without this rule.
+#[test]
+fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
+    let each = |text: fn(usize) -> String| (0..6).map(text).collect::<String>();
+    let types = each(|i| format!("struct T{i} {{ int a = {i}; }};\n"));
+    let uses = each(|i| format!(" + legacy::T{i}{{}}.a"));
+    let concept = "template <class T> concept HasBits = requires(T t) { t.bits; };\n";
+    let mut files = header(&[FN, MASK, concept].concat(), true);
+    let main = format!(
+        "int legacy::cc(const Mask &m) {{ return hb(m); }}
+int main() {{ return legacy::cc(legacy::Mask()) - 18{uses} + legacy::Z{{}}.z; }}\n"
+    );
+    let user = "#pragma once\n#include \"a.h\"\n#include \"c.h\"\n#include \"t.h\"
+namespace legacy {\ntemplate <HasBits T> int hb(const T &t) { return t.bits + 5; }\n}\n";
+    let again = "#pragma once\nnamespace legacy {\nclass Mask;\nint cc(const Mask &);\n}\n";
+    let types = format!("{types}struct Z {{ int z = 0; }};\n");
+    files.extend([
+        ("c.h", again.into()),
+        ("t.h", format!("#pragma once\nnamespace legacy {{\n{types}}}\n")),
+        ("x.h", user.into()),
+        main_file(&["x.h"], &main),
+    ]);
+    let gcc = both_gcc();
+    let two = [LADDERS, &["--passes", "2"]].concat();
+    for standard in ["c++20", "c++23"] {
+        for (mode, moved) in [(ENGINE, 8), (LADDERS, 0), (ORDINARY, 0), (&two[..], 8)] {
+            let ran = run("concept", &files, standard, mode, &gcc);
+            assert_eq!(moves(&ran), [moved, 12 - moved], "{standard} {mode:?}");
+            let changed = if moved == 0 { &[][..] } else { &["kind.h", "m.cpp", "t.h"] };
+            assert_eq!(ran.published(&files), changed, "{standard} {mode:?}");
+        }
+    }
+}
+
+/// One macro invocation divides `f`. After that judgment `f` stays, the opening
+/// of `a.h` cannot be cut around it, and `Mask` stays in a second plan of the
+/// rule. The ladders still report the split that they found before that plan.
+#[test]
+fn a_split_found_before_a_plan_of_the_rule_is_still_reported() {
+    let mut files = header(&["int f();\n", MASK].concat(), true);
+    let main = "#define OPEN namespace legacy
+#define BOTH(M) OPEN { int f(); } namespace M { int f() { return 2; } }
+BOTH(legacy)
+namespace legacy { int g(const Mask &m) { return m.bits; } }
+int main() { return legacy::f() + legacy::g(legacy::Mask()); }\n";
+    let named = "#pragma once\nnamespace legacy {\nclass Mask;\nint g(const Mask &);\n}\n";
+    files.extend([("c.h", named.into()), main_file(&["c.h", "a.h"], main)]);
+    let gcc = both_gcc();
+    for standard in STANDARDS {
+        let ran = run("late-split", &files, standard, LADDERS, &gcc);
+        assert_eq!(moves(&ran)[0], 2, "{standard}");
+        let found = wp463_ladders::rows(&ran.summary, "refutations").iter();
+        let found = found.map(|r| (get_str(r, "cause"), get_str(r, "name")));
+        let split = [(Some("split"), Some("legacy::f()"))];
+        assert_eq!(found.collect::<Vec<_>>(), split, "{standard}");
+    }
+}
+
+/// Only what the refusals name stays, and the first judgment publishes. The
+/// explanation of the second plan has a line for each of them.
 fn only_the_named_stay(tag: &str, files: &Files, kept: &str, changed: &[&str]) {
     let gcc = gcc("two refused openings");
     for standard in STANDARDS {
@@ -191,6 +313,16 @@ fn only_the_named_stay(tag: &str, files: &Files, kept: &str, changed: &[&str]) {
             let ran = run(tag, files, standard, mode, gcc.as_slice());
             assert_eq!(ran.kept(), [kept], "{standard} {mode:?}");
             assert_eq!(ran.published(files), changed, "{standard} {mode:?}");
+            let ladders = wp463_ladders::rows(&ran.summary, "rounds")[0].get("site_ladders");
+            let steps = wp463_ladders::rows(ladders.unwrap(), "unwritten_openings");
+            let units = steps.iter().flat_map(|step| wp463_ladders::rows(step, "units"));
+            let lines = units.map(|unit| {
+                let [key, why] = ["key", "reason"].map(|field| get_str(unit, field).unwrap());
+                format!("adopted\t{key}\topening\t0\tunwritten_opening:{why}\tunit")
+            });
+            let explained = fs::read_to_string(ran.root.join("store/pins-explain.2")).unwrap();
+            let adopted = explained.lines().filter(|line| line.starts_with("adopted\t"));
+            assert!(adopted.eq(lines), "{standard} {mode:?}: {explained}");
         }
     }
 }
