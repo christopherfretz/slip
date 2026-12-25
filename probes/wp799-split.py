@@ -1,6 +1,7 @@
 # split.py <rows file> [image prefix]: per judged image, the readers that the comparison released, split by whether their rows lie in emitted code
 # A row's holder is found by the unqualified name of its entity (row name) among the image's emitted symbols, demangled.
 # emitted: a symbol of that very qualified name (template arguments and parameters left out). not emitted: a name, but no symbol of it.
+# differs: not equal on both sides, or on one side only; the lines per reader count these alone
 # no holder: the row has no name to look for. Both of the last two count as NOT emitted; the third is also its own number.
 import sys,json,subprocess,collections,re
 def demangle(names):
@@ -27,16 +28,22 @@ for l in open(sys.argv[1]):
     elif 'held' in r: e['h'].append(r)
     else: e['r'].append(r)
 for (im,rd),e in t.items():
-    c=e['c'] or {}; both=[0,0]; rows=collections.Counter(); kinds=collections.Counter(); bad=collections.Counter()
+    c=e['c'] or {}; both=[0,0]; rows=collections.Counter(); kinds=collections.Counter(); bad=collections.Counter(); strict=[0,0]; per=[]
     for r in e['r']:
         have={plain(x) for x in demangle(r['emitted'])}; have.discard('')
-        need=False
+        need=False; dif=collections.Counter(); what=collections.Counter()
         for f in r['rows']:
             n=plain(f['name'] or ''); w='no holder' if not n else 'emitted' if n in have else 'not emitted'
             rows[w]+=1; kinds[(f['kind'],'equal' if f['equal'] else 'differs')]+=1; need|=w!='emitted'
+            if not f['equal']:
+                dif[w]+=1
+                if w!='emitted': what[(f['kind'],(f['name'] or '-')[:70])]+=1
             if w!='emitted': bad[(w,f['name'][:80],f['file'].split('/')[-1])]+=1
-        both[need]+=1
+        both[need]+=1; strict[any(dif[w] for w in ('not emitted','no holder'))]+=1
+        per.append(f"       {r['reader'].split('/')[-1]}: differing rows {dict(dif)}"+(' '+str(what.most_common(3)) if '-v' in sys.argv else ''))
     print(f"image {im[:12]} round {rd}: compared {c.get('asked')} ({c.get('ms')} ms); released {len(e['r'])} = {both[0]} emitted rows only + {both[1]} also not-emitted rows; rows {dict(rows)}; {dict(kinds)}")
+    print(f"    by DIFFERING rows only: {strict[0]} readers have them in emitted code alone, {strict[1]} also (or only) where nothing is emitted")
+    print('\n'.join(per))
     if e['n']: print('    verify refuses, not asked:',[(r['reader'].split('/')[-1],r['not_asked'][:120]) for r in e['n']][:14])
     same=[r for r in e['h'] if r['held'].startswith('it reads no file')]
     if e['h']: print(f"    held by the comparison {len(e['h'])}, of them {len(same)} that read no changed file and have undecided rows")
