@@ -9081,13 +9081,16 @@ fn wp780_limit_a_use_that_no_object_needs_holds_the_class() {
         ("template-delete", ent, deletes),
         ("inline", ent, "inline void *never() { return new Ent; }\n"),
         ("friend", "Ent() : k(1) {}\n  friend void *never(Ent *) { return new Ent; }", ""),
-        ("virtual", "Ent();\n  virtual void key();\n  virtual ~Ent() {}", ""),
+        ("virtual", "Ent() : k(1) {}\n  virtual ~Ent() {}", ""),
         ("if-false", ent, "void *never() { if (false) return new Ent; return nullptr; }\n"),
         ("generic-lambda", ent, "inline auto never = [](auto) { return new Ent; };\n"),
         ("branch", ent, branch),
     ] {
         let h = placed_only(body, tail);
-        let files = [("h.h", h.as_str()), ("u.cpp", PLACES)];
+        // An object that places a class with a virtual destructor has its vtable.
+        let reads = "#include \"h.h\"\nint f(legacy::Ent &e) { return e.k; }\n";
+        let user = if tag == "virtual" { reads } else { PLACES };
+        let files = [("h.h", h.as_str()), ("u.cpp", user)];
         let stays = ent_stays(&format!("wp780-limit-{tag}"), &files, &[DELETE, NEW]);
         assert_eq!(stays, [true, true], "{tag}");
     }
