@@ -540,3 +540,69 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); if (x > 100) return pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::right_list_twice_23::f(); }
+//== right_list_class_there_17 c++17 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_list_class_there_17 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+struct A { char c; };
+} }
+//-- main.cpp
+#include "../right_list_class_there_17_dep.h"
+namespace llvm::sys { namespace right_list_class_there_17 {
+constexpr int pick(const msys::right_list_class_there_17::A &, long) { return 1; }
+inline int f() { int x = pick(msys::right_list_class_there_17::A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_class_there_17::f(); }
+//== right_list_empty_17 c++17 1 1
+namespace llvm::sys { namespace right_list_empty_17 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int x = pick(A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_empty_17::f(); }
+//== right_list_class_there_20 c++20 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_list_class_there_20 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+struct A { char c; };
+} }
+//-- main.cpp
+#include "../right_list_class_there_20_dep.h"
+namespace llvm::sys { namespace right_list_class_there_20 {
+constexpr int pick(const msys::right_list_class_there_20::A &, long) { return 1; }
+inline int f() { int x = pick(msys::right_list_class_there_20::A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_class_there_20::f(); }
+//== right_list_empty_20 c++20 1 1
+namespace llvm::sys { namespace right_list_empty_20 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int x = pick(A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_empty_20::f(); }
+//== right_list_class_there_23 c++23 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_list_class_there_23 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+struct A { char c; };
+} }
+//-- main.cpp
+#include "../right_list_class_there_23_dep.h"
+namespace llvm::sys { namespace right_list_class_there_23 {
+constexpr int pick(const msys::right_list_class_there_23::A &, long) { return 1; }
+inline int f() { int x = pick(msys::right_list_class_there_23::A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_class_there_23::f(); }
+//== right_list_empty_23 c++23 1 1
+namespace llvm::sys { namespace right_list_empty_23 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int x = pick(A{}, 1); return x; }
+} }
+int main() { return llvm::sys::right_list_empty_23::f(); }
