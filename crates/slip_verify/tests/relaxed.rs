@@ -1605,6 +1605,9 @@ impl Listed {
     }
 }
 
+/// What is broken, how, and the findings then.
+type Break<'a> = (&'a str, &'a dyn Fn(&mut Listed), Vec<(FindingKind, Digest)>);
+
 /// A class and the `static_assert` that it lists are accepted together, under
 /// the assertion's new key, or keep their three findings (WP-782). Each row
 /// breaks one condition.
@@ -1626,7 +1629,6 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
         let side = if after { &mut l.post } else { &mut l.pre };
         side[0] = group(GroupClass::Declared, b"/a.h", units);
     };
-    type Break<'a> = (&'a str, &'a dyn Fn(&mut Listed), Vec<(FindingKind, Digest)>);
     let rows: [Break<'_>; 13] = [
         ("open world", &|l| l.closed_world = false, refused()),
         (

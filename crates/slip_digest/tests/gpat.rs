@@ -2058,7 +2058,7 @@ fn wp782_a_class_has_a_site_for_each_assertion_it_lists() {
     let class = |body: &str| {
         format!("template <class T> struct S {{ {body} static constexpr int v = 7; }};")
     };
-    const FLAG: &str = "template <bool> struct Flag {};";
+    let flag = "template <bool> struct Flag {};";
     // The assertions of the class, its uses, its sites and the rows of each
     // assertion, and whether the images are accepted.
     for (label, body, uses, sites, rows, accepted) in [
@@ -2071,7 +2071,7 @@ fn wp782_a_class_has_a_site_for_each_assertion_it_lists() {
         ("not dependent", "static_assert(1 < 2);", 1, 0, 0, true),
         ("friend type", "friend struct Flag<(T{} < 1)>;", 1, 0, 0, false),
     ] {
-        let dep = format!("namespace acme {{ {FLAG} {} }}", class(body));
+        let dep = format!("namespace acme {{ {flag} {} }}", class(body));
         let uses = ["acme::S<int>::v", "acme::S<short>::v"][..uses].join(" + ");
         let image = |ns: &str| {
             format!("{}\n#include \"dep.h\"\nint use() {{ return 0 + {uses} + 0; }}", owned(ns))
