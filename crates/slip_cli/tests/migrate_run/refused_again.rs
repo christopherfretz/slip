@@ -259,6 +259,68 @@ fn limit_a_right_and_a_wrong_refused_edit_of_one_file_fall_together() {
     patches("again-limit", main, &files, 7, ("base_verified", 5, &stays, &[]));
 }
 
+/// A KNOWN LIMIT, not wanted behaviour. After `first` has to stay, the reader is
+/// rejected for `near` and for the list in `far`. The second try of the edit in
+/// `near` cures that place, but not the reader. It is kept, because no accepted
+/// reader speaks against it. Now `near` is no cause any more, and the error that
+/// is left names no function, so all that the file reads stays. Without the
+/// second try only `near` would stay, and `far` would move. A possible cure is
+/// to keep such a try only if a reader accepts it.
+#[test]
+fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay() {
+    let def = "#ifndef TOK\n#define TOK(X)\n#endif\nTOK(ka)\nTOK(kb)\n#undef TOK\n";
+    let all = "#pragma once\n#include \"kinds.h\"\n#define ID(X) X\n\
+               namespace legacy { inline int first() { return ID(tok::ka); } }\n\
+               namespace legacy { namespace tok { inline int near() { return ka; } } }\n\
+               namespace legacy { inline int far() { using namespace tok; int s = 0;\n\
+               #define TOK(X) s += X + sizeof(#X);\n#include \"kinds.def\"\n return s; } }\n";
+    let main = "#include \"all.h\"\nint main() \
+                { return legacy::tok::near() + legacy::far() + legacy::first(); }\n";
+    let files = [("dep/dep.h", DEP), ("kinds.def", def), ("kinds.h", KINDS), ("all.h", all)];
+    let stays = [
+        "diagnostic: legacy::first()",
+        "diagnostic: use of undeclared identifier 'ka': all that m.cpp reads: \
+         legacy::far(), legacy::tok::near()",
+    ];
+    patches("again-limit-reader", main, &files, 7, ("base_verified", 6, &stays, &[]));
+}
+
+/// A KNOWN LIMIT, not wanted behaviour: the same in a source of its own. All of
+/// it stays, and only `spare` moves. Without the second try `far` would move too.
+#[test]
+fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay_in_a_source() {
+    let all = "#pragma once\n#include \"kinds.h\"\n\
+               namespace app { using legacy::tok::ka; inline int used() { return ka; } }\n\
+               namespace legacy { int far(tok::Kind k); }\n\
+               namespace legacy { namespace tok { int near(); } }\n\
+               namespace legacy { struct First { int m() { return tok::kb; } }; }\n\
+               namespace legacy { inline int spare(int x) { return x; } }\n";
+    let source = "#include \"all.h\"\n\
+                  namespace legacy { int far(tok::Kind k) { using namespace tok; switch (k) {\n\
+                  #define TOK(X) case X: return 2 + X;\n#include \"kinds.def\"\n \
+                  default: return 0; } } }\n\
+                  namespace legacy { namespace tok { int near() { return kb; } } }\n";
+    let main = "#include \"all.h\"\nint main() \
+                { return app::used() + legacy::far(legacy::tok::kb) + legacy::tok::near() \
+                + legacy::First().m() + legacy::spare(1); }\n";
+    let files = [
+        ("dep/dep.h", DEP),
+        ("kinds.def", DEF),
+        ("kinds.h", KINDS),
+        ("all.h", all),
+        ("a.cpp", source),
+    ];
+    let stays = [
+        "diagnostic: legacy::First",
+        "diagnostic: use of undeclared identifier 'ka': all of a.cpp: \
+         legacy::far(legacy::tok::Kind), legacy::tok::near()",
+    ];
+    let end = ("refusal_free", 6, &stays[..], &["all.h", "m.cpp"][..]);
+    for (_, patch) in patches("again-limit-source", main, &files, 6, end) {
+        assert!(patch.contains("+namespace acme { inline int spare(int x)"), "{patch}");
+    }
+}
+
 /// The same text is refused in `d0.def` and right in `h0.h`, so a refusal is
 /// for a place and not only for a text: `u2` moves.
 #[test]
