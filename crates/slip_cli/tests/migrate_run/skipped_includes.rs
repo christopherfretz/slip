@@ -1662,6 +1662,14 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause_open_worl
     });
 }
 
+/// The program with two causes, where the library skips an owned header.
+fn skips_an_owned_header_too() -> Program<'static> {
+    let kit = TRIES_THE_ROOT
+        .map(|(file, text)| (file, text.replace("#include <typeinfo>", "#include \"own/own.h\"")));
+    assert_ne!(kit[1].1, TRIES_THE_ROOT[1].1);
+    under_flag(&kit.each_ref().map(|(file, text)| (*file, text.as_str())), &["-DM=0"])
+}
+
 // What a skipped include of owned code withholds is published in no mode, also
 // where the engine lets units stay and what is left would be accepted (WP-636).
 // - The program above, whose library now skips an owned header. The stay cures
@@ -1672,15 +1680,11 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause_open_worl
 //   either: a skipped include refuses the run and not a file.
 #[test]
 fn a_change_that_a_skipped_include_withholds_is_published_in_no_mode_open_world() {
-    let kit = TRIES_THE_ROOT
-        .map(|(file, text)| (file, text.replace("#include <typeinfo>", "#include \"own/own.h\"")));
-    assert_ne!(kit[1].1, TRIES_THE_ROOT[1].1);
-    let kit = kit.each_ref().map(|(file, text)| (*file, text.as_str()));
     let own = "#include \"dep/dep.h\"\n\
                namespace legacy { static int q() { return lib(); } }\n\
                int t() { return legacy::q(); }\n";
     for (name, program, value) in [
-        ("both-causes", under_flag(&kit, &["-DM=0"]), 40),
+        ("both-causes", skips_an_owned_header_too(), 40),
         ("macro", library(MACRO_OPERAND).full(), 7),
         ("one-reader", optional_part(own), 15),
     ] {
@@ -1698,6 +1702,24 @@ fn a_change_that_a_skipped_include_withholds_is_published_in_no_mode_open_world(
             }
         });
     }
+}
+
+// By default the first of these is published. The image that the engine folds
+// again, where `Info` stays, is judged in the closed world as the first one is:
+// the include is listed and stops nothing.
+#[test]
+fn a_stay_is_judged_in_the_closed_world_too() {
+    skips_an_owned_header_too().every("closed-both-causes", &[], |what, did| {
+        did.is_published(what, (40, 40));
+        assert!(did.text.contains("\nworld: closed\n"), "{what}: {}", did.text);
+        let [row] = named(&did.summary) else { panic!("{what}: {}", did.text) };
+        assert_eq!(get_str(row, "answer"), Some("closed world"), "{what}");
+        if what.contains(ENGINE[0]) {
+            let kept = stays(&did.summary);
+            let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+            assert_eq!(units, &["legacy::Info"], "{what}");
+        }
+    });
 }
 
 // Known limit (`spec/landed/verify/WP-242.md` §6): the name is not found, and

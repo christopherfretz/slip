@@ -1,6 +1,8 @@
 # The first run of the judged engine for each database of derived_rows.rs, with
 # all of its programs: the database, how many readers the first judgment refuses,
 # and the files that are published in the end, by name.
+# The programs of order_unit.txt are three databases: those that skip a group end
+# differently in the open world and in the closed one.
 added 7 argument_variable_same_23.cpp constructor_array_same_23.cpp constructor_inline_same_23.cpp constructor_static_same_23.cpp constructor_thread_local_same_23.cpp constructor_variable_same_23.cpp member_variable_same_23.cpp
 argument 2 decl_same_23_m.cpp member_same_23_m.cpp
 bounds 26 alias_directive_before_same_23_m.cpp argument_directive_before_same_23_m.cpp initialised_directive_before_same_23_m.cpp nested_directive_before_same_23_m.cpp nested_using_before_same_23_m.cpp return_directive_before_same_23_m.cpp
@@ -33,7 +35,9 @@ lost-recorded 44 control_call_23_m.cpp control_member_23_m.cpp control_operand_2
 lost-string 3 control_lost_string_constant.cpp
 not-recorded 14
 one-image 58 control_one_image.cpp
-order 2
+order 1
+order-closed 0 skipped_group_23_m.cpp
+order-open 1
 other-callee 20 control_other_callee.cpp
 outside 16 control_outside_same_name.cpp
 places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_23_m.cpp same_default_member_23_m.cpp same_generic_lambda_23_m.cpp same_member_init_23_m.cpp same_var_tmpl_23_m.cpp

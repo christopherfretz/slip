@@ -425,6 +425,7 @@ fn check_console(root: &Path) {
     let [a, b] = ["a.cpp", "b.cpp"].map(|file| root.join("src").join(file).display().to_string());
     let why = "diagnostic: reference to 'acme' is ambiguous";
     let expected = [
+        "world: closed".to_owned(),
         "judged control: nothing to publish, 1 judgment(s)".to_owned(),
         format!("first rejected {a}: {why}"),
         format!("stays all that {a} reads: 2 mover(s) held back, {why}"),
