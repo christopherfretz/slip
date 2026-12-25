@@ -800,3 +800,51 @@ fn a_place_that_is_not_local_is_held_by_its_own_units() {
 fn a_place_that_no_unit_writes_is_not_held() {
     the_holder_records_the_selection(UNHELD_PLACES);
 }
+
+/// A block-scope function or variable declaration has its type written in the
+/// body of `f`. A parameter in a function type in it has no holder today;
+/// without the test for a block-scope `extern`, or without `text_owner`, the
+/// place is held by `f()`.
+#[test]
+fn zz_a_place_in_a_block_scope_extern_declaration() {
+    the_holder_records_the_selection(&[
+        (
+            "prototype parameter in a block-scope function's parameter",
+            false,
+            "ALT\nint f() { int g(int (*)(char (*)[~A + 9])); return 0; }",
+            Err(NO_UNIT),
+        ),
+        (
+            "prototype parameter in a block-scope extern variable's type",
+            false,
+            "ALT\nint f() { extern int (*x)(char (*)[~A + 9]); return 0; }",
+            Err(NO_UNIT),
+        ),
+    ]);
+}
+
+/// Lambdas that no unit holds and that the text of WP-800 does not name: one is
+/// inside the function `f`.
+#[test]
+fn zz_a_lambda_in_the_enumerator_of_a_local_or_member_enumeration() {
+    the_holder_records_the_selection(&[
+        (
+            "lambda in a local enumerator",
+            false,
+            "ALT\nint f() { enum { X = [] { return ~A; }() }; return X; }",
+            Err(NO_UNIT),
+        ),
+        (
+            "lambda in a member enumerator",
+            false,
+            "ALT\nstruct G { enum { X = [] { return ~A; }() }; };",
+            Err(NO_UNIT),
+        ),
+        (
+            "lambda in a member static_assert",
+            false,
+            "ALT\nstruct G { static_assert([] { return ~A; }() != 0); };",
+            Err(NO_UNIT),
+        ),
+    ]);
+}
