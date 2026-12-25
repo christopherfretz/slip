@@ -159,6 +159,17 @@ it, nor its order against the initialization of variables, nor whether a
 compiler may instantiate it later. Images that agree there can still differ in
 value, so the friend's presence refuses.
 
+**Known limit.** The rule needs the friend in Kiln's record. A variable
+template specialisation, or a static data member of a class template, that
+is no constant and is only named (`template <int I> struct N { static
+inline int m = Inj<I>{}.v; };` and a default member initializer `int h =
+N<1>::m;` that nothing uses) is instantiated by g++ where it is named. Clang
+and Kiln wait for its use (Kiln WP-5674), so the friend has no unit. An image
+that moves the mention behind a reader of the friend then changes the value
+with g++ and not with clang, and the records alone accept it by outcome. The
+objects that g++ makes of the two texts differ, so a comparison of what the
+database's g++ compiles tells them apart.
+
 So each such friend has one more unit (kind `injected_friend`, in the `tu`
 group). Its parent is the friend's own unit, so there is one unit for a
 friend however many specialisations declare it. It is always

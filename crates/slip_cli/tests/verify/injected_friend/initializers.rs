@@ -2,7 +2,7 @@
 //! variable is first named where g++ and clang differ on whether it is
 //! instantiated at once.
 
-use super::{ALL, BACK, Program, SAME, program, refused};
+use super::{ALL, BACK, Program, SAME, by_outcome, program, refused};
 
 const HEAD: &str = "struct Tag { friend constexpr int flag(Tag); };\n\
     template <int I> struct Inj { int v = I; friend constexpr int flag(Tag) { return 1; } };\n\
@@ -114,10 +114,43 @@ pub(super) fn programs() -> Vec<Program> {
     all
 }
 
+/// The variable is no constant and only named: Kiln does not instantiate its
+/// initializer there (WP-5674), as clang, and no record has the friend. In an
+/// `argument-lambda` the variable is used, and the friend is recorded.
+fn unseen(p: &Program) -> bool {
+    p.name == "named-after" || p.name.starts_with("plain-") && !p.name.ends_with("argument-lambda")
+}
+
 #[test]
 fn a_variable_whose_initializer_asks_for_the_class() {
-    let all = programs();
+    let all: Vec<_> = programs().into_iter().filter(|p| !unseen(p)).collect();
     let right = all.iter().filter(|p| p.right()).count();
-    assert_eq!((all.len(), right), (77, 13));
+    assert_eq!((all.len(), right), (42, 0));
     refused("friend-initializers", &all);
+}
+
+/// Known limit, wrong with g++ 13, 14 and 16.1: 50 becomes 7 in 22 of these 35
+/// images, and verify accepts them all by outcome (`spec/digest.md` §2.1a). The
+/// text that names the variable is moved behind the reader of the friend; g++
+/// instantiates the variable where it is named. With clang the values agree.
+/// The other 13 are right.
+#[test]
+fn known_limit_a_variable_that_is_no_constant_is_accepted_by_outcome() {
+    let all: Vec<_> = programs().into_iter().filter(unseen).collect();
+    let right = all.iter().filter(|p| p.right()).count();
+    assert_eq!((all.len(), right), (35, 13));
+    by_outcome("friend-initializers-unseen", &all);
+}
+
+/// The same programs with the order kept, which is right with each compiler.
+#[test]
+fn a_variable_that_is_no_constant_with_the_order_kept() {
+    let kept = |p: Program| {
+        let name = format!("{}-kept", p.name);
+        let (clang, gcc) = ((p.clang.0, p.clang.0), (p.gcc.0, p.gcc.0));
+        program(&name, &p.dep, (&p.pre, None), p.standards, clang, gcc)
+    };
+    let all: Vec<_> = programs().into_iter().filter(unseen).map(kept).collect();
+    assert!(all.len() == 35 && all.iter().all(Program::right));
+    by_outcome("friend-initializers-kept", &all);
 }
