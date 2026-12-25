@@ -36,22 +36,10 @@ indeterminate/Nns/Splice.0	B	S::m	unsupported Nns/Splice; unaccounted spelling/n
 indeterminate/Nns/Splice.0	B	S::m::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
 indeterminate/PatternMemInitId/Ident	A	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
 indeterminate/PatternMemInitId/Ident	B	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
-indeterminate/Reflectee/DataMemberSpec	A	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
-indeterminate/Reflectee/DataMemberSpec	B	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
-indeterminate/Reflectee/DataMemberSpec.0	A	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
-indeterminate/Reflectee/DataMemberSpec.0	B	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
-indeterminate/Scalar/Reflection.alignment	A	value::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/Scalar/Reflection.alignment	B	value::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/Scalar/Reflection.id	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/Scalar/Reflection.id	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/Scalar/Reflection.ty	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/Scalar/Reflection.ty	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
 indeterminate/TypeView/Splice	A	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
 indeterminate/TypeView/Splice	B	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
 indeterminate/TypeView/Splice.operand	A	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
 indeterminate/TypeView/Splice.operand	B	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
-indeterminate/ValueKind/Reflection	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
-indeterminate/ValueKind/Reflection	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
 indeterminate/_/lambda-in-dependent-type	A	Y::m::<operands>	undeclared_local; unsupported operands/dependent-body
 indeterminate/_/lambda-in-dependent-type	B	Y::m::<operands>	undeclared_local; unsupported operands/dependent-body
 indeterminate/_/lambda-in-key	A	template <class> void f(decltype(...))	undeclared_local; unaccounted key/cycle

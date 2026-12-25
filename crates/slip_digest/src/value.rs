@@ -51,9 +51,12 @@ use slip_kiln::kiln::ast::consts::{
     ByteImage, ByteRange, ConstValue, FloatKind, MemberKind, NullKind, PtrBase, Reloc, Scalar,
     UnionMember,
 };
-use slip_kiln::kiln::ast::decl::LetData;
+use slip_kiln::kiln::ast::decl::{DeclKind, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
-use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, StringLitId};
+use slip_kiln::kiln::ast::reflect::Reflectee;
+use slip_kiln::kiln::ast::reflected_entity::ReflectedEntity;
+use slip_kiln::kiln::ast::types::TypeView;
+use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, QualType, ReflectionId, StringLitId};
 use slip_model::Digest;
 
 use crate::Cause;
@@ -61,7 +64,8 @@ use crate::pure::Filter;
 use crate::refs::REF_NONE;
 use crate::stream::{Hashed, Stream};
 use crate::tables::{
-    Decision, Row, float_kind, member_kind, null_kind, ptr_base, string_encoding, value_kind,
+    Decision, Row, float_kind, member_kind, null_kind, ptr_base, reflectee, string_encoding,
+    value_kind,
 };
 use crate::walk::{TOO_DEEP, Walk};
 
@@ -259,12 +263,167 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             s.bool(derived);
             w.write_refs(s, path);
         }
-        Scalar::Reflection { ty: _, id: _, alignment: _ } => {
-            // Reflection and its fields are unsupported (§12). The
-            // tag keeps the stream well formed.
+        // The type is always `std::meta::info`.
+        Scalar::Reflection { ty: _, id, alignment } => {
             variant(s, value_kind::REFLECTION, "ValueKind/Reflection");
+            write_reflection(w, s, id);
+            s.uv(u64::from(alignment));
         }
     }
+}
+
+/// A reflection of an entity with C language linkage that two namespaces
+/// declare ([`write_c_linkage_namespace`]).
+const REFLECTED_C_LINKAGE: Cause = Cause::Unsupported("kiln/reflected-c-linkage");
+
+/// The namespace whose declaration of `entity`, which has C language linkage,
+/// a reflection of it names. Its key has none (digest §3), and Kiln's
+/// reflection holds the first declaration whichever was named, while g++ 16.1
+/// keeps a reflection for each namespace that declares the entity. So the
+/// namespace is written when all declarations are in one, in the view of the
+/// entity's part of it; otherwise the reflection is unsupported. After a move
+/// the new namespace and what stays of the old one have one key, so the
+/// namespaces themselves are compared.
+fn write_c_linkage_namespace(w: &mut Walk<'_>, s: &mut Stream, entity: DeclId) {
+    let ast = w.ast;
+    let mut scopes: Vec<(Option<DeclId>, Vec<u8>)> = Vec::new();
+    for d in w.chain(entity) {
+        let mut around = ast.semantic_parent(d);
+        while let Some(c) = around
+            && !matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            around = ast.semantic_parent(c);
+        }
+        let mut one = Stream::new();
+        let ns = around.filter(|&c| ast.decls.get(c).kind() == DeclKind::Namespace);
+        let ns = ns.map(|ns| ast.primary_context(ns));
+        match ns {
+            Some(ns) => {
+                let (view, cause) = w.c_linkage_ns_view(d, ns);
+                one.uv(1);
+                w.write_ns_in_view(&mut one, ns, view, cause);
+            }
+            None => {
+                one.uv(0);
+            }
+        }
+        s.absorb_stream(&one);
+        scopes.push((ns, one.as_bytes().to_vec()));
+    }
+    scopes.sort();
+    scopes.dedup();
+    if let [(_, scope)] = &scopes[..] {
+        s.raw(scope);
+    } else {
+        s.indeterminate(REFLECTED_C_LINKAGE);
+    }
+}
+
+/// `enum Reflectee` of a reflection. What it designates is the answer of
+/// `Ast::reflected_entity`, never the table's index. A specialization is its
+/// own declaration, so its key says which template it is of.
+fn write_reflection(w: &mut Walk<'_>, s: &mut Stream, id: ReflectionId) {
+    let ast = w.ast;
+    let r = ast.reflections.get(id);
+    variant(s, reflectee::row(&r), reflectee_name(&r));
+    match ast.reflected_entity(id) {
+        ReflectedEntity::Type(q) => write_reflected_type(w, s, q),
+        ReflectedEntity::Entity { entity, template: _ } => {
+            w.write_ref(s, entity);
+            if w.keyed_c_linkage(entity) {
+                write_c_linkage_namespace(w, s, entity);
+            }
+            // No key and no rule has a local entity's name, and a program
+            // can read it (digest §4.3).
+            let local = w.is_local(entity);
+            s.bool(local);
+            if local {
+                crate::local::write_names_around(w, s, entity);
+                w.write_name(s, entity);
+            }
+        }
+        // Unsupported (§10.8): the row's cause is on the unit.
+        ReflectedEntity::Part { .. }
+        | ReflectedEntity::Value(_)
+        | ReflectedEntity::Object(_)
+        | ReflectedEntity::MemberSpec(_)
+        | ReflectedEntity::Null => {}
+    }
+}
+
+/// The cause name of a `Reflectee` row.
+fn reflectee_name(r: &Reflectee) -> &'static str {
+    match r {
+        Reflectee::Null => "Reflectee/Null",
+        Reflectee::Type(_) => "Reflectee/Type",
+        Reflectee::Decl(_) => "Reflectee/Decl",
+        Reflectee::Namespace(_) => "Reflectee/Namespace",
+        Reflectee::NamespaceAlias(_) => "Reflectee/NamespaceAlias",
+        Reflectee::Template(_) => "Reflectee/Template",
+        Reflectee::Value(_) => "Reflectee/Value",
+        Reflectee::Object(_) => "Reflectee/Object",
+        Reflectee::BaseSpec(..) => "Reflectee/BaseSpec",
+        Reflectee::DataMemberSpec(_) => "Reflectee/DataMemberSpec",
+        Reflectee::Annotation(_) => "Reflectee/Annotation",
+        Reflectee::FnParam(..) => "Reflectee/FnParam",
+    }
+}
+
+/// The type a reflection holds (§10.8): the type digest, then the alias it
+/// names, if any, which a type digest leaves out: the alias, or the alias
+/// template and its converted arguments. `^^A` and `^^T` are two reflections
+/// although `A` is `T`. Then the names of local types in it, which a program
+/// can read (digest §4.3).
+fn write_reflected_type(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
+    w.write_type(s, q);
+    crate::local::write_reflected_names(w, s, q);
+    match w.ast.types.view(q.ty()) {
+        TypeView::Typedef { decl, underlying: _ } => {
+            s.uv(1);
+            w.write_ref(s, decl);
+        }
+        TypeView::TemplateSpecialization { name, args, underlying: _, alias: true } => {
+            s.uv(2);
+            w.write_template_name(s, name);
+            w.write_args(s, args);
+        }
+        _ => {
+            s.uv(0);
+        }
+    }
+}
+
+/// A `CXXReflectExpr` (§10.8): the reflection it makes, or, while the operand
+/// is a dependent type, that type with the alias `Ast::type_entity` gives.
+/// A dependent name and an alias template with dependent arguments, which are
+/// not in that answer, are unsupported.
+pub(crate) fn write_reflect_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let ast = w.ast;
+    if let Some(id) = ast.exprs.reflect_value(e) {
+        write_reflection(w, s, id);
+        return;
+    }
+    if ast.exprs.reflect_dependent_name(e).is_some() {
+        s.indeterminate(Cause::Unsupported("ExprNode/CXXReflectExpr.a-name"));
+        return;
+    }
+    let operand = ast.exprs.reflect_operand(e);
+    variant(s, reflectee::row(&operand), reflectee_name(&operand));
+    let Reflectee::Type(q) = operand else {
+        s.indeterminate(Cause::Unaccounted("ExprNode/CXXReflectExpr.a"));
+        return;
+    };
+    let named = ast.type_entity(q).map(|t| t.entity);
+    let kind = named.map(|d| ast.decls.get(d).kind());
+    if matches!(kind, Some(DeclKind::TypeAliasTemplate)) {
+        s.indeterminate(Cause::Unsupported("ExprNode/CXXReflectExpr.a-alias-template"));
+        return;
+    }
+    let alias = named.filter(|_| matches!(kind, Some(DeclKind::Typedef | DeclKind::TypeAlias)));
+    w.write_type(s, q);
+    crate::local::write_reflected_names(w, s, q);
+    s.uv(3);
+    w.write_ref_opt(s, alias);
 }
 
 /// The cause name of a `FloatKind` row.
@@ -590,11 +749,7 @@ pub(crate) const IMPL_NAME_CAUSE: Cause = Cause::Unaccounted("value/source-locat
 /// `source_location_object` placed it (the fields of the definition in
 /// declaration order, beside `RecordLayout::fields`). `None` where `ty`
 /// is no record with a layout and such a field.
-fn impl_field_offset(
-    ast: &slip_kiln::kiln::ast::Ast,
-    ty: slip_kiln::kiln::ast::QualType,
-    name: &str,
-) -> Option<u32> {
+fn impl_field_offset(ast: &slip_kiln::kiln::ast::Ast, ty: QualType, name: &str) -> Option<u32> {
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::types::TypeView;
     let TypeView::Record(d) = ast.types.view(ty.ty()) else { return None };
@@ -1402,6 +1557,7 @@ mod tests {
     };
     use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DeclMisc, NewDecl, Payload};
     use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::reflected_entity::ReflectedEntity;
     use slip_kiln::kiln::ast::strings::StringEncoding;
     use slip_kiln::kiln::ast::types::TypeContext;
     use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, QualType};
@@ -1813,17 +1969,28 @@ mod tests {
         });
     }
 
-    // digest-kinds §8 `ValueKind` `Reflection` (unsupported, §12): the tag
-    // only, and the stream is indeterminate.
+    // digest-kinds §8 `Scalar` `Reflection` and §10.8 `Reflectee`: what is
+    // reflected, then the alignment.
     #[test]
-    fn a_reflection_is_unsupported() {
+    fn a_reflection_by_its_rows() {
         with_walk("template <auto V> struct A;\nA<^^int>* x;\n", "c++26", |w| {
             let v = find(w, |c| matches!(c, ConstValue::Scalar(Scalar::Reflection { .. })))[0];
+            let ConstValue::Scalar(Scalar::Reflection { ty: _, id, alignment }) =
+                w.ast.consts.get(v)
+            else {
+                unreachable!("picked")
+            };
+            let ReflectedEntity::Type(int) = w.ast.reflected_entity(id) else {
+                unreachable!("a type")
+            };
             let got = written(w, v);
             let mut want = Stream::new();
-            want.tag(value_kind::REFLECTION);
+            want.tag(value_kind::REFLECTION).tag(crate::tables::reflectee::TYPE);
+            w.write_type(&mut want, int);
+            // No local name, no alias, the alignment.
+            want.count(0).uv(0).uv(u64::from(alignment));
             assert_eq!(got.as_bytes(), want.as_bytes());
-            assert_eq!(got.cause(), Some(Cause::Unsupported("ValueKind/Reflection")));
+            assert_eq!(got.cause(), None);
         });
     }
 

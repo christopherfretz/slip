@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::decl::{
 };
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
-use slip_kiln::kiln::ast::odr_uses::OdrUseState;
+use slip_kiln::kiln::ast::odr_uses::{OdrUseKind, OdrUseKinds, OdrUseState};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, OdrUsed, OdrUsesFact};
@@ -31,6 +31,8 @@ struct PerFileDefined {
     declared_only_members: BTreeMap<Digest, DeclaredOnlyMember>,
     used: BTreeMap<Digest, String>,
     unknown: BTreeSet<Digest>,
+    /// The keys of `used` with a kind of use other than `ClassAllocation`.
+    other_use: BTreeSet<Digest>,
 }
 
 type DefinitionFactsByFile = BTreeMap<Vec<u8>, (DefinedFact, Option<OdrUsesFact>)>;
@@ -198,10 +200,15 @@ pub(super) fn collect(
         } else {
             continue;
         }
-        match ast.odr_use(d).map(|evidence| evidence.state) {
+        let evidence = ast.odr_use(d);
+        let kinds = evidence.map(|evidence| evidence.kinds);
+        match evidence.map(|evidence| evidence.state) {
             Some(OdrUseState::NotUsed) => {}
             Some(OdrUseState::Used) => {
                 entry.used.entry(key_id).or_insert_with(|| slip_digest::display_name(ast, e));
+                if kinds != Some(OdrUseKinds::of(OdrUseKind::ClassAllocation)) {
+                    entry.other_use.insert(key_id);
+                }
             }
             Some(OdrUseState::Unknown(_)) | None => {
                 entry.unknown.insert(key_id);
@@ -226,10 +233,14 @@ pub(super) fn collect(
             continue;
         }
         let evidence = has_declarations.then(|| {
+            // Before the overlap goes: a key with an unknown declaration may have any use.
+            let only = |key: &&Digest| !acc.other_use.contains(key) && !acc.unknown.contains(key);
+            let class_allocation = acc.used.keys().filter(only).copied().collect();
             acc.unknown.retain(|key| !acc.used.contains_key(key));
             OdrUsesFact {
                 used: acc.used.into_iter().map(|(key, name)| OdrUsed { key, name }).collect(),
                 unknown: acc.unknown.into_iter().collect(),
+                class_allocation,
             }
         });
         let defined = DefinedFact {

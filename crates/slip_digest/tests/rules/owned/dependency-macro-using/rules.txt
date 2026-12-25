@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. A using-declaration at namespace scope that a dependency macro writes in an owned namespace: a member of that namespace, although its name is spelled in dep.h.
+relocate legacy => :: acme

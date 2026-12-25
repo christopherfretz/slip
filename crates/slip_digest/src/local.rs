@@ -1535,13 +1535,24 @@ fn signature_types(w: &Walk<'_>, f: DeclId) -> Vec<QualType> {
 /// types are walked with their sugar, an alias's underlying type and a
 /// type's canonical form included, so it may name more than is printed,
 /// never less.
+pub(crate) fn write_signature_names(w: &mut Walk<'_>, s: &mut Stream, f: DeclId) {
+    let roots = signature_types(w, f);
+    write_names_in(w, s, roots);
+}
+
+/// The names a reflection of type `q` can read, by the walk of
+/// [`write_signature_names`] (digest §4.3 "Names a program reads").
+pub(crate) fn write_reflected_names(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
+    write_names_in(w, s, vec![q]);
+}
+
+/// The names of the named local types and block-scope aliases in `roots`.
 #[allow(
     clippy::many_single_char_names,
-    reason = "the names of digest-kinds: s stream, d declaration, f function, q type"
+    reason = "the names of digest-kinds: s stream, d declaration, q type"
 )]
-pub(crate) fn write_signature_names(w: &mut Walk<'_>, s: &mut Stream, f: DeclId) {
+fn write_names_in(w: &mut Walk<'_>, s: &mut Stream, roots: Vec<QualType>) {
     let ast = w.ast;
-    let roots = signature_types(w, f);
     let mut found: Vec<DeclId> = Vec::new();
     let mut seen: HashSet<QualType> = HashSet::new();
     let mut stack: Vec<QualType> = roots.into_iter().rev().collect();

@@ -1,0 +1,21 @@
+indeterminate Class::v
+indeterminate Class::v::<operands>
+indeterminate dependent<int>()::<definition>
+indeterminate dependent<int>()::<definition>::<operands>
+indeterminate equal()
+indeterminate key
+indeterminate key::<operands>
+indeterminate name()
+indeterminate name()::<operands>
+indeterminate object()
+indeterminate object()::<operands>
+indeterminate other_name()
+indeterminate other_name()::<operands>
+indeterminate q<^^function>
+indeterminate q<^^function>::<definition>
+indeterminate q<^^function>::<value>
+indeterminate q<^^variable>
+indeterminate q<^^variable>::<definition>
+indeterminate q<^^variable>::<value>
+indeterminate template <class> int dependent()
+indeterminate template <class> int dependent()::<operands>

@@ -45,8 +45,9 @@ LLVM corpus targets that provide a whole slice declare the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
-The premise changes verify's comparison and its outcome tier. Raw facts,
-the fold, the stay set and the edits use the same rules.
+The premise changes verify's comparison and its outcome tier, and one rule of
+the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
+other rule of the fold and the edits are the same in both worlds.
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -974,13 +975,15 @@ that reference its blob.
 
 #### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-One row accompanies a kind 2 row with declared-only entities. Its key
-lists are strictly ascending, disjoint, and refer to declarations in
-that kind 2 row. Both may be empty.
+One row accompanies a kind 2 row with declared-only entities. Its lists
+are strictly ascending by key and may be empty. `used` and `unknown` are
+disjoint and refer to declarations in that kind 2 row. `class_allocation`
+(WP-780) holds keys of `used`.
 
 ```
-OdrUsesFact := used:    list<OdrUsed>
-               unknown: list<digest>
+OdrUsesFact := used:             list<OdrUsed>
+               unknown:          list<digest>
+               class_allocation: list<digest>
 OdrUsed     := key:     digest
                name:    str
 ```
@@ -988,6 +991,13 @@ OdrUsed     := key:     digest
 Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
 `Used` includes implicit uses. Its display name is used in the T2 report.
 `Unknown` supplies conservative evidence.
+
+A key is in `class_allocation` if the evidence of every declaration with that
+key in the observer is `Used` with the one kind `ClassAllocation`: the
+definition of a constructor or destructor uses the class's allocation or
+deallocation function, and nothing else does. A row written before WP-780
+ends before this list and does not decode (`Truncated`), and a reader from
+before finds bytes after its end (`Malformed`). Neither is read as the other.
 A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
 declarations continue to use Kiln's emission verdict and take the
 conservative arm when the vtable is emitted elsewhere.
@@ -1898,6 +1908,10 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
+   In a closed world that holds, a declared-only member whose key is in
+   `class_allocation` in every observer that records it as `Used`, and is
+   `Unknown` in none, does not hold its class
+   (`spec/landed/migrate/WP-780.md`).
    Old declaration rows retain their legacy rule when kind 37 is absent.
    The T2 report lists entities with positive ODR-use evidence and no
    observed definition.
@@ -3019,16 +3033,54 @@ part that is not recorded does not hide the rest
 (`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
 
 **Limit: what the recorded parts cannot show.** Without site ladders the image
-is published although the program means something else in three cases, each
+is published although the program means something else in two cases, each
 pinned in `wp609_gate` as known wrong:
 
 - a unit of both images is indeterminate in one of them only. The other has no
   recorded part to compare with, so the whole unit can have changed (WP-667);
 - the changed name is inside the part that is not recorded, as the element type
-  of an array of variable length (WP-644 records it);
-- a reflection (`^^e`) is used only as a template argument. It is recorded
-  neither by entity nor by name, and the program can depend on which
-  specialisation it makes (its static, its address, its type) (WP-691).
+  of an array of variable length (WP-644 records it).
+
+A reflection of a type or of an entity (`^^e`) as a template argument is
+recorded (`digest-kinds.md` §10.8, WP-772), so no mode publishes an image in
+which it makes another specialisation
+(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`). The
+engine leaves the reader in the old namespace and publishes the rest, if
+anything is left.
+
+**Limits: reflections.** Each is pinned in
+`wp609_gate::reflected_template_argument`:
+
+- a function, a variable, a namespace or a template without arguments that has
+  a qualifier in a `^^` (`^^legacy::f`), in a file the run may edit, ends the
+  run: the front end records a reference for the qualifier and none for the
+  name after it. A qualified type has the row, as has the unqualified name of
+  a function, a variable or a template;
+- the moved namespace itself (`^^legacy`) has no row either, so the planned
+  image keeps the name and does not parse;
+- a specialisation of a variable template in the moved namespace
+  (`^^object<int>`) is not moved, since the planned image does not parse. The
+  engine leaves it and what uses it in place; the other modes publish nothing;
+- a type whose qualifier finds a namespace of the destination after the move
+  (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
+  namespace, with a reflection and without: the engine does not offer the
+  spelling `::dep::Class` for a name that has a qualifier already;
+- a reflection of a function or a variable with C language linkage that two
+  namespaces declare is undecided, whether the image is right or wrong: the
+  front end has one reflection for both declarations, g++ 16.1 one for each. The
+  engine and the ladders publish no image that moves the declaration that has
+  it. The ordinary mode publishes it, also when it is wrong, and names the file
+  as not verified. With declarations in one namespace, as those of a system
+  function, it is decided;
+- a reflection of a name that a using-declaration introduces is rejected by the
+  front end, and the run ends. That is right where the using-declarator is not
+  reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
+  loss where only an inline namespace is between (`using v1::cv;`);
+- a reflection substituted into an alias template, a constraint or a partial
+  specialisation has no account of the substitution, which the front end gives
+  for a value. Such a file is accepted by its outcome: every mode publishes the
+  right image, and `slip verify` alone answers `not_verified`
+  (`verify_wrong_images/reflections.rs`).
 
 The summary never leaves such a reader out. `publication.unverified` counts
 them, also in a round whose image is not published. In the last round

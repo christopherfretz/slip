@@ -81,7 +81,7 @@ pub(super) fn assert_gcc13_exits(tag: &str, standard: &str, dir: &Path, expected
     );
 }
 
-fn run_and_check_value(
+pub(super) fn run_and_check_value(
     tag: &str,
     standard: &str,
     main_src: &str,
