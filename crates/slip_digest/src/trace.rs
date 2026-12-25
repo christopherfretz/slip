@@ -71,6 +71,7 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclFlags;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
+use slip_model::differing::RowSites;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
 use slip_model::overlay::Content;
@@ -146,6 +147,9 @@ pub struct Traced {
     /// The second writing panicked: the units not traced before it have
     /// no trace (`spec/verify.md` §6.1, `verify.traces.panicked`).
     pub panicked: bool,
+    /// Where the rows of [`trace_with_sites`]'s `rows` happened, sorted by
+    /// key: one entry for each key that has a unit here.
+    pub sites: Vec<(Digest, RowSites)>,
 }
 
 /// `output` is `digest(input, options)`, byte for byte; `traces` has one
@@ -161,7 +165,19 @@ pub struct Traced {
 /// thread-locals are reset by the unwind (`Armed` and the recorders are
 /// dropped), so a walk on the same thread afterwards records nothing.
 pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Traced {
+    trace_with_sites(input, options, keys, &[])
+}
+
+/// [`trace`], and on the same walk where each row whose key is in `rows`
+/// (sorted, no duplicates) happened (`sites.rs`, WP-799).
+pub fn trace_with_sites(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    keys: &[Digest],
+    rows: &[Digest],
+) -> Traced {
     crate::walk::run_with(input, options, |w, written, output| {
+        let sites = crate::sites::sites(w, written, rows);
         let mut traces = Vec::new();
         // Deliberate catch (`spec/verify.md` §6.1 `verify.traces.panicked`):
         // record a trace-pass panic in `Traced::panicked` without discarding
@@ -173,7 +189,7 @@ pub fn trace(input: &Input<'_>, options: &Options<'_>, keys: &[Digest]) -> Trace
         // Stable: of one key and digest, the first written is kept.
         traces.sort_by_key(|t| (t.key, t.digest));
         traces.dedup_by(|b, a| a.key == b.key && a.digest == b.digest);
-        Traced { output, traces, panicked }
+        Traced { output, traces, panicked, sites }
     })
 }
 
