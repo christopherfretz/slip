@@ -41,30 +41,6 @@ fn differs(source: &Pair, image: &Pair) -> bool {
     true
 }
 
-/// `text` with `edit` made of each line that names a slot, given its number
-/// among them.
-fn edited(text: &Pair, edit: impl Fn(usize, &str) -> String) -> Pair {
-    let named = named(&text[0], &text[1]).unwrap();
-    let mut n = 0;
-    let mut out = Pair::default();
-    for (line, names) in named {
-        let mut line = line.to_owned();
-        if names.split(',').any(|name| name.trim() == SPILLED) && line.contains("(%rsp") {
-            line = edit(n, &line);
-            n += 1;
-        }
-        out[0].extend([&line, "\n"]);
-        out[1].extend([&line, "\t#", names, "\n"]);
-    }
-    out
-}
-
-/// `line` with the slots at `a` and `b` exchanged.
-fn exchanged(line: &str, a: &str, b: &str) -> String {
-    let (a, b) = (format!("{a}(%rsp)"), format!("{b}(%rsp)"));
-    if line.contains(&a) { line.replace(&a, &b) } else { line.replace(&b, &a) }
-}
-
 /// A function by hand. What stands behind `#` in a line are the names of its
 /// operands.
 fn by_hand(lines: &[&str]) -> Pair {
@@ -431,6 +407,30 @@ void f() {
 }
 ";
     const STANDARDS: [&str; 2] = ["-std=c++17", "-std=c++23"];
+
+    /// `text` with `edit` made of each line that names a slot, given its number
+    /// among them.
+    fn edited(text: &Pair, edit: impl Fn(usize, &str) -> String) -> Pair {
+        let named = named(&text[0], &text[1]).unwrap();
+        let mut n = 0;
+        let mut out = Pair::default();
+        for (line, names) in named {
+            let mut line = line.to_owned();
+            if names.split(',').any(|name| name.trim() == SPILLED) && line.contains("(%rsp") {
+                line = edit(n, &line);
+                n += 1;
+            }
+            out[0].extend([&line, "\n"]);
+            out[1].extend([&line, "\t#", names, "\n"]);
+        }
+        out
+    }
+
+    /// `line` with the slots at `a` and `b` exchanged.
+    fn exchanged(line: &str, a: &str, b: &str) -> String {
+        let (a, b) = (format!("{a}(%rsp)"), format!("{b}(%rsp)"));
+        if line.contains(&a) { line.replace(&a, &b) } else { line.replace(&b, &a) }
+    }
 
     /// Each text of a program without and with the names.
     fn compiled(gcc: &str, name: &str, flags: &[&str], programs: &[String]) -> Vec<Pair> {

@@ -3,7 +3,7 @@ use std::path::Path;
 use slip_model::keys::KeyKind;
 
 use super::super::names::Entity;
-use super::super::tests::{functions, known_gccs, observer, scratch, script, write};
+use super::super::tests::{functions, observer, scratch, script, write};
 use super::*;
 
 fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
@@ -355,6 +355,8 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
+    use super::super::tests::known_gccs;
+
     let both = "use(&legacy::v7); use(&legacy::v8);";
     let program = |last: &str| {
         let each: String =
