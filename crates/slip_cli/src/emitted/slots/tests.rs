@@ -405,6 +405,84 @@ fn wp713_names_come_from_the_compiler_only() {
     assert_eq!(marked(&plain, &source), marked(&plain, &verbose));
 }
 
+/// §3: a slot is as wide as the instruction that uses it. Taken for less, each
+/// of these would leave a part of the first slot for a second one, and the
+/// image that reads the part of the other slot would be equal.
+#[test]
+fn wp713_each_width_is_the_one_of_the_instruction() {
+    let (byte, long, quad) =
+        (["movzbl", "movb", "%al"], ["movl", "movl", "%eax"], ["movq", "movq", "%rax"]);
+    for (whole, [load, store, reg], part, other) in [
+        ("movzwl\t0(%rsp), %ecx\t# %sfp,", byte, 1, 8),
+        ("movd\t%xmm0, 0(%rsp)\t# t, %sfp", byte, 1, 8),
+        ("movss\t%xmm0, 0(%rsp)\t# t, %sfp", byte, 1, 8),
+        ("movl\t%ecx, 0(%rsp)\t# t, %sfp", byte, 1, 8),
+        ("call\t*0(%rsp)\t# %sfp", byte, 1, 8),
+        ("movsd\t%xmm0, 0(%rsp)\t# t, %sfp", long, 4, 8),
+        ("vmovdqa\t%ymm0, 0(%rsp)\t# t, %sfp", quad, 16, 32),
+        ("vmovdqa64\t%zmm0, 0(%rsp)\t# t, %sfp", quad, 32, 64),
+        // Not known: `t` is ten bytes.
+        ("fstpt\t0(%rsp)\t# %sfp", byte, 1, 16),
+        ("fstpl\t0(%rsp)\t# %sfp", long, 4, 8),
+    ] {
+        let text = |a: i32, b: i32| {
+            framed(&[
+                &format!("\t{whole}"),
+                &format!("\t{load}\t{a}(%rsp), %edi\t# %sfp,"),
+                &format!("\t{store}\t{reg}, {b}(%rsp)\t# u, %sfp"),
+                &format!("\t{load}\t{b}(%rsp), %esi\t# %sfp,"),
+            ])
+        };
+        assert!(differs(&text(part, other), &text(other, part)), "{whole}");
+    }
+}
+
+/// §3: what else has to hold for two slots to be exchanged: one name for each
+/// operand, behind a `#`, no address of the frame, the end of the widest part,
+/// and a place that the same function has in the source.
+#[test]
+fn wp713_each_condition_of_an_exchange_is_needed() {
+    let swap = |more: &[&str], load: &str| {
+        [[0, 16], [16, 0]].map(|[a, b]| {
+            let lines = [
+                format!("\tmovaps\t%xmm0, {a}(%rsp)\t# t, %sfp"),
+                format!("\tmovaps\t%xmm1, {b}(%rsp)\t# u, %sfp"),
+                format!("\tmovl\t{}(%rsp), %edi\t# {load}", a + 4),
+                format!("\tmovl\t{}(%rsp), %esi\t# {load}", b + 4),
+            ];
+            framed(&[&lines.iter().map(|l| &**l).collect::<Vec<_>>()[..], more].concat())
+        })
+    };
+    let [source, image] = swap(&[], "%sfp,");
+    assert_eq!(verdict(&source, &image), Verdict::Equal);
+    // Behind the part that is read last, and the address of the first.
+    for more in [&["\tmovl\t$1, 12(%rsp)\t#, a"][..], &["\tmovq\t%rsp, %rdi\t#,"]] {
+        let [source, image] = swap(more, "%sfp,");
+        assert!(differs(&source, &image), "{more:?}");
+    }
+    // One name for two operands.
+    let [source, image] = swap(&[], "%sfp");
+    assert!(differs(&source, &image));
+    // The names of another instruction.
+    let [source, image] = swap(&["\tcall\t_Z1gv\t#"], "%sfp,");
+    let other = |[plain, names]: Pair| [plain.replace("_Z1gv", "_Z1g"), names];
+    assert!(differs(&other(source), &other(image)));
+    // A place that only another function of the source has.
+    let text = |name: &str, [a, b]: [i32; 2]| {
+        framed(&[
+            &format!("\tmovq\t%rax, {a}(%rsp)\t# t, %sfp"),
+            &format!("\tmovq\t%rdx, {b}(%rsp)\t# u, %sfp"),
+            &format!("\tmovq\t{a}(%rsp), %rdi\t# %sfp,"),
+        ])
+        .map(|text| text.replace("_Z1fv", name))
+    };
+    let both = |f, g| {
+        let ([p, v], [q, w]) = (text("_Z1fv", f), text("_Z1gv", g));
+        [p + &q, v + &w]
+    };
+    assert!(differs(&both([8, 16], [8, 24]), &both([8, 24], [8, 16])));
+}
+
 /// §3: the marks of a slot are read only in a text that got them here. In any
 /// other one they are characters like all others and hide nothing.
 #[test]
