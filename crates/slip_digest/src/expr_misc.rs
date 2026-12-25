@@ -650,7 +650,8 @@ pub(crate) fn cxx_typeid_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 // Traits.
 
 /// `UnaryExprOrTypeTraitExpr`: the flag word (`bits-arg-is-type`), `aux`
-/// (`TraitKind`), then `a-type` or `a-expr`.
+/// (`TraitKind`), `b` (the alignment an `alignof` keeps), then `a-type` or
+/// `a-expr`.
 pub(crate) fn unary_expr_or_type_trait_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = node(w, e);
     check_bits(
@@ -666,6 +667,7 @@ pub(crate) fn unary_expr_or_type_trait_expr(w: &mut Walk<'_>, s: &mut Stream, e:
         TraitKind::from_u8(n.aux).map(|k| trait_kind::row(&k)),
         Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.aux"),
     );
+    s.uv(u64::from(n.b));
     if is_type {
         type_word(w, s, n.a, Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.a-type"));
     } else {

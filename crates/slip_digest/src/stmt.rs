@@ -27,7 +27,7 @@ use slip_kiln::kiln::ast::{DeclId, ExprId, ListId, RawId, StmtId, StringLitId};
 use crate::Cause;
 use crate::expr;
 use crate::stream::{FlagWord, Stream};
-use crate::tables::{contract_kind, expansion_form, if_kind, stmt_kind, walk_row};
+use crate::tables::{contract_kind, expansion_count, expansion_form, if_kind, stmt_kind, walk_row};
 use crate::walk::{NodeRef, TOO_DEEP, Walk, WorkStack};
 
 /// `child`: the statement `st`, walked here (§6).
@@ -391,8 +391,18 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
     s.tag(expansion_form::row(&ExpansionForm::from_aux(aux)));
     s.flags(FlagWord::new().bit(aux & ExpansionForm::EXPANDED != 0));
     s.uv(u64::from(b));
-    let &ExpansionData { init, decl, exprs, range_init, body, prelude, expansions, colon: _ } =
-        w.ast.stmts.expansion_data(st);
+    let &ExpansionData {
+        init,
+        decl,
+        exprs,
+        range_init,
+        body,
+        prelude,
+        expansions,
+        count,
+        count_form,
+        colon: _,
+    } = w.ast.stmts.expansion_data(st);
     child_opt(w, s, init);
     crate::local::write_decl(w, s, decl);
     let es: Vec<ExprId> = list_of(w, s, exprs, Cause::Unaccounted("ExpansionData/exprs"));
@@ -403,6 +413,11 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
     children(w, s, &pre);
     let exp = stmt_list_of(w, s, expansions, Cause::Unaccounted("ExpansionData/expansions"));
     children(w, s, &exp);
+    // What the statement's count was made of (Kiln WP-5619): only these
+    // name the `end`, `-`, `++`, `!=` and `+` that it selected.
+    s.tag(expansion_count::row(&count_form));
+    let probes: Vec<ExprId> = list_of(w, s, count, Cause::Unaccounted("ExpansionData/count"));
+    expr::children(w, s, &probes);
 }
 
 /// `CoroutineBodyStmt.a`: `record CoroutineBodyData`. `promise_stmt` is

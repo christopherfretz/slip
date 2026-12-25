@@ -407,7 +407,9 @@ fn rebuild_var_spec(spec: VarSpec) -> VarSpec {
         .with_exception_var(spec.is_exception_var())
         .with_cxx_for_range(spec.is_cxx_for_range())
         .with_inline_implied(spec.is_inline_implied())
-        // `0-placeholder` (`out`, Kiln WP-3583): accounted for, not written.
+        // `0-retired` (`out`, Kiln WP-5619) and `0-placeholder` (`out`, Kiln
+        // WP-3583): accounted for, not written.
+        .with_retired(spec.is_retired())
         .with_placeholder(spec.placeholder())
 }
 

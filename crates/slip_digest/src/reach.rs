@@ -1072,6 +1072,11 @@ impl ExprOwnerMap {
         {
             self.walk_expr(ast, d, cold_e);
         }
+        for l in ast.eval_loops(d).into_iter().flatten() {
+            for e in [l.begin, l.end, l.cond, l.inc, l.elem] {
+                self.walk_expr(ast, d, e);
+            }
+        }
         if let FriendFormAnswer::Row(v) = ast.friend_form(d) {
             for h in v.heads() {
                 self.walk_head(ast, d, h, 0);
@@ -1360,6 +1365,9 @@ impl ExprOwnerMap {
                 stack.push(data.body);
                 stack.extend(ast.lists.iter::<StmtId>(data.prelude));
                 stack.extend(ast.lists.iter::<StmtId>(data.expansions));
+                for e in ast.lists.iter::<ExprId>(data.count) {
+                    self.walk_expr(ast, d, e);
+                }
             }
             StmtKind::CoroutineBodyStmt => {
                 let data = ast.stmts.coroutine_body(st);

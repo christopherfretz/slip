@@ -2793,6 +2793,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-cxx-for-range` | flag | in | bit |  |
 | `0-inline-implied` | flag | in | bit | as `0-inline` |
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
+| `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
 | `0-static-init-fact` | flag | out | - | bits 16-23: the static-initialization fact (`Ast::static_init_fact`, Kiln WP-3650, `kiln_ast/src/decl.rs:1047`, `:1132`): recorded only when `FrontEndOptions::static_init_facts` / `-fkiln-static-init-facts` is on, which Slip keeps off (`slip_kiln::check::not_modelled`), so these bits are always 0 (`rebuild_var_spec` leaves them unaccounted so any set bit flags `VarSpec/0`) |
 
 ### `kiln_ast::decl::VarStorage`
@@ -3290,6 +3291,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `key_function` | entity | demand | - | §11.5 |
 | `dtor_delete` | entity | demand | - | §11.5 |
 | `dtor_delete_this` | child | demand | - | §11.5 |
+| `eval_loops` | child | demand | - | §11.1, property 9 |
 | `record_pack` | value | in | uv? |  |
 | `contracts` | child | in | child* | the function's contract assertions, in order |
 | `asm_label` | name | in | string? |  |
@@ -3670,7 +3672,20 @@ Both the pattern parts and, once expanded, the expansions are written.
 | `body` | child | in | child |  |
 | `prelude` | child | in | child* |  |
 | `expansions` | child | in | child* |  |
+| `count_form` | flag | in | enum ExpansionCount |  |
+| `count` | child | in | child* | what the number of elements was computed from (Kiln WP-5619): the `end-expr`, `begin - begin`, `++b` and, by `count_form`, the comparisons. The functions they select are named nowhere else |
 | `colon` | location | out | - |  |
+
+### `kiln_ast::stmt::ExpansionCount`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `None` | flag | in | tag 1 | a pattern, or a statement that is not iterating |
+| `Difference` | flag | in | tag 2 |  |
+| `Compared` | flag | in | tag 3 |  |
+| `ComparedIter` | flag | in | tag 4 |  |
 
 ### `kiln_ast::stmt::CoroutineBodyData`
 
@@ -4126,6 +4141,7 @@ Rules the rows refer to:
 | `CStyleCastExpr.aux` | flag | in | enum CastKind |  |
 | `CStyleCastExpr.a` | child | in | child |  |
 | `CStyleCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
+| `CXXFunctionalCastExpr.bits-elided-list` | flag | in | bit | bit 4: `T{y}` whose element is the object itself, which is another expression than `T(y)` (Kiln WP-6087) |
 | `CXXFunctionalCastExpr.aux` | flag | in | enum CastKind |  |
 | `CXXFunctionalCastExpr.a` | child | in | child |  |
 | `CXXFunctionalCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
@@ -4207,6 +4223,7 @@ Rules the rows refer to:
 | `CXXTypeidExpr.a` | child | in | enum TypeidOperand |  |
 | `UnaryExprOrTypeTraitExpr.bits-arg-is-type` | flag | in | bit | bit 4 |
 | `UnaryExprOrTypeTraitExpr.aux` | flag | in | enum TraitKind |  |
+| `UnaryExprOrTypeTraitExpr.b` | value | in | uv | log2 + 1 of the alignment an `alignof` of an enumeration not defined yet keeps, else 0 (Kiln WP-5906) |
 | `UnaryExprOrTypeTraitExpr.a-type` | type | in | type | when the operand is a type |
 | `UnaryExprOrTypeTraitExpr.a-expr` | child | in | child | when it is not |
 | `TypeTraitExpr.aux` | flag | in | enum TypeTrait |  |
@@ -7522,6 +7539,7 @@ The numbers are Slip's own and are never reused.
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
 | 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
+| 9 | `eval_loops` | a specialisation of a metafunction that iterates a range argument | `child*`: for each range-based `for` of the body Kiln made to evaluate a call, `begin`, `end`, `!=`, `++` and `*` as selected (`Ast::eval_loops`, Kiln WP-5619) |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as

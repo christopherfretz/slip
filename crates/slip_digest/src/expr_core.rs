@@ -5,8 +5,8 @@
 
 use slip_kiln::kiln::abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use slip_kiln::kiln::ast::expr::{
-    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprFlags, NonOdrUse, Radix, StorageDuration,
-    StringKind, UnaryOp,
+    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprFlags, ExprKind, NonOdrUse, Radix,
+    StorageDuration, StringKind, UnaryOp,
 };
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -462,7 +462,8 @@ pub(crate) fn operator_call(w: &Walk<'_>, s: &mut Stream, n: &Node, out: &mut Ve
 // Casts.
 
 /// A cast: for an `ImplicitCastExpr` the flag word
-/// (`part-of-explicit-cast`), then `aux` (`CastKind`), `a` the operand,
+/// (`part-of-explicit-cast`), for a `CXXFunctionalCastExpr` the flag word
+/// (`elided-list`), then `aux` (`CastKind`), `a` the operand,
 /// `b` the base path (`type*`).
 pub(crate) fn cast(s: &mut Stream, n: &Node, implicit: bool, out: &mut Vec<Item>) {
     if implicit {
@@ -473,6 +474,14 @@ pub(crate) fn cast(s: &mut Stream, n: &Node, implicit: bool, out: &mut Vec<Item>
             Cause::Unaccounted("ExprNode/ImplicitCastExpr.bits"),
         );
         out.push(Item::Flags(FlagWord::new().bit(has(n, ExprFlags::PART_OF_EXPLICIT_CAST))));
+    } else if n.kind == ExprKind::CXXFunctionalCastExpr {
+        check_bits(
+            s,
+            n,
+            bit(ExprFlags::ELIDED_LIST),
+            Cause::Unaccounted("ExprNode/CXXFunctionalCastExpr.bits"),
+        );
+        out.push(Item::Flags(FlagWord::new().bit(has(n, ExprFlags::ELIDED_LIST))));
     } else {
         check_bits(s, n, 0, Cause::Unaccounted("ExprNode/cast.bits"));
     }

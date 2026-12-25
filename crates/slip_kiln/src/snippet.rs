@@ -1325,6 +1325,12 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses_off,
         drain_inst_chains,
         no_ns_layout,
+        launcher,
+        gcc_ignored_options,
+        gcc_ignored_words,
+        dump_key_entities,
+        omit_completion_places,
+        input_files,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1493,6 +1499,19 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // (`no_ns_layout`, documented in Kiln as not a command-line option).
         drain_inst_chains,
         no_ns_layout,
+        // Kiln WP-5681 / WP-6144: a compiler launcher, and the options that Kiln
+        // ignores for a GCC driver. The program `kiln` has neither.
+        launcher,
+        gcc_ignored_options,
+        gcc_ignored_words,
+        // Kiln WP-5745: a dump of the substitution keys with skipped places
+        // (`-fkiln-dump-key-entities`), and a hidden switch that leaves places
+        // out of the recorded table.
+        dump_key_entities,
+        omit_completion_places,
+        // Kiln WP-6287: the inputs that no output may be, set by the driver
+        // (no command-line option).
+        input_files,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1906,6 +1925,9 @@ mod tests {
             ("-fkiln-dump-selection-coverage", "dump_selection_coverage"),
             ("-fkiln-dump-deduction-inputs", "dump_deduction_inputs"),
             ("-fkiln-dump-odr-uses", "odr_uses"),
+            // Kiln WP-5745's dump also turns the table's own dump on.
+            ("-fkiln-dump-key-entities", "dump_written_refs"),
+            ("-fkiln-omit-completion-places-for-testing", "omit_completion_places"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);
             assert_eq!(io_change(&base, &actual), Some(field), "{arg}");

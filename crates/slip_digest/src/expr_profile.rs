@@ -891,6 +891,10 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         | K::CXXDynamicCastExpr
         | K::BuiltinBitCastExpr => {
             tag(s, k);
+            // `T{y}` and `T(y)` are two expressions (Kiln WP-6087).
+            if k == K::CXXFunctionalCastExpr {
+                s.bool(n.has(ExprFlags::ELIDED_LIST));
+            }
             aux_tag(s, CastKind::from_u8(aux).map(|c| cast_kind::row(&c)), "profile/cast.aux");
             s.tag(value_category::row(&n.value_category()));
             w.write_type(s, n.ty());

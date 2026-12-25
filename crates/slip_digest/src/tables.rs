@@ -107,6 +107,7 @@ pub(crate) mod property {
     pub(crate) const INHERITED_CONSTRUCTOR: u32 = 6;
     pub(crate) const DEFAULT_IMMEDIATES: u32 = 7;
     pub(crate) const DEFINITION: u32 = 8;
+    pub(crate) const EVAL_LOOPS: u32 = 9;
 }
 
 /// §1.7 the rows of the walk.
@@ -1703,6 +1704,7 @@ pub(crate) mod var_spec {
         ("0-cxx-for-range", Decision::In),
         ("0-inline-implied", Decision::In),
         ("0-placeholder", Decision::Out),
+        ("0-retired", Decision::Out),
         ("0-static-init-fact", Decision::Out),
     ];
 }
@@ -2216,6 +2218,7 @@ pub(crate) mod cold_decl_data {
         ("key_function", Decision::Demand),
         ("dtor_delete", Decision::Demand),
         ("dtor_delete_this", Decision::Demand),
+        ("eval_loops", Decision::Demand),
         ("record_pack", Decision::In),
         ("contracts", Decision::In),
         ("asm_label", Decision::In),
@@ -2611,8 +2614,29 @@ pub(crate) mod expansion_data {
         ("body", Decision::In),
         ("prelude", Decision::In),
         ("expansions", Decision::In),
+        ("count_form", Decision::In),
+        ("count", Decision::In),
         ("colon", Decision::Out),
     ];
+}
+
+/// `kiln_ast::stmt::ExpansionCount`.
+pub(crate) mod expansion_count {
+    use super::{Decision, Row, kiln};
+
+    pub(crate) const NONE: Row = Row { tag: 1, decision: Decision::In };
+    pub(crate) const DIFFERENCE: Row = Row { tag: 2, decision: Decision::In };
+    pub(crate) const COMPARED: Row = Row { tag: 3, decision: Decision::In };
+    pub(crate) const COMPARED_ITER: Row = Row { tag: 4, decision: Decision::In };
+
+    pub(crate) fn row(v: &kiln::ast::stmt::ExpansionCount) -> Row {
+        match v {
+            kiln::ast::stmt::ExpansionCount::None => NONE,
+            kiln::ast::stmt::ExpansionCount::Difference => DIFFERENCE,
+            kiln::ast::stmt::ExpansionCount::Compared => COMPARED,
+            kiln::ast::stmt::ExpansionCount::ComparedIter => COMPARED_ITER,
+        }
+    }
 }
 
 /// `kiln_ast::stmt::CoroutineBodyData`.
@@ -3151,6 +3175,7 @@ pub(crate) mod expr_node {
         ("CStyleCastExpr.aux", Decision::In),
         ("CStyleCastExpr.a", Decision::In),
         ("CStyleCastExpr.b", Decision::In),
+        ("CXXFunctionalCastExpr.bits-elided-list", Decision::In),
         ("CXXFunctionalCastExpr.aux", Decision::In),
         ("CXXFunctionalCastExpr.a", Decision::In),
         ("CXXFunctionalCastExpr.b", Decision::In),
@@ -3232,6 +3257,7 @@ pub(crate) mod expr_node {
         ("CXXTypeidExpr.a", Decision::In),
         ("UnaryExprOrTypeTraitExpr.bits-arg-is-type", Decision::In),
         ("UnaryExprOrTypeTraitExpr.aux", Decision::In),
+        ("UnaryExprOrTypeTraitExpr.b", Decision::In),
         ("UnaryExprOrTypeTraitExpr.a-type", Decision::In),
         ("UnaryExprOrTypeTraitExpr.a-expr", Decision::In),
         ("TypeTraitExpr.aux", Decision::In),
@@ -6691,9 +6717,9 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::Loc>, 0x961f
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::symbol::Symbol>, 0x606a_dfbd_bb9a_cf74);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::oper_lookup::OperSetId>, 0x546e_0ae1_32fc_5262);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::stmt::ContractSite>, 0x9dfd_ba51_15ad_9f92);
-pin!(kiln::ast::decl::ColdDeclData, 0xbb4a_607b_bc91_84de);
+pin!(kiln::ast::decl::ColdDeclData, 0x3436_0deb_bbab_7cf5);
 pin!(kiln::ast::decl::SubstFailedKind, 0x0f5d_3a9f_227b_348b);
-pin!(kiln::ast::decl::DeclArena, 0x1020_bb44_ef3f_c5c9);
+pin!(kiln::ast::decl::DeclArena, 0x1038_7c2c_de57_837f);
 pin!(kiln::ast::journal::Journal<(u32, u32)>, 0x8477_87e4_b631_299d);
 pin!(kiln::ast::journal::Journal<kiln::ast::ids::DeclId>, 0x1664_736a_fc45_fedd);
 pin!(kiln::ast::redecl::RedeclGroup, 0xdcb6_beb1_06bc_57f4);
@@ -6710,14 +6736,15 @@ pin!(kiln::ast::stmt::CaseData, 0xac07_9c08_f5de_d5dd);
 pin!(kiln::ast::stmt::LoopData, 0xbd93_5650_67e2_747a);
 pin!(kiln::ast::stmt::RangeForData, 0x08ee_cc4c_f5f5_24ca);
 pin!(kiln::ast::stmt::ExpansionForm, 0xe9b5_9368_6b78_97fc);
-pin!(kiln::ast::stmt::ExpansionData, 0xb278_236e_8bf9_0cde);
+pin!(kiln::ast::stmt::ExpansionData, 0xb2f7_0e4b_520d_d531);
+pin!(kiln::ast::stmt::ExpansionCount, 0x7157_1a26_9692_104c);
 pin!(kiln::ast::stmt::CoroutineBodyData, 0x8cba_efb4_7c59_e749);
 pin!(kiln::ast::stmt::AsmOperand, 0xda14_02b5_0497_25da);
 pin!(kiln::ast::stmt::AsmData, 0xcdf3_35ee_80b2_eff0);
 pin!(kiln::ast::stmt::ContractKind, 0x7af6_5876_bb2d_38b4);
 pin!(kiln::ast::stmt::ContractSemantic, 0x9c77_ecb4_48a1_30d8);
 pin!(kiln::ast::stmt::ContractSite, 0x1ba1_85b9_0e06_8460);
-pin!(kiln::ast::stmt::StmtArena, 0x08ae_fb62_f166_18f3);
+pin!(kiln::ast::stmt::StmtArena, 0x9840_501e_2619_53f2);
 pin!(kiln::ast::fp::FpOverride, 0xe23f_1d9c_898d_c7c8);
 pin!(kiln::ast::fp::FpOptions, 0xc1e4_5fea_2540_f245);
 pin!(kiln::ast::fp::FpContract, 0x9f59_ba54_7f09_f7d0);
@@ -6848,7 +6875,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x89aa_ab44_268d_1be6);
+pin!(kiln::ast::ast::Ast, 0xb478_6c26_561b_4327);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
