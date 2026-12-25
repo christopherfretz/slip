@@ -1879,6 +1879,52 @@ fn an_alias_named_only_in_an_unexpanded_macro_is_accepted_without_what_it_reache
     alias_without_what_it_reached("macro", text, "7", false);
 }
 
+/// An alias is accepted only where each occurrence of the source has one in the same file of
+/// the image. The value is 7 before and after: the call names the dependency's part of `old`.
+#[test]
+fn an_alias_line_that_the_image_drops_or_puts_elsewhere_is_refused() {
+    let dep = "#pragma once\nnamespace old::in { inline int d() { return 7; } }\n\
+               namespace fresh::in { inline int d() { return 50; } }\n";
+    let owned = "#include \"dep/d.h\"\nnamespace @::in { inline int f() { return 7; } }\n";
+    let line = "namespace L = @::in;\n";
+    let twice = format!("{line}{line}");
+    // What `a.h` and `u0.cpp` have of the alias, before and after.
+    for (tag, before, after, accepted) in [
+        ("both", ["", &*twice], ["", &*twice], true),
+        ("dropped", ["", &twice], ["", line], false),
+        ("elsewhere", [line, ""], ["", line], false),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let f = Fixture::new(&format!("alias-lines-{tag}-{standard}"));
+            f.both("dep/d.h", dep);
+            for (dir, name, [header, unit]) in [("s", "old", before), ("post", "fresh", after)] {
+                f.write(&format!("{dir}/h.h"), &owned.replace('@', name));
+                f.write(&format!("{dir}/a.h"), &header.replace('@', name));
+                let unit = unit.replace('@', name);
+                let text = format!(
+                    "#include \"h.h\"\n#include \"a.h\"\n{unit}int u() {{ return old::in::d(); }}\n"
+                );
+                f.write(&format!("{dir}/u0.cpp"), &text);
+            }
+            f.db_std(&["u0.cpp"], standard);
+            let plan = f.parse();
+            let mut s = Vec::new();
+            let image = image(&f, &mut s);
+            f.write("t.txt", "relocate old => :: fresh\n");
+            let mut extra = image.clone();
+            extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+            let out = declare(&f, &plan, "t.txt", &extra);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            let mut with = image.clone();
+            with.extend(["--declared", "d.decl"]);
+            let (out, report) = f.verify_report(&plan, &with);
+            assert_verdict(&out, &report, "not_verified");
+            assert_eq!(by_outcome(&report), accepted, "{tag} {standard}: {out:?}");
+            assert_eq!(groups(&report), [("changed".to_owned(), "L".to_owned())], "{out:?}");
+        }
+    }
+}
+
 /// An alias is accepted where something of the namespace it named is at the new one, or where
 /// that namespace has nothing anywhere. It keeps its finding where all of it stays, also where
 /// the destination has names of its own there. No program uses the alias, so each returns 7.

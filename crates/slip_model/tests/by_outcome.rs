@@ -417,3 +417,29 @@ fn a_cleared_alias_is_a_pair_of_equal_keys_with_its_own_row() {
     refused(&[("namespace", 1), ("using_directive", 2)], &[(1, 1), (2, 3)]);
     refused(&[("namespace_alias", 1), ("using_directive", 2)], &[(1, 1), (2, 1)]);
 }
+
+/// One cleared alias is the whole section: a second waived row has no key left.
+#[test]
+fn a_section_of_a_cleared_alias_has_no_other_waived_row() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let row = |cause: &str, kind: &str| Waived { cause: cause.into(), kind: kind.into(), keys: 1 };
+    let mut b = sample();
+    b.keys = 1;
+    b.templates.clear();
+    b.templates_more = 0;
+    b.waived = vec![row("nomination/clear", "namespace_alias")];
+    b.nominations = vec![ClearedNomination {
+        removed: d(1),
+        added: d(1),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 3, column: 4 }],
+    }];
+    let mut s = verify_shard(Some(b));
+    let verdict = s.verdict.as_mut().unwrap();
+    verdict.findings.clear();
+    verdict.total = 1;
+    s.validate().unwrap();
+    let waived = &mut s.by_outcome.as_mut().unwrap().waived;
+    waived.push(row("substitution/diverged", "class"));
+    let refused = s.validate().unwrap_err();
+    assert!(refused.contains("other waivers beside a nomination-only census"), "{refused}");
+}

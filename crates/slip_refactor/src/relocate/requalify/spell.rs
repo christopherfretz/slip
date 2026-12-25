@@ -1065,7 +1065,8 @@ fn new_root_spelling(
 }
 
 /// Whether the ask's view is the namespace its anchor names, not the one that holds
-/// it: the target of a namespace alias, whose nominee can be the root itself.
+/// it: the target of a namespace alias, whose nominee can be the root itself. The anchor is
+/// the terminal, which alone has that role; the comparison is for safety.
 fn names_nominee(ask: &Ask<'_>) -> bool {
     ask.anchor == ask.terminal
         && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias

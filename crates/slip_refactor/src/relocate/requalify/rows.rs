@@ -2104,6 +2104,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if anchor.is_some() {
             return None;
         }
+        // For safety: a kept alias keeps its text.
         let alias =
             holder::namespace_alias_of(self.ast, terminal).filter(|d| self.aliases.contains_key(d));
         let d = alias.or_else(|| holder::using_directive_of(self.ast, terminal))?;

@@ -67,6 +67,7 @@ impl FoldRule for U3Aliases {
         &[FACT_KIND_ALIASES]
     }
 
+    // For a second fold with the same options.
     fn reset(&mut self) {
         self.seen.clear();
         self.sides = None;

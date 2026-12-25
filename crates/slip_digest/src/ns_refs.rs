@@ -1440,7 +1440,9 @@ fn nomination_site(w: &Walk<'_>, d: DeclId) -> Option<slip_model::verdict::Direc
 
 /// `Output::aliases`: every occurrence of a written namespace-scope alias,
 /// with the digest its unit has when its target is read whole under the
-/// target's own key, so with the rule applied back to it.
+/// target's own key, so with the rule applied back to it. One that cannot be read
+/// voids the list, for safety: it has a cause, and then the finding of the key is
+/// `indeterminate` and never an accepted `changed`.
 pub(crate) fn aliases(
     w: &mut Walk<'_>,
     written: &[crate::units::Written],
@@ -1461,6 +1463,7 @@ pub(crate) fn aliases(
 
 fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate::AliasOccurrence> {
     let d = u.entity?;
+    // For safety: an alias in a function is no unit, and no alias is implicit.
     if u.cause().is_some()
         || u.class != GroupClass::Declared
         || w.ast.decls.get(d).has(DeclFlags::IMPLICIT)
@@ -1484,6 +1487,7 @@ fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate
     // at `--to` although what it named stays, where another mover is there: no value
     // differs. Each use of such an alias is compared, and refused, where it is written.
     let mapped = !matches!(w.key(ns), KeyRes::Key { id: own, .. } if own == id);
+    // Else the whole reading is the unit's own digest already.
     let whole = if mapped || w.ns_refs.part.contains_key(&d) {
         whole_unit(w, u, d, u.read?, id)?.1
     } else {

@@ -302,16 +302,29 @@ fn a_specialization_whose_name_is_not_respelled_stays() {
     }
 }
 
-/// The name leads through a using-declaration, whose edit names the template and not the
-/// specialization. No edit respells the name, so the specialization stays with its template
-/// (`unwritten_name`) and the rest moves.
+/// A STATED LIMIT, not wanted behaviour. The name leads through a using-declaration, whose edit
+/// names the template and not the specialization. No edit respells the name, so the
+/// specialization stays with its template, listed with its place, and the rest moves.
 #[test]
-fn a_specialization_named_through_a_using_declaration_stays() {
+fn limit_a_specialization_named_through_a_using_declaration_stays() {
     let (_, member, text, value) = SPECIAL[0];
     let main = special("namespace q { using legacy::in::B; }", (text, value), "q");
     let program = Program(&main, &[("h.h", &template(member))], "");
-    let [judged, ladders, _] = ends("using-declaration", &program, all(3));
-    for run in [&judged, &ladders] {
+    let lo = offset(&main, "q::B<char> {");
+    for (i, run) in ends("using-declaration", &program, all(3)).iter().enumerate() {
+        let [name] = rows(&run.summary, "unwritten_names") else { panic!("{:?}", run.summary) };
+        assert_eq!(get_str(name, "name"), Some("legacy::in::B<char>"));
+        let site = name.get("site").unwrap();
+        let path = get_str(site, "path").unwrap();
+        assert!(path.ends_with("/m.cpp"), "{path}");
+        let hi = lo + "q::B".len() as u64;
+        assert_eq!((get_u64(site, "lo"), get_u64(site, "hi")), (Some(lo), Some(hi)));
+        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+        let line = format!("stays legacy::in::B<char>: unwritten_name at {path}+{lo}..{hi}\n");
+        assert!(text.contains(&line), "{text}");
+        if MODES[i].is_empty() {
+            continue;
+        }
         assert_eq!(held(run), ["legacy::in::B", "legacy::in::B<char>"]);
         let census = run.summary.get("stayer_census").unwrap();
         let causes = census.get("pinned_by_class").unwrap();

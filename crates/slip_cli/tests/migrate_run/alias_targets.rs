@@ -670,8 +670,9 @@ namespace app { namespace legacy { namespace in { inline int f() { return 7; } }
 ";
 const TARGET: &str = "namespace L = legacy::in;";
 
-/// The line names another namespace in the second unit, which does not move at all. The site
-/// ladders leave `f`. A STATED LIMIT, not wanted behaviour: the ordinary mode moves nothing.
+/// The line names another namespace in the second unit, which does not move at all. The judged
+/// control and the site ladders leave `f`. A STATED LIMIT, not wanted behaviour: the ordinary
+/// mode moves nothing.
 #[test]
 fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
     let moved: &[&str] = &["legacy::in::f()"];
@@ -682,14 +683,14 @@ fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
         (["namespace one {", "}", "one::u()"], ["namespace app {", "}", "app::u()"]),
         "",
         [
-            (JUDGED, "base_verified", 0, &[]),
+            (JUDGED, "refusal_free", 1, moved),
             (LADDERS, "refusal_free", 1, moved),
             (&[], "base_verified", 0, &[]),
         ],
     );
 }
 
-/// The same with both openings in one unit: the site ladders leave `f` too.
+/// The same with both openings in one unit.
 #[test]
 fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
     let main = "#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\nnamespace app {\n\
@@ -697,7 +698,7 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     let line = format!("{TARGET}\ninline int u() {{ return L::f(); }}\n");
     for standard in STANDARDS {
         for (options, end) in
-            [(JUDGED, "base_verified"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
+            [(JUDGED, "refusal_free"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
         {
             let tag = format!("alias-two-openings-{standard}{}", options.concat());
             let files = [("h.h", OTHER), ("al.inc", &*line)];
@@ -712,23 +713,25 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     }
 }
 
-/// A STATED LIMIT, not wanted behaviour. `b.cpp` sees the alias and what stays, and only an
-/// empty opening of what moves. For it the alias names a namespace without anything it named,
-/// as in `one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest`, and the
-/// image is refused although nothing uses the alias there. With a member that moves in that
-/// opening the same program is published. C++17, C++20 and C++23.
+/// `b.cpp` sees the alias and what stays, and only an empty opening of what moves. For it the
+/// alias names a namespace without anything it named, as in
+/// `one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest`, and the alias is
+/// refused although nothing uses it there. A STATED LIMIT, not wanted behaviour: `f` stays with
+/// it. `o` moves, and with a member that moves in that opening everything does. C++17, C++20
+/// and C++23.
 #[test]
 fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
     let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
                 int main() { return L::f() == 7 ? t() : 1; }\n";
     let more = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
-    for (tag, member, movers) in [("empty", "", 0), ("class", "struct Z {};", 2)] {
+    for (tag, member, movers) in [("empty", "", 1), ("class", "struct Z {};", 3)] {
         let header = format!(
             "#pragma once\nnamespace legacy::in {{ inline int st() {{ return 7; }} }}\n\
              namespace legacy::in {{ {member} }}\nnamespace L = legacy::in;\n"
         );
         let unit = "#include \"al.h\"\nint t() { return 7; }\n";
-        let files = [("al.h", &*header), ("m.h", more), ("b.cpp", unit)];
+        let other = "namespace legacy { int o() { return 7; } }\n";
+        let files = [("al.h", &*header), ("m.h", more), ("b.cpp", unit), ("o.cpp", other)];
         for options in [JUDGED, LADDERS, &[]] {
             for standard in ["c++17", "c++20", "c++23"] {
                 let tag = format!("alias-unseen-{tag}-{standard}{}", options.concat());
@@ -736,51 +739,65 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
                 let run = migrate_at(standard, &tag, main, &files, policy, options, None);
                 assert_eq!(run.code, 7, "{tag}");
                 let census = run.summary.get("stayer_census").unwrap();
-                assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {}", run.patch);
-                assert_eq!(run.patch.is_empty(), movers == 0, "{tag}");
+                let end = (get_str(&run.summary, "stop_reason"), get_u64(census, "movers"));
+                assert_eq!(end, (Some("refusal_free"), Some(movers)), "{tag}: {}", run.patch);
+                assert!(run.patch.contains("+namespace acme { int o()"), "{tag}: {}", run.patch);
             }
         }
     }
 }
 
-/// A STATED LIMIT, not wanted behaviour. The new namespace is not declared before the
-/// alias. The site ladders keep one unit, so that the alias still has its old target. The
-/// judged control keeps all that the file reads, and publishes nothing.
+/// The new namespace is not declared before the alias. It keeps its old target, and with it
+/// the unit that it holds.
 #[test]
-fn limit_an_alias_before_the_owned_opening_holds_a_unit() {
+fn an_alias_before_the_owned_opening_holds_a_unit() {
     let header = "#pragma once\n#include \"dep/d.h\"\nnamespace L = legacy::in;\n";
     let source = "#include \"al.h\"\n#include \"h.h\"\nint main() { return L::f(); }\n";
     let files = [("dep/d.h", PART), ("h.h", OWNED), ("al.h", header)];
     for standard in STANDARDS {
-        let tag = format!("alias-early-{standard}");
-        let run = migrate_at(standard, &tag, source, &files, "", JUDGED, None);
-        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
-        assert!(run.patch.is_empty(), "{}", run.patch);
-        let run = migrate_at(standard, &tag, source, &files, "", LADDERS, None);
-        assert_eq!(held(&run), ["legacy::in::f()"]);
-        assert!(!run.patch.contains("namespace L"), "{}", run.patch);
-        assert_eq!(run.code, 7);
+        for options in [JUDGED, LADDERS] {
+            let tag = format!("alias-early-{standard}{}", options.concat());
+            let run = migrate_at(standard, &tag, source, &files, "", options, None);
+            assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
+            assert!(!run.patch.contains("namespace L"), "{tag}: {}", run.patch);
+            assert_eq!(run.code, 7, "{tag}");
+        }
     }
 }
 
-/// STATED LIMITS, not wanted behaviour, where the judged control publishes nothing: the
-/// target is written by a macro, one dependent use names both sides, or a using-directive names an
-/// alias whose uses move while a part of the namespace stays.
+/// The target is written by a macro, or a using-directive names an alias whose uses move while
+/// a part of the namespace stays. The alias is kept with the unit that it holds, and the rest
+/// moves.
 #[test]
-fn limits_that_publish_nothing() {
-    let define = "#define NS legacy::in\nnamespace L = NS;\n";
-    refused("macro-target", "", &format!("{define}{USE}"), &[]);
-    let define = "#define AL namespace L = legacy::in;\nAL\n";
-    refused("macro-body", "", &format!("{define}{USE}"), &[]);
+fn an_alias_that_cannot_be_turned_holds_a_unit() {
+    for (tag, dep, main) in [
+        ("macro-target", "", &*format!("#define NS legacy::in\nnamespace L = NS;\n{USE}")),
+        ("macro-body", "", &format!("#define AL namespace L = legacy::in;\nAL\n{USE}")),
+        // The directive names both parts before the move and one after it.
+        (
+            "directive",
+            PART,
+            "namespace L = legacy::in;\nusing namespace L;\nint main() { return f(); }\n",
+        ),
+    ] {
+        for standard in STANDARDS {
+            let run = run((tag, standard), JUDGED, dep, main, &[]);
+            assert_eq!(held(&run), ["legacy::in::f()"], "{tag} {standard}");
+            assert!(!run.patch.contains("m.cpp"), "{tag} {standard}: {}", run.patch);
+        }
+    }
+}
+
+/// A STATED LIMIT, not wanted behaviour, where the judged control publishes nothing: one
+/// dependent use names both sides.
+#[test]
+fn limit_a_dependent_use_of_both_sides_publishes_nothing() {
     let part = format!("{PART}namespace legacy::in {{ inline int g(D a) {{ return a.v; }} }}\n");
     let main = "namespace L = legacy::in;
 template <class T> int t(T x) { return L::g(x); }
 int main() { return t(legacy::in::D{}) == 7 ? t(legacy::in::A{}) : 1; }
 ";
     refused("dependent", &part, main, &[]);
-    // The directive names both parts before the move and one after it.
-    let main = "namespace L = legacy::in;\nusing namespace L;\nint main() { return f(); }\n";
-    refused("directive", PART, main, &[]);
 }
 
 /// A member of the destination has the name of a mover, which stays. The same without an alias.

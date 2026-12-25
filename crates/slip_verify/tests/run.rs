@@ -2777,6 +2777,7 @@ fn a_cleared_alias_accounts_for_one_change_of_the_shard() {
         bad.counters.sort_by(|a, b| a.name.cmp(&b.name));
         state(Some(&bad), MAP_OK)
     };
+    assert_eq!(with(NOMINATIONS_COUNTER, 2), State::Failed);
     assert_eq!(with(NOMINATIONS_CLEAR_COUNTER, 2), State::Failed);
     // The change of another unit is not the alias's.
     assert_eq!(with("verify.findings.changed", 2), State::Failed);

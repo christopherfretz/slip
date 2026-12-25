@@ -602,6 +602,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
+    let mut unwritten_names = BTreeMap::new();
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
@@ -1036,10 +1037,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // again. They are movers, so this ends.
         let unwritten = unwritten.movers(&fold_out.mover_units);
         if !unwritten.is_empty() {
-            for &key in &unwritten {
+            for (key, at) in unwritten {
+                if !pins.adopted.insert(key) {
+                    return Err(Failure::Input(format!(
+                        "migrate run: internal error: the staying unit {key} moves"
+                    )));
+                }
                 pinned_by.entry(key).or_default().insert("unwritten_name".into());
+                unwritten_names.insert(key, at);
             }
-            pins.adopted.extend(unwritten);
             if let Some(pass) = sweep {
                 ladder_survey = pass.into_survey();
             }
@@ -2359,6 +2365,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         a.site_ladders,
     );
     let alias_count = published_alias_count(overlay_id, &aliases);
+    let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2391,6 +2398,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if !unwritten.is_empty()
+            && let Value::Object(fields) = &mut doc
+        {
+            let rows = unwritten.iter().map(|(name, (path, lo, hi))| {
+                json_obj(vec![
+                    ("name", Value::Str((*name).into())),
+                    ("site", blame::location(&sweep::site(path, *lo, *hi))),
+                ])
+            });
+            fields.push(("unwritten_names".into(), Value::Array(rows.collect())));
+        }
         if a.site_ladders
             && let Value::Object(fields) = &mut doc
         {
@@ -2453,6 +2471,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::control::text(out, ladders, changed_files.is_empty());
+    }
+    for (name, (path, lo, hi)) in unwritten {
+        let path = String::from_utf8_lossy(path);
+        let _ = writeln!(out, "stays {name}: unwritten_name at {path}+{lo}..{hi}");
     }
     if a.site_ladders
         && unpublished.is_none()

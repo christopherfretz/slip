@@ -42,11 +42,14 @@ pub(super) fn check_mover_writes(
     Ok(())
 }
 
+/// A file and the bytes of a name in it.
+pub(super) type Place = (Vec<u8>, u64, u64);
+
 /// The units that the readers of a plan declare at a written name, and what its
 /// edits and refusals decide.
 #[derive(Default)]
 pub(super) struct Unwritten {
-    declared: BTreeSet<Digest>,
+    declared: BTreeMap<Digest, Place>,
     decided: BTreeSet<Digest>,
 }
 
@@ -58,17 +61,45 @@ impl Unwritten {
     ) {
         // A reader that failed planned nothing, which says nothing.
         let Some(edits) = edits.filter(|e| e.failure.is_none()) else { return };
-        self.declared.extend(sites.iter().filter_map(|site| site.declaration));
+        for name in sites {
+            if let Some(key) = name.declaration {
+                let at = (name.path.clone(), name.lo.into(), name.hi.into());
+                let least = self.declared.entry(key).or_insert_with(|| at.clone());
+                *least = at.min(least.clone());
+            }
+        }
         self.decided.extend(edits.claims.iter().flat_map(|c| &c.subjects));
         self.decided.extend(edits.insertions.iter().flat_map(|c| &c.subjects));
     }
 
-    /// The movers that a name declares and no edit writes. A specialization has no
-    /// opening, and its name can be a using-declaration's, which is no write of it.
-    pub(super) fn movers(&self, movers: &[Digest]) -> Vec<Digest> {
-        let bare = |k: &&Digest| self.declared.contains(k) && !self.decided.contains(k);
-        movers.iter().filter(bare).copied().collect()
+    /// The movers that a name declares and no edit writes, with the first such name.
+    /// A specialization has no opening, and its name can be a using-declaration's,
+    /// which is no write of it.
+    pub(super) fn movers(mut self, movers: &[Digest]) -> BTreeMap<Digest, Place> {
+        self.declared.retain(|key, _| !self.decided.contains(key) && movers.contains(key));
+        self.declared
     }
+}
+
+/// Each unit of `held` that stays, by name, with its place: no edit writes the name there.
+pub(super) fn unwritten_names<'a>(
+    fold: Option<&'a FoldOutput>,
+    held: &'a BTreeMap<Digest, Place>,
+) -> Vec<(&'a str, &'a Place)> {
+    let why = fold.iter().flat_map(|fold| fold.stay_why.iter().map(move |why| (*fold, why)));
+    why.filter_map(|(fold, why)| Some((unit_name(fold, Some(why), &why.key), held.get(&why.key)?)))
+        .collect()
+}
+
+fn unit_name<'a>(
+    fold: &'a FoldOutput,
+    why: Option<&'a slip_reduce::fold::StayWhy>,
+    key: &Digest,
+) -> &'a str {
+    why.map(|w| w.name.as_str())
+        .filter(|name| !name.is_empty())
+        .or_else(|| fold.physical.as_ref()?.label(key))
+        .unwrap_or_default()
 }
 
 /// Only needed on a fold error. Count the same owned units as the fold
@@ -292,11 +323,7 @@ fn list(fields: &mut Vec<(String, Value)>, fold: &FoldOutput, rounds: &[RoundSum
         .iter()
         .map(|&key| {
             let reason = why.get(&key).copied();
-            let name = reason
-                .map(|w| w.name.as_str())
-                .filter(|n| !n.is_empty())
-                .or_else(|| fold.physical.as_ref()?.label(&key))
-                .unwrap_or_default();
+            let name = unit_name(fold, reason, &key);
             let rule = label(reason, true);
             unexplained += u64::from(rule == "-:unexplained");
             let finding =

@@ -1904,6 +1904,8 @@ fn cleared_aliases(findings: &[Finding], pre: &Aliases, post: &Aliases) -> Vec<C
         let key = f.key?;
         let (before, after) = (pre.get(&key)?.as_ref()?, post.get(&key)?.as_ref()?);
         let digest = f.pre?;
+        // `before` for safety: two digests of one key in an image are a collision, whose
+        // finding is `indeterminate` (`slip_digest` `units::collides`).
         if !before.iter().chain(after).all(|a| a.whole == digest) {
             return None;
         }

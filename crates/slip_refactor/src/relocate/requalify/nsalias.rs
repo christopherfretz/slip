@@ -43,6 +43,8 @@ pub(super) fn moved_aliases<L: BasisPartLoader>(
     let sm = unit.sm();
     let mut out = MovedAliases::new();
     let mut by_file: HashMap<Vec<u8>, Option<AliasMoves>> = HashMap::new();
+    // The guards are for safety: the survey writes a row only for an owned alias of a
+    // namespace under `--from`, and the row is found by its file and offset.
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::NamespaceAlias || is_synthetic_or_invalid(ast, d) {
