@@ -30,8 +30,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::relaxed::{
-    Accepted, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED,
+    Accepted, CHANGED_MAIN_FILE, Relaxed, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED,
 };
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -706,7 +706,8 @@ fn fold_results(
             surplus: None,
             existing_use: None,
             ownership: (!decl.rules().is_empty()).then_some(vec![]),
-            relaxed: (!cmp.accepted.is_empty()).then(|| cmp.accepted.clone()),
+            relaxed: (!cmp.accepted.is_empty())
+                .then(|| Relaxed { accepted: cmp.accepted.clone(), rows: vec![] }),
             edits: None,
             negatives: None,
             found: None,

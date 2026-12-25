@@ -127,9 +127,10 @@ impl Run {
                 .unwrap();
             let shard = Shard::from_bytes(&bytes).unwrap();
             assert!(
-                shard.verdict.unwrap().kind == VerdictKind::Verified || shard.by_outcome.is_some()
+                shard.verdict.as_ref().unwrap().kind == VerdictKind::Verified
+                    || shard.by_outcome.is_some()
             );
-            assert_eq!(shard.relaxed.iter().flatten().map(|pair| pair.strings).sum::<u64>(), 1);
+            assert_eq!(shard.relaxed_pairs().iter().map(|pair| pair.strings).sum::<u64>(), 1);
         }
     }
 

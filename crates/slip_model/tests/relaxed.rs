@@ -1,5 +1,5 @@
-//! Section 45 (`relaxed`; 42 retired by WP-189 FR2) of a verify shard (`spec/model.md` §8; work package
-//! WP-187): binary and JSON round-trips, reader guards, exact file offsets and
+//! Section 54 (`relaxed`; 42 and 45 retired) of a verify shard (`spec/model.md` §8.11; work packages
+//! WP-187 and WP-799): binary and JSON round-trips, reader guards, exact file offsets and
 //! JSON paths, and confirmation that unassigned section IDs are refused as
 //! `UnknownSection`.
 
@@ -10,8 +10,9 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, DifferingRow,
+    Relaxed, RowHolder, RowSites, frame_digest, pattern_digest, payload_digest, relaxed_digest,
+    text_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -72,12 +73,41 @@ fn sample_entry(class: GroupClass, key: u8) -> Accepted {
         pattern,
         changed: vec![ChangedSite { index: 0, rows: 3, flags: CHANGED_EXPOSED }],
         strings: 0,
+        texts: Vec::new(),
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
     }
 }
 
-fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Shard {
+/// A row that both images have, with a place in each.
+fn sample_row(key: u8) -> DifferingRow {
+    let holder = RowHolder {
+        units: vec![d(0x41), d(0x42)],
+        file: b"/src/a.h".to_vec(),
+        line: 7,
+        compiled: true,
+        symbol: "_Z1fv".to_owned(),
+    };
+    let sites = RowSites { further: false, unknown: String::new(), holders: vec![holder] };
+    DifferingRow {
+        key: d(key),
+        kind: FindingKind::DerivedChanged,
+        file: b"/src/b.h".to_vec(),
+        name: "bindings in the match of S for [T = int]".to_owned(),
+        pre: Some(sites.clone()),
+        post: Some(sites),
+    }
+}
+
+fn unknown_sites(why: &str) -> RowSites {
+    RowSites { further: false, unknown: why.to_owned(), holders: Vec::new() }
+}
+
+fn verify_shard(verdict: Option<Verdict>, accepted: Option<Vec<Accepted>>) -> Shard {
+    shard_with(verdict, accepted.map(|accepted| Relaxed { accepted, rows: Vec::new() }))
+}
+
+fn shard_with(verdict: Option<Verdict>, relaxed: Option<Relaxed>) -> Shard {
     Shard {
         observer: d(0x01),
         phase: Phase::Verify,
@@ -119,77 +149,130 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
     }
 }
 
-fn encode_relaxed_payload(entries: &[Accepted]) -> Vec<u8> {
+fn encode_relaxed_payload(x: &Relaxed) -> Vec<u8> {
+    let sites = |e: &mut Encoder, s: &Option<RowSites>| {
+        e.u8(u8::from(s.is_some()));
+        let Some(s) = s else { return };
+        e.u8(u8::from(s.further)).str(&s.unknown).count(s.holders.len());
+        for h in &s.holders {
+            e.count(h.units.len());
+            for u in &h.units {
+                e.digest(u);
+            }
+            e.bytes(&h.file).uv(h.line).u8(u8::from(h.compiled)).str(&h.symbol);
+        }
+    };
     let mut e = Encoder::new();
-    e.count(entries.len());
-    for a in entries {
+    e.count(x.accepted.len());
+    for a in &x.accepted {
         e.uv(a.class as u64).digest(&a.key).digest(&a.relaxed).digest(&a.pattern);
         e.count(a.changed.len());
         for c in &a.changed {
             e.uv(c.index).uv(c.rows).uv(c.flags);
         }
-        e.uv(a.strings).bytes(&a.file).str(&a.name);
+        e.uv(a.strings).count(a.texts.len());
+        for (before, after) in &a.texts {
+            e.digest(before).digest(after);
+        }
+        e.bytes(&a.file).str(&a.name);
+    }
+    e.count(x.rows.len());
+    for r in &x.rows {
+        // `derived_changed` is 4 (`spec/model.md` §8.2).
+        assert_eq!(r.kind, FindingKind::DerivedChanged);
+        e.digest(&r.key).uv(4).bytes(&r.file).str(&r.name);
+        sites(&mut e, &r.pre);
+        sites(&mut e, &r.post);
     }
     e.into_bytes()
 }
 
-fn json_relaxed(entries: &[Accepted]) -> Value {
-    let class_str = |c: GroupClass| match c {
-        GroupClass::Declared => "declared",
-        GroupClass::Derived => "derived",
-        GroupClass::Tu => "tu",
+fn hex(d: &Digest) -> Value {
+    Value::Str(d.to_string())
+}
+
+fn object(members: Vec<(&str, Value)>) -> Value {
+    Value::Object(members.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+fn int(n: u64) -> Value {
+    Value::Int(i128::from(n))
+}
+
+/// A path as a valid shard's JSON writes it.
+fn path(b: &[u8]) -> Value {
+    let entry = Accepted { file: b.to_vec(), ..sample_entry(GroupClass::Declared, 0x01) };
+    let json = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry])).to_json();
+    let member = |v: &Value, name: &str| {
+        let Value::Object(o) = v else { unreachable!() };
+        o.iter().find(|(k, _)| k == name).unwrap().1.clone()
     };
-    let hex = |d: &Digest| Value::Str(d.to_string());
-    let b64_or_bytes = |b: &[u8]| {
-        // Use a valid round-tripped shard's JSON to format file bytes identically.
-        let mut s = verify_shard(
-            Some(ok_verdict(VerdictKind::Verified)),
-            Some(vec![Accepted { file: b.to_vec(), ..sample_entry(GroupClass::Declared, 0x01) }]),
-        );
-        let j = s.to_json();
-        s.relaxed = None;
-        let Value::Object(top) = j else { unreachable!() };
-        let Value::Object(secs) = &top.iter().find(|(k, _)| k == "sections").unwrap().1 else {
-            unreachable!()
-        };
-        let Value::Array(arr) = &secs.iter().find(|(k, _)| k == "relaxed").unwrap().1 else {
-            unreachable!()
-        };
-        let Value::Object(obj) = &arr[0] else { unreachable!() };
-        obj.iter().find(|(k, _)| k == "file").unwrap().1.clone()
+    let Value::Array(entries) = member(&member(&member(&json, "sections"), "relaxed"), "accepted")
+    else {
+        unreachable!()
     };
-    Value::Array(
-        entries
-            .iter()
-            .map(|a| {
-                let changed = a
-                    .changed
-                    .iter()
-                    .map(|c| {
-                        Value::Object(vec![
-                            ("index".to_owned(), Value::Int(i128::from(c.index))),
-                            ("rows".to_owned(), Value::Int(i128::from(c.rows))),
-                            ("flags".to_owned(), Value::Int(i128::from(c.flags))),
-                        ])
-                    })
-                    .collect();
-                Value::Object(vec![
-                    ("class".to_owned(), Value::Str(class_str(a.class).to_owned())),
-                    ("key".to_owned(), hex(&a.key)),
-                    ("relaxed".to_owned(), hex(&a.relaxed)),
-                    ("pattern".to_owned(), hex(&a.pattern)),
-                    ("changed".to_owned(), Value::Array(changed)),
-                    ("strings".to_owned(), Value::Int(i128::from(a.strings))),
-                    ("file".to_owned(), b64_or_bytes(&a.file)),
-                    ("name".to_owned(), Value::Str(a.name.clone())),
-                ])
-            })
-            .collect(),
-    )
+    member(&entries[0], "file")
+}
+
+fn json_relaxed(x: &Relaxed) -> Value {
+    let accepted = |a: &Accepted| {
+        let class = match a.class {
+            GroupClass::Declared => "declared",
+            GroupClass::Derived => "derived",
+            GroupClass::Tu => "tu",
+        };
+        let changed = |c: &ChangedSite| {
+            object(vec![("index", int(c.index)), ("rows", int(c.rows)), ("flags", int(c.flags))])
+        };
+        let text = |(b, a): &(Digest, Digest)| object(vec![("before", hex(b)), ("after", hex(a))]);
+        object(vec![
+            ("class", Value::Str(class.to_owned())),
+            ("key", hex(&a.key)),
+            ("relaxed", hex(&a.relaxed)),
+            ("pattern", hex(&a.pattern)),
+            ("changed", Value::Array(a.changed.iter().map(changed).collect())),
+            ("strings", int(a.strings)),
+            ("texts", Value::Array(a.texts.iter().map(text).collect())),
+            ("file", path(&a.file)),
+            ("name", Value::Str(a.name.clone())),
+        ])
+    };
+    let holder = |h: &RowHolder| {
+        object(vec![
+            ("units", Value::Array(h.units.iter().map(hex).collect())),
+            ("file", path(&h.file)),
+            ("line", int(h.line)),
+            ("compiled", Value::Bool(h.compiled)),
+            ("symbol", Value::Str(h.symbol.clone())),
+        ])
+    };
+    let sites = |s: &Option<RowSites>| {
+        s.as_ref().map_or(Value::Null, |s| {
+            object(vec![
+                ("further", Value::Bool(s.further)),
+                ("unknown", Value::Str(s.unknown.clone())),
+                ("holders", Value::Array(s.holders.iter().map(holder).collect())),
+            ])
+        })
+    };
+    let row = |r: &DifferingRow| {
+        object(vec![
+            ("key", hex(&r.key)),
+            ("kind", Value::Str("derived_changed".to_owned())),
+            ("file", path(&r.file)),
+            ("name", Value::Str(r.name.clone())),
+            ("pre", sites(&r.pre)),
+            ("post", sites(&r.post)),
+        ])
+    };
+    object(vec![
+        ("accepted", Value::Array(x.accepted.iter().map(accepted).collect())),
+        ("rows", Value::Array(x.rows.iter().map(row).collect())),
+    ])
 }
 
 /// Builds binary and JSON forms of a shard whose only invalidity is in `relaxed`
-/// by encoding the valid base shard (without `relaxed`) and splicing section 45 in.
+/// by encoding the valid base shard (without `relaxed`) and splicing section 54 in.
 fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
     let mut base = s.clone();
     let entries = base.relaxed.take().expect("relaxed section to splice");
@@ -203,7 +286,7 @@ fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
             w.section(id, payload);
         }
     }
-    w.section(45, &encode_relaxed_payload(&entries));
+    w.section(54, &encode_relaxed_payload(&entries));
     let bin = w.finish();
 
     let mut json = base.to_json();
@@ -240,6 +323,9 @@ fn round_trip_set_and_string_entries() {
     let mut e2 = sample_entry(GroupClass::Derived, 0x05);
     e2.changed.clear();
     e2.strings = 2;
+    // Two literals that change alike are two texts; one may have none.
+    let changed = (text_digest(b"legacy::x"), text_digest(b"acme::x"));
+    e2.texts = vec![changed, changed];
     e2.file = b"/src/b.cpp".to_vec();
     e2.name = "g()".to_owned();
     let e3 = sample_entry(GroupClass::Tu, 0x01);
@@ -248,7 +334,7 @@ fn round_trip_set_and_string_entries() {
     round_trip(&s);
 
     // Also valid with Mismatch verdict.
-    let s_mis = verify_shard(Some(ok_verdict(VerdictKind::Mismatch)), s.relaxed.clone());
+    let s_mis = shard_with(Some(ok_verdict(VerdictKind::Mismatch)), s.relaxed.clone());
     round_trip(&s_mis);
 }
 
@@ -320,7 +406,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
             sample_entry(GroupClass::Declared, 0x10),
         ]),
     );
-    assert_invalid(&s, "sections.relaxed[1]", "strictly ascending by (class, key)");
+    assert_invalid(&s, "sections.relaxed.accepted[1]", "strictly ascending by (class, key)");
 
     // Duplicate (class, key).
     let dup = verify_shard(
@@ -330,14 +416,14 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
             sample_entry(GroupClass::Declared, 0x10),
         ]),
     );
-    assert_invalid(&dup, "sections.relaxed[1]", "strictly ascending by (class, key)");
+    assert_invalid(&dup, "sections.relaxed.accepted[1]", "strictly ascending by (class, key)");
 
     // Entry with empty changed AND strings == 0.
     let mut zero = sample_entry(GroupClass::Declared, 0x10);
     zero.changed.clear();
     zero.strings = 0;
     let s_zero = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![zero]));
-    assert_invalid(&s_zero, "sections.relaxed[0]", "no changed set site and strings is 0");
+    assert_invalid(&s_zero, "sections.relaxed.accepted[0]", "no changed set site and strings is 0");
 
     // Non-ascending changed indices (duplicate and descending).
     let mut bad_idx = sample_entry(GroupClass::Declared, 0x10);
@@ -346,7 +432,11 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
         ChangedSite { index: 2, rows: 1, flags: CHANGED_EXPOSED },
     ];
     let s_idx = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_idx]));
-    assert_invalid(&s_idx, "sections.relaxed[0].changed[1]", "strictly ascending by index");
+    assert_invalid(
+        &s_idx,
+        "sections.relaxed.accepted[0].changed[1]",
+        "strictly ascending by index",
+    );
 
     // WP-189 FR2: a changed site's flags outside CHANGED_FLAGS.
     let mut bad_flags = sample_entry(GroupClass::Declared, 0x10);
@@ -355,13 +445,13 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
         ChangedSite { index: 1, rows: 1, flags: 16 },
     ];
     let s_flags = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_flags]));
-    assert_invalid(&s_flags, "sections.relaxed[0].changed[1]", "unknown flag");
+    assert_invalid(&s_flags, "sections.relaxed.accepted[0].changed[1]", "unknown flag");
 
     // WP-526: a string site has no flag of a set site, and is counted.
     for (flag, strings, at, what) in [
-        (CHANGED_EXPOSED, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
-        (CHANGED_MAIN_FILE, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
-        (0, 0, "sections.relaxed[0]", "more string sites than strings"),
+        (CHANGED_EXPOSED, 1, "sections.relaxed.accepted[0].changed[0]", "a flag of a set site"),
+        (CHANGED_MAIN_FILE, 1, "sections.relaxed.accepted[0].changed[0]", "a flag of a set site"),
+        (0, 0, "sections.relaxed.accepted[0]", "more string sites than strings"),
     ] {
         let mut string = sample_entry(GroupClass::Declared, 0x10);
         string.changed = vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_STRING | flag }];
@@ -374,21 +464,21 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     let mut long = sample_entry(GroupClass::Declared, 0x10);
     long.name = "a".repeat(MESSAGE_MAX + 1);
     let s_long = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![long]));
-    assert_invalid(&s_long, "sections.relaxed[0].name", "longer than 4096 bytes");
+    assert_invalid(&s_long, "sections.relaxed.accepted[0].name", "longer than 4096 bytes");
 }
 
 #[test]
 fn unassigned_section_ids_are_unknown() {
     // Take a valid shard's sections and append clearly unassigned critical section ids
-    // (id 30 is permanently unassigned; id 42 is retired by WP-189 FR2, `relaxed`
-    // before `ChangedSite::flags`; id 63 is the top critical id (< 64) and unassigned).
+    // (id 30 is permanently unassigned; ids 42 and 45 are retired, `relaxed`
+    // before `ChangedSite::flags` and before the texts; id 63 is the top critical id (< 64) and unassigned).
     // Do not pin ids 38..=41 so parallel packages can assign them without conflict.
     let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None);
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=45).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
-    for id in [30u64, 42u64, 63u64] {
+        (1u64..=54).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+    for id in [30u64, 42u64, 45u64, 63u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {
             w.section(*sid, payload);
@@ -421,12 +511,12 @@ fn set_payload_digest_binds_sorted_refs_and_rejects_duplicates() {
 }
 
 /// WP-189 FR4 (re-check c SF-c2, adopted from its `zz_c_q4_sections_44_and_45_round_trip`):
-/// sections 44 (`ownership_pending`) and 45 (`relaxed`) in one verify shard
+/// sections 44 (`ownership_pending`) and 54 (`relaxed`) in one verify shard
 /// survive the binary, JSON and dump/undump round trips, in ascending id order
 /// (the writer refuses an id out of order: kills a swap of the two sections'
 /// encoding order).
 #[test]
-fn sections_44_and_45_round_trip_in_one_shard() {
+fn sections_44_and_54_round_trip_in_one_shard() {
     let mut s = verify_shard(
         Some(ok_verdict(VerdictKind::Verified)),
         Some(vec![
@@ -435,7 +525,7 @@ fn sections_44_and_45_round_trip_in_one_shard() {
         ]),
     );
     if let Some(r) = s.relaxed.as_mut() {
-        r[1].changed[0].flags = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+        r.accepted[1].changed[0].flags = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
     }
     s.ownership_pending = Some(slip_model::ownership::Pending {
         causes: vec!["unsupported ownership/skipped-group-in-tainted-file".to_owned()],
@@ -447,11 +537,119 @@ fn sections_44_and_45_round_trip_in_one_shard() {
     let bytes = s.to_bytes();
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).expect("open");
     let ids: Vec<u64> = r.ids().collect();
-    let (at44, at45) = (
+    let (at44, at54) = (
         ids.iter().position(|&i| i == 44).expect("44"),
-        ids.iter().position(|&i| i == 45).expect("45"),
+        ids.iter().position(|&i| i == 54).expect("54"),
     );
-    assert!(at44 < at45 && !ids.contains(&42), "{ids:?}");
+    assert!(at44 < at54 && !ids.contains(&42) && !ids.contains(&45), "{ids:?}");
     let text = dump(&bytes).expect("dump");
     assert!(text.contains("\"ownership_pending\"") && text.contains("\"relaxed\""), "{text}");
+}
+
+fn rows_shard(rows: Vec<DifferingRow>) -> Shard {
+    let relaxed = Relaxed { accepted: Vec::new(), rows };
+    shard_with(Some(ok_verdict(VerdictKind::Mismatch)), Some(relaxed))
+}
+
+#[test]
+fn differing_rows_round_trip_with_and_without_accepted_pairs() {
+    let mut one_sided = sample_row(0x20);
+    one_sided.pre = None;
+    // A place that no unit of a function holds, and a row that can have further
+    // places than those recorded.
+    let mut open = sample_row(0x30);
+    open.pre = Some(unknown_sites("place/no-holder-unit"));
+    let post = open.post.as_mut().unwrap();
+    post.further = true;
+    let mut second = post.holders[0].clone();
+    second.units = vec![d(0x43)];
+    second.compiled = false;
+    second.symbol = String::new();
+    post.holders.push(second);
+    let rows = vec![sample_row(0x10), one_sided, open];
+    round_trip(&rows_shard(rows.clone()));
+
+    let accepted = vec![sample_entry(GroupClass::Declared, 0x10)];
+    let both = shard_with(
+        Some(ok_verdict(VerdictKind::Mismatch)),
+        Some(Relaxed { accepted: accepted.clone(), rows }),
+    );
+    round_trip(&both);
+    assert_eq!(both.relaxed_pairs(), accepted);
+}
+
+/// The spliced forms of the tests below are those that the writer writes.
+#[test]
+fn the_written_forms_are_the_ones_of_the_spec() {
+    let mut entry = sample_entry(GroupClass::Declared, 0x10);
+    entry.strings = 1;
+    entry.texts = vec![(text_digest(b"a"), text_digest(b"b"))];
+    let mut row = sample_row(0x10);
+    row.pre = Some(unknown_sites("place/no-holder-unit"));
+    let s = shard_with(
+        Some(ok_verdict(VerdictKind::Mismatch)),
+        Some(Relaxed { accepted: vec![entry], rows: vec![row, sample_row(0x20)] }),
+    );
+    let (bin, json) = splice_relaxed(&s);
+    assert_eq!(s.to_bytes(), bin);
+    assert_eq!(Shard::from_json(&json).expect("the spliced JSON"), s);
+}
+
+#[test]
+fn rejects_texts_that_are_not_those_of_the_strings() {
+    let [a, b] = [text_digest(b"a"), text_digest(b"b")];
+    for (strings, texts) in [(1, vec![(a, b), (a, b)]), (2, vec![(a.max(b), a), (a.min(b), a)])] {
+        let mut entry = sample_entry(GroupClass::Declared, 0x10);
+        entry.strings = strings;
+        entry.texts = texts;
+        let s = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry]));
+        assert_invalid(&s, "sections.relaxed.accepted[0]", "more texts than strings");
+    }
+    // A literal without a recorded text is no error: nothing rests on it.
+    let mut entry = sample_entry(GroupClass::Declared, 0x10);
+    entry.strings = 1;
+    round_trip(&verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry])));
+}
+
+/// Makes a valid row invalid.
+type Break = fn(&mut DifferingRow);
+
+#[test]
+fn rejects_differing_rows_that_say_nothing_or_two_things() {
+    let verified = shard_with(
+        Some(ok_verdict(VerdictKind::Verified)),
+        Some(Relaxed { accepted: Vec::new(), rows: vec![sample_row(0x10)] }),
+    );
+    assert_invalid(&verified, "sections.relaxed.rows[0]", "verdict that is not mismatch");
+
+    for keys in [[0x20, 0x10], [0x10, 0x10]] {
+        let s = rows_shard(keys.map(sample_row).to_vec());
+        assert_invalid(&s, "sections.relaxed.rows[1]", "strictly ascending by key");
+    }
+
+    let cases: [(Break, &str); 9] = [
+        (|r| (r.pre, r.post) = (None, None), "stands in neither image"),
+        (|r| r.pre.as_mut().unwrap().holders.clear(), "not either holders or a reason"),
+        (|r| r.post.as_mut().unwrap().unknown = "x".to_owned(), "not either holders or a reason"),
+        (|r| r.post = Some(unknown_sites(&"x".repeat(MESSAGE_MAX + 1))), "longer than 4096 bytes"),
+        (|r| r.name = "a".repeat(MESSAGE_MAX + 1), "longer than 4096 bytes"),
+        (
+            |r| {
+                let holders = &mut r.pre.as_mut().unwrap().holders;
+                holders.push(holders[0].clone());
+            },
+            "holders of a differing row are not strictly ascending",
+        ),
+        (|r| r.pre.as_mut().unwrap().holders[0].units.clear(), "units of a holder are empty"),
+        (|r| r.pre.as_mut().unwrap().holders[0].units.reverse(), "not strictly ascending"),
+        (
+            |r| r.post.as_mut().unwrap().holders[0].symbol = "a".repeat(MESSAGE_MAX + 1),
+            "the symbol of a holder is longer",
+        ),
+    ];
+    for (make, what) in cases {
+        let mut row = sample_row(0x20);
+        make(&mut row);
+        assert_invalid(&rows_shard(vec![sample_row(0x10), row]), "sections.relaxed.rows[1]", what);
+    }
 }

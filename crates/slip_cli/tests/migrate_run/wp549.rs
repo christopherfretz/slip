@@ -154,12 +154,12 @@ fn accepted(root: &Path, summary: &Value, strings: [u64; 3], target: &str) {
         assert_eq!(judged.spellings, replayed.spellings, "{file}");
         for shard in [judged, replayed] {
             assert_eq!(shard.binding.unwrap().overlay, Some(overlay));
-            assert_eq!(shard.verdict.unwrap().kind, VerdictKind::Verified, "{file}");
-            let spelling = shard.spellings.unwrap();
+            assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified, "{file}");
+            let spelling = shard.spellings.as_ref().unwrap();
             assert!(spelling.failed.is_empty(), "{file}: {spelling:?}");
             assert!(spelling.held.iter().any(|s| s.first <= body && body < s.first + s.count));
             assert_eq!(
-                shard.relaxed.iter().flatten().map(|r| r.strings).sum::<u64>(),
+                shard.relaxed_pairs().iter().map(|r| r.strings).sum::<u64>(),
                 count,
                 "{file}"
             );

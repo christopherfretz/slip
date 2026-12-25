@@ -9,7 +9,7 @@ use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
-use crate::relaxed::Accepted;
+use crate::relaxed::{Accepted, Relaxed};
 use crate::spellings::Spellings;
 use crate::token_homes::TokenHomes;
 use crate::token_use::TokenUse;
@@ -152,10 +152,11 @@ pub struct Shard {
     /// migration basis (`spec/migrate.md` §6, work package WP-175); only
     /// for phase `Map` and status `Ok`.
     pub consulted: Option<Consulted>,
-    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
-    /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
+    /// Section 54: accepted relaxed-pair differences, and the rows left to the
+    /// comparison of the compiled code (`spec/model.md` §8.11, work packages
+    /// WP-187 and WP-799); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
-    pub relaxed: Option<Vec<Accepted>>,
+    pub relaxed: Option<Relaxed>,
     /// Section 43: the content id of the run's `Ownership` blob and the
     /// content ids of the observer's `OwnedList` blobs, strictly ascending
     /// (`spec/model.md` §8.12, work package WP-172); only for phase `Map` and
@@ -219,6 +220,14 @@ pub struct Shard {
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.
     pub base_image: Option<Digest>,
+}
+
+impl Shard {
+    /// The pairs of [`Shard::relaxed`] accepted by step 2r; none without the
+    /// section.
+    pub fn relaxed_pairs(&self) -> &[Accepted] {
+        self.relaxed.as_ref().map_or(&[], |r| &r.accepted)
+    }
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

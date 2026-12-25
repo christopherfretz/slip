@@ -2168,22 +2168,26 @@ fn rule_u_strict_names_note_is_information_only() {
 fn rule_u_strict_strings_note_is_information_only() {
     use slip_model::digests::GroupClass;
     use slip_model::overlay::OverlaySpan;
-    use slip_model::relaxed::{Accepted, frame_digest, pattern_digest, relaxed_digest};
+    use slip_model::relaxed::{Accepted, Relaxed, frame_digest, pattern_digest, relaxed_digest};
     let mut o = Overlay { spellings: Vec::new(), ..overlay() };
     o.files[0].spans = vec![OverlaySpan { pre_lo: 2, pre_hi: 4, post_lo: 2, post_hi: 6 }];
     let run = Run::new(vec![rule(KeyKind::Namespace, "renamed", "f")], Some(o));
     let mut post = run.verified(0x10);
     let frame = frame_digest(b"sp", b"");
-    post.relaxed = Some(vec![Accepted {
-        class: GroupClass::Declared,
-        key: d(0x90),
-        relaxed: relaxed_digest(b"sp", b"", b"sel"),
-        pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
-        changed: vec![],
-        strings: 1,
-        file: b"/s/x.cpp".to_vec(),
-        name: "n::g()".to_owned(),
-    }]);
+    post.relaxed = Some(Relaxed {
+        accepted: vec![Accepted {
+            class: GroupClass::Declared,
+            key: d(0x90),
+            relaxed: relaxed_digest(b"sp", b"", b"sel"),
+            pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
+            changed: vec![],
+            strings: 1,
+            texts: Vec::new(),
+            file: b"/s/x.cpp".to_vec(),
+            name: "n::g()".to_owned(),
+        }],
+        rows: vec![],
+    });
     for strict in [false, true] {
         let mut r = report_with(&run, Some(ids(&[])));
         if strict {

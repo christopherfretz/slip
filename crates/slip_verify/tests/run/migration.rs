@@ -7,7 +7,7 @@ use slip_model::agreement::{How, Named, Use};
 use slip_model::digests::GroupClass;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
 use slip_model::ownership::Pending;
-use slip_model::relaxed::{Accepted, ChangedSite};
+use slip_model::relaxed::{Accepted, ChangedSite, Relaxed};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::verdict::{Finding, VerdictKind};
 use slip_verify::ownership::OwnershipFoldResult;
@@ -1026,16 +1026,20 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
     let mut report = with_overlay(existing_report(&declared, 2), true, false, vec![]);
     let mut first = rule_shard(1, &declared);
     first.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
-    first.relaxed = Some(vec![Accepted {
-        class: GroupClass::Declared,
-        key: d(6),
-        relaxed: d(7),
-        pattern: d(8),
-        changed: vec![ChangedSite { index: 0, rows: 0, flags: 0 }],
-        strings: 0,
-        file: FILE.to_vec(),
-        name: "pattern".into(),
-    }]);
+    first.relaxed = Some(Relaxed {
+        accepted: vec![Accepted {
+            class: GroupClass::Declared,
+            key: d(6),
+            relaxed: d(7),
+            pattern: d(8),
+            changed: vec![ChangedSite { index: 0, rows: 0, flags: 0 }],
+            strings: 0,
+            texts: Vec::new(),
+            file: FILE.to_vec(),
+            name: "pattern".into(),
+        }],
+        rows: vec![],
+    });
     add_parse(&mut report, 0, first);
     add_parse(&mut report, 1, rule_shard(2, &declared));
     report.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });

@@ -48,7 +48,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{Accepted, AttemptFeed, Relaxed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -1793,7 +1793,7 @@ struct Post {
     attempts: Vec<AttemptFeed>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Of section 54 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
@@ -2194,7 +2194,8 @@ impl Post {
         out.existing_use = existing_use;
         out.token_homes = token_homes;
         out.ownership = ownership;
-        out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.relaxed = (!relaxed.is_empty() && compared)
+            .then(|| Relaxed { accepted: relaxed, rows: Vec::new() });
         out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;

@@ -509,7 +509,7 @@ void check() {
     let decl = ns_declared("acme", "legacy", vec![]);
     let (shard, decl_id) = fx.verify_overlay(&o, ov_id, &ov, decl.clone());
     assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
-    let relaxed = shard.relaxed.as_ref().expect("section 45 present");
+    let relaxed = &shard.relaxed.as_ref().expect("section 54 present").accepted;
     assert_eq!(relaxed.len(), 1);
     assert_eq!(relaxed[0].strings, 1);
 
@@ -2111,7 +2111,7 @@ fn assert_verified_with_strings(tag: &str, shard: &Shard) {
         .as_ref()
         .unwrap_or_else(|| panic!("{tag}: missing verdict; outcome={:?}", shard.outcome));
     assert_eq!(v.kind, VerdictKind::Verified, "{tag}: expected Verified, got {v:?}");
-    let strings: u64 = shard.relaxed.as_ref().map_or(0, |r| r.iter().map(|a| a.strings).sum());
+    let strings: u64 = shard.relaxed_pairs().iter().map(|a| a.strings).sum();
     assert!(strings >= 1, "{tag}: expected strings >= 1, got {strings}");
 }
 
@@ -3070,7 +3070,7 @@ void check() {
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
         assert_mismatch_changed("sf1-r3", &shard);
-        let strings: u64 = shard.relaxed.as_ref().map_or(0, |r| r.iter().map(|a| a.strings).sum());
+        let strings: u64 = shard.relaxed_pairs().iter().map(|a| a.strings).sum();
         assert_eq!(
             strings, 0,
             "sf1-r3: no string site may be accepted when two obligations share the span"

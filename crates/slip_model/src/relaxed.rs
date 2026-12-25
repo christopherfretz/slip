@@ -1,7 +1,8 @@
-//! The `relaxed` section of a verify shard (section 45, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 54, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
-//! Plain data for accepted relaxed-pair differences and the four tagged
+//! Plain data for accepted relaxed-pair differences, for the rows that verify
+//! leaves to a comparison of the compiled code, and the tagged
 //! hashes that define a unit's relaxed digest, frame digest, site payload
 //! digest and pattern digest. The binary and JSON forms are implemented in
 //! `formats::relaxed`.
@@ -9,6 +10,7 @@
 use crate::Digest;
 use crate::digests::GroupClass;
 use crate::hash::tagged_digest;
+use crate::verdict::FindingKind;
 use crate::wire::Encoder;
 
 /// Tag of a unit's relaxed digest:
@@ -22,6 +24,9 @@ pub const RELAXED_FRAME_TAG: &str = "slip.relaxed.frame.v1";
 /// Tag of a site's strict payload digest:
 /// `H("slip.relaxed.payload.v1", strict_payload)`.
 pub const RELAXED_PAYLOAD_TAG: &str = "slip.relaxed.payload.v1";
+
+/// Tag of a literal's text digest: `H("slip.relaxed.text.v1", bytes)`.
+pub const RELAXED_TEXT_TAG: &str = "slip.relaxed.text.v1";
 
 /// Tag of an accepted pair's pattern digest:
 /// `H("slip.relaxed.pattern.v1", class, key, frame, count, per set site: pre payload, post payload)`.
@@ -132,6 +137,9 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
+    /// digest.
+    pub text: Option<Digest>,
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run
@@ -237,11 +245,69 @@ pub struct Accepted {
     /// Number of string sites whose strict payloads differed, those in
     /// `changed` included.
     pub strings: u64,
+    /// [`text_digest`] of those literals in the source and in the image, in
+    /// ascending order of the pairs: at most `strings`. One without a recorded
+    /// text is not among them, so nothing may rest on its text.
+    pub texts: Vec<(Digest, Digest)>,
     /// The file of the unit's differing group, as a finding's `file`
     /// (`spec/verify.md` §6.1).
     pub file: Vec<u8>,
     /// Display name of the unit, at most 4096 bytes (`spec/verify.md` §6.1).
     pub name: String,
+}
+
+/// What verify's records leave to the comparison of the compiled code: a
+/// verify shard's `relaxed` section (`spec/model.md` §8.11). One of the two
+/// lists is not empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Relaxed {
+    /// The pairs accepted by step 2r, strictly ascending by `(class, key)`.
+    pub accepted: Vec<Accepted>,
+    /// The rows that differ or stand in one image only and that do not refuse
+    /// the observer by themselves, strictly ascending by `key` (WP-799).
+    pub rows: Vec<DifferingRow>,
+}
+
+/// One row that differs, and where it happened in each image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DifferingRow {
+    /// The mapped key of the row's unit.
+    pub key: Digest,
+    pub kind: FindingKind,
+    /// The file and the name, as the finding has them.
+    pub file: Vec<u8>,
+    pub name: String,
+    /// `None`: this image has no such row. Not both.
+    pub pre: Option<RowSites>,
+    pub post: Option<RowSites>,
+}
+
+/// Where the lookup, the deduction or the match of a row happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowSites {
+    /// The row can have happened at further places that the front end does not
+    /// record, so `holders` may not be all.
+    pub further: bool,
+    /// Why the places are not known, 1 to 4096 bytes. Empty: they are, and
+    /// `holders` lists them.
+    pub unknown: String,
+    /// The functions that hold the places, strictly ascending. Empty exactly
+    /// when `unknown` is not.
+    pub holders: Vec<RowHolder>,
+}
+
+/// A function that holds a place of a row.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RowHolder {
+    /// The mapped keys of its units: not empty, strictly ascending.
+    pub units: Vec<Digest>,
+    /// The first place in it: file and line.
+    pub file: Vec<u8>,
+    pub line: u64,
+    /// Whether the observer's own command compiles the function.
+    pub compiled: bool,
+    /// The symbol the front end gives it, at most 4096 bytes. Empty: none.
+    pub symbol: String,
 }
 
 /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`
@@ -264,6 +330,12 @@ pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
 pub fn payload_digest(strict_payload: &[u8]) -> Digest {
     tagged_digest(RELAXED_PAYLOAD_TAG, strict_payload)
+}
+
+/// `H("slip.relaxed.text.v1", bytes)`: the value of a string literal without
+/// its terminator (`spec/model.md` §8.11).
+pub fn text_digest(bytes: &[u8]) -> Digest {
+    tagged_digest(RELAXED_TEXT_TAG, bytes)
 }
 
 /// Recomputes a set site's [`payload_digest`] from its elements:

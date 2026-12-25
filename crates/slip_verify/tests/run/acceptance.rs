@@ -6,7 +6,7 @@
 use slip_model::Counter;
 use slip_model::agreement::{How, Named, RuleUse, Use};
 use slip_model::digests::GroupClass;
-use slip_model::relaxed::{Accepted, CHANGED_OWNED, CHANGED_STRING, ChangedSite};
+use slip_model::relaxed::{Accepted, CHANGED_OWNED, CHANGED_STRING, ChangedSite, Relaxed};
 use slip_model::result::RunReason;
 use slip_verify::ownership::OwnershipFoldResult;
 use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
@@ -62,16 +62,20 @@ fn rule_tier_shard(obs: u8, declared: &Declared) -> Shard {
 /// `rows` witnesses and `flags`.
 fn with_pattern(mut s: Shard, rows: u64, flags: u64) -> Shard {
     s.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
-    s.relaxed = Some(vec![Accepted {
-        class: GroupClass::Declared,
-        key: d(6),
-        relaxed: d(7),
-        pattern: d(8),
-        changed: vec![ChangedSite { index: 0, rows, flags }],
-        strings: 0,
-        file: b"/s/shared.h".to_vec(),
-        name: "pattern".into(),
-    }]);
+    s.relaxed = Some(Relaxed {
+        accepted: vec![Accepted {
+            class: GroupClass::Declared,
+            key: d(6),
+            relaxed: d(7),
+            pattern: d(8),
+            changed: vec![ChangedSite { index: 0, rows, flags }],
+            strings: 0,
+            texts: Vec::new(),
+            file: b"/s/shared.h".to_vec(),
+            name: "pattern".into(),
+        }],
+        rows: vec![],
+    });
     s
 }
 
@@ -238,7 +242,7 @@ fn wp526_an_unwitnessed_string_site_is_residue() {
         let mut report = overlay_only(existing_report(&declared, 1), closed_world, false, vec![]);
         let mut s = with_pattern(rule_shard(1, &declared), rows, CHANGED_STRING | flags);
         s.rule_use.as_mut().unwrap().uses.clear();
-        s.relaxed.as_mut().unwrap()[0].strings = 1;
+        s.relaxed.as_mut().unwrap().accepted[0].strings = 1;
         let counts = [("deferred_strings", 1), ("unwitnessed_strings", u64::from(rows == 0))];
         for (name, value) in counts.into_iter().filter(|c| c.1 > 0) {
             s.counters.push(Counter { name: format!("verify.relaxed.{name}"), value });

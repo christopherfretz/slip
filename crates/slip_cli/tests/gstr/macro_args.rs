@@ -158,7 +158,7 @@ pub(super) fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, uni
     assert!(changed.iter().any(|n| n.contains(unit)), "{tag}: `{unit}` changed: {:?}", v.findings);
     assert!(changed.iter().all(|n| n.contains(unit)), "{tag}: only `{unit}`: {:?}", v.findings);
     assert_ne!(run.rep.verdict(), RunVerdict::Verified, "{tag}: run verdict");
-    let strings: u64 = s.relaxed.as_ref().map_or(0, |r| r.iter().map(|a| a.strings).sum());
+    let strings: u64 = s.relaxed_pairs().iter().map(|a| a.strings).sum();
     assert_eq!(strings, 0, "{tag}: no string site may be accepted in this observer");
 }
 

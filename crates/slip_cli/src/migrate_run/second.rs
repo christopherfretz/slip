@@ -469,8 +469,8 @@ impl Second {
         let stringized = |observer: &Observer| {
             let bytes = store.read_shard(&plan, Phase::Verify, round, &observer.id).ok();
             let shard = bytes.flatten().and_then(|b| Shard::from_bytes(&b).ok());
-            let accepted = shard.and_then(|s| s.relaxed).unwrap_or_default();
-            accepted.iter().map(|a| a.strings).sum()
+            let pairs = shard.as_ref().map(Shard::relaxed_pairs).unwrap_or_default();
+            pairs.iter().map(|a| a.strings).sum()
         };
         let answers = self
             .judge

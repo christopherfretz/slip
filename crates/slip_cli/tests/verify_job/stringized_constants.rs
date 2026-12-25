@@ -145,7 +145,7 @@ fn run_accepted_side_by_side(tag: &str, rows: &[(String, String, bool)]) {
         let v = verify_case(tag, &format!("{PRELUDE}\n{text}"), flags);
         assert_eq!(kind(&v), VerdictKind::Verified, "{tag} {flags:?}: {:?}", v.verdict);
         assert_eq!(counter(&v, UNWITNESSED_STRINGS), None, "{tag} {flags:?}");
-        let notes: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
+        let notes: Vec<_> = v.relaxed_pairs().iter().filter(|n| n.strings > 0).collect();
         let mut missing = Vec::new();
         for (i, (label, _, expect_note)) in rows.iter().enumerate() {
             if !expect_note {

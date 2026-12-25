@@ -141,7 +141,7 @@ fn bodies<const N: usize>(
 
 /// The recorded witnesses of the changed strings that a pattern defers.
 fn deferred_rows(v: &Shard) -> Vec<u64> {
-    let sites = v.relaxed.iter().flatten().flat_map(|a| &a.changed);
+    let sites = v.relaxed_pairs().iter().flat_map(|a| &a.changed);
     sites.filter(|c| c.is_string()).map(|c| c.rows).collect()
 }
 
@@ -168,7 +168,7 @@ fn all_verified(name: &str, source: &str, count: usize, flags: &[&str]) {
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(count as u64));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), None);
     assert_eq!(deferred_rows(&v), vec![1; count]);
-    let notes: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
+    let notes: Vec<_> = v.relaxed_pairs().iter().filter(|n| n.strings > 0).collect();
     assert_eq!(notes.len(), 2 * count, "{notes:?}");
     assert!(notes.iter().all(|n| n.strings == 1), "{notes:?}");
 }
@@ -180,7 +180,7 @@ fn all_unused(name: &str, source: &str, count: usize, flags: &[&str]) {
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(count as u64));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), Some(count as u64));
     assert_eq!(deferred_rows(&v), vec![0; count]);
-    assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), count);
+    assert_eq!(v.relaxed_pairs().iter().filter(|n| n.strings > 0).count(), count);
 }
 
 /// A form whose refusal does not depend on the standard. Its literal has a
@@ -586,7 +586,7 @@ int rep(V, int v) { return v; }",
     ];
     let v = refused_by("wp526-alone", &side_by_side("", &forms), &[CXX23]);
     let findings = &v.verdict.as_ref().unwrap().findings;
-    let accepted: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
+    let accepted: Vec<_> = v.relaxed_pairs().iter().filter(|n| n.strings > 0).collect();
     for (form, _) in &forms {
         let own = format!("{}::", space(form));
         let changed = findings.iter().filter(|f| f.name.contains(&own)).count();
@@ -611,7 +611,7 @@ fn wp526_an_argument_of_a_builtin_is_accepted_known_limit() {
             let v = verify_case("wp526-builtin", &source, flags);
             assert_eq!(kind(&v), VerdictKind::Verified, "{:?}", v.verdict);
             assert_eq!(counter(&v, DEFERRED_STRINGS), None);
-            assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), 2);
+            assert_eq!(v.relaxed_pairs().iter().filter(|n| n.strings > 0).count(), 2);
         }
     }
 }

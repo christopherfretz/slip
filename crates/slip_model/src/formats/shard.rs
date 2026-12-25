@@ -316,7 +316,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
+    // `relaxed`, id 54 (WP-187; 42 retired by WP-189 FR2, 45 by WP-799).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -473,8 +473,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
         (
             CMDLINE_SKIPPED,
@@ -505,6 +503,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        // `relaxed` is id 54 since WP-799 (42 and 45 retired).
+        (RELAXED, section(s.relaxed.as_ref(), relaxed::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -564,7 +564,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CONSULTED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
-            RELAXED,
             PINS,
             CMDLINE_SKIPPED,
             RULE_USE,
@@ -572,6 +571,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             BASE_IMAGE,
             PENDING_SITES,
+            RELAXED,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -609,7 +609,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -617,6 +616,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        relaxed,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1149,7 +1149,6 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
@@ -1157,6 +1156,7 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1260,9 +1260,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.pins {
         sections.push(("pins", pins::render(x)));
     }
@@ -1283,6 +1280,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
     }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
@@ -1337,7 +1337,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -1345,6 +1344,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        relaxed,
         read_only_cuts,
         made_by,
         causes_sec,
