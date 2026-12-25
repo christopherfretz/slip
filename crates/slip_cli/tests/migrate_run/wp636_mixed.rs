@@ -17,8 +17,12 @@ const A: &str = "#include \"a.h\"\nnamespace legacy { int f() { return 3; } }\n"
 const MAIN: &str = "#include \"a.h\"\nint r();
 int main() { return legacy::f() + legacy::g() + r(); }\n";
 const SHARED: &str = "#pragma once\nnamespace legacy { inline int s() { return 5; } }\n";
-/// What the front end cannot digest. No other compiler of this suite has it.
-const REFLECT: &str = "#ifdef REFLECT\nstatic_assert(^^int == ^^int);\n#endif\n";
+/// A reflection that has no digest: the null reflection. No other compiler of
+/// this suite has the construct.
+const REFLECT: &str = "#ifdef REFLECT\nconstexpr decltype(^^int) none{};\n\
+    static_assert(none == none);\n#endif\n";
+/// A reflection that has one.
+const DIGESTED: &str = "#ifdef REFLECT\nstatic_assert(^^int == ^^int);\n#endif\n";
 
 /// A name, what the C++26 unit includes, and the value of its function. Then the
 /// movers in what it reads, which stay, and the files that are published.
@@ -150,15 +154,39 @@ fn wp636_a_reflecting_unit_holds_back_only_what_it_reads() {
             assert_eq!(get_str(evidence, "kind"), Some("Indeterminate"));
             for image in ["pre", "post"] {
                 let what = get_str(evidence.get(image).unwrap(), "what");
-                assert_eq!(what, Some("unsupported ExprKind/CXXReflectExpr"), "{image}");
+                assert_eq!(what, Some("unsupported Reflectee/Null"), "{image}");
             }
         }
-        let compile = |unit: &str| {
-            let mut clang = oracle::oracle().link();
-            clang.arg(if unit == "r" { "-std=c++26" } else { "-std=c++23" });
-            clang
-        };
-        run.has_its_value(compile, || oracle::oracle().link());
+        run.has_its_value(clang, || oracle::oracle().link());
+    }
+}
+
+/// The command for a unit without its reflection.
+fn clang(unit: &str) -> Command {
+    let mut clang = oracle::oracle().link();
+    clang.arg(if unit == "r" { "-std=c++26" } else { "-std=c++23" });
+    clang
+}
+
+/// A reflection of a type has a digest (WP-772), so the unit is verified and
+/// holds nothing back: every mover moves, in each of the three programs.
+#[test]
+fn wp636_a_unit_that_reflects_a_type_holds_back_nothing() {
+    let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
+    let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
+    for (variant, (name, ..)) in VARIANTS.iter().enumerate() {
+        let run = mixed("own-reflection-digested", variant, "", DIGESTED, &arguments);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{:?}", run.summary);
+        let control = report(&run.summary).get("judged_control").unwrap();
+        assert!(rows(control, "stays").is_empty(), "{control:?}");
+        let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+        let files = patch.lines().filter_map(|line| line.strip_prefix("+++ "));
+        let mut files: Vec<_> = files.map(|path| path.rsplit('/').next().unwrap()).collect();
+        files.sort_unstable();
+        let mut all = [ALL, &["r.cpp"]].concat();
+        all.extend((*name == "shared").then_some("s.h"));
+        assert_eq!(files, all, "{patch}");
+        run.has_its_value(clang, || oracle::oracle().link());
     }
 }
 

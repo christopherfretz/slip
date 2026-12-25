@@ -60,6 +60,7 @@ use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
     selected_indices, write_store_file_atomic, write_store_file_streamed,
 };
+use crate::skipped_includes::closed_world_holds;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
@@ -602,6 +603,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
+    // WP-726: the movers that stay with such a unit, and what each is tied to.
+    let mut follows: BTreeMap<Digest, Option<Digest>> = BTreeMap::new();
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
@@ -668,6 +671,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut fold_opts =
                 FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
+            fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
             fold_opts.physical_only = a.site_ladders;
             fold_opts.judged_pins = judged;
             fold_opts.policy = policy.clone();
@@ -1093,8 +1097,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let mut opts = options(&pins, true, driver);
                 let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
                 let folded = folded.map_err(|e| e.to_string())?;
+                let follows = census::follows(&fold_out, &folded, &pins);
                 next_fold.replace(Some((opts, folded)));
-                Ok(())
+                Ok(follows)
             };
             let basis = judge::Basis {
                 command_files: &command_files,
@@ -1142,16 +1147,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )? {
                 sweep::Outcome::Done(result) => *result,
                 sweep::Outcome::Replan(next) => {
-                    // These are keys of current movers. Each return to fold
-                    // strictly grows its input. No planner refusal can do so.
+                    // These are keys of current movers, so each return to fold
+                    // strictly grows its input. A judgment names them, or a
+                    // refusal of the planner (`sweep::unwritten`).
                     for key in next.pins {
                         if !pins.adopted.insert(key) {
                             return Err(Failure::Input(format!(
                                 "site ladder: re-pinned a staying unit {key}"
                             )));
                         }
-                        pinned_by.entry(key).or_default().insert("judge".into());
+                        let why = next.trace.causes.get(&key).map_or("judge", String::as_str);
+                        pinned_by.entry(key).or_default().insert(why.into());
                     }
+                    follows.clone_from(&next.trace.follows);
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
                     refolded = next_fold.take();
@@ -2367,6 +2375,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &frozen,
             final_fold.as_ref(),
             &pinned_by,
+            &follows,
             unpublished.as_ref(),
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
@@ -2426,12 +2435,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    if a.site_ladders && a.passes > 1 {
+        let _ = writeln!(out, "{}", sweep::unwritten::OFF);
+    }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&mut lines);
         let _ = out.write_all(lines.as_bytes());
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
+        sweep::unwritten::text(out, ladders);
         sweep::control::text(out, ladders, changed_files.is_empty());
     }
     if a.site_ladders
@@ -4212,6 +4225,7 @@ fn render_summary_json(
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    follows: &BTreeMap<Digest, Option<Digest>>,
     unpublished: Option<&Unpublished<'_>>,
     residue: &[ResidueSite],
     closure: &ClosureCheck,
@@ -4256,7 +4270,7 @@ fn render_summary_json(
         ("sides", sides_json(final_fold, unpublished)),
         (
             "stayer_census",
-            census::summary(final_fold, unpublished, pinned_by, rounds, site_ladders),
+            census::summary(final_fold, unpublished, pinned_by, follows, rounds, site_ladders),
         ),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).

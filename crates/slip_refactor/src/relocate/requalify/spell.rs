@@ -46,7 +46,9 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidates,
+};
 use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
@@ -64,6 +66,8 @@ use slip_model::edits::{Piece, Reason, tiers};
 
 use super::rejected::{SpellRejected as R, Why};
 use slip_model::migrate::MigrateRule;
+
+use crate::relocate::NsCache;
 
 use super::rows::Site;
 use super::world::{Side, World};
@@ -503,6 +507,47 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         return None;
     }
     exact_binding(ask, keys)
+}
+
+/// [`judge_binding`] for a name that keeps its text.
+///
+/// The verifier needs the expected binding of a site from every reader of a
+/// changed file, or from none. A call of a set that already stands in the
+/// destination has a key only in a reader that has a selective move
+/// ([`Ask::partial_move`]). A reader with nothing to move has none, and neither
+/// has one whose own move collides. So no reader states that key, as none does
+/// when the whole namespace is renamed. The comparison of the two images covers
+/// the call: a lookup in the template that finds another set is a `Changed` row
+/// of the lookup, and an instance that calls another function is a
+/// `DerivedChanged` row of the reference.
+pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+    judge_binding(ask, keys).filter(|expected| {
+        expected.requirement != Requirement::DefinitionCandidates
+            || ask.world.whole_namespace_renamed()
+            || !stands_in_destination(ask)
+    })
+}
+
+/// Whether the call's closed set is outside `--from` and has no key when the
+/// whole namespace is renamed. Both answers are properties of the set Kiln
+/// recorded, so all readers with this set agree. A set outside both roots has
+/// the same key under every selection, and keeps it.
+fn stands_in_destination(ask: &Ask<'_>) -> bool {
+    let ast = ask.unit.ast();
+    let Ok(DefinitionCandidates::Closed(set)) =
+        definition_candidates(ast, ask.unit.sm(), ask.terminal, None)
+    else {
+        return false;
+    };
+    let mut namespaces = NsCache::new(ask.rule);
+    if set.iter().any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
+    {
+        return false;
+    }
+    namespace_paths(ask.rule).is_some_and(|(from, to)| {
+        let rename = NamespaceRename { from: &from, to: &to };
+        definition_set_key(ask.unit, ask.terminal, rename).is_none()
+    })
 }
 
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {

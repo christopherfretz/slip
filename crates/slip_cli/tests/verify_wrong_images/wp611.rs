@@ -987,9 +987,8 @@ fn wp611_known_loss_an_expansion_statement_with_a_variable_in_no_statement() {
 /// A `std::meta` function that reads a range by iterating it (C++26): the front
 /// end builds a body for its own evaluation, which collects the elements into a
 /// `std::vector`, and no declaration has it. Its five variables are bodies in no
-/// unit. This costs no program that main accepts: `^^` in the type of
-/// `std::meta::info` is refused by itself, as the array shows, which is read by
-/// layout. Kiln WP-5619 has the body; WP-617 the evidence of reflection.
+/// unit, which alone refuses the image: an array, which is read by layout, is
+/// verified. Kiln WP-5619 has the body; WP-617 the evidence of reflection.
 #[test]
 fn wp611_known_loss_a_range_that_a_reflection_function_iterates() {
     let library = "\
@@ -1039,18 +1038,14 @@ constexpr int v[]{7, 8};
 constexpr int first = std::meta::extract<const int*>(std::meta::__kiln_reflect_constant_array(ARG))[0];
 int g() { return first; }";
     let run = |tag: &str, arg, function| expanded(tag, &library.replace("ARG", arg), function);
-    let causes = |r: &Run| -> std::collections::BTreeSet<String> {
-        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
-        r.causes.iter().map(|(cause, _)| cause.clone()).collect()
-    };
-    let layout = causes(&run("meta-layout", "v", "k"));
-    assert!(layout.iter().all(|c| c.contains("CXXReflectExpr")), "{layout:?}");
-    let iterated = causes(&run("meta-iterated", "R{}", "k"));
-    let more: Vec<&String> = iterated.difference(&layout).collect();
-    assert!(layout.is_subset(&iterated), "{iterated:?}");
-    assert!(more.len() == 1 && more[0].contains("body-unheld"), "{more:?}");
+    let layout = run("meta-layout", "v", "k");
+    assert!(layout.accepted(), "{layout:?}");
+    let iterated = run("meta-iterated", "R{}", "k");
     let wrong = run("meta-iterated", "R{}", "f");
-    causes(&wrong);
+    for r in [&iterated, &wrong] {
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
+        assert!(matches!(&r.causes[..], [(cause, _)] if cause.contains("body-unheld")), "{r:?}");
+    }
     let row = ("derived_changed".to_owned(), "first::<value>".to_owned());
     assert!(wrong.findings.contains(&row), "{wrong:?}");
 }

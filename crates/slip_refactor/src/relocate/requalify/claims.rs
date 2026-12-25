@@ -899,7 +899,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     head: false,
                                     missing_session: std::cell::Cell::new(false),
                                 };
-                                offer = spell::judge_binding(&ask, keys).map(|expected| {
+                                offer = spell::keep_binding(&ask, keys).map(|expected| {
                                     let alternatives = target.and_then(|target| {
                                         let spellings = spell::judge_spellings(
                                             &ask,

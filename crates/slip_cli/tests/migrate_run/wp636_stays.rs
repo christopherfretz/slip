@@ -19,8 +19,27 @@ pub(super) fn control(summary: &Value) -> &Value {
     report(summary).get("judged_control").unwrap()
 }
 
+/// The units that stay because their opening is not written (WP-726), for each
+/// plan. No image was judged before.
+fn unwritten(summary: &Value) -> Vec<Vec<&str>> {
+    let steps = match report(summary).get("unwritten_openings").unwrap() {
+        // More than one pass: the rule is off.
+        Value::Null => &[],
+        steps => steps.as_array().unwrap(),
+    };
+    let steps = steps.iter();
+    let names = |step| {
+        let mut names: Vec<_> =
+            rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+        names.sort_unstable();
+        names
+    };
+    steps.map(names).collect()
+}
+
 /// The units that the control kept back, in the order of the judgments, with
-/// the reason of the rejection and the readers it came from.
+/// the reason of the rejection and the readers it came from. Before them, the
+/// units of openings that are not written, for `opening` and from no reader.
 pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
     let stays = rows(control(summary), "stays").iter().map(|stay| {
         let units = rows(stay, "units");
@@ -30,7 +49,8 @@ pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
         let mains = readers.map(|r| get_str(r, "main").unwrap().rsplit_once('/').unwrap().1);
         (units.iter().map(|u| get_str(u, "name").unwrap()).collect(), reason, mains.collect())
     });
-    stays.collect()
+    let unwritten = unwritten(summary).into_iter().map(|units| (units, "opening", vec![]));
+    unwritten.chain(stays).collect()
 }
 
 /// How a run ends after its first image was rejected, in a pin.
@@ -84,7 +104,11 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
         let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
         format!("{}: {}", files.join("; "), names.join("; "))
     };
-    rows(control(summary), "stays").iter().map(cause).collect()
+    let unwritten = unwritten(summary).into_iter().map(|names| {
+        said(format!(": {} mover(s) stay, ", names.len()));
+        names.iter().map(|name| format!("opening: {name}")).collect::<Vec<_>>().join("; ")
+    });
+    unwritten.chain(rows(control(summary), "stays").iter().map(cause)).collect()
 }
 
 /// Why each reader was rejected, word for word, in sorted lines: its file, the
@@ -565,7 +589,7 @@ namespace legacy {{ int unrelated() {{ return 0; }} }}
             let run = run(&format!("behind-{name}"), standard, &main, &[], policy);
             assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
             assert_eq!(run.code, 7, "{name}");
-            assert_eq!(stays(&run.summary), [(vec![unit], "split", vec!["m.cpp"])], "{name}");
+            assert_eq!(stays(&run.summary), [(vec![unit], "opening", vec![])], "{name}");
             assert_eq!(pinned(&run), [unit], "{name}");
             assert_eq!(run.side("movers").len(), 1, "{name}");
             gcc_agrees(standard, &run);
@@ -582,16 +606,22 @@ fn wp636_an_empty_opening_is_written_though_every_mover_stays() {
 BOTH(legacy)
 ";
     let user = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
+    // With two passes `f` stays only after a judgment, which the file with the
+    // declaration caused.
     for standard in STANDARDS {
-        let run = run("empty", standard, main, &[("b.cpp", user)], "");
-        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "split", vec!["b.cpp"])]);
-        assert!(run.side("movers").is_empty(), "{:?}", run.summary);
-        let edits: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
-        let edits = &edits[2..];
-        assert_eq!(edits, ["-#define OPEN namespace legacy", "+#define OPEN namespace acme"]);
-        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
-        assert!(text.contains(" 0 movers, 1 stayers"), "{text}");
+        for (passes, stay) in [("1", ("opening", vec![])), ("2", ("split", vec!["b.cpp"]))] {
+            let options = [JUDGED, &["--passes", passes]].concat();
+            let tag = format!("wp636-empty-{passes}-{standard}");
+            let run = migrate_at(standard, &tag, main, &[("b.cpp", user)], "", &options, None);
+            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+            assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], stay.0, stay.1)]);
+            assert!(run.side("movers").is_empty(), "{:?}", run.summary);
+            let edits: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
+            let edits = &edits[2..];
+            assert_eq!(edits, ["-#define OPEN namespace legacy", "+#define OPEN namespace acme"]);
+            let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+            assert!(text.contains(" 0 movers, 1 stayers"), "{text}");
+        }
     }
 }
 
@@ -640,6 +670,8 @@ int main() {{ return legacy::u(); }}\n"
             (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
         })
         .collect();
+    // The opening of `f` is written and that of its declaration is not, so `f`
+    // stays before any judgment (WP-726). So do `FE` and `make` below.
     programs.push((
         "opening",
         "#define BODY(N) namespace legacy { } int N::f() { return 4 + MORE; }
@@ -680,12 +712,19 @@ int main() { return legacy::g(); }\n";
             let mut kept = Vec::new();
             for (mut units, reason, mains) in stays(&right.summary) {
                 units.sort_unstable();
-                assert_eq!((reason, &mains[..]), ("diagnostic", &["m.cpp"][..]), "{name}");
+                let judged = name == "plain" || name == "using-enum";
+                let why =
+                    if judged { ("diagnostic", &["m.cpp"][..]) } else { ("opening", &[][..]) };
+                assert_eq!((reason, &mains[..]), why, "{name}");
                 kept.push(units);
             }
             assert_eq!(kept, steps, "{name}");
             if name.starts_with("kept-") {
-                assert!(right.patch.contains("(::legacy::a)"), "{name}: {}", right.patch);
+                // GCC refuses these sources at C++17, where a using-declaration
+                // cannot name an enumeration's scope.
+                let g = "+namespace acme { inline int g() \
+                         { return static_cast<int>(::legacy::a) + 0; } }";
+                assert!(right.patch.lines().any(|l| l == g), "{name}: {}", right.patch);
                 // The image of a run in which the policy keeps the same units
                 // from the start.
                 let by_policy = format!("{policy}stay legacy::FE\nstay legacy::make\n");
@@ -752,35 +791,38 @@ int g() { return legacy::f(); }
     }
 }
 
-/// STATED LIMIT, not wanted behaviour (WP-686). The fold refuses each plan in
-/// which a class stays that befriends a global class. The run then ends with
-/// the answer it had, and names what the fold said. It is no error of the run.
+/// Until WP-791 the fold refused each plan in which a class stays that
+/// befriends a global class: the run ended `rejected` and published nothing,
+/// and the run without the engine ended `fold_error`. `F` stays, and all else
+/// moves. The value is a private member of `F` that `::Gl` alone can read, so
+/// the image builds only if the friend line still names `::Gl`.
 #[test]
-fn wp636_limit_a_stay_that_the_fold_refuses_ends_the_run() {
+fn wp636_a_class_with_a_friend_of_the_global_namespace_stays() {
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
+namespace acme { struct Gl {}; }
 #define DEPK() B::k()
 ";
     let main = "#include \"dep/dep.h\"
-struct Gl {};
-namespace legacy { struct F { friend Gl; int a = DEPK(); }; }
-int main() { return legacy::F{}.a; }
+struct Gl { template <class T> static int read(const T &t) { return t.a; } };
+namespace legacy { class F { friend Gl; int a = DEPK(); }; }
+int main() { return Gl::read(legacy::F{}); }
 ";
     for standard in STANDARDS {
-        let run = run("no-plan", standard, main, &[("dep/dep.h", dep), B], "");
-        assert_eq!(run.stop(), "rejected", "{:?}", run.summary);
-        assert_eq!(run.code, 4);
-        assert!(run.patch.is_empty() && stays(&run.summary).is_empty(), "{:?}", run.summary);
-        let control = control(&run.summary);
-        assert_eq!(get_u64(control, "judgments"), Some(1));
-        assert!(control.get("unpublished").is_some(), "{control:?}");
-        let refused = control.get("refused_stay").unwrap();
-        let [unit] = rows(refused, "units") else { panic!("{refused:?}") };
-        assert_eq!(get_str(unit, "name"), Some("legacy::F"));
-        let why = get_str(refused, "why").unwrap();
-        assert!(why.starts_with("fold: unit_unknown: "), "{why}");
-        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
-        assert!(text.contains(&format!("cannot stay legacy::F: {why}\n")), "{text}");
+        let extra = [("dep/dep.h", dep), B];
+        let run = run("global-friend", standard, main, &extra, "");
+        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
+        assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
+        let tag = format!("wp636-global-friend-ordinary-{standard}");
+        let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);
+        for run in [run, ordinary] {
+            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+            assert_eq!(run.code, 4);
+            assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
+            one_is_kept(&run);
+            assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
+            assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
+        }
     }
 }
 

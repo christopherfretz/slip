@@ -3243,8 +3243,16 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/refused_opening_reports.rs"]
+mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
 mod refused_openings;
+#[path = "migrate_run/refused_openings_judged.rs"]
+mod refused_openings_judged;
+#[path = "migrate_run/refused_openings_reach.rs"]
+mod refused_openings_reach;
+#[path = "migrate_run/refused_openings_shared.rs"]
+mod refused_openings_shared;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
@@ -3490,6 +3498,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/kept_callee.rs"]
+mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
@@ -3497,6 +3507,8 @@ mod lost_calls;
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
+#[path = "migrate_run/wp780_class_allocation.rs"]
+mod wp780_class_allocation;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
@@ -3714,8 +3726,13 @@ mod trait_builtin_constrained;
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+#[path = "migrate_run/wp783_using_from_macro.rs"]
+mod wp783_using_from_macro;
 
 #[path = "migrate_run/failed_lookup.rs"]
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
+
+#[path = "migrate_run/wp791_friend_outside.rs"]
+mod wp791_friend_outside;

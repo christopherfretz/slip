@@ -3547,6 +3547,27 @@ fn fold_wa3_unit_unknown_fails_closed_for_owned_stay_key() {
     assert!(err.to_string().contains("unit_unknown"), "{err}");
 }
 
+/// WP-791: the end of a tie that no `MembersFact` holds. The class is pinned, the tie
+/// carries its side over, and the run ends: the map wrote a tie to a unit that it did
+/// not list. So the map may write one only to a unit under `--from`.
+#[test]
+fn fold_wp791_a_tie_to_a_unit_in_no_members_fact_ends_the_run() {
+    let (class, other) = (d(1), d(2));
+    let run = |members: &[Digest]| {
+        let link = PrimaryLink { dependent: other, primary: class };
+        let rows = vec![members_row(members), PrimariesFact { links: vec![link] }.into_row()];
+        let mut store = BTreeMap::new();
+        let b = put_blob(&mut store, &FactBlob::new(b"/src/a.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        opts.pins = vec![class];
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+    let out = run(&[class, other]).unwrap();
+    assert_eq!(out.stay_set.get(&other), Some(&[StayReason::S7Primary][..]));
+    assert_eq!(run(&[class]).unwrap_err(), FoldError::UnitUnknown { key: other, name: None });
+}
+
 /// One opening of `/src/x.h` at offset 0 seen under `path`, with `members` at `(lo, hi, key)`.
 fn x_opening(
     path: &[&str],
