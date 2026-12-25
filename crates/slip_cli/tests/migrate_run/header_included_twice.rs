@@ -234,14 +234,14 @@ int main() { return ns1::Pick<int>::v + ns2::Pick<int>::v; }
 /// nothing. The rows of that refusal, why the units of `m.cpp` stay, and which.
 /// A name has the list of the program before it: `rnp` is [`ENGINE_REFUSED_CASES`].
 const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
-    ("rnp-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
-    ("rnp-default-argument", CHANGED, "finding: Changed", "legacy::def_val()"),
+    ("rnp-qualified-rebound", CHANGED, FOUND_AFTER, "legacy::T"),
+    ("rnp-default-argument", CHANGED, FOUND_AFTER, "legacy::def_val()"),
     ("rnp-using-declaration", NO_NAMESPACE, NO_NAMESPACE_WHY, "legacy::g()"),
-    ("wrong-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
+    ("wrong-qualified-rebound", CHANGED, CHANGED_WHY, "legacy::T"),
     (
         "wrong-dependent-call-in-template-arg-list",
         &["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x4"],
-        "finding: Changed",
+        CHANGED_WHY,
         "legacy::A; legacy::f(legacy::A)",
     ),
     (
@@ -253,7 +253,7 @@ const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
     (
         "shape-using-declaration-one-scope",
         &["m.cpp: diagnostic: use of undeclared identifier 'legacy'"],
-        "diagnostic: use of undeclared identifier 'legacy'",
+        "diagnostic: use of undeclared identifier 'legacy': all of m.cpp",
         ALL_WITH_G_OF_A,
     ),
     ("shape-using-directive-one-scope", NO_NAMESPACE, NO_NAMESPACE_WHY, ALL_WITH_G_OF_A),
@@ -266,8 +266,10 @@ const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
     ),
 ];
 const CHANGED: &[&str] = &["m.cpp: finding: Changed"];
+const CHANGED_WHY: &str = "finding: Changed: all of m.cpp";
+const FOUND_AFTER: &str = "found_after_the_move";
 const NO_NAMESPACE: &[&str] = &["m.cpp: diagnostic: expected namespace name"];
-const NO_NAMESPACE_WHY: &str = "diagnostic: expected namespace name";
+const NO_NAMESPACE_WHY: &str = "diagnostic: expected namespace name: all of m.cpp";
 const ALL_WITH_G_OF_A: &str = "legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); \
      legacy::b(); legacy::c(); legacy::f(legacy::A); legacy::f(long); legacy::g(legacy::A)";
 
@@ -275,7 +277,7 @@ const ALL_WITH_G_OF_A: &str = "legacy::A; legacy::Base; legacy::Base<legacy::A>;
 fn engine_goes_on(program: &str, run: &Run) -> bool {
     let found = ENGINE_GOES_ON.iter().find(|(name, ..)| *name == program);
     if let Some((_, first, why, units)) = found {
-        let stays = format!("{why}: all of m.cpp: {units}");
+        let stays = format!("{why}: {units}");
         answered(&run.root, &run.summary, first, "base_verified", &[&stays]);
     }
     found.is_some()

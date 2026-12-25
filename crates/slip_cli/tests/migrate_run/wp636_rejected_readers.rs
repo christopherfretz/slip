@@ -76,8 +76,9 @@ int main() { return CALL() + n(); }\n";
 /// say nothing of the move (WP-623). That does not excuse `m.cpp`. There the
 /// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
 /// and the image that has them apart is refused too. Then `A` stays with
-/// `h(int)`, and `h(...)` moves (WP-702). In the twin nothing is apart. An `asm` in `a.cpp` can say what no digest has, so that file is judged
-/// although no edit reaches it, and the run ends there.
+/// `h(int)`, and `h(...)` moves (WP-702). In the twin nothing is apart. An
+/// `asm` in `a.cpp` can say what no digest has, so that file is judged although
+/// no edit reaches it, and the run ends there.
 #[test]
 fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
     let undecided = "static_assert([] { return 4; }() == 4);\n";
