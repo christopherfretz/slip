@@ -622,6 +622,10 @@ mod tests {
     /// ordinal its declaration took, and one to a retired variable has an
     /// ordinal that no declaration of the unit has. So the two never read alike,
     /// in either direction.
+    /// Two retired ones do not read alike when they are exchanged either: only
+    /// entries that Kiln makes name one, in the fixed order of `count_form`, and
+    /// no entry is the first to name two of them
+    /// (`tests/differ/_/expansion-count-ends-exchanged`).
     #[test]
     fn a_retired_variable_is_told_from_a_declared_one_by_its_reference() {
         const RANGE: &str = "struct It { const int *p; constexpr const int &operator*() const { return *p; } \
