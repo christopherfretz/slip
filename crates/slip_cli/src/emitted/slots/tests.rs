@@ -98,10 +98,10 @@ fn wp713_a_slot_has_to_be_exchanged_at_every_use() {
             &format!("\tmovq\t{d}(%rsp), %rsi\t# %sfp,"),
         ])
     };
-    // Below the pointer, where a function that calls none may keep them.
-    let below = text(["-16", "-8", "-16", "-8"]);
-    assert_eq!(verdict(&below, &text(["-8", "-16", "-8", "-16"])), Verdict::Equal);
-    assert!(differs(&below, &text(["-8", "-16", "-16", "-8"])));
+    // One below the pointer, where a function that calls none may keep it.
+    let below = text(["-8", "8", "-8", "8"]);
+    assert_eq!(verdict(&below, &text(["8", "-8", "8", "-8"])), Verdict::Equal);
+    assert!(differs(&below, &text(["8", "-8", "-8", "8"])));
     let source = text(["8", "16", "8", "16"]);
     assert_eq!(verdict(&source, &source), Verdict::Equal);
     assert_eq!(verdict(&source, &text(["16", "8", "16", "8"])), Verdict::Equal);
