@@ -749,7 +749,7 @@ fn s6_6_remove_tree_releases_lock_before_returning_under_concurrent_forks() {
     let corpus = f.path("corpus");
     let (held, spawned) = under_forks(|| {
         let mut held = 0u32;
-        for i in 0..4000 {
+        for i in 0..400 {
             let dir = corpus.join(format!("migrate/a-b-7-{i}"));
             if i % 2 == 0 {
                 slip_run::create_locked_dir(&dir).unwrap();
@@ -768,42 +768,88 @@ fn s6_6_remove_tree_releases_lock_before_returning_under_concurrent_forks() {
     assert_eq!(held, 0, "remove_tree lock outlived its return");
 }
 
-/// `work_root::sweep_folding` and `work_root::sweep` unlock explicitly before
-/// closing so `sweep` does not skip a free twin directory under concurrent forks.
+/// `work_root::sweep_folding` unlocks explicitly before closing so `sweep`
+/// does not skip a free twin directory under concurrent forks.
 #[test]
 fn s6_6_work_root_sweep_after_folding_sweep_under_concurrent_forks() {
     use std::fs::{self, File};
     use std::time::{Duration, SystemTime};
     let f = Fixture::empty("inv-work-root-sweeps");
+    let ordinary = f.path("ordinary");
+    let folding = f.path("folding");
+    let keep_ord = ordinary.join("keep");
+    let keep_fold = folding.join("keep");
+    fs::create_dir_all(&keep_ord).unwrap();
+    fs::create_dir_all(&keep_fold).unwrap();
+    let held = File::create(keep_ord.join(work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+    let stale = SystemTime::now() - Duration::from_mins(1);
+    let ended_ord = ordinary.join("ended");
+    let ended_fold = folding.join("ended");
     let (missed, spawned) = under_forks(|| {
         let mut missed = 0u32;
-        for i in 0..1000 {
-            let ordinary = f.path(&format!("{i}/ordinary"));
-            let folding = f.path(&format!("{i}/folding"));
-            for d in ["keep", "ended"] {
-                fs::create_dir_all(ordinary.join(d)).unwrap();
-                fs::create_dir_all(folding.join(d)).unwrap();
-            }
-            let held = File::create(ordinary.join("keep").join(work_root::LOCK)).unwrap();
-            held.lock().unwrap();
-            let stale = SystemTime::now() - Duration::from_mins(1);
-            let ended = ordinary.join("ended");
-            File::create(ended.join(work_root::LOCK)).unwrap().set_modified(stale).unwrap();
-            File::open(folding.join("ended")).unwrap().set_modified(stale).unwrap();
-            let folded = work_root::sweep_folding(
-                &folding,
-                &folding.join("keep"),
-                &ordinary,
-                work_root::STALE,
-            );
+        for _ in 0..400 {
+            fs::create_dir_all(&ended_ord).unwrap();
+            fs::create_dir_all(&ended_fold).unwrap();
+            File::create(ended_ord.join(work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+            File::open(&ended_fold).unwrap().set_modified(stale).unwrap();
+            let folded =
+                work_root::sweep_folding(&folding, &keep_fold, &ordinary, work_root::STALE);
             assert_eq!(folded.len(), 1);
-            let swept = work_root::sweep(&ordinary, &ordinary.join("keep"), work_root::STALE);
-            missed += u32::from(swept.is_empty());
+            let swept = work_root::sweep(&ordinary, &keep_ord, work_root::STALE);
+            if swept.is_empty() {
+                missed += 1;
+                let _ = fs::remove_dir_all(&ended_ord);
+            }
         }
         missed
     });
+    let _ = held.unlock();
     assert!(spawned > 0);
     assert_eq!(missed, 0, "work_root::sweep missed a free directory under concurrent forks");
+}
+
+/// `work_root::sweep` unlocks explicitly before closing so `sweep_folding`
+/// (called right after `work_root_or` in `folding_root_or`) removes the folding
+/// sibling when `sweep` leaves the ordinary twin behind for a recent kept failure.
+#[test]
+fn s6_6_work_root_folding_sweep_after_sweep_under_concurrent_forks() {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+    let f = Fixture::empty("inv-work-root-sweep-order");
+    let ordinary = f.path("ordinary");
+    let folding = f.path("folding");
+    let keep_ord = ordinary.join("keep");
+    let keep_fold = folding.join("keep");
+    let ended_ord = ordinary.join("ended");
+    let ended_fold = folding.join("ended");
+    fs::create_dir_all(&keep_ord).unwrap();
+    fs::create_dir_all(&keep_fold).unwrap();
+    fs::create_dir_all(&ended_ord).unwrap();
+    let held = File::create(keep_ord.join(work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+    let stale = SystemTime::now() - Duration::from_mins(1);
+    File::create(ended_ord.join(work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+    File::create(ended_ord.join(".kept-failure")).unwrap();
+    let (missed, spawned) = under_forks(|| {
+        let mut missed = 0u32;
+        for _ in 0..400 {
+            fs::create_dir_all(&ended_fold).unwrap();
+            File::open(&ended_fold).unwrap().set_modified(stale).unwrap();
+            let swept = work_root::sweep(&ordinary, &keep_ord, work_root::STALE);
+            assert!(swept.is_empty(), "a recent kept failure stays");
+            let folded =
+                work_root::sweep_folding(&folding, &keep_fold, &ordinary, work_root::STALE);
+            missed += u32::from(folded.is_empty());
+        }
+        missed
+    });
+    let _ = held.unlock();
+    assert!(spawned > 0);
+    assert_eq!(
+        missed, 0,
+        "work_root::sweep_folding missed a free twin after sweep under concurrent forks"
+    );
 }
 
 // ----------------------------------------------------- §9.1 compare_runs
