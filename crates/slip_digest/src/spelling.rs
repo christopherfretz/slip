@@ -456,9 +456,16 @@ fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
 /// - for each argument hop of its first token (`Origin::Arg`), the body
 ///   token of the parameter it was substituted for (`use_tok`), tied to
 ///   that hop's expansion;
-/// - at the end of the hops, the body tokens of the paste chain that made
-///   it (`Origin::Made`'s `body`), or the body token it is a copy of
+/// - at the end of the hops, the first body token of the paste that made it
+///   (`Origin::Made`'s `body`), or the body token it is a copy of
 ///   (`Origin::Body`), tied to that expansion.
+///
+/// Such a token carries the name to the end of the chain of `##` that it is
+/// in (`PpRecord::paste_chain`). The chain is one of the definition, so an
+/// expansion with an empty argument ends where the others do. A definition
+/// without a chain on record gives no carrier, and so no answer. The `invalid`
+/// mark of a paste is not read: such a paste is an error of the front end, and
+/// a file with one ends the run before anything is planned.
 ///
 /// Bytes are Kiln's `PpRecord::body_tokens` (KM-5). Nothing here decides a
 /// token boundary or a paste: a name answers a head obligation through any
@@ -499,34 +506,32 @@ fn carriers(
     if !name.lo.is_macro() {
         return out;
     }
+    let mut chain_end = |exp: ExpIx, tok: u32| {
+        let def = pp.exp(exp).def;
+        let chain = pp.paste_chain(def, tok);
+        if let Some(w) = chain.and_then(|(_, last)| pp.body_tokens(sm, def, tok, last)) {
+            push(w.file, w.hi, Tie::Exp(exp));
+        }
+    };
     let mut at = name.lo;
     for _ in 0..MAX_BODY_HOPS {
         match pp.origin(sm, at) {
             Origin::Arg { exp, use_tok, from, .. } => {
-                let def = pp.exp(exp).def;
-                if let Some(w) = pp.body_tokens(sm, def, use_tok, use_tok) {
-                    push(w.file, w.hi, Tie::Exp(exp));
-                }
+                chain_end(exp, use_tok);
                 if from == at || !from.is_macro() {
                     break;
                 }
                 at = from;
             }
-            Origin::Made { exp: Some(exp), body: Some((first, last)), .. } => {
-                let def = pp.exp(exp).def;
-                if let Some(w) = pp.body_tokens(sm, def, first, last) {
-                    push(w.file, w.hi, Tie::Exp(exp));
-                }
+            Origin::Made { exp: Some(exp), body: Some((first, _)), .. } => {
+                chain_end(exp, first);
                 break;
             }
             // Kiln gives a body token's copy a name range in the body too
-            // (`written_range`), so this carrier coincides with the first;
-            // it is the carrier when no range is given.
+            // (`written_range`), so without a `##` this carrier coincides
+            // with the first; it is the carrier when no range is given.
             Origin::Body { exp, tok } => {
-                let def = pp.exp(exp).def;
-                if let Some(w) = pp.body_tokens(sm, def, tok, tok) {
-                    push(w.file, w.hi, Tie::Exp(exp));
-                }
+                chain_end(exp, tok);
                 break;
             }
             _ => break,

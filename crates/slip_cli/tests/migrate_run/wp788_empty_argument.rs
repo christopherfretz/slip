@@ -1,7 +1,7 @@
 //! WP-788. A macro of an owned file writes a namespace before a name that `##`
 //! makes from an argument, and one call leaves the argument empty: clang's
-//! `case tok::kw_##NAME:` under `CASE(, 9)`. No token is pasted there, so the
-//! record of that call has no `##` chain, and the qualifier is not respelled.
+//! `case tok::kw_##NAME:` under `CASE(, 9)`. No token is pasted there. The name
+//! ends where the `##` chain of the definition ends, as in the other calls.
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
@@ -31,7 +31,7 @@ const fn both(name: &'static str, macros: &'static str, calls: &'static str) -> 
     Program { name, macros, calls, score: SCORE, value: 21 }
 }
 
-/// Something in the reader pastes the whole chain.
+/// One call pastes the whole chain, and one has an empty argument.
 const BESIDE_A_NAMED_CALL: &[Program] = &[
     both("first", CASE, BOTH),
     both(
@@ -227,33 +227,35 @@ fn ends(tag: &str, main: &str, extra: &[(&str, &str)], ends: [&str; 2], value: i
 const STAYS: [&str; 2] = ["held"; 2];
 const MOVES: [&str; 2] = ["moved"; 2];
 
-/// LIMIT: each of these images is right. No record says where the chain ends
-/// that the qualifier is written before.
-#[test]
-fn wp788_limit_an_empty_argument_beside_a_named_one_is_not_published() {
-    for p in BESIDE_A_NAMED_CALL {
-        ends(p.name, &reader(p, ""), &[], STAYS, p.value);
-    }
-}
-
-/// LIMIT, as above.
-#[test]
-fn wp788_limit_a_reader_without_a_whole_paste_is_not_published() {
-    for p in WITHOUT_A_WHOLE_PASTE {
-        ends(p.name, &reader(p, ""), &[], STAYS, p.value);
-    }
-}
-
 /// The qualifier is respelled, and nothing beside it in the macro.
-#[test]
-fn wp788_the_forms_without_an_empty_argument_are_published() {
-    for p in PUBLISHED {
+fn respelled(programs: &[Program]) {
+    for p in programs {
         for run in ends(p.name, &reader(p, ""), &[], MOVES, p.value) {
-            let macros =
-                p.macros.replace("tok::", "::acme::tok::").replace("tik::", "::acme::tik::");
-            assert!(run.patch.contains(&format!("+{macros}")), "{}: {}", p.name, run.patch);
+            for line in p.macros.lines().chain(p.calls.lines()).chain(CASE.lines()) {
+                let new = line.replace("tok::", "::acme::tok::").replace("tik::", "::acme::tik::");
+                let there = run.patch.contains(&format!("-{line}\n"));
+                let written = run.patch.contains(&format!("+{new}\n"));
+                assert_eq!(there, written, "{}: {line}\n{}", p.name, run.patch);
+                let mine = !p.macros.contains("m.h") && line != CASE.trim_end();
+                assert!(there || !mine || new == line, "{}: {line}\n{}", p.name, run.patch);
+            }
         }
     }
+}
+
+#[test]
+fn wp788_an_empty_argument_beside_a_named_one_is_published() {
+    respelled(BESIDE_A_NAMED_CALL);
+}
+
+#[test]
+fn wp788_a_reader_without_a_whole_paste_is_published() {
+    respelled(WITHOUT_A_WHOLE_PASTE);
+}
+
+#[test]
+fn wp788_the_forms_without_an_empty_argument_are_published() {
+    respelled(PUBLISHED);
 }
 
 /// Two readers of one macro. One has only empty calls, or a `tok` of its own.
@@ -276,11 +278,11 @@ fn two_readers(calls: [&str; 2], other: bool) -> (String, String) {
     (main, second)
 }
 
-/// LIMIT for the empty call: the control has a name there.
+/// The first reader pastes the whole chain, the second only has empty calls.
 #[test]
-fn wp788_limit_a_reader_with_only_empty_calls_holds_the_other_back() {
+fn wp788_two_readers_with_and_without_an_empty_argument_agree() {
     let (main, second) = two_readers(["CASE(alpha, 3)", "CASE(, 9)"], false);
-    ends("split", &main, &[("n.cpp", &second)], STAYS, 21);
+    ends("split", &main, &[("n.cpp", &second)], MOVES, 21);
     let second = second.replace("CASE(, 9)", "CASE(beta, 9)").replace("g(int k)", "g(int k0)");
     let second = second.replace("switch (k)", "switch (k0 - 1)");
     ends("split-named", &main, &[("n.cpp", &second)], MOVES, 21);
@@ -328,6 +330,22 @@ fn wp788_a_call_that_names_another_entity_is_not_published() {
 fn wp788_the_same_name_in_the_destination_is_not_published() {
     let dep = format!("{DEP}namespace acme {{ namespace tok {{ enum Dep {{ kw_ = 7 }}; }} }}\n");
     ends("destination", &reader(&BESIDE_A_NAMED_CALL[0], ""), &[("dep/d.h", &dep)], STAYS, 21);
+}
+
+/// The destination has a `tok` with other enumerators, and the full path is
+/// right for each call, also where one stood in the destination and named that
+/// `tok` before.
+#[test]
+fn wp788_a_tok_of_the_destination_with_other_names_is_no_clash() {
+    let dep = format!("{DEP}namespace acme {{ namespace tok {{ enum Dep {{ other = 7 }}; }} }}\n");
+    ends("other-name", &reader(&BESIDE_A_NAMED_CALL[0], ""), &[("dep/d.h", &dep)], MOVES, 21);
+    let score = "f(tok::kw_alpha) + 2 * acme::g(7)";
+    let p = Program { score, ..both("called-there", CASE, "CASE(alpha, 3)") };
+    let there =
+        "namespace acme { static int g(int k) { switch (k) { CASE(, 9) default: return 1; } } }\n";
+    let own = header("").replace(", kw_ }", " }");
+    let files = [("dep/d.h", &*dep.replace("other", "kw_")), ("a.h", &*own)];
+    ends(p.name, &reader(&p, there), &files, MOVES, 21);
 }
 
 /// STAYS REFUSED, with an empty argument and without: the macro is in a

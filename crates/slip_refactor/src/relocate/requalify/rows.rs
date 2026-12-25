@@ -1197,10 +1197,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
             .filter(|p| matches!(p, Proposal::Spell { .. } | Proposal::Reroot))
     }
 
-    /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
-    /// (class X) is not written where its head is, the head written in one
-    /// replacement list, is a head site: its anchor's class is its role's
-    /// (D or N), its site the head's bytes, set in `classes`.
+    /// H1 (b) (design macro-viability §3.1): the head of a name is written in
+    /// one replacement list, and its anchor `chain[a]` is not, or is an
+    /// operand of a `##` there. That is a head site: its anchor's class is its
+    /// role's (D or N), its site the head's bytes, set in `classes`.
     fn head_of(
         &self,
         chain: &[WrittenRefId],
@@ -1208,7 +1208,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         classes: &mut [(RowClass, Option<Site>)],
         file_cache: &mut FileCache<'_>,
     ) -> Option<(Site, BodyKey, HeadAnchor)> {
-        if a == 0 || classes[a].0 != RowClass::X {
+        if a == 0 {
             return None;
         }
         let (site, key, h) = self.head_site(chain, a, file_cache)?;
@@ -1225,11 +1225,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// owned file ([`Self::body_site`] of the head's last row), and the
     /// anchor is not written there: Kiln's `origin` of its token is an
     /// argument substituted for a parameter of that definition
-    /// (`Origin::Arg`) or a token a paste in it made (`Origin::Made`),
-    /// following argument substitutions inward. The carrier (that parameter's
-    /// body token, or the paste's operands) is Kiln's
-    /// `PpRecord::body_tokens`, after the head in its file. Anything else is
-    /// no head site.
+    /// (`Origin::Arg`), a token a paste in it made (`Origin::Made`), or a
+    /// token of the list in a chain of `##` whose other operands were empty
+    /// (`Origin::Body`), following argument substitutions inward. The carrier
+    /// is Kiln's `PpRecord::body_tokens` from that token to the end of its
+    /// chain (`PpRecord::paste_chain`), after the head in its file. Anything
+    /// else is no head site.
     fn head_site(
         &self,
         chain: &[WrittenRefId],
@@ -1246,21 +1247,27 @@ impl<'u, 'c> Classifier<'u, 'c> {
             if !at.is_macro() {
                 return None;
             }
-            let carrier = match pp.origin(sm, at) {
-                Origin::Arg { exp, use_tok, .. } if pp.exp(exp).def == key.def => {
-                    pp.body_tokens(sm, key.def, use_tok, use_tok)?
-                }
+            let (tok, pasted) = match pp.origin(sm, at) {
+                Origin::Arg { exp, use_tok, .. } if pp.exp(exp).def == key.def => (use_tok, true),
                 Origin::Arg { from, .. } if from != at => {
                     at = from;
                     continue;
                 }
-                Origin::Made { exp: Some(exp), body: Some((first, last)), .. }
+                Origin::Made { exp: Some(exp), body: Some((first, _)), .. }
                     if pp.exp(exp).def == key.def =>
                 {
-                    pp.body_tokens(sm, key.def, first, last)?
+                    (first, true)
                 }
+                // Beside an empty argument no paste is left, and the token of the
+                // list stands for the whole chain.
+                Origin::Body { exp, tok } if pp.exp(exp).def == key.def => (tok, false),
                 _ => return None,
             };
+            let chain = pp.paste_chain(key.def, tok)?;
+            if !pasted && chain == (tok, tok) {
+                return None;
+            }
+            let carrier = pp.body_tokens(sm, key.def, tok, chain.1)?;
             let (file, _, hi) = site;
             return (carrier.file == file && carrier.lo >= hi).then_some((
                 site,

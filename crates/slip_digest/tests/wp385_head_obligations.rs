@@ -43,11 +43,22 @@ fn run_with(
     files: &[(&str, &str)],
     heads: &[Head<'_>],
 ) -> Vec<Vec<Spelling>> {
+    run_with_errors(0, tables, defines, files, heads)
+}
+
+/// [`run_with`], for files that the front end reports `errors` errors in.
+fn run_with_errors(
+    errors: u32,
+    tables: bool,
+    defines: &[&str],
+    files: &[(&str, &str)],
+    heads: &[Head<'_>],
+) -> Vec<Vec<Spelling>> {
     let snippet =
         slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std: "c++20" };
     let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
     let check = |p: &slip_kiln::snippet::Parsed<'_>| {
-        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        assert_eq!(p.errors, errors, "{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
@@ -507,4 +518,74 @@ fn wp385_command_line_definitions_leave_a_head_checked() {
     let at = ("main.cpp", "FEATURE_##E", &[AVX][..]);
     let got = run_with(true, &["WRAP=ID", "CFG=1"], &files, &[at]);
     assert_eq!(got, vec![vec![Spelling::Holds]]);
+}
+
+// ---------------------------------------------------------------------------
+// WP-788: an operand of `##` that is empty.
+// ---------------------------------------------------------------------------
+
+const KINDS: &str =
+    "namespace mason { namespace tok { enum Kind { kw_, kw_alpha, kw_beta, alpha }; } }\n";
+const KW: (&str, &str) = ("kw_", "mason::tok::kw_");
+const KW_ALPHA: (&str, &str) = ("kw_alpha", "mason::tok::kw_alpha");
+const KW_BETA: (&str, &str) = ("kw_beta", "mason::tok::kw_beta");
+
+/// The head obligation at the end of the first `marker` behind [`KINDS`].
+fn pasted(errors: u32, macros: &str, marker: &str, members: &[(&str, &str)]) -> Vec<Spelling> {
+    let src = format!("{KINDS}{macros}");
+    run_with_errors(errors, true, &[], &[("main.cpp", &src)], &[("main.cpp", marker, members)])
+        .remove(0)
+}
+
+/// The name of each call ends where the chain of the definition ends: with
+/// every operand given, with one empty, and with only empty ones.
+#[test]
+fn wp788_a_name_beside_an_empty_operand_ends_with_the_chain() {
+    let holds = [Spelling::Holds, Spelling::Holds];
+    for (def, marker, calls) in [
+        ("K(N) mason::tok::kw_##N", "kw_##N", "K(alpha), K()"),
+        ("K(N, M) mason::tok::kw_##N##M", "kw_##N##M", "K(al, pha), K(alpha,), K(,)"),
+        ("K(N, M) mason::tok::N##M", "N##M", "K(kw_, alpha), K(, kw_alpha), K(kw_,)"),
+        ("K(N, ...) mason::tok::N ## __VA_OPT__(alpha)", "(alpha)", "K(kw_, 1), K(kw_)"),
+    ] {
+        let macros = format!("#define {def}\nint a[] = {{ {calls} }};\n");
+        // A pasted group is in the chain with both of its parentheses.
+        assert_eq!(pasted(0, &macros, marker, &[KW, KW_ALPHA]), holds, "{def}");
+    }
+    let only = "#define K(N) mason::tok::kw_##N\nint a[] = { K(), K() };\n";
+    assert_eq!(pasted(0, only, "kw_##N", &[KW]), [Spelling::Holds]);
+}
+
+/// The unpasted name is judged as the pasted ones are: it fails with another
+/// entity, and when no member has its spelling. Kills a reader that takes the
+/// empty call for no answer.
+#[test]
+fn wp788_a_name_beside_an_empty_operand_is_judged() {
+    let macros = "#define K(N) mason::tok::kw_##N\nint a[] = { K(alpha), K() };\n";
+    let wrong = pasted(0, macros, "kw_##N", &[("kw_", "mason::tok::kw_beta"), KW_ALPHA]);
+    assert!(fails(&wrong[0]) && wrong[1] == Spelling::Holds, "{wrong:?}");
+    let missing = pasted(0, macros, "kw_##N", &[KW_ALPHA]);
+    assert!(missing.iter().all(fails), "{missing:?}");
+    let short = pasted(0, macros, "::kw_", &[KW, KW_ALPHA]);
+    assert!(short.iter().all(|s| *s != Spelling::Holds && !fails(s)), "{short:?}");
+}
+
+/// A name that is joined before an invalid paste is in the chain up to the
+/// operand that was not joined. It does not end where its own operands end.
+#[test]
+fn wp788_a_name_joined_before_an_invalid_paste_ends_with_the_chain() {
+    let macros = "#define K(N) mason::tok::kw_##N##+ 1\nint a[] = { K(alpha), K(beta) };\n";
+    let whole = pasted(2, macros, "kw_##N##+", &[KW_ALPHA, KW_BETA]);
+    assert_eq!(whole, [Spelling::Holds, Spelling::Holds]);
+    let joined = pasted(2, macros, "kw_##N", &[KW_ALPHA, KW_BETA]);
+    assert!(joined.iter().all(|s| *s != Spelling::Holds && !fails(s)), "{joined:?}");
+}
+
+/// A list with two `##` in a row has no chain on record, so no name of it has
+/// an end, and nothing holds.
+#[test]
+fn wp788_a_list_without_a_chain_on_record_leaves_the_head_incomplete() {
+    let macros = "#define K(N) mason::tok::kw_ ## ## N\nint a[] = { K(), K() };\n";
+    let got = pasted(0, macros, "kw_ ## ## N", &[KW]);
+    assert!(got.iter().all(|s| *s != Spelling::Holds && !fails(s)), "{got:?}");
 }
