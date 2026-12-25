@@ -1125,6 +1125,11 @@ pub(super) fn friend_ties(
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
+            // Only a unit under `--from` has a side that the class can share. Any
+            // other one never moves, and no members row lists it.
+            if !ns_cache.under_from(ast, friend_ent) {
+                return;
+            }
             record_friend_unit(
                 unit,
                 keys,

@@ -3715,3 +3715,6 @@ mod wp526_engine;
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
+
+#[path = "migrate_run/wp791_friend_outside.rs"]
+mod wp791_friend_outside;
