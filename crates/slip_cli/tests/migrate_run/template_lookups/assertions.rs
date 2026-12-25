@@ -68,7 +68,7 @@ fn class(members: &str) -> String {
 
 /// The two forms of a large code base, with one instantiation, with two and
 /// with none, and an operand that takes another plain function. 7 before and
-/// after.
+/// after. The ordinary mode compares as in the open world and refuses them.
 #[test]
 fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     let plain = "constexpr char make(int, int) { return 1; }\n";
@@ -90,9 +90,10 @@ fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_k
     ] {
         let program = arrives(&own, "", template, body);
         for standard in ENDS {
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 program.ran_in(name, standard, mode).publishes(7);
             }
+            refuses(&program, name, standard, &[], 7, &AS_BEFORE);
         }
     }
 }
@@ -130,14 +131,15 @@ template <class T> struct S {
 }
 
 /// Why an image is refused: the unit that the engine names for a finding, if it
-/// can name one, and the findings of the reader, the same in every mode.
+/// can name one, and the findings of the reader in the judged modes.
 struct Refusal(Option<&'static str>, &'static [&'static str]);
 
 /// The class and its assertion are compared as if there were no WP-782.
 const AS_BEFORE: Refusal = Refusal(None, &["added", "changed", "removed"]);
 
 /// Every program returns `value`, no unit moves, and `why` is what the first
-/// image was refused for.
+/// image was refused for. The ordinary mode accepts no pair, so the class and
+/// its assertion keep their findings there beside those of `why`.
 fn refuses(
     program: &Program,
     name: &str,
@@ -158,7 +160,9 @@ fn refuses(
         let found: Vec<_> = found.map(|u| get_str(u, "name").unwrap()).collect();
         assert_eq!(found, Vec::from_iter(why.0), "{at}");
     }
-    assert_eq!(findings(&ran, options), why.1.iter().copied().collect(), "{at}");
+    let as_before = if options.is_empty() { AS_BEFORE.1 } else { &[] };
+    let expected = why.1.iter().chain(as_before).copied().collect();
+    assert_eq!(findings(&ran, options), expected, "{at}");
 }
 
 /// The findings of `m.cpp` in the first rejected image, by the names of the
@@ -306,7 +310,7 @@ fn wp782_an_operand_that_selects_a_gained_function_with_an_effect_is_refused() {
         for standard in ENDS {
             let moved = program.moved(name, standard);
             assert_eq!(moved, vec![11; moved.len()], "{name} {standard}");
-            // The pair is accepted. What the call instantiates is not.
+            // The judges accept the pair, and not what the call instantiates.
             let why = match name {
                 "operand-too-early" => Refusal(Some("legacy::Done"), &["derived_changed"]),
                 _ => Refusal(Some("legacy::Reg"), &["derived_only_post"]),
@@ -318,17 +322,19 @@ fn wp782_an_operand_that_selects_a_gained_function_with_an_effect_is_refused() {
     }
 }
 
-/// The same templates that nothing instantiates are published: the closed world
-/// says that no other unit does (`spec/verify.md` §1.1).
+/// The same templates that nothing instantiates are published in the judged
+/// modes: the closed world says that no other unit does (`spec/verify.md`
+/// §1.1). The ordinary mode does not rest on it.
 #[test]
 fn wp782_an_unused_assertion_changes_in_the_closed_world() {
     for (name, program) in wrong() {
         let program = program.with("m.cpp", main("return get();").1);
         for standard in ENDS {
             let name = format!("{name}-unused");
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 program.ran_in(&name, standard, mode).publishes(5);
             }
+            refuses(&program, &name, standard, &[], 5, &AS_BEFORE);
         }
     }
 }
@@ -400,8 +406,9 @@ template <class T> struct S { friend struct Flag<(sizeof(T{} < 1) > 0)>; static 
 /// initialized first. The order is unspecified ([basic.start.dynamic]/1) and
 /// verify does not compare it (`spec/verify.md`, "The order of start-up"): a
 /// function template (`function`), an assertion with such a candidate
-/// (`assertion`) and one with such an operand (`operand`) are published.
-/// clang++ 19 and g++ 13 give the same values, at C++17 and C++23.
+/// (`assertion`) and one with such an operand (`operand`) are published in the
+/// judged modes. The ordinary mode refuses all three for the lookup. clang++ 19
+/// and g++ 13 give the same values, at C++17 and C++23.
 #[test]
 fn wp782_known_limit_an_operand_can_change_the_order_of_start_up() {
     let other = "namespace other {
@@ -416,18 +423,20 @@ struct W {}; constexpr bool operator<(W, long) { return true; }
         "template <class T, bool = (&other::Reg<typename other::Ch<T>::c>::r != nullptr)>
 constexpr bool operator<(T, long) { return true; }\n";
     let operand = "template <class T> constexpr auto make(int, T) { return (char)(&other::Reg<char>::r != nullptr); }\n";
-    for (name, arriving, template, zero) in [
+    for (name, arriving, template, zero, why) in [
         (
             "function",
             candidate,
             "template <class T> constexpr int f() { return T{} < 1 ? 0 : 1; }\n",
             "acme::f<other::W>()",
+            &["changed"][..],
         ),
         (
             "assertion",
             candidate,
             "template <class T> struct S { static_assert(T{} < 1); static constexpr int v = 0; };\n",
             "acme::S<other::W>::v",
+            AS_BEFORE.1,
         ),
         (
             "operand",
@@ -438,6 +447,7 @@ template <class T> struct S {
   static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok); static constexpr int v = 0;
 };\n",
             "acme::S<int>::v",
+            AS_BEFORE.1,
         ),
     ] {
         let body = format!(
@@ -449,8 +459,13 @@ return z + other::count + K().k + (a == b);"
             for mode in MODES {
                 let ran = program.ran_in(&format!("start-{name}"), standard, mode);
                 let values = (&ran.before[..], ran.after.as_deref());
-                let case = format!("{name} {standard} {mode:?}");
-                assert_eq!(values, (&[9, 9][..], Some(&[6, 6][..])), "{case}");
+                let after = (!mode.is_empty()).then_some(&[6, 6][..]);
+                assert_eq!(values, (&[9, 9][..], after), "{name} {standard} {mode:?}");
+                if mode.is_empty() {
+                    ran.has_no_patch("base_verified");
+                    let expected = why.iter().copied().collect();
+                    assert_eq!(findings(&ran, mode), expected, "{name} {standard}");
+                }
             }
         }
     }
