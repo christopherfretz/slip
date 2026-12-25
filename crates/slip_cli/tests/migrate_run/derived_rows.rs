@@ -748,28 +748,37 @@ fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
 }
 
 /// The same wherever a call can be written, in all three modes at `standard`.
-fn places(standard: &str) {
+/// What the engine publishes also returns the same with GCC 14, and with GCC 13
+/// where it is installed.
+fn local_places(standard: &str) {
     let mut programs = programs(include_str!("derived_rows/local_places.txt"));
-    let of_it = |p: &Program<'_>| p.name.ends_with(standard) || p.name.starts_with("control_");
-    programs.retain(of_it);
-    check_with(&format!("places-{standard}"), &programs, &programs, |p| {
-        if p.name.starts_with("right_") { moved(p) } else { lost(p) }
+    programs.retain(|p| p.name.ends_with(standard) || p.name.starts_with("control_"));
+    let tag = format!("local-places-{standard}");
+    check_with(&tag, &programs, &programs, |p| match p.name {
+        name if name.starts_with("right_concept_lambda") => p.after[2] == After::Held,
+        name if name.starts_with("right_") => moved(p),
+        _ => p.after[2] == After::Kept,
     });
+    programs.retain(|p| p.after[2] == After::Published(p.before));
+    let all: Vec<_> = programs.iter().collect();
+    let root = test_root(&format!("{tag}-gcc"));
+    let run = Run::new(root.join("engine"), &all, &["--judged-control"]);
+    assert_eq!(run.kept_by_the_engine(&all).len(), all.len(), "{tag}");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_17() {
-    places("17");
+    local_places("17");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_20() {
-    places("20");
+    local_places("20");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_23() {
-    places("23");
+    local_places("23");
 }
 
 /// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).

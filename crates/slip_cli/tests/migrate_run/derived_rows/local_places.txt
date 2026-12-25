@@ -5,10 +5,15 @@ drops out, so the call means what it did, and all of them move. In the `wrong_`
 twins it is the better one, and the value changes from 1 to 2. Main before
 WP-800 refused the right ones as well where the call is in a declaration without
 a unit of its own (a local variable, a lambda, a member of a local class).
+`right_concept_lambda` has the call in a concept: it is published in the ordinary
+run, but verify decides nothing about that part of a concept, so the two modes that
+ask it hold it back. In `callee_stays` the owned `pick` stays and the call is
+written qualified, so the read-only template is never found. The site ladders do
+the same for the `wrong_` twins `bit_field` and `member_init_lambda`.
 //== control_places c++17 7 7
 namespace llvm::sys { namespace control_places { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_places::f(); }
-//== wrong_direct_17 c++17 1 -
+//== wrong_direct_17 c++17 1 - changed llvm::sys::wrong_direct_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_direct_17 {
 template <bool> struct when { };
@@ -23,7 +28,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { return pick(A{}, 1); }
 } }
 int main() { return llvm::sys::wrong_direct_17::f(); }
-//== wrong_local_17 c++17 1 -
+//== wrong_local_17 c++17 1 - changed llvm::sys::wrong_local_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_17 {
 template <bool> struct when { };
@@ -38,7 +43,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::wrong_local_17::f(); }
-//== wrong_member_17 c++17 1 -
+//== wrong_member_17 c++17 1 - changed llvm::sys::wrong_member_17::S::g() const
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_17 {
 template <bool> struct when { };
@@ -54,7 +59,7 @@ struct S { int g() const { int x = pick(A{}, 1); return x; } };
 inline int f() { return S{}.g(); }
 } }
 int main() { return llvm::sys::wrong_member_17::f(); }
-//== wrong_lambda_17 c++17 1 -
+//== wrong_lambda_17 c++17 1 - changed llvm::sys::wrong_lambda_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_17 {
 template <bool> struct when { };
@@ -69,7 +74,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_17::f(); }
-//== wrong_generic_lambda_17 c++17 1 -
+//== wrong_generic_lambda_17 c++17 1 - changed llvm::sys::wrong_generic_lambda_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_generic_lambda_17 {
 template <bool> struct when { };
@@ -84,7 +89,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { return pick(a, 1); }; return l(A{}); }
 } }
 int main() { return llvm::sys::wrong_generic_lambda_17::f(); }
-//== wrong_variable_lambda_17 c++17 1 -
+//== wrong_variable_lambda_17 c++17 1 - changed llvm::sys::wrong_variable_lambda_17::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_lambda_17 {
 template <bool> struct when { };
@@ -100,7 +105,7 @@ inline int v = [] { return pick(A{}, 1); }();
 inline int f() { return v; }
 } }
 int main() { return llvm::sys::wrong_variable_lambda_17::f(); }
-//== wrong_local_class_17 c++17 1 -
+//== wrong_local_class_17 c++17 1 - changed llvm::sys::wrong_local_class_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_class_17 {
 template <bool> struct when { };
@@ -115,7 +120,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g() { return pick(A{}, 1); } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_class_17::f(); }
-//== wrong_default_arg_17 c++17 1 -
+//== wrong_default_arg_17 c++17 1 - changed llvm::sys::wrong_default_arg_17::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_17 {
 template <bool> struct when { };
@@ -131,7 +136,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_17::f(); }
-//== wrong_default_arg_site_17 c++17 1 -
+//== wrong_default_arg_site_17 c++17 1 - changed llvm::sys::wrong_default_arg_site_17::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_site_17 {
 template <bool> struct when { };
@@ -147,7 +152,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { auto l = [] { int y = g(); return y; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_site_17::f(); }
-//== wrong_default_arg_lambda_17 c++17 1 -
+//== wrong_default_arg_lambda_17 c++17 1 - changed llvm::sys::wrong_default_arg_lambda_17::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_lambda_17 {
 template <bool> struct when { };
@@ -163,7 +168,7 @@ inline int g(int i = [] { return pick(A{}, 1); }()) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_lambda_17::f(); }
-//== wrong_local_default_arg_17 c++17 1 -
+//== wrong_local_default_arg_17 c++17 1 - changed llvm::sys::wrong_local_default_arg_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_default_arg_17 {
 template <bool> struct when { };
@@ -178,7 +183,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g(int i = pick(A{}, 1)) { return i; } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_default_arg_17::f(); }
-//== wrong_lambda_in_lambda_17 c++17 1 -
+//== wrong_lambda_in_lambda_17 c++17 1 - changed llvm::sys::wrong_lambda_in_lambda_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_in_lambda_17 {
 template <bool> struct when { };
@@ -193,7 +198,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { auto k = [] { int x = pick(A{}, 1); return x; }; return k(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_in_lambda_17::f(); }
-//== wrong_class_in_lambda_17 c++17 1 -
+//== wrong_class_in_lambda_17 c++17 1 - changed llvm::sys::wrong_class_in_lambda_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_class_in_lambda_17 {
 template <bool> struct when { };
@@ -208,7 +213,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { struct G { int g() { int x = pick(A{}, 1); return x; } }; return G{}.g(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_class_in_lambda_17::f(); }
-//== wrong_template_member_17 c++17 1 -
+//== wrong_template_member_17 c++17 1 - changed llvm::sys::wrong_template_member_17::S::g()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_template_member_17 {
 template <bool> struct when { };
@@ -224,7 +229,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_17::f(); }
-//== wrong_member_init_lambda_17 c++17 1 -
+//== wrong_member_init_lambda_17 c++17 1 -/1/- changed llvm::sys::wrong_member_init_lambda_17::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_17 {
 template <bool> struct when { };
@@ -240,7 +245,7 @@ struct S { int m = [] { return pick(A{}, 1); }(); };
 inline int f() { return S{}.m; }
 } }
 int main() { return llvm::sys::wrong_member_init_lambda_17::f(); }
-//== wrong_variable_template_17 c++17 1 -
+//== wrong_variable_template_17 c++17 1 - changed llvm::sys::wrong_variable_template_17::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_template_17 {
 template <bool> struct when { };
@@ -256,7 +261,7 @@ template <class T> inline int v = [] { return pick(T{}, 1); }();
 inline int f() { return v<A>; }
 } }
 int main() { return llvm::sys::wrong_variable_template_17::f(); }
-//== wrong_constexpr_lambda_17 c++17 1 -
+//== wrong_constexpr_lambda_17 c++17 1 - changed llvm::sys::wrong_constexpr_lambda_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_constexpr_lambda_17 {
 template <bool> struct when { };
@@ -271,7 +276,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { constexpr int x = [] { return pick(A{}, 1); }(); return x; }
 } }
 int main() { return llvm::sys::wrong_constexpr_lambda_17::f(); }
-//== wrong_enumerator_17 c++17 1 -
+//== wrong_enumerator_17 c++17 1 - changed llvm::sys::wrong_enumerator_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_enumerator_17 {
 template <bool> struct when { };
@@ -286,7 +291,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { enum { e = pick(A{}, 1) }; return e; }
 } }
 int main() { return llvm::sys::wrong_enumerator_17::f(); }
-//== wrong_converting_17 c++17 1 -
+//== wrong_converting_17 c++17 1 - changed llvm::sys::wrong_converting_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_converting_17 {
 template <bool> struct when { };
@@ -302,7 +307,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_17::f(); }
-//== wrong_bit_field_17 c++17 1 -
+//== wrong_bit_field_17 c++17 1 -/1/- changed llvm::sys::wrong_bit_field_17::S::b
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_17 {
 template <bool> struct when { };
@@ -318,7 +323,7 @@ struct S { unsigned b : pick(A{}, 1); };
 inline int f() { S s{}; s.b = 3; return s.b == 1 ? 1 : 2; }
 } }
 int main() { return llvm::sys::wrong_bit_field_17::f(); }
-//== wrong_inherited_17 c++17 1 -
+//== wrong_inherited_17 c++17 1 - changed llvm::sys::wrong_inherited_17::B::B(char, int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_inherited_17 {
 template <bool> struct when { };
@@ -335,7 +340,7 @@ struct S : B { using B::B; };
 inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_17::f(); }
-//== wrong_binding_17 c++17 1 -
+//== wrong_binding_17 c++17 1 - (no reader)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_17 {
 template <bool> struct when { };
@@ -352,7 +357,7 @@ auto [x, y] = P{pick(A{}, 1), 0};
 inline int f() { return x; }
 } }
 int main() { return llvm::sys::wrong_binding_17::f(); }
-//== wrong_static_lambda_17 c++17 1 -
+//== wrong_static_lambda_17 c++17 1 - changed llvm::sys::wrong_static_lambda_17::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_static_lambda_17 {
 template <bool> struct when { };
@@ -368,7 +373,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::wrong_static_lambda_17::f(); }
-//== wrong_implicit_17 c++17 1 -
+//== wrong_implicit_17 c++17 1 - changed template <class, class, int> llvm::sys::wrong_implicit_17::M::M()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_implicit_17 {
 template <bool> struct when { };
@@ -385,7 +390,7 @@ struct S { M m; };
 inline int f() { S s; return s.m.v; }
 } }
 int main() { return llvm::sys::wrong_implicit_17::f(); }
-//== wrong_never_called_17 c++17 1 -
+//== wrong_never_called_17 c++17 1 - changed llvm::sys::wrong_never_called_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_never_called_17 {
 template <bool> struct when { };
@@ -400,7 +405,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { int x = pick(A{}, 1); return x + a; }; return sizeof(l); }
 } }
 int main() { return llvm::sys::wrong_never_called_17::f(); }
-//== wrong_operator_17 c++17 1 -
+//== wrong_operator_17 c++17 1 - changed llvm::sys::wrong_operator_17::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_operator_17 {
 template <bool> struct when { };
@@ -414,7 +419,7 @@ enum E : char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_17::f(); }
-//== wrong_caller_stays_17 c++17 1 -
+//== wrong_caller_stays_17 c++17 1 - changed llvm::sys::wrong_caller_stays_17::f()
 //stay llvm::sys::wrong_caller_stays_17::f
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_caller_stays_17 {
@@ -430,22 +435,22 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_caller_stays_17::f(); }
-//== wrong_callee_stays_17 c++17 1 -
-//stay llvm::sys::wrong_callee_stays_17::pick
+//== right_better_callee_stays_17 c++17 1 1
+//stay llvm::sys::right_better_callee_stays_17::pick
 //-- ../dep.h
-namespace llvm::msys { namespace wrong_callee_stays_17 {
+namespace llvm::msys { namespace right_better_callee_stays_17 {
 template <bool> struct when { };
 template <> struct when<true> { using type = int; };
 template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int pick(const T &, int) { return 2; }
 } }
 //-- main.cpp
-#include "../wrong_callee_stays_17_dep.h"
-namespace llvm::sys { namespace wrong_callee_stays_17 {
+#include "../right_better_callee_stays_17_dep.h"
+namespace llvm::sys { namespace right_better_callee_stays_17 {
 struct A { char c; };
 constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
-int main() { return llvm::sys::wrong_callee_stays_17::f(); }
+int main() { return llvm::sys::right_better_callee_stays_17::f(); }
 //== right_direct_17 c++17 1 1
 //-- ../dep.h
 namespace llvm::msys { namespace right_direct_17 {
@@ -852,7 +857,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::right_callee_stays_17::f(); }
-//== wrong_direct_20 c++20 1 -
+//== wrong_direct_20 c++20 1 - changed llvm::sys::wrong_direct_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_direct_20 {
 template <bool> struct when { };
@@ -867,7 +872,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { return pick(A{}, 1); }
 } }
 int main() { return llvm::sys::wrong_direct_20::f(); }
-//== wrong_local_20 c++20 1 -
+//== wrong_local_20 c++20 1 - changed llvm::sys::wrong_local_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_20 {
 template <bool> struct when { };
@@ -882,7 +887,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::wrong_local_20::f(); }
-//== wrong_member_20 c++20 1 -
+//== wrong_member_20 c++20 1 - changed llvm::sys::wrong_member_20::S::g() const
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_20 {
 template <bool> struct when { };
@@ -898,7 +903,7 @@ struct S { int g() const { int x = pick(A{}, 1); return x; } };
 inline int f() { return S{}.g(); }
 } }
 int main() { return llvm::sys::wrong_member_20::f(); }
-//== wrong_lambda_20 c++20 1 -
+//== wrong_lambda_20 c++20 1 - changed llvm::sys::wrong_lambda_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_20 {
 template <bool> struct when { };
@@ -913,7 +918,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_20::f(); }
-//== wrong_generic_lambda_20 c++20 1 -
+//== wrong_generic_lambda_20 c++20 1 - changed llvm::sys::wrong_generic_lambda_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_generic_lambda_20 {
 template <bool> struct when { };
@@ -928,7 +933,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { return pick(a, 1); }; return l(A{}); }
 } }
 int main() { return llvm::sys::wrong_generic_lambda_20::f(); }
-//== wrong_variable_lambda_20 c++20 1 -
+//== wrong_variable_lambda_20 c++20 1 - changed llvm::sys::wrong_variable_lambda_20::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_lambda_20 {
 template <bool> struct when { };
@@ -944,7 +949,7 @@ inline int v = [] { return pick(A{}, 1); }();
 inline int f() { return v; }
 } }
 int main() { return llvm::sys::wrong_variable_lambda_20::f(); }
-//== wrong_local_class_20 c++20 1 -
+//== wrong_local_class_20 c++20 1 - changed llvm::sys::wrong_local_class_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_class_20 {
 template <bool> struct when { };
@@ -959,7 +964,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g() { return pick(A{}, 1); } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_class_20::f(); }
-//== wrong_default_arg_20 c++20 1 -
+//== wrong_default_arg_20 c++20 1 - changed llvm::sys::wrong_default_arg_20::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_20 {
 template <bool> struct when { };
@@ -975,7 +980,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_20::f(); }
-//== wrong_default_arg_site_20 c++20 1 -
+//== wrong_default_arg_site_20 c++20 1 - changed llvm::sys::wrong_default_arg_site_20::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_site_20 {
 template <bool> struct when { };
@@ -991,7 +996,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { auto l = [] { int y = g(); return y; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_site_20::f(); }
-//== wrong_default_arg_lambda_20 c++20 1 -
+//== wrong_default_arg_lambda_20 c++20 1 - changed llvm::sys::wrong_default_arg_lambda_20::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_lambda_20 {
 template <bool> struct when { };
@@ -1007,7 +1012,7 @@ inline int g(int i = [] { return pick(A{}, 1); }()) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_lambda_20::f(); }
-//== wrong_local_default_arg_20 c++20 1 -
+//== wrong_local_default_arg_20 c++20 1 - changed llvm::sys::wrong_local_default_arg_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_default_arg_20 {
 template <bool> struct when { };
@@ -1022,7 +1027,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g(int i = pick(A{}, 1)) { return i; } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_default_arg_20::f(); }
-//== wrong_lambda_in_lambda_20 c++20 1 -
+//== wrong_lambda_in_lambda_20 c++20 1 - changed llvm::sys::wrong_lambda_in_lambda_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_in_lambda_20 {
 template <bool> struct when { };
@@ -1037,7 +1042,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { auto k = [] { int x = pick(A{}, 1); return x; }; return k(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_in_lambda_20::f(); }
-//== wrong_class_in_lambda_20 c++20 1 -
+//== wrong_class_in_lambda_20 c++20 1 - changed llvm::sys::wrong_class_in_lambda_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_class_in_lambda_20 {
 template <bool> struct when { };
@@ -1052,7 +1057,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { struct G { int g() { int x = pick(A{}, 1); return x; } }; return G{}.g(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_class_in_lambda_20::f(); }
-//== wrong_template_member_20 c++20 1 -
+//== wrong_template_member_20 c++20 1 - changed llvm::sys::wrong_template_member_20::S::g()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_template_member_20 {
 template <bool> struct when { };
@@ -1068,7 +1073,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_20::f(); }
-//== wrong_member_init_lambda_20 c++20 1 -
+//== wrong_member_init_lambda_20 c++20 1 -/1/- changed llvm::sys::wrong_member_init_lambda_20::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_20 {
 template <bool> struct when { };
@@ -1084,7 +1089,7 @@ struct S { int m = [] { return pick(A{}, 1); }(); };
 inline int f() { return S{}.m; }
 } }
 int main() { return llvm::sys::wrong_member_init_lambda_20::f(); }
-//== wrong_variable_template_20 c++20 1 -
+//== wrong_variable_template_20 c++20 1 - changed llvm::sys::wrong_variable_template_20::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_template_20 {
 template <bool> struct when { };
@@ -1100,7 +1105,7 @@ template <class T> inline int v = [] { return pick(T{}, 1); }();
 inline int f() { return v<A>; }
 } }
 int main() { return llvm::sys::wrong_variable_template_20::f(); }
-//== wrong_constexpr_lambda_20 c++20 1 -
+//== wrong_constexpr_lambda_20 c++20 1 - changed llvm::sys::wrong_constexpr_lambda_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_constexpr_lambda_20 {
 template <bool> struct when { };
@@ -1115,7 +1120,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { constexpr int x = [] { return pick(A{}, 1); }(); return x; }
 } }
 int main() { return llvm::sys::wrong_constexpr_lambda_20::f(); }
-//== wrong_enumerator_20 c++20 1 -
+//== wrong_enumerator_20 c++20 1 - changed llvm::sys::wrong_enumerator_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_enumerator_20 {
 template <bool> struct when { };
@@ -1130,7 +1135,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { enum { e = pick(A{}, 1) }; return e; }
 } }
 int main() { return llvm::sys::wrong_enumerator_20::f(); }
-//== wrong_converting_20 c++20 1 -
+//== wrong_converting_20 c++20 1 - changed llvm::sys::wrong_converting_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_converting_20 {
 template <bool> struct when { };
@@ -1146,7 +1151,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_20::f(); }
-//== wrong_bit_field_20 c++20 1 -
+//== wrong_bit_field_20 c++20 1 -/1/- changed llvm::sys::wrong_bit_field_20::S::b
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_20 {
 template <bool> struct when { };
@@ -1162,7 +1167,7 @@ struct S { unsigned b : pick(A{}, 1); };
 inline int f() { S s{}; s.b = 3; return s.b == 1 ? 1 : 2; }
 } }
 int main() { return llvm::sys::wrong_bit_field_20::f(); }
-//== wrong_inherited_20 c++20 1 -
+//== wrong_inherited_20 c++20 1 - changed llvm::sys::wrong_inherited_20::B::B(char, int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_inherited_20 {
 template <bool> struct when { };
@@ -1179,7 +1184,7 @@ struct S : B { using B::B; };
 inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_20::f(); }
-//== wrong_binding_20 c++20 1 -
+//== wrong_binding_20 c++20 1 - (no reader)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_20 {
 template <bool> struct when { };
@@ -1196,7 +1201,7 @@ auto [x, y] = P{pick(A{}, 1), 0};
 inline int f() { return x; }
 } }
 int main() { return llvm::sys::wrong_binding_20::f(); }
-//== wrong_static_lambda_20 c++20 1 -
+//== wrong_static_lambda_20 c++20 1 - changed llvm::sys::wrong_static_lambda_20::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_static_lambda_20 {
 template <bool> struct when { };
@@ -1212,7 +1217,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::wrong_static_lambda_20::f(); }
-//== wrong_concept_lambda_20 c++20 1 -
+//== wrong_concept_lambda_20 c++20 1 - changed llvm::sys::wrong_concept_lambda_20::c
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_concept_lambda_20 {
 template <bool> struct when { };
@@ -1228,7 +1233,7 @@ template <class T> concept c = [] { return pick(A{}, 1); }() == 1;
 inline int f() { return c<int> ? 1 : 2; }
 } }
 int main() { return llvm::sys::wrong_concept_lambda_20::f(); }
-//== wrong_requires_member_20 c++20 1 -
+//== wrong_requires_member_20 c++20 1 - changed llvm::sys::wrong_requires_member_20::S
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_requires_member_20 {
 template <bool> struct when { };
@@ -1244,7 +1249,7 @@ template <class T> struct S { int g() requires (pick(A{}, 1) == 1) { return 1; }
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_requires_member_20::f(); }
-//== wrong_implicit_20 c++20 1 -
+//== wrong_implicit_20 c++20 1 - changed template <class, class, int> llvm::sys::wrong_implicit_20::M::M()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_implicit_20 {
 template <bool> struct when { };
@@ -1261,7 +1266,7 @@ struct S { M m; };
 inline int f() { S s; return s.m.v; }
 } }
 int main() { return llvm::sys::wrong_implicit_20::f(); }
-//== wrong_never_called_20 c++20 1 -
+//== wrong_never_called_20 c++20 1 - changed llvm::sys::wrong_never_called_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_never_called_20 {
 template <bool> struct when { };
@@ -1276,7 +1281,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { int x = pick(A{}, 1); return x + a; }; return sizeof(l); }
 } }
 int main() { return llvm::sys::wrong_never_called_20::f(); }
-//== wrong_operator_20 c++20 1 -
+//== wrong_operator_20 c++20 1 - changed llvm::sys::wrong_operator_20::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_operator_20 {
 template <bool> struct when { };
@@ -1290,7 +1295,7 @@ enum E : char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_20::f(); }
-//== wrong_caller_stays_20 c++20 1 -
+//== wrong_caller_stays_20 c++20 1 - changed llvm::sys::wrong_caller_stays_20::f()
 //stay llvm::sys::wrong_caller_stays_20::f
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_caller_stays_20 {
@@ -1306,22 +1311,22 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_caller_stays_20::f(); }
-//== wrong_callee_stays_20 c++20 1 -
-//stay llvm::sys::wrong_callee_stays_20::pick
+//== right_better_callee_stays_20 c++20 1 1
+//stay llvm::sys::right_better_callee_stays_20::pick
 //-- ../dep.h
-namespace llvm::msys { namespace wrong_callee_stays_20 {
+namespace llvm::msys { namespace right_better_callee_stays_20 {
 template <bool> struct when { };
 template <> struct when<true> { using type = int; };
 template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int pick(const T &, int) { return 2; }
 } }
 //-- main.cpp
-#include "../wrong_callee_stays_20_dep.h"
-namespace llvm::sys { namespace wrong_callee_stays_20 {
+#include "../right_better_callee_stays_20_dep.h"
+namespace llvm::sys { namespace right_better_callee_stays_20 {
 struct A { char c; };
 constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
-int main() { return llvm::sys::wrong_callee_stays_20::f(); }
+int main() { return llvm::sys::right_better_callee_stays_20::f(); }
 //== right_direct_20 c++20 1 1
 //-- ../dep.h
 namespace llvm::msys { namespace right_direct_20 {
@@ -1682,7 +1687,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::right_static_lambda_20::f(); }
-//== right_concept_lambda_20 c++20 1 1
+//== right_concept_lambda_20 c++20 1 1/held/held
 //-- ../dep.h
 namespace llvm::msys { namespace right_concept_lambda_20 {
 template <bool> struct when { };
@@ -1760,7 +1765,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::right_callee_stays_20::f(); }
-//== wrong_direct_23 c++23 1 -
+//== wrong_direct_23 c++23 1 - changed llvm::sys::wrong_direct_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_direct_23 {
 template <bool> struct when { };
@@ -1775,7 +1780,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { return pick(A{}, 1); }
 } }
 int main() { return llvm::sys::wrong_direct_23::f(); }
-//== wrong_local_23 c++23 1 -
+//== wrong_local_23 c++23 1 - changed llvm::sys::wrong_local_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_23 {
 template <bool> struct when { };
@@ -1790,7 +1795,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::wrong_local_23::f(); }
-//== wrong_member_23 c++23 1 -
+//== wrong_member_23 c++23 1 - changed llvm::sys::wrong_member_23::S::g() const
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_23 {
 template <bool> struct when { };
@@ -1806,7 +1811,7 @@ struct S { int g() const { int x = pick(A{}, 1); return x; } };
 inline int f() { return S{}.g(); }
 } }
 int main() { return llvm::sys::wrong_member_23::f(); }
-//== wrong_lambda_23 c++23 1 -
+//== wrong_lambda_23 c++23 1 - changed llvm::sys::wrong_lambda_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_23 {
 template <bool> struct when { };
@@ -1821,7 +1826,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_23::f(); }
-//== wrong_generic_lambda_23 c++23 1 -
+//== wrong_generic_lambda_23 c++23 1 - changed llvm::sys::wrong_generic_lambda_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_generic_lambda_23 {
 template <bool> struct when { };
@@ -1836,7 +1841,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { return pick(a, 1); }; return l(A{}); }
 } }
 int main() { return llvm::sys::wrong_generic_lambda_23::f(); }
-//== wrong_variable_lambda_23 c++23 1 -
+//== wrong_variable_lambda_23 c++23 1 - changed llvm::sys::wrong_variable_lambda_23::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_lambda_23 {
 template <bool> struct when { };
@@ -1852,7 +1857,7 @@ inline int v = [] { return pick(A{}, 1); }();
 inline int f() { return v; }
 } }
 int main() { return llvm::sys::wrong_variable_lambda_23::f(); }
-//== wrong_local_class_23 c++23 1 -
+//== wrong_local_class_23 c++23 1 - changed llvm::sys::wrong_local_class_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_class_23 {
 template <bool> struct when { };
@@ -1867,7 +1872,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g() { return pick(A{}, 1); } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_class_23::f(); }
-//== wrong_default_arg_23 c++23 1 -
+//== wrong_default_arg_23 c++23 1 - changed llvm::sys::wrong_default_arg_23::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_23 {
 template <bool> struct when { };
@@ -1883,7 +1888,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_23::f(); }
-//== wrong_default_arg_site_23 c++23 1 -
+//== wrong_default_arg_site_23 c++23 1 - changed llvm::sys::wrong_default_arg_site_23::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_site_23 {
 template <bool> struct when { };
@@ -1899,7 +1904,7 @@ inline int g(int i = pick(A{}, 1)) { return i; }
 inline int f() { auto l = [] { int y = g(); return y; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_site_23::f(); }
-//== wrong_default_arg_lambda_23 c++23 1 -
+//== wrong_default_arg_lambda_23 c++23 1 - changed llvm::sys::wrong_default_arg_lambda_23::g(int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_default_arg_lambda_23 {
 template <bool> struct when { };
@@ -1915,7 +1920,7 @@ inline int g(int i = [] { return pick(A{}, 1); }()) { return i; }
 inline int f() { return g(); }
 } }
 int main() { return llvm::sys::wrong_default_arg_lambda_23::f(); }
-//== wrong_local_default_arg_23 c++23 1 -
+//== wrong_local_default_arg_23 c++23 1 - changed llvm::sys::wrong_local_default_arg_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_local_default_arg_23 {
 template <bool> struct when { };
@@ -1930,7 +1935,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { struct G { int g(int i = pick(A{}, 1)) { return i; } }; return G{}.g(); }
 } }
 int main() { return llvm::sys::wrong_local_default_arg_23::f(); }
-//== wrong_lambda_in_lambda_23 c++23 1 -
+//== wrong_lambda_in_lambda_23 c++23 1 - changed llvm::sys::wrong_lambda_in_lambda_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_lambda_in_lambda_23 {
 template <bool> struct when { };
@@ -1945,7 +1950,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { auto k = [] { int x = pick(A{}, 1); return x; }; return k(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_lambda_in_lambda_23::f(); }
-//== wrong_class_in_lambda_23 c++23 1 -
+//== wrong_class_in_lambda_23 c++23 1 - changed llvm::sys::wrong_class_in_lambda_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_class_in_lambda_23 {
 template <bool> struct when { };
@@ -1960,7 +1965,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { struct G { int g() { int x = pick(A{}, 1); return x; } }; return G{}.g(); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_class_in_lambda_23::f(); }
-//== wrong_template_member_23 c++23 1 -
+//== wrong_template_member_23 c++23 1 - changed llvm::sys::wrong_template_member_23::S::g()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_template_member_23 {
 template <bool> struct when { };
@@ -1976,7 +1981,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_23::f(); }
-//== wrong_member_init_lambda_23 c++23 1 -
+//== wrong_member_init_lambda_23 c++23 1 -/1/- changed llvm::sys::wrong_member_init_lambda_23::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_23 {
 template <bool> struct when { };
@@ -1992,7 +1997,7 @@ struct S { int m = [] { return pick(A{}, 1); }(); };
 inline int f() { return S{}.m; }
 } }
 int main() { return llvm::sys::wrong_member_init_lambda_23::f(); }
-//== wrong_variable_template_23 c++23 1 -
+//== wrong_variable_template_23 c++23 1 - changed llvm::sys::wrong_variable_template_23::v
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_variable_template_23 {
 template <bool> struct when { };
@@ -2008,7 +2013,7 @@ template <class T> inline int v = [] { return pick(T{}, 1); }();
 inline int f() { return v<A>; }
 } }
 int main() { return llvm::sys::wrong_variable_template_23::f(); }
-//== wrong_constexpr_lambda_23 c++23 1 -
+//== wrong_constexpr_lambda_23 c++23 1 - changed llvm::sys::wrong_constexpr_lambda_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_constexpr_lambda_23 {
 template <bool> struct when { };
@@ -2023,7 +2028,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { constexpr int x = [] { return pick(A{}, 1); }(); return x; }
 } }
 int main() { return llvm::sys::wrong_constexpr_lambda_23::f(); }
-//== wrong_enumerator_23 c++23 1 -
+//== wrong_enumerator_23 c++23 1 - changed llvm::sys::wrong_enumerator_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_enumerator_23 {
 template <bool> struct when { };
@@ -2038,7 +2043,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { enum { e = pick(A{}, 1) }; return e; }
 } }
 int main() { return llvm::sys::wrong_enumerator_23::f(); }
-//== wrong_converting_23 c++23 1 -
+//== wrong_converting_23 c++23 1 - changed llvm::sys::wrong_converting_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_converting_23 {
 template <bool> struct when { };
@@ -2054,7 +2059,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_23::f(); }
-//== wrong_bit_field_23 c++23 1 -
+//== wrong_bit_field_23 c++23 1 -/1/- changed llvm::sys::wrong_bit_field_23::S::b
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_23 {
 template <bool> struct when { };
@@ -2070,7 +2075,7 @@ struct S { unsigned b : pick(A{}, 1); };
 inline int f() { S s{}; s.b = 3; return s.b == 1 ? 1 : 2; }
 } }
 int main() { return llvm::sys::wrong_bit_field_23::f(); }
-//== wrong_inherited_23 c++23 1 -
+//== wrong_inherited_23 c++23 1 - changed llvm::sys::wrong_inherited_23::B::B(char, int)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_inherited_23 {
 template <bool> struct when { };
@@ -2087,7 +2092,7 @@ struct S : B { using B::B; };
 inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_23::f(); }
-//== wrong_binding_23 c++23 1 -
+//== wrong_binding_23 c++23 1 - (no reader)
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_23 {
 template <bool> struct when { };
@@ -2104,7 +2109,7 @@ auto [x, y] = P{pick(A{}, 1), 0};
 inline int f() { return x; }
 } }
 int main() { return llvm::sys::wrong_binding_23::f(); }
-//== wrong_static_lambda_23 c++23 1 -
+//== wrong_static_lambda_23 c++23 1 - changed llvm::sys::wrong_static_lambda_23::S::m
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_static_lambda_23 {
 template <bool> struct when { };
@@ -2120,7 +2125,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::wrong_static_lambda_23::f(); }
-//== wrong_concept_lambda_23 c++23 1 -
+//== wrong_concept_lambda_23 c++23 1 - changed llvm::sys::wrong_concept_lambda_23::c
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_concept_lambda_23 {
 template <bool> struct when { };
@@ -2136,7 +2141,7 @@ template <class T> concept c = [] { return pick(A{}, 1); }() == 1;
 inline int f() { return c<int> ? 1 : 2; }
 } }
 int main() { return llvm::sys::wrong_concept_lambda_23::f(); }
-//== wrong_requires_member_23 c++23 1 -
+//== wrong_requires_member_23 c++23 1 - changed llvm::sys::wrong_requires_member_23::S
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_requires_member_23 {
 template <bool> struct when { };
@@ -2152,7 +2157,7 @@ template <class T> struct S { int g() requires (pick(A{}, 1) == 1) { return 1; }
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_requires_member_23::f(); }
-//== wrong_implicit_23 c++23 1 -
+//== wrong_implicit_23 c++23 1 - changed template <class, class, int> llvm::sys::wrong_implicit_23::M::M()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_implicit_23 {
 template <bool> struct when { };
@@ -2169,7 +2174,7 @@ struct S { M m; };
 inline int f() { S s; return s.m.v; }
 } }
 int main() { return llvm::sys::wrong_implicit_23::f(); }
-//== wrong_never_called_23 c++23 1 -
+//== wrong_never_called_23 c++23 1 - changed llvm::sys::wrong_never_called_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_never_called_23 {
 template <bool> struct when { };
@@ -2184,7 +2189,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [](auto a) { int x = pick(A{}, 1); return x + a; }; return sizeof(l); }
 } }
 int main() { return llvm::sys::wrong_never_called_23::f(); }
-//== wrong_operator_23 c++23 1 -
+//== wrong_operator_23 c++23 1 - changed llvm::sys::wrong_operator_23::f()
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_operator_23 {
 template <bool> struct when { };
@@ -2198,7 +2203,7 @@ enum E : char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_23::f(); }
-//== wrong_caller_stays_23 c++23 1 -
+//== wrong_caller_stays_23 c++23 1 - changed llvm::sys::wrong_caller_stays_23::f()
 //stay llvm::sys::wrong_caller_stays_23::f
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_caller_stays_23 {
@@ -2214,22 +2219,22 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
 int main() { return llvm::sys::wrong_caller_stays_23::f(); }
-//== wrong_callee_stays_23 c++23 1 -
-//stay llvm::sys::wrong_callee_stays_23::pick
+//== right_better_callee_stays_23 c++23 1 1
+//stay llvm::sys::right_better_callee_stays_23::pick
 //-- ../dep.h
-namespace llvm::msys { namespace wrong_callee_stays_23 {
+namespace llvm::msys { namespace right_better_callee_stays_23 {
 template <bool> struct when { };
 template <> struct when<true> { using type = int; };
 template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int pick(const T &, int) { return 2; }
 } }
 //-- main.cpp
-#include "../wrong_callee_stays_23_dep.h"
-namespace llvm::sys { namespace wrong_callee_stays_23 {
+#include "../right_better_callee_stays_23_dep.h"
+namespace llvm::sys { namespace right_better_callee_stays_23 {
 struct A { char c; };
 constexpr int pick(const A &, long) { return 1; }
 inline int f() { auto l = [] { return pick(A{}, 1); }; return l(); }
 } }
-int main() { return llvm::sys::wrong_callee_stays_23::f(); }
+int main() { return llvm::sys::right_better_callee_stays_23::f(); }
 //== right_direct_23 c++23 1 1
 //-- ../dep.h
 namespace llvm::msys { namespace right_direct_23 {
@@ -2590,7 +2595,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::right_static_lambda_23::f(); }
-//== right_concept_lambda_23 c++23 1 1
+//== right_concept_lambda_23 c++23 1 1/held/held
 //-- ../dep.h
 namespace llvm::msys { namespace right_concept_lambda_23 {
 template <bool> struct when { };
