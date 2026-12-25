@@ -1064,3 +1064,6 @@ fn a_reflected_type_moves_in_a_program_of_two_standards() {
         assert!([None, Some(7)].contains(&mixed_exit(&src)), "{mode}");
     }
 }
+
+#[path = "zz_held_back.rs"]
+mod zz_held_back;
