@@ -3583,7 +3583,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  8; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  20; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4095,6 +4095,16 @@ the digests of such a store are those of the image after under this scheme, and
 verify accepted a changed value over them. It parses the image before again
 only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
 see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
+
+WP-785 moves `scheme` to **20** (the numbers between are taken by changes made
+beside it). What a block-scope using-directive or namespace alias names is in a
+unit of its own, in every image, and the stream that holds the declaration has a
+marker in its place (§3.4 *At block scope*, `digest-kinds.md` §11.12). So each
+unit that holds such a declaration has another digest, and there are more units.
+A reader that compared a store of an older scheme with an image digested now
+would find each of these functions `changed`. It refuses the older number, and
+the image is digested again
+(`slip_cli` `verify::wp785_an_older_store_is_refused`).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

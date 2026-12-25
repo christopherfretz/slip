@@ -1468,7 +1468,16 @@ infer scope from the presence or absence of a matching place. No key of
 a site-scoped list enters the whole-entity exemption list.
 
 For a standalone declaration, the user takes responsibility for every
-change within that entity. The verdict's `used` keys identify actual uses.
+change within that entity. A declared change of a function covers the
+using-directives and the namespace aliases in its body, what they name
+included: their nominee units (§4 step 2) go with it (WP-785). So
+`changed g()` accepts an image whose directive in `g()` names another
+namespace and gives another value. Without the line the row of `g()` and that
+of the directive both refuse it
+(`a_declared_change_of_a_function_covers_its_directives`). No migration run
+writes such a line by itself
+(`a_directive_into_an_opened_namespace_is_published_*`).
+The verdict's `used` keys identify actual uses.
 The report names each entity by key and counts its observers (§7.1).
 An unused entry leaves the tier alone. An edit set never grants this
 authority, even if no place can be mapped.

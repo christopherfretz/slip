@@ -684,3 +684,79 @@ fn a_block_scope_name_in_a_constant_array_bound_is_compared() {
         }
     }
 }
+
+/// Another function than the one the program had, on one side only, whose
+/// declaration names another namespace: `(tag, before, after, findings)`. The
+/// function's own row stands for the declaration's.
+const ONE_SIDED: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "added",
+        "int g() { using namespace llvm; return f(1); }",
+        "int g() { using namespace mason; return f(1); }\nint h() { using namespace other; return f(1); }",
+        &["added h()"],
+    ),
+    (
+        "removed",
+        "int g() { using namespace llvm; return f(1); }\nint h() { namespace A = other; return A::f(1); }",
+        "int g() { using namespace mason; return f(1); }",
+        &["removed h()"],
+    ),
+    (
+        "another",
+        "int g() { return 7; }\nint h() { using namespace llvm; return f(1); }",
+        "int g() { return 7; }\nint k() { using namespace other; return f(1); }",
+        &["added k()", "removed h()"],
+    ),
+];
+
+/// `functions` beside `f(int)` of the moved namespace, 7, and of `other`, 50.
+fn beside_other(at: &str, functions: &str) -> String {
+    format!(
+        "#include \"dep.h\"\nnamespace {at} {{ constexpr int f(int) {{ return 7; }} }}\n\
+         namespace other {{ constexpr int f(int) {{ return 50; }} }}\n\
+         {functions}\nint main() {{ return g(); }}\n"
+    )
+}
+
+#[test]
+fn a_function_in_one_image_whose_directive_names_another_namespace_is_rejected() {
+    for std in STANDARDS {
+        for (tag, before, after, findings) in ONE_SIDED {
+            let (pre, post) = (beside_other("llvm", before), beside_other("mason", after));
+            let r = judge(&format!("one-sided-{tag}"), std, MOVES, DEP, &pre, &post);
+            let mut found = rows(&r);
+            found.sort();
+            assert_eq!(found, *findings, "{tag} {std}: {r:?}");
+            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}");
+        }
+    }
+}
+
+/// What a `changed` line means (`spec/verify.md` §2.2): the user answers for
+/// every change of the function, and the directives and aliases in its body are
+/// part of it. Without the line the function and the declaration each have a row.
+#[test]
+fn a_declared_change_of_a_function_covers_its_directives() {
+    let declared = format!("{MOVES}changed g()\n");
+    for std in STANDARDS {
+        for (kind, body) in [
+            ("using_directive", "using namespace @; return f(1);"),
+            ("namespace_alias", "namespace A = @; return A::f(1);"),
+        ] {
+            let g = |at: &str| format!("int g() {{ {} }}", body.replace('@', at));
+            let (pre, post) =
+                (beside_other("llvm", &g("llvm")), beside_other("mason", &g("other")));
+            let tag = format!("declared-{kind}");
+            assert_eq!([&pre, &post].map(|t| value(&tag, std, DEP, t)), [7, 50], "{tag} {std}");
+
+            let r = judge(&format!("un{tag}"), std, MOVES, DEP, &pre, &post);
+            let both = ["changed g()".to_owned(), format!("changed g()::<{kind} 0>")];
+            assert_eq!(rows(&r), both, "{tag} {std}: {r:?}");
+            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}");
+
+            let r = judge(&tag, std, &declared, DEP, &pre, &post);
+            assert_eq!(rows(&r), Vec::<String>::new(), "{tag} {std}: {r:?}");
+            assert_eq!(r.states, ["verified"], "{tag} {std}: {r:?}");
+        }
+    }
+}

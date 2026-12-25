@@ -1594,10 +1594,10 @@ fn block_scope(dep: &str, pre: &str, post: &str, std: &str) -> Vec<Spelling> {
 const OPENS_BOTH: &str = "namespace target { namespace nn { int d(int); } }\n\
                           namespace elsewhere { namespace nn { int e(int); } }\n";
 
-// WP-613: a block-scope directive's nominee unit has an alternate for each
-// view key of its namespace, so either key holds here too.
+// WP-785: the nominee unit of a block-scope directive or alias has an alternate
+// for each view key of its namespace, so either key holds here too.
 #[test]
-fn a_block_scope_directive_holds_with_either_view_key() {
+fn a_block_scope_directive_or_alias_holds_with_either_view_key() {
     for std in ["c++17", "c++20", "c++23"] {
         for body in [
             "int u() { using namespace @; return f(1); }",
@@ -1605,6 +1605,10 @@ fn a_block_scope_directive_holds_with_either_view_key() {
             "template <class T> int u(T t) { using namespace @; return f(t); }",
             "int u() { return [] { { using namespace @; return f(1); } }(); }",
             "struct S { int u() { using namespace @; return f(1); } };",
+            "int u() { namespace A = @; return A::f(1); }",
+            "int u() { namespace A = @; return 0; }",
+            "template <class T> int u(T t) { namespace A = @; return A::f(t); }",
+            "int u() { return [] { { namespace A = @; return A::f(1); } }(); }",
         ] {
             let of = |to: &str| body.replace('@', to);
             for dep in ["namespace target { int d(int); }\n", OPENS_BOTH] {
@@ -1636,13 +1640,10 @@ fn a_block_scope_directive_whose_text_finds_another_namespace_fails() {
     }
 }
 
-// Nothing wider. An alias keeps the single key: a run does not retarget one
-// of a namespace that moves (WP-394). So does a directive at namespace
-// scope, which must name every part.
+// Nothing wider: a declaration at namespace scope must name every part.
 #[test]
-fn an_alias_and_a_namespace_scope_directive_do_not_hold_with_either_view_key() {
+fn a_namespace_scope_directive_or_alias_does_not_hold_with_either_view_key() {
     for body in [
-        "int u() { namespace A = @; return A::f(1); }",
         "using namespace @;",
         "namespace A = @;",
         "namespace m { using namespace @; }",

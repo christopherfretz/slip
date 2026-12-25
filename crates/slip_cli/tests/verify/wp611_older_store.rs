@@ -29,6 +29,25 @@ fn number(scheme: u64, digests: &Digests) -> Vec<u8> {
     [&[u8::try_from(scheme).unwrap()][..], &digests.tu.0].concat()
 }
 
+/// Puts `older` under `scheme` in place of the digests of the one map shard.
+pub(super) fn put(f: &Fixture, plan: &str, older: Digests, scheme: u64) {
+    let (observer, _) = f.observers(plan)[0].clone();
+    let (mut shard, _) = f.shard(plan, "map", 0, &observer);
+    // The format writes no other scheme: the number is the byte in front
+    // of the `tu` digest.
+    let (old, new) = (number(SCHEME, &older), number(scheme, &older));
+    shard.digests = Some(older);
+    let mut bytes = shard.to_bytes();
+    let at: Vec<usize> = (0..bytes.len()).filter(|&at| bytes[at..].starts_with(&old)).collect();
+    assert_eq!(at.len(), 1);
+    bytes[at[0]..][..new.len()].copy_from_slice(&new);
+    // The last 32 bytes are the digest of the ones before.
+    let end = bytes.len() - 32;
+    let trailer = slip_model::hash::content_digest(&bytes[..end]);
+    bytes[end..].copy_from_slice(&trailer.0);
+    std::fs::write(f.shard_path(plan, "map", 0, &observer), bytes).unwrap();
+}
+
 /// The two images of `before` and `after`, over the map shard that this binary
 /// wrote (`None`), or with the digests of an older one under `scheme`.
 fn over(name: &str, (before, after): (&str, &str), scheme: Option<u64>) -> Out {
@@ -40,21 +59,7 @@ fn over(name: &str, (before, after): (&str, &str), scheme: Option<u64>) -> Out {
     f.write("post/a.cpp", after);
     let plan = f.parse();
     if let Some(scheme) = scheme {
-        let (observer, _) = f.observers(&plan)[0].clone();
-        let (mut shard, _) = f.shard(&plan, "map", 0, &observer);
-        // The format writes no other scheme: the number is the byte in front
-        // of the `tu` digest.
-        let (old, new) = (number(SCHEME, &older), number(scheme, &older));
-        shard.digests = Some(older);
-        let mut bytes = shard.to_bytes();
-        let at: Vec<usize> = (0..bytes.len()).filter(|&at| bytes[at..].starts_with(&old)).collect();
-        assert_eq!(at.len(), 1, "{name}");
-        bytes[at[0]..][..new.len()].copy_from_slice(&new);
-        // The last 32 bytes are the digest of the ones before.
-        let end = bytes.len() - 32;
-        let trailer = slip_model::hash::content_digest(&bytes[..end]);
-        bytes[end..].copy_from_slice(&trailer.0);
-        std::fs::write(f.shard_path(&plan, "map", 0, &observer), bytes).unwrap();
+        put(&f, &plan, older, scheme);
     }
     let mut s = Vec::new();
     let args = image(&f, &mut s);

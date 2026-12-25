@@ -12,6 +12,8 @@ use super::*;
 #[path = "../common/block_scope_closures.rs"]
 mod closures;
 use closures::beside_another;
+#[path = "block_scope_names/nominees.rs"]
+mod nominees;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
