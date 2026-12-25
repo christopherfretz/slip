@@ -4,6 +4,7 @@
 //! are reached it is kept, and the uses that move are written in full.
 //!
 //! Every program returns 7 before and after the move, as C++20 and C++23.
+use super::built::with_linker;
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp584_compilers::code_at;
 use super::wp630_flipped_value::hand_image;
@@ -70,7 +71,7 @@ fn refused(tag: &str, dep: &str, main: &str, more: &[(&str, &str)]) {
     for standard in STANDARDS {
         let run = run((tag, standard), JUDGED, dep, main, more);
         let stop = get_str(&run.summary, "stop_reason");
-        assert_eq!((stop, &*run.patch), (Some("rejected"), ""), "{tag} {standard}");
+        assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
     }
 }
 
@@ -484,7 +485,8 @@ namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
 }
 
 /// The namespace that moves has another function of the same name in the destination, and
-/// one of the two uses through the alias would call it: the image is refused at that use.
+/// one of the two uses through the alias would call it: the image is refused at that use. The
+/// site ladders keep that function then, and move the other one.
 #[test]
 fn an_alias_through_which_one_use_changes_its_meaning_is_not_published() {
     let dep = "namespace acme::in { inline int g(int) { return 50; } }\n";
@@ -499,15 +501,19 @@ int main() { return L::f() + L::g(1); }
         let tag = format!("alias-one-use-{standard}");
         for (mode, options, end) in [
             ("ordinary", &[][..], "base_verified"),
-            ("engine", JUDGED, "rejected"),
-            ("ladders", LADDERS, "base_verified"),
+            ("engine", JUDGED, "base_verified"),
+            ("ladders", LADDERS, "refusal_free"),
         ] {
             let tag = format!("{tag}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&gcc, &tag, standard, options, source, dep);
             let stop = get_str(&summary, "stop_reason");
-            assert_eq!((stop, &*patch), (Some(end), ""), "{tag}");
-            assert_eq!(values[0], row(7), "{tag}");
+            assert_eq!(stop, Some(end), "{tag}: {patch}");
+            assert_eq!(patch.is_empty(), end == "base_verified", "{tag}: {patch}");
+            if end == "refusal_free" {
+                assert!(patch.contains("return ::acme::in::f() + L::g(1);"), "{tag}: {patch}");
+            }
+            assert!(values.iter().all(|values| *values == row(7)), "{tag}: {values:?}");
         }
         let (verdict, findings, values) = hand_image(&gcc, &tag, standard, source, dep);
         assert_eq!(values, row(53), "{tag}: the edit changes the value");
@@ -537,8 +543,10 @@ int main() { return other::g() * 10 + g(); }
     // What the program in `src` returns with each compiler, or its image `vfs` with Clang.
     let values = |standard: &str, src: &Path| {
         let main = src.join("a.cpp");
-        let mut row: Vec<_> =
-            gcc.iter().map(|gcc| code_at(standard, src, gcc.command(), &main).unwrap()).collect();
+        let mut row: Vec<_> = gcc
+            .iter()
+            .map(|gcc| code_at(standard, src, with_linker(gcc), &main).unwrap())
+            .collect();
         row.push(clang_runs_standard(standard, &main, &src.join("program"), None));
         row
     };
@@ -549,10 +557,10 @@ int main() { return other::g() * 10 + g(); }
         fs::write(root.join("a.cpp"), wrong).unwrap();
         fs::write(root.join("body.inc"), body.replace("legacy", "acme")).unwrap();
         assert_eq!(values(standard, &root), vec![11; gcc.len() + 1], "{standard}: the wrong image");
-        for (mode, options, end, image) in [
-            ("engine", JUDGED, "rejected", None),
-            ("ordinary", &[][..], "base_verified", None),
-            ("ladders", LADDERS, "refusal_free", Some(21)),
+        for (mode, options, end) in [
+            ("engine", JUDGED, "base_verified"),
+            ("ordinary", &[][..], "base_verified"),
+            ("ladders", LADDERS, "refusal_free"),
         ] {
             let tag = format!("alias-twice-{standard}-{mode}");
             let after = std::cell::RefCell::new(None);
@@ -576,7 +584,10 @@ int main() { return other::g() * 10 + g(); }
                 },
             );
             assert_eq!(get_str(&summary, "stop_reason"), Some(end), "{tag}: {patch}");
-            assert_eq!((patch.is_empty(), after.take()), (image.is_none(), image), "{tag}");
+            assert_eq!(patch.is_empty(), end == "base_verified", "{tag}: {patch}");
+            // Without an edit there can be an image all the same.
+            let after = after.take();
+            assert!(after == Some(21) || after.is_none() && patch.is_empty(), "{tag}: {after:?}");
             if mode != "ordinary" {
                 let report = format!("{summary:?}");
                 for name in ["refers to legacy::inner::v", "refers to acme::v"] {
@@ -626,8 +637,8 @@ fn one_alias_line_below_two_namespaces(
 
 /// One line is an alias of what moves in one unit and of what stays in the other. An image
 /// with both aliases at the new namespace has a wrong use in the first unit. In the second one
-/// only the alias is wrong, and nothing it named has arrived. That finding tells the ladders
-/// which side to leave.
+/// only the alias is wrong, and nothing it named has arrived. That finding tells the
+/// run which side to leave.
 #[test]
 fn one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest() {
     let header = "#pragma once
@@ -645,7 +656,7 @@ namespace sub { namespace in { inline int f() { return 7; } } } }
         ),
         "stay legacy::sub::in::f()\n",
         [
-            (JUDGED, "rejected", 0, &[]),
+            (JUDGED, "refusal_free", 3, stay),
             (LADDERS, "refusal_free", 3, stay),
             (&[], "refusal_free", 3, &[]),
         ],
@@ -671,7 +682,7 @@ fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
         (["namespace one {", "}", "one::u()"], ["namespace app {", "}", "app::u()"]),
         "",
         [
-            (JUDGED, "rejected", 0, &[]),
+            (JUDGED, "base_verified", 0, &[]),
             (LADDERS, "refusal_free", 1, moved),
             (&[], "base_verified", 0, &[]),
         ],
@@ -686,7 +697,7 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     let line = format!("{TARGET}\ninline int u() {{ return L::f(); }}\n");
     for standard in STANDARDS {
         for (options, end) in
-            [(JUDGED, "rejected"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
+            [(JUDGED, "base_verified"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
         {
             let tag = format!("alias-two-openings-{standard}{}", options.concat());
             let files = [("h.h", OTHER), ("al.inc", &*line)];
@@ -734,7 +745,7 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
 
 /// A STATED LIMIT, not wanted behaviour. The new namespace is not declared before the
 /// alias. The site ladders keep one unit, so that the alias still has its old target. The
-/// judged control never keeps a unit, and publishes nothing.
+/// judged control keeps all that the file reads, and publishes nothing.
 #[test]
 fn limit_an_alias_before_the_owned_opening_holds_a_unit() {
     let header = "#pragma once\n#include \"dep/d.h\"\nnamespace L = legacy::in;\n";
@@ -743,7 +754,7 @@ fn limit_an_alias_before_the_owned_opening_holds_a_unit() {
     for standard in STANDARDS {
         let tag = format!("alias-early-{standard}");
         let run = migrate_at(standard, &tag, source, &files, "", JUDGED, None);
-        assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"));
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
         assert!(run.patch.is_empty(), "{}", run.patch);
         let run = migrate_at(standard, &tag, source, &files, "", LADDERS, None);
         assert_eq!(held(&run), ["legacy::in::f()"]);
@@ -753,11 +764,10 @@ fn limit_an_alias_before_the_owned_opening_holds_a_unit() {
 }
 
 /// STATED LIMITS, not wanted behaviour, where the judged control publishes nothing: the
-/// target is written by a macro, one dependent use names both sides, a using-directive names an
-/// alias whose uses move while a part of the namespace stays, or a member of the destination has
-/// the name of a mover. The last is the same without an alias.
+/// target is written by a macro, one dependent use names both sides, or a using-directive names an
+/// alias whose uses move while a part of the namespace stays.
 #[test]
-fn limits_that_reject_the_run() {
+fn limits_that_publish_nothing() {
     let define = "#define NS legacy::in\nnamespace L = NS;\n";
     refused("macro-target", "", &format!("{define}{USE}"), &[]);
     let define = "#define AL namespace L = legacy::in;\nAL\n";
@@ -771,9 +781,19 @@ int main() { return t(legacy::in::D{}) == 7 ? t(legacy::in::A{}) : 1; }
     // The directive names both parts before the move and one after it.
     let main = "namespace L = legacy::in;\nusing namespace L;\nint main() { return f(); }\n";
     refused("directive", PART, main, &[]);
+}
+
+/// A member of the destination has the name of a mover, which stays. The same without an alias.
+#[test]
+fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
     let clash = "namespace acme::in { inline int f() { return 50; } }\n";
-    refused("clash", clash, &format!("namespace L = legacy::in;\n{USE}"), &[]);
-    refused("clash-alone", clash, "int main() { return legacy::in::f(); }\n", &[]);
+    let alias = format!("namespace L = legacy::in;\n{USE}");
+    for (tag, main) in [("clash", &*alias), ("alone", "int main() { return legacy::in::f(); }\n")] {
+        for standard in STANDARDS {
+            let run = run((&format!("clash-{tag}"), standard), JUDGED, clash, main, &[]);
+            assert_eq!(held(&run), ["legacy::in::f()"], "{tag} {standard}: {}", run.patch);
+        }
+    }
 }
 
 /// A STATED LIMIT, not wanted behaviour. A dependent call in a header has two candidates, and
