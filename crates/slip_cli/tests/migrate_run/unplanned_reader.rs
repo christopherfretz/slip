@@ -274,7 +274,11 @@ fn published(
 /// Runs the program everywhere. It is published with the value it had, and
 /// `Opt` ends in `namespace`. A run with the site ladders can publish nothing.
 fn publishes(program: &Program, namespace: &str) {
-    for std in STANDARDS {
+    publishes_at(program, namespace, &STANDARDS);
+}
+
+fn publishes_at(program: &Program, namespace: &str, standards: &[&str]) {
+    for std in standards {
         for mode in MODES {
             let stop = if mode.0 == "ladders" { program.ladders } else { "refusal_free" };
             if let Some(root) = published(program, mode, stop, std) {
@@ -384,6 +388,16 @@ fn wp798_the_class_stays_where_std_is_an_inline_or_an_alias_member() {
     let alias =
         format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
     finds_another_function("alias", "dep/other.h", &alias);
+}
+
+/// `using std::move;` in the old root moves. `std::move(y)` finds the member of
+/// `std` that it names all the same, so the reader without a movement keeps
+/// its key for it.
+#[test]
+fn wp798_std_move_keeps_its_key_beside_a_using_declaration_of_the_old_root() {
+    let own = "namespace legacy { using std::move; }\n";
+    let program = planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE));
+    publishes_at(&program, "acme", &["c++17", "c++20", "c++23"]);
 }
 
 /// `std::move` through a using-directive of the old root.

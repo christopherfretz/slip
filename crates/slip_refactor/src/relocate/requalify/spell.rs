@@ -40,14 +40,16 @@ use slip_digest::spelling::{
     Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
 };
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
     WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidates,
+};
 use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
@@ -65,6 +67,8 @@ use slip_model::edits::{Piece, Reason, tiers};
 
 use super::rejected::{SpellRejected as R, Why};
 use slip_model::migrate::MigrateRule;
+
+use crate::relocate::NsCache;
 
 use super::rows::Site;
 use super::world::{Side, World};
@@ -517,6 +521,54 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     exact_binding(ask, keys)
 }
 
+/// The candidates of the call's closed set, each with the declaration found.
+fn closed_set(ask: &Ask<'_>) -> Option<Vec<(DeclId, DeclId)>> {
+    match definition_candidates(ask.unit.ast(), ask.unit.sm(), ask.terminal, None) {
+        Ok(DefinitionCandidates::Closed(set)) => {
+            Some(set.into_iter().map(|c| (c.decl, c.found)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Whether a using-declaration that moves can answer in place of what the call
+/// found. In `acme::f(v)` that `namespace acme { using namespace third; }`
+/// answers, a moved `using third::f;` stands in `acme` and is found first. The
+/// function is the same and the way to it is not, which neither the rename of
+/// the whole namespace nor that of nothing shows. A member of the namespace
+/// that the call names is found first in any case.
+fn moved_name_can_answer(ask: &Ask<'_>) -> bool {
+    let ast = ask.unit.ast();
+    let named = ask.world.named_by_old_root(ask.rule);
+    if named.is_empty() {
+        return false;
+    }
+    let mut namespaces = NsCache::new(ask.rule);
+    let qualifier = ask.qualifiers.last().and_then(|found| found.first().copied());
+    let qualifier = qualifier.filter(|&q| !namespaces.under_to(ast, q));
+    closed_set(ask).is_some_and(|set| {
+        set.iter().any(|&(d, found)| {
+            named.contains(&ast.entity_key(d))
+                && !qualifier.is_some_and(|q| is_member_of(ast, found, q))
+        })
+    })
+}
+
+/// Whether `d` is a member of `namespace` or of an inline namespace in it.
+fn is_member_of(ast: &Ast, d: DeclId, namespace: DeclId) -> bool {
+    let mut parent = ast.semantic_parent(d);
+    while let Some(p) = parent {
+        if ast.primary_context(p) == ast.primary_context(namespace) {
+            return true;
+        }
+        if !ast.decls.namespace(ast.first(p)).is_some_and(NamespaceData::is_inline) {
+            return false;
+        }
+        parent = ast.semantic_parent(p);
+    }
+    false
+}
+
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
@@ -718,6 +770,7 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
             Movement::Unasked => return None,
             // The reader still knows the set when no candidate depends on
             // what moves.
+            Movement::Unplanned if moved_name_can_answer(ask) => return None,
             Movement::Unplanned => unmoved_definition_set_key(ask.unit, ask.terminal, rename)?,
             Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
         }
