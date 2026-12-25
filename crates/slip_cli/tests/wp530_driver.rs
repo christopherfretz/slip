@@ -375,16 +375,14 @@ int h() { return legacy::g(); }
         let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
         assert_eq!(built::judged_texts(&root, judged(&summary), sites), texts, "{summary:?}");
 
-        // `n.cpp` has no part in the rejection. The second plan begins with the
-        // text that its step ended with, so that step is not made again. The
-        // fourth judgment is the trial of the original texts, the last of the
-        // first search. It is refused too, so the steps stay the same.
+        // `n.cpp` has no part in the rejection. The first search found that
+        // `acme::g()` is ambiguous there, so the second plan begins with
+        // `::acme::g()`, and its search has no step. The fourth judgment is the
+        // trial of the original texts, the last of the first search. It is
+        // refused too, so the steps stay the same.
         let first = [(0, 1), (1, 3), (1, 4), (0, 5), (0, 5)];
         let more = [(0, 1), (2, 3), (2, 4), (0, 5), (0, 5)];
-        let ends = [
-            (&files, "base_verified", 0, &first),
-            (&with_apart, "refusal_free", 1, &more),
-        ];
+        let ends = [(&files, "base_verified", 0, &first), (&with_apart, "refusal_free", 1, &more)];
         for (files, end, moved, searches) in ends {
             let (root, summary, states, audits) = run(files, "40", standard);
             assert_eq!(field(&summary, "stop_reason"), end, "{summary:?}");
@@ -410,6 +408,7 @@ int h() { return legacy::g(); }
             if patch.is_empty() {
                 check_console(&root);
             } else {
+                assert!(patch.contains("\n+int h() { return ::acme::g(); }\n"), "{patch}");
                 let units = ["m.cpp", "a.cpp", "b.cpp", "c.cpp", "n.cpp"];
                 built::same_value(&root, field(&summary, "overlay"), &units, "h()", 12);
             }
