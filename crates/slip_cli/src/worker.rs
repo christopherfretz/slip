@@ -1752,6 +1752,7 @@ impl VerifyTask {
     pub fn configure_diagnostics(&mut self, args: &WorkerArgs) {
         self.ladders = args.verify_ladders;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
+        self.symbols = args.symbols.is_some();
     }
 }
 
