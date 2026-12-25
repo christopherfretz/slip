@@ -3498,6 +3498,9 @@ mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
+#[path = "migrate_run/split_symbols.rs"]
+mod split_symbols;
+
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
     let last = rounds_of(summary).last()?;
