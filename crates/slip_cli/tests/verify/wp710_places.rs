@@ -2,7 +2,7 @@
 //! build exists (`spec/landed/verify/WP-242.md` §3). The number is a line and
 //! a member of the report, and no verdict depends on it.
 
-use super::{Fixture, assert_verdict, declare, get, image, states, u64_at};
+use super::{Fixture, assert_verdict, declare, get, image, u64_at};
 
 const OWN: &str = "#pragma once\n#define OWN_LITE 1\nnamespace old { struct T { int v; }; }\n";
 /// An include of an owned file that a macro nobody defines skips.
@@ -75,7 +75,7 @@ fn slip_verify_counts_the_places_that_rest_on_the_declaration() {
             // The group alone stops its two readers, the open world the others too.
             assert!(out.stdout.contains(CAUSE), "{std}: {}", out.stdout);
             let refused = if places.is_some() { 2 } else { 4 };
-            assert_eq!(states(&report)[1], refused, "{std}: {}", out.stdout);
+            assert_eq!(u64_at(&report, "observers.mismatch"), refused, "{std}: {}", out.stdout);
             let world = if places.is_some() { "closed" } else { "open" };
             assert_eq!(get(&report, "world").as_str(), Some(world), "{std}");
             assert!(!out.stdout.contains("x.S") && !out.stderr.contains("x.S"), "{std}: {out:?}");
