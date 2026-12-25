@@ -3710,12 +3710,16 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/guide_constraint_rows.rs"]
+mod guide_constraint_rows;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+#[path = "migrate_run/wp783_using_from_macro.rs"]
+mod wp783_using_from_macro;
 
 #[path = "migrate_run/failed_lookup.rs"]
 mod failed_lookup;

@@ -39,6 +39,9 @@ kiln = 295.0
 # Tests of split binaries heavy enough to place by name (at least 10 s of
 # CPU); the others share what is left of their binary's seconds.
 [tests]
+"slip_cli::test::migrate_run::guide_constraint_rows::an_earlier_instantiation_by_a_guides_constraint_is_not_published" = 16.0
+"slip_cli::test::migrate_run::guide_constraint_rows::every_form_of_a_guides_constraint_leaves_only_the_missing_account" = 21.5
+"slip_cli::test::migrate_run::lost_calls::known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode" = 15.7
 "slip_cli::test::migrate_run::lost_calls::known_wrong_a_staying_call_that_finds_another_function_is_published" = 29.2
 "slip_cli::test::migrate_run::using_enum::a_using_enum_through_a_moved_alias_stays_with_it" = 11.9
 "slip_cli::test::migrate_run::wp218_split_lookup::wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read" = 11.6
@@ -134,7 +137,7 @@ kiln = 295.0
 "slip_cli::test::insertions" = 0.1
 "slip_cli::test::locate" = 0.2
 "slip_cli::test::m4_multipass" = 0.1
-"slip_cli::test::migrate_run" = 3052.6
+"slip_cli::test::migrate_run" = 3130.0
 "slip_cli::test::migrate_survey" = 48.0
 "slip_cli::test::names_relocation" = 0.1
 "slip_cli::test::negatives_cost" = 0.1
