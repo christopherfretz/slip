@@ -6,17 +6,6 @@ use super::super::names::Entity;
 use super::super::tests::{functions, observer, scratch, script, write};
 use super::*;
 
-fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
-    let pairs = unexplained.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned()));
-    Comparison {
-        verdict,
-        entities: 3,
-        moved: 2,
-        texts: BTreeMap::new(),
-        unexplained: pairs.map(|pair| (pair, Changed::default())).collect(),
-    }
-}
-
 fn why(answer: &Answer) -> &str {
     match answer {
         Answer::Refused { why, .. } => why,
@@ -24,32 +13,49 @@ fn why(answer: &Answer) -> &str {
     }
 }
 
-/// WP-713 §4: changed texts that the entity map does not explain pass only
-/// with as many accepted changes of a stringised argument, and nothing else
-/// does.
+/// What verify recorded where no text changed.
+#[expect(clippy::unnecessary_wraps, reason = "as `Judge::compare` asks for it")]
+fn no_texts(_: &Observer) -> Result<Recorded, String> {
+    Ok(Recorded::default())
+}
+
+/// WP-713 §4: only a comparison without a difference is an answer that both
+/// are the same, and it says which texts and names changed.
 #[test]
-fn wp713_texts_need_as_many_changes_that_verify_accepted() {
-    let pairs = [("legacy::f(1)", "::acme::f(1)"), ("legacy::g(1)", "::acme::g(1)")];
-    let settle = |verdict, n| settle(found(verdict, &pairs), n, Same::default());
-    let Answer::Same(same) = settle(Verdict::Strings, 2) else { panic!() };
-    assert_eq!((same.entities, same.moved, same.unpaired.len(), same.texts.len()), (3, 2, 2, 0));
-    assert_eq!(settle(Verdict::Strings, 3), Answer::Same(same));
-    assert_eq!(
-        why(&settle(Verdict::Strings, 1)),
-        "only string constants changed, 2 of them: \"legacy::f(1)\" -> \"::acme::f(1)\"; \
-         verify accepted 1 changes of a stringised argument"
-    );
+fn wp713_an_answer_lists_what_changed() {
+    let text = |before: &str, of_function| Text {
+        before: before.into(),
+        after: "acme::f()".into(),
+        of_function,
+    };
+    let found = |verdict| Comparison {
+        verdict,
+        entities: 3,
+        moved: 2,
+        texts: BTreeMap::from([
+            (Some("_Z1av".into()), BTreeMap::from([(text("legacy::f()", false), 1)])),
+            (
+                Some("_Z1bv".into()),
+                BTreeMap::from([(text("legacy::f()", false), 2), (text("void f()", true), 1)]),
+            ),
+        ]),
+        type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
+    };
+    let settle = |verdict| settle(found(verdict), Same::default());
+    let Answer::Same(same) = settle(Verdict::Strings) else { panic!() };
+    assert_eq!((same.entities, same.moved, same.type_names.len()), (3, 2, 1));
+    let texts = [(text("legacy::f()", false), 3), (text("void f()", true), 1)];
+    assert_eq!(same.texts, BTreeMap::from(texts));
     for verdict in [
         Verdict::Differs { first: "acme::f()".into(), why: "one".into(), movers: BTreeSet::new() },
         Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into() },
     ] {
-        let Answer::Refused { why, first, .. } = settle(verdict, 9) else { panic!() };
+        let Answer::Refused { why, first, .. } = settle(verdict) else { panic!() };
         assert_eq!(first.as_deref(), Some("acme::f()"));
         assert!(why.starts_with("the compiler emits") || why.starts_with("what the compiler"));
     }
 }
 
-/// The start of a run for one command on the compiler `argv0`.
 fn start(dir: &Path, argv0: &str, options: &Compilers) -> (Result<Judge, String>, Vec<String>) {
     let mut said = Vec::new();
     let judge = Judge::new(
@@ -168,7 +174,7 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
         let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &near, &map, &|_| 0).unwrap()
+        judge.compare(readers, &changed, &near, &map, &no_texts).unwrap()
     };
     let both = |value: u8| {
         format!(
@@ -241,7 +247,7 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &stay));
-                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                let said = judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap();
                 said[&reader.id].clone()
             };
             let said = answer(&image);
@@ -328,7 +334,7 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
-                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                let said = judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap();
                 said[&reader.id].clone()
             };
             let same = answer(&right);
@@ -406,7 +412,8 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
                 let changed = changed.into_iter();
                 let changed =
                     changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
-                judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap()[&reader.id].clone()
+                judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap()[&reader.id]
+                    .clone()
             };
             let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
             for _ in 0..2 {

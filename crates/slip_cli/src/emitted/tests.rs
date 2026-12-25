@@ -9,8 +9,8 @@ use slip_exec::process::{self, Limits};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
 use super::build::{Builder, Compiler, find_program};
-use super::compare::{Comparison, Verdict, compare};
-use super::judge::{Answer, FILTER, Same, demangle, settle, tells_apart};
+use super::compare::{Comparison, Text, Verdict, compare};
+use super::judge::{FILTER, demangle, tells_apart};
 use super::names::{Entity, Moved};
 use crate::case_scratch::Scratch;
 
@@ -180,7 +180,7 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                                 // A text the program holds is another matter: §4.
                                 let seen = match found.verdict {
                                     Verdict::Differs { .. } => true,
-                                    Verdict::Strings => !found.unexplained.is_empty(),
+                                    Verdict::Strings => !found.texts.is_empty(),
                                     _ => false,
                                 };
                                 if !seen {
@@ -225,10 +225,10 @@ fn wp713_a_hash_of_the_function_name_differs() {
 }
 
 /// A macro whose body writes the name inside the argument of another macro,
-/// which makes a text of it: with a leading `::` the entity map does not
-/// explain the text, and as many changes as verify accepted pass (§4).
+/// which makes a text of it: the function that uses it is found by its symbol,
+/// and the text is the one that verify has to have accepted there (§4).
 #[test]
-fn wp713_a_text_made_inside_a_macro_body_is_counted() {
+fn wp713_a_text_made_inside_a_macro_body_is_listed_with_its_function() {
     let text = |space: &str, name: &str| {
         format!(
             "#define SAY(e) say(#e, e)\n#define ALL(e) do {{ SAY({name}::f(e)); }} while (0)\n\
@@ -243,16 +243,14 @@ fn wp713_a_text_made_inside_a_macro_body_is_counted() {
             let texts = [&source, &text("acme", "acme"), &text("acme", "::acme")];
             let texts = texts.map(String::as_str);
             let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
-            let plain = compared(&texts[0], &texts[1], &map);
-            assert_eq!(plain.verdict, Verdict::Equal, "{compiler} {level}");
-            let rooted = compared(&texts[0], &texts[2], &map);
-            assert_eq!(rooted.verdict, Verdict::Strings, "{compiler} {level}");
-            let pair = ("legacy::f(1)".to_owned(), "::acme::f(1)".to_owned());
-            assert_eq!(rooted.unexplained.keys().collect::<Vec<_>>(), [&pair]);
-            let Answer::Same(same) = settle(rooted.clone(), 1, Same::default()) else { panic!() };
-            assert!(same.unpaired.contains_key(&pair), "{same:?}");
-            let none = settle(rooted, 0, Same::default());
-            assert!(matches!(none, Answer::Refused { .. }), "{none:?}");
+            for (image, after) in [(&texts[1], "acme::f(1)"), (&texts[2], "::acme::f(1)")] {
+                let found = compared(&texts[0], image, &map);
+                assert_eq!(found.verdict, Verdict::Strings, "{compiler} {level}");
+                let (before, after) = ("legacy::f(1)".to_owned(), after.to_owned());
+                let text = Text { before, after, of_function: false };
+                let run = Some("_Z3runv".to_owned());
+                assert_eq!(found.texts, [(run, [(text, 1)].into())].into());
+            }
         }
     }
 }
