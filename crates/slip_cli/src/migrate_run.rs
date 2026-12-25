@@ -42,7 +42,7 @@ use slip_model::migrate::{
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
-use slip_model::{Digest, Observer, Phase, Shard, Status};
+use slip_model::{Digest, Excluded, Observer, Origin, Phase, Shard, Status};
 use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
     FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
@@ -54,7 +54,7 @@ use slip_refactor::relocate::harness::{
     require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
-use slip_verify::run::world::World;
+use slip_verify::run::world::{NOT_CHECKED, World};
 
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
@@ -76,6 +76,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod left_out;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
@@ -393,7 +394,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
-    let world = World::of(&plan, selected.iter().map(|o| o.id));
+    let mut world = World::of(&plan, selected.iter().map(|o| o.id));
+    left_out::accept(&mut world, &plan, &a.accept_unread)?;
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -502,11 +504,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
-    // Only a placement assumption asks what a command of another language
-    // reads; without one it is counted in the report and not preprocessed.
+    // The answer of the closed world needs every C++ command of the database.
+    let unanswered = left_out::report(&world, &plan, err);
+    // Only a placement assumption asks what a Fortran command reads; without
+    // one it is counted in the report and not preprocessed.
     let mut evidence = Cow::Borrowed(&plan);
-    if !a.placement_assumptions && plan.beside().next().is_some() {
-        evidence.to_mut().excluded.retain(|x| !plan.is_beside(x));
+    if !a.placement_assumptions && unanswered {
+        // Nothing is published, whatever such a command reads.
+        evidence.to_mut().excluded.clear();
+    } else if !a.placement_assumptions && plan.beside().next().is_some() {
+        let fortran = |x: &Excluded| x.detail.starts_with(slip_model::FORTRAN);
+        evidence.to_mut().excluded.retain(|x| !(plan.is_beside(x) && fortran(x)));
     }
     let (excluded, peaks) = placement::excluded::survey(
         &store,
@@ -617,7 +625,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-264: the bringer holders (basis root extension 34). They only grow.
     let mut bringer_holders: BTreeSet<Digest> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
-    let mut final_stop_reason = "no_rounds".to_owned();
+    let mut final_stop_reason =
+        if unanswered { left_out::STOP_REASON } else { "no_rounds" }.to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
     let mut final_fold: Option<FoldOutput> = None;
     let mut final_retained = RetainedSpellings::new();
@@ -654,11 +663,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
     let mut refolded = None;
-    while if a.passes > 1 {
-        round - sweep_replans < a.passes
-    } else {
-        round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds
-    } {
+    while !unanswered
+        && if a.passes > 1 {
+            round - sweep_replans < a.passes
+        } else {
+            round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds
+        }
+    {
         round += 1;
         let round_start = if a.site_ladders { plan_start } else { Instant::now() };
         let file_source =
@@ -2433,9 +2444,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         line_counts.directives,
         line_counts.shifted_edits,
         frozen.len(),
-        plan.closed_world,
+        world.holds(),
     );
     let _ = write!(out, "{}", world.lines());
+    let _ = writeln!(out, "{NOT_CHECKED}");
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&world, &mut lines);
@@ -2472,7 +2484,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         write_not_verified(gate, out);
     }
-    Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+    let findings = unanswered || final_stop_reason == "fold_error";
+    Ok(if findings { status::FINDINGS } else { status::OK })
 }
 
 fn alias_key_published(
@@ -3214,33 +3227,15 @@ fn check_owned_closure(
             db_mains.insert(canon.as_os_str().as_bytes().to_vec());
         }
     }
-    let mut db_entries_cache: BTreeMap<
-        u64,
-        Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
-    > = BTreeMap::new();
+    let mut databases = left_out::Databases::new(plan);
     // The sources of the commands of another language (`spec/cdb.md` §6.3).
     let mut beside: BTreeSet<Vec<u8>> = BTreeSet::new();
     for excl in &plan.excluded {
         if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
             continue;
         }
-        let raw_path = Path::new(std::ffi::OsStr::from_bytes(&excl.file));
-        let candidate = if raw_path.is_absolute() {
-            raw_path.to_path_buf()
-        } else {
-            let entries = db_entries_cache.entry(excl.configuration).or_insert_with(|| {
-                let cfg = plan.configurations.get(usize::try_from(excl.configuration).ok()?)?;
-                let db_path = Path::new(std::ffi::OsStr::from_bytes(&cfg.database.path));
-                let bytes = fs::read(db_path).ok()?;
-                slip_cdb::database::read_json(&bytes).ok()
-            });
-            let dir = entries
-                .as_deref()
-                .and_then(|list| list.get(usize::try_from(excl.entry).ok()?))
-                .and_then(|res| res.as_ref().ok())
-                .map(|entry| Path::new(&entry.directory));
-            dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
-        };
+        let origin = Origin { configuration: excl.configuration, entry: excl.entry };
+        let candidate = databases.path(origin, &excl.file);
         let names = if plan.is_beside(excl) { &mut beside } else { &mut db_mains };
         names.insert(candidate.as_os_str().as_bytes().to_vec());
         if let Ok(canon) = slip_spelling::real_path(&candidate) {
@@ -4247,9 +4242,10 @@ fn render_summary_json(
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
-        ("closed_world", Value::Bool(world.declared)),
+        ("closed_world", Value::Bool(world.holds())),
     ]);
     fields.extend(world.members());
+    fields.push(("not_checked", Value::Str(NOT_CHECKED.to_owned())));
     fields.extend([
         ("assumptions", pending::assumptions(placement.json())),
         ("tool_slip", Value::Str(tool.slip.clone())),

@@ -118,6 +118,10 @@ pub const VERBOSE: &str = "-v";
 pub const NOT_SOURCE_EXTENSIONS: &[&str] =
     &["o", "obj", "a", "so", "dylib", "lib", "s", "S", "asm", "ll", "bc", "rc"];
 
+/// §5 step 5: input extensions, compared exactly, that a link or an archive
+/// step takes.
+pub const LINKED_EXTENSIONS: &[&str] = &["o", "obj", "a", "so", "dylib", "lib"];
+
 // ---------------------------------------------------------------------------
 // Interface.
 // ---------------------------------------------------------------------------
@@ -217,6 +221,12 @@ fn normalise_entry(
             return Err(exclude(Reason::NotACompile, "the command has no input".into()));
         }
         [input] => *input,
+        _ if !preprocess && links(kind, &inputs) => {
+            return Err(exclude(
+                Reason::NotACompile,
+                format!("no input is a source file: {}", quoted_list(&inputs)),
+            ));
+        }
         _ => {
             return Err(exclude(
                 Reason::MalformedEntry,
@@ -224,10 +234,7 @@ fn normalise_entry(
             ));
         }
     };
-    if !preprocess
-        && let Some(extension) = Path::new(input).extension()
-        && extension.to_str().is_some_and(|e| NOT_SOURCE_EXTENSIONS.contains(&e))
-    {
+    if !preprocess && not_source(input) {
         return Err(exclude(Reason::NotACompile, format!("input `{input}` is not a source file")));
     }
     let directory_path = Path::new(directory);
@@ -339,6 +346,31 @@ pub(crate) fn is_action(option: &str) -> bool {
 /// The base name: everything after the last `/`.
 pub(crate) fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// §5 step 5: this input is no source file, by its name.
+fn not_source(input: &str) -> bool {
+    let extension = Path::new(input).extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| NOT_SOURCE_EXTENSIONS.contains(&e)) || linked(input)
+}
+
+/// §5 step 5: an object file, an archive or a shared library, by its name.
+fn linked(input: &str) -> bool {
+    let extension = Path::new(input).extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| LINKED_EXTENSIONS.contains(&e))
+        || base_name(input)
+            .split_once(".so.")
+            .is_some_and(|(_, version)| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// §5 step 5: a command of the compiler `kind`, with two `inputs` or more,
+/// that only links or archives. The first word of an archiver names its
+/// operation (`ar qc`).
+fn links(kind: &str, inputs: &[&str]) -> bool {
+    let kind = kind.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
+    let archiver = kind == "ar" || kind.ends_with("-ar");
+    let files = if archiver && !linked(inputs[0]) { &inputs[1..] } else { inputs };
+    files.iter().all(|input| linked(input))
 }
 
 fn exclude(reason: Reason, detail: String) -> Exclusion {

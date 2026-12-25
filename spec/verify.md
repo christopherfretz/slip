@@ -7022,11 +7022,15 @@ declared world does not hold, the members say why:
 
 ```
 "world_not_selected": { "count": <n>, "of": <n observers of the plan>, "first": <main file> }
-"world_left_out": { "file": <path>, "why": <reason> }      the first one, in the order of the plan
+"world_left_out": [ { "file": <path>, "why": <reason>, "accepted": <bool> } ]      in the order of the plan
 ```
 
+`accepted` is the user's word (`migrate.md` §1.1), which `slip migrate run`
+alone takes.
+
 A plan with commands of another language (`migrate.md` §1.1) adds, in either
-world:
+world, a row for each language, in the order Fortran, C, assembler. The last
+two members are Fortran's alone:
 
 ```
 "other_languages": [ { "language": "Fortran", "count": <n>, "first": <file>,

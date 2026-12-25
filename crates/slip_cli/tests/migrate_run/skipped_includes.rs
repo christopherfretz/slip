@@ -18,6 +18,8 @@ use slip_model::Shard;
 mod flipped;
 #[path = "skipped_includes/groups.rs"]
 mod groups;
+#[path = "skipped_includes/left_out.rs"]
+mod left_out;
 #[path = "skipped_includes/other_language.rs"]
 mod other_language;
 
@@ -105,6 +107,7 @@ const NAMES_OWNED: &str = "#if DEP_USES_OWN\n#include \"own/own.h\"\n#endif\n";
 
 /// What one migration did.
 struct Did {
+    code: i32,
     summary: Value,
     text: String,
     patch: String,
@@ -224,7 +227,12 @@ impl Program<'_> {
         units: impl Iterator<Item = &'u (&'u str, &'u [&'u str])>,
     ) -> Vec<String> {
         let entry = |file: &str, argv: Vec<String>| {
-            let argv: Vec<_> = argv.iter().map(|w| format!("\"{}\"", w.replace('@', at))).collect();
+            // `@@` begins a response file.
+            let word = |w: &String| match w.strip_prefix("@@") {
+                Some(rest) => format!("\"@{at}{rest}\""),
+                None => format!("\"{}\"", w.replace('@', at)),
+            };
+            let argv: Vec<_> = argv.iter().map(word).collect();
             let argv = argv.join(", ");
             format!("{{\"directory\": \"{at}\", \"file\": \"{file}\", \"arguments\": [{argv}]}}")
         };
@@ -288,7 +296,9 @@ impl Program<'_> {
         };
         let (before, other_before) = both(&src);
         let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-        args.extend(os(options));
+        let options: Vec<_> =
+            options.iter().map(|o| o.replace("@/", &format!("{}/", src.display()))).collect();
+        args.extend(options.iter().map(OsString::from));
         let [patch, vfs, summary] = ["patch", "vfs", "summary"].map(|f| root.join(f));
         for (flag, path) in [
             ("--db", &db),
@@ -312,7 +322,7 @@ impl Program<'_> {
             assert!(!patch.exists() && !summary.exists(), "{name} {std}: {text}");
             let (summary, patch) = (Value::Null, String::new());
             let (after, other_after) = (None, None);
-            return Did { summary, text, patch, before, after, other_before, other_after };
+            return Did { code, summary, text, patch, before, after, other_before, other_after };
         }
         assert!(code == 0 || code == 1, "{name} {std}: {code}\n{text}");
         let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
@@ -331,7 +341,7 @@ impl Program<'_> {
             both(&post)
         });
         let (after, other_after) = published.unzip();
-        Did { summary, text, patch, before, after, other_before, other_after }
+        Did { code, summary, text, patch, before, after, other_before, other_after }
     }
 
     fn full(mut self) -> Self {
@@ -880,11 +890,13 @@ fn a_change_in_a_configuration_declared_absent_is_published_and_its_include_list
 #[test]
 fn a_closed_world_with_a_compile_left_out_does_not_hold() {
     let program = Program { unread: words(&["cl /c code/left.cpp"]), ..library(NAMES_OWNED) };
-    program.full().every("left-out-compile", &[], |what, did| {
+    let accept = ["--accept-unread", "code/left.cpp"];
+    program.full().every("left-out-compile", &accept, |what, did| {
         assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
         let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");
         assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
-        let said = "does not hold: the command of code/left.cpp left out (unsupported_compiler";
+        let said = "does not hold: the command of code/left.cpp left out by the user's word \
+                    (unsupported_compiler";
         assert_eq!(get_str(&did.summary, "world"), Some("open"), "{what}");
         assert!(did.summary.get("world_left_out").is_some(), "{what}");
         assert!(did.text.contains(said), "{what}: {}", did.text);

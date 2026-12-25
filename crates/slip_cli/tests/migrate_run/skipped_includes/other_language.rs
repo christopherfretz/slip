@@ -189,7 +189,7 @@ fn a_fortran_command_leaves_the_world_closed() {
         skips(&[&command, unknown]).every("other-unknown", &[], |what, did| {
             assert!(did.after.is_none(), "{what} {unknown}: {}", did.patch);
             assert_eq!(get_str(&did.summary, "world"), Some("open"), "{what} {unknown}");
-            let left_out = get_str(did.summary.get("world_left_out").unwrap(), "file").unwrap();
+            let left_out = get_str(first_left_out(did), "file").unwrap();
             assert!(unknown.ends_with(&left_out[left_out.len() - 5..]), "{what}: {left_out}");
             assert_eq!(counted(what, did).unwrap().0, 1, "{what} {unknown}");
         });
@@ -198,16 +198,18 @@ fn a_fortran_command_leaves_the_world_closed() {
 
 /// Commands of which Slip cannot say that they hold no C++, each with the
 /// reason it gives.
-const UNKNOWN: [(&str, &str); 8] = [
+const UNKNOWN: [(&str, &str); 5] = [
     ("nvcc -c @/other/x.cu", "unsupported_language: .cu"),
     ("clang++ -x cuda -c @/other/x.cpp", "unsupported_language: cuda"),
     ("clang++ -c @/other/x.tpp", "unsupported_language: .tpp"),
     ("clang++ -c @/other/x.foo", "unsupported_language: .foo"),
     ("clang++ -c @/other/x", "unsupported_language: input `@/other/x` has no extension"),
-    ("clang++ -c @/other/x.sx", "unsupported_language: assembler-with-cpp"),
-    ("clang++ -x assembler-with-cpp -c @/other/x.cpp", "unsupported_language: assembler-with-cpp"),
-    ("nasm -f elf64 @/other/x.asm", "malformed_entry: several inputs: `elf64`, `@/other/x.asm`"),
 ];
+
+/// The first row of the summary's `world_left_out`.
+fn first_left_out(did: &Did) -> &Value {
+    did.summary.get("world_left_out").and_then(|rows| rows.as_array()?.first()).unwrap()
+}
 
 // Each of them opens the world, and the answer names the command.
 #[test]
@@ -216,7 +218,9 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
         let did = skips(&[command]).migrate(&format!("other-kind-{i}"), "c++20", &ENGINE);
         assert!(did.after.is_none(), "{command}: {}", did.patch);
         assert_eq!(get_str(&did.summary, "world"), Some("open"), "{command}: {}", did.text);
-        let left_out = did.summary.get("world_left_out").unwrap();
+        assert_eq!(did.code, 1, "{command}: {}", did.text);
+        assert_eq!(get_str(&did.summary, "stop_reason"), Some("left_out_commands"), "{command}");
+        let left_out = first_left_out(&did);
         let file = get_str(left_out, "file").unwrap();
         let (root, name) = file.rsplit_once("/other/").unwrap();
         assert!(command.ends_with(&format!("@/other/{name}")), "{command}: {file}");
@@ -228,18 +232,35 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
     }
 }
 
+// Assembler that the front end refuses holds no C++ name.
+#[test]
+fn assembly_does_not_open_the_world() {
+    for (i, command) in [
+        "clang++ -c @/other/x.sx",
+        "clang++ -x assembler-with-cpp -c @/other/x.cpp",
+        "nasm -f elf64 @/other/x.asm",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        skips(&[command]).every(&format!("other-assembly-{i}"), &[], |what, did| {
+            closed(what, did, 9);
+            assert_eq!(did.code, 0, "{what}: {}", did.text);
+            let file = command.rsplit("@/").next().unwrap();
+            let line = did.text.lines().find(|l| l.starts_with("1 assembler command(s) not read"));
+            assert!(line.is_some_and(|l| l.ends_with(file)), "{what}: {}", did.text);
+        });
+    }
+}
+
 // An owned source that only such a command compiles is a file that the run
 // missed: it stops, and names the file.
 #[test]
 fn an_owned_source_that_slip_does_not_know_is_a_gap_in_the_closure() {
-    for (i, command) in [
-        "nvcc -c @/code/x.cu",
-        "clang++ -c @/code/x.tpp",
-        "clang++ -c @/code/x.foo",
-        "clang++ -c @/code/x.sx",
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, command) in
+        ["nvcc -c @/code/x.cu", "clang++ -c @/code/x.tpp", "clang++ -c @/code/x.foo"]
+            .into_iter()
+            .enumerate()
     {
         for options in [&[], OPEN] {
             let mut program = skips(&[command]);
@@ -255,7 +276,7 @@ fn an_owned_source_that_slip_does_not_know_is_a_gap_in_the_closure() {
     // is open for the command.
     let did = skips(&["clang++ -c @/code/x"]).migrate("other-kind-bare", "c++20", &ENGINE);
     assert!(did.after.is_none() && !did.text.contains("closure_gap"), "{}", did.text);
-    let left_out = get_str(did.summary.get("world_left_out").unwrap(), "file").unwrap();
+    let left_out = get_str(first_left_out(&did), "file").unwrap();
     assert!(left_out.ends_with("/code/x"), "{left_out}");
 }
 
@@ -273,6 +294,9 @@ fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
         ("clang -I@/code -c @/other/x.S", reads),
         ("clang -I@/code -x assembler-with-cpp -c @/other/x.S", reads),
         ("clang -I@/code -c @/code/x.S", &*own),
+        // By its extension or its `-x`, of a command that is refused.
+        ("clang -I@/code -c @/other/x.sx", reads),
+        ("clang -I@/code -x assembler-with-cpp -c @/other/x.in", reads),
     ]
     .into_iter()
     .enumerate()
@@ -309,4 +333,22 @@ fn many_fortran_commands_are_one_line() {
     assert!(other.unwrap().ends_with("/other/x007.F90"));
     // Each of the two files is named once.
     assert_eq!(did.text.matches("/other/x").count(), 2, "{}", did.text);
+}
+
+// A C source, or assembler, that the front end refuses is beside the closed
+// world as Fortran is. Without the declaration it is an owned file that no
+// command of the run reads.
+#[test]
+fn an_owned_c_or_assembler_source_that_is_refused_is_a_gap_in_the_open_world_alone() {
+    for (i, command) in
+        ["gcc -fno-lifetime-dse -c @/code/x.c", "clang++ -c @/code/x.sx"].into_iter().enumerate()
+    {
+        let did = skips(&[command]).migrate(&format!("other-owned-c-{i}"), "c++20", &ENGINE);
+        closed(command, &did, 9);
+        let mut program = skips(&[command]);
+        program.stops = true;
+        let options = [&ENGINE, OPEN].concat();
+        let did = program.migrate(&format!("other-owned-c-open-{i}"), "c++20", &options);
+        assert!(did.text.contains("closure_gap: 1 owned file(s)"), "{command}: {}", did.text);
+    }
 }
