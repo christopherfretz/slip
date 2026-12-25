@@ -6,9 +6,10 @@
 //! A lost verify reader must end the run with `incomplete_verification`, an
 //! empty patch and the reader named in `publication.missing`.
 //!
-//! ZZ_CASE=<fixture,..> ZZ_KIND=crash,hang,late ZZ_FROM ZZ_TO select what is run;
+//! ZZ_CASE=<fixture,..> ZZ_KIND=crash,hang,late,refused,unwritable,nothread ZZ_FROM ZZ_TO select what is run;
 //! ZZ_PHASE=all loses the map jobs too (default for the cases probes-*, which
 //! lose the preprocessing and placement probes of --placement-assumptions); ZZ_ONCE=1 loses the first attempt only;
+//! `nothread` caps the real worker's address space, so it answers `cannot start the job thread`.
 //! ZZ_EVERY=1 ZZ_ONCE=1 ZZ_PHASE=all ZZ_TO=1 loses the first attempt of every verify job.
 #![forbid(unsafe_code)]
 
@@ -599,7 +600,7 @@ fn main() -> ExitCode {
                     || (got.patch.is_empty() && stop == "incomplete_verification");
                 let verdict = if ok {
                     "ok"
-                } else if (got.patch.is_empty() || got.patch == "<none>") && !once {
+                } else if (got.patch.is_empty() || got.patch == "<none>") && !once && got.rc != Some(0) {
                     "EMPTY-OTHER"
                 } else {
                     bad += 1;
