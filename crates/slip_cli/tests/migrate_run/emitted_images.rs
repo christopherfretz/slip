@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::built::{gcc, with_linker};
+use super::built::{gcc, gcc_13, with_linker};
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
@@ -38,7 +38,7 @@ pub(super) fn gccs(what: &str) -> Vec<Compiler> {
         path: gcc.path().to_owned(),
         build: Box::new(move || with_linker(&gcc)),
     };
-    let old = oracle::find_subject(&["g++-13"]).map(|gcc| of("gcc-13", gcc));
+    let old = gcc_13(what).map(|gcc| of("gcc-13", gcc));
     old.into_iter().chain(gcc(what).map(|gcc| of("gcc-14", gcc))).collect()
 }
 

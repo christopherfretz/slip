@@ -23,10 +23,54 @@ use super::tree::{Line, Tree};
 /// Part of every key, to be raised when a flag or the entry changes.
 const FORMAT: &[u8] = b"slip.emitted.v1";
 
+/// Whose compiler a program is, by what it says of itself or by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Family {
+    Gcc,
+    Clang,
+}
+
+impl Family {
+    /// From the whole answer to `--version`.
+    fn of_answer(said: &str) -> Option<Self> {
+        if said.lines().next().is_some_and(|line| line.contains("clang version")) {
+            return Some(Self::Clang);
+        }
+        // The two sentences of every driver of GCC, whatever its language and
+        // the name it was started by.
+        let gcc = ["Free Software Foundation", "see the source for copying conditions"];
+        gcc.iter().all(|sentence| said.contains(sentence)).then_some(Self::Gcc)
+    }
+}
+
+/// The family and the major version that the name of a program says, as in
+/// `x86_64-linux-gnu-g++-13`.
+pub(super) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
+    let name = name.rsplit(|b| *b == b'/').next().unwrap_or_default();
+    let name = std::str::from_utf8(name).unwrap_or_default();
+    let version = name.rsplit_once('-').filter(|(_, version)| {
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    });
+    let (name, version) = version.map_or((name, None), |(name, version)| (name, Some(version)));
+    let is =
+        |tool: &&str| name.strip_suffix(*tool).is_some_and(|p| p.is_empty() || p.ends_with('-'));
+    let family = if ["clang", "clang++"].iter().any(|tool| is(&tool)) {
+        Some(Family::Clang)
+    } else if ["gcc", "g++", "gfortran"].iter().any(|tool| is(&tool)) {
+        Some(Family::Gcc)
+    } else {
+        None
+    };
+    (family, version.and_then(|v| v.split('.').next()).filter(|_| family.is_some()))
+}
+
 /// A program a command names, as this machine has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Compiler {
     pub program: PathBuf,
+    /// `None` for one that is neither GCC nor clang.
+    pub family: Option<Family>,
     /// The first line of `--version`.
     pub version: String,
     pub content: Digest,
@@ -67,7 +111,8 @@ impl Compiler {
         if !exit.status.success() || line.is_empty() {
             return Err(format!("{shown} does not answer `--version`"));
         }
-        Ok(Self { program, version: line.to_owned(), content: content_digest(&content) })
+        let (family, content) = (Family::of_answer(text.trim_start()), content_digest(&content));
+        Ok(Self { program, family, version: line.to_owned(), content })
     }
 
     /// The major version: the first number of the version line that a dot
@@ -221,11 +266,102 @@ impl Builder {
         let files = self.files();
         let [_, depends, errors] = &files.0;
         line.add([b"-M".to_vec(), b"-MF".to_vec(), words(depends)]);
-        self.run(&line, command, compiler, errors)?;
-        let of = |path: PathBuf| {
-            real_path(&path).map_err(|e| format!("{} cannot be read again: {e}", path.display()))
+        self.run(&line, command, compiler, errors, None)?;
+        listed(depends, &line)?.map(|path| real(&path)).collect()
+    }
+
+    /// The files the compiler reads for a command that the front end does not
+    /// take, in any language, and how many processes it took to know. It
+    /// writes nothing into the directory of the command. An error is why the
+    /// compiler does not say it. An empty list is no answer: clang gives one
+    /// for a file that it hands on to another compiler.
+    pub fn asked(
+        &self,
+        command: &Command,
+        compiler: &Compiler,
+    ) -> (u64, Result<BTreeSet<PathBuf>, String>) {
+        let mut runs = 0;
+        let list = Own::new(self).and_then(|own| self.ask(command, compiler, &own, &mut runs));
+        (runs, list)
+    }
+
+    fn ask(
+        &self,
+        command: &Command,
+        compiler: &Compiler,
+        own: &Own,
+        runs: &mut u64,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let Some(family) = compiler.family else {
+            return Err(format!(
+                "not asked: {} ({}) is neither a GCC nor a clang",
+                compiler.program.display(),
+                compiler.version
+            ));
         };
-        listed(depends, &line)?.map(of).collect()
+        let line = Line::question(command);
+        let (list, errors, output) = (own.at("list"), own.at("err"), own.at("out"));
+        let mut run = |line: &Line, to: Option<&Path>| {
+            *runs += 1;
+            self.run(line, command, compiler, &errors, to)
+        };
+        // Several inputs have a rule each. In a file of `-MF` only the last
+        // one stays.
+        let with = |line: &Line, more: &[&[u8]]| {
+            let mut line = line.clone();
+            line.add(more.iter().map(|w| w.to_vec()));
+            line
+        };
+        let (modules, assembled) = (words(&own.0), [b"-Wa,--MD,".to_vec(), words(&list)].concat());
+        let (to_list, to_output) = (words(&list), words(&output));
+        if family == Family::Clang {
+            run(&with(&line, &[b"-w", b"-M", b"-MF", &to_list, b"-o", &to_output]), None)?;
+            return answer(&list, &line);
+        }
+        let line = with(&line, &[b"-J", &modules]);
+        match run(&with(&line, &[b"-w", b"-M"]), Some(&list)) {
+            // The compiler reads another language than C and says what it
+            // needs to list the files.
+            Err(why) if why.contains("use '-cpp'") => {
+                let mut plain = with(&line, &[b"-fsyntax-only"]);
+                plain.leave_out(b"-w");
+                run(&plain, None)?;
+                let said = fs::read(&errors).unwrap_or_default();
+                if String::from_utf8_lossy(&said).contains("Illegal preprocessor directive") {
+                    return Err(
+                        "its list would follow the lines with `#`, which the compile does \
+                                not"
+                        .to_owned(),
+                    );
+                }
+                run(&with(&line, &[b"-w", b"-cpp", b"-M"]), Some(&list))?;
+            }
+            run => drop(run?),
+        }
+        if fs::metadata(&list).is_ok_and(|m| m.len() == 0) {
+            // Nothing is preprocessed. The assembler has a list of its own.
+            fs::remove_file(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+            run(&with(&line, &[b"-w", b"-c", b"-o", &to_output, &assembled]), None)?;
+        }
+        answer(&list, &line)
+    }
+
+    /// The precompiled header that the compiler takes for `command` on the
+    /// image `tree`, if it says so.
+    pub fn precompiled(
+        &self,
+        command: &Command,
+        compiler: &Compiler,
+        tree: &Tree,
+    ) -> Option<String> {
+        let mut line = tree.line(&Line::of(command));
+        line.add([b"-fsyntax-only".to_vec(), b"-H".to_vec()]);
+        let files = self.files();
+        let [_, _, errors] = &files.0;
+        self.run(&line, command, compiler, errors, None).ok()?;
+        let said = fs::read(errors).ok()?;
+        let said = String::from_utf8_lossy(&said);
+        said.lines().find_map(|line| line.strip_prefix("! ")).map(str::to_owned)
     }
 
     /// Names for what one run of a compiler writes.
@@ -234,13 +370,15 @@ impl Builder {
         Files(["s", "d", "err"].map(|ending| self.dir.join(format!("{n}.{ending}"))))
     }
 
-    /// Runs `line`, the errors of which go to the file `errors`.
+    /// Runs `line`, the errors of which go to the file `errors`, and what it
+    /// prints to `output`.
     fn run(
         &self,
         line: &Line,
         command: &Command,
         compiler: &Compiler,
         errors: &Path,
+        output: Option<&Path>,
     ) -> Result<Exit, String> {
         let mut process = process::command(&compiler.program);
         process.args(line.argv.iter().skip(1).map(|w| OsStr::from_bytes(w)));
@@ -248,7 +386,9 @@ impl Builder {
         environment(&mut process, &command.env);
         let failed = |e: io::Error| format!("cannot run {}: {e}", compiler.program.display());
         let stderr = fs::File::create(errors).map_err(failed)?;
-        let io = Io { stdin: Stdio::null(), stdout: Stdio::null(), stderr: stderr.into() };
+        let stdout = output.map(fs::File::create).transpose().map_err(failed)?;
+        let stdout = stdout.map_or_else(Stdio::null, Stdio::from);
+        let io = Io { stdin: Stdio::null(), stdout, stderr: stderr.into() };
         let mut child = Child::spawn_command(&mut process, io, &self.limits).map_err(failed)?;
         let exit = child.wait_supervised(&GroupSampler, SAMPLE_INTERVAL).map_err(failed)?;
         match exit.killed {
@@ -260,7 +400,8 @@ impl Builder {
         if !exit.status.success() {
             let said = fs::read(errors).unwrap_or_default();
             let said = String::from_utf8_lossy(&said);
-            let first = said.lines().find(|l| l.contains("error")).or_else(|| said.lines().next());
+            let error = |l: &&str| l.contains("error") || l.contains("Error:");
+            let first = said.lines().find(error).or_else(|| said.lines().next());
             return Err(format!("does not compile: {}", first.unwrap_or("no message")));
         }
         Ok(exit)
@@ -275,7 +416,7 @@ impl Builder {
         let files = self.files();
         let [text, depends, errors] = &files.0;
         line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(depends), b"-o".to_vec(), words(text)]);
-        let exit = self.run(&line, command, compiler, errors)?;
+        let exit = self.run(&line, command, compiler, errors, None)?;
         let asm = fs::read(text).map_err(|e| format!("the compiler wrote no text: {e}"))?;
         let read = listed(depends, &line)?.map(|path| (path, Digest([0; 32]))).collect();
         Ok(Side {
@@ -308,6 +449,68 @@ impl Builder {
             total -= freed;
         }
     }
+}
+
+/// A directory of a [`Builder`] for what one question writes. It goes with
+/// the value.
+struct Own(PathBuf);
+
+impl Own {
+    fn new(builder: &Builder) -> Result<Self, String> {
+        let n = builder.next.fetch_add(1, Ordering::Relaxed);
+        let dir = builder.dir.join(format!("{n}.asked"));
+        fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Self(dir))
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn real(path: &Path) -> Result<PathBuf, String> {
+    real_path(path).map_err(|e| format!("{} cannot be read again: {e}", path.display()))
+}
+
+/// The files of every rule at `list` that a compiler wrote for `line`. No
+/// file at all is no answer.
+fn answer(list: &Path, line: &Line) -> Result<BTreeSet<PathBuf>, String> {
+    let list = fs::read(list).unwrap_or_default();
+    let files = rules(&list).ok_or_else(|| "its answer is no list of files".to_owned())?;
+    if files.is_empty() {
+        return Err("it lists nothing that it reads".to_owned());
+    }
+    files.into_iter().map(|path| real(&line.directory.join(path))).collect()
+}
+
+/// The files of the rules of `list`, one after the other; `None` if a line
+/// is no rule.
+fn rules(list: &[u8]) -> Option<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut rest = list;
+    while !rest.is_empty() {
+        let goes_on = |at: usize| {
+            let line = rest[..at].strip_suffix(b"\r").unwrap_or(&rest[..at]);
+            line.ends_with(b"\\")
+        };
+        let end = (0..rest.len()).find(|&at| rest[at] == b'\n' && !goes_on(at));
+        let (rule, after) = rest.split_at(end.map_or(rest.len(), |at| at + 1));
+        rest = after;
+        if rule.trim_ascii().is_empty() {
+            continue;
+        }
+        if !rule.split(u8::is_ascii_whitespace).any(|word| word.ends_with(b":")) {
+            return None;
+        }
+        files.extend(dependencies(rule));
+    }
+    Some(files)
 }
 
 fn words(path: &Path) -> Vec<u8> {
