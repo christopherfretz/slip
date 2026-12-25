@@ -1619,6 +1619,20 @@ type Compared = (Vec<Digest>, Vec<(FindingKind, Digest)>);
 /// What is changed, how, and the outcome then.
 type Change<'a> = (&'a str, &'a dyn Fn(&mut Listed), Compared);
 
+/// Each row has its outcome; the names of those with another are shown.
+fn compared(rows: &[Change<'_>]) {
+    let mut wrong = Vec::new();
+    for (name, change, expected) in rows {
+        let mut listed = Listed::new();
+        change(&mut listed);
+        let outcome = listed.compare();
+        if outcome != *expected {
+            wrong.push((name, outcome));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A class and the `static_assert` that it lists are accepted together, under
 /// the assertion's new key, or keep their three findings (WP-782). Each row
 /// is about one condition; the last three have a pair that is accepted.
@@ -1645,7 +1659,7 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
         let side = if after { &mut l.post } else { &mut l.pre };
         side[0] = group(GroupClass::Declared, b"/a.h", units);
     };
-    let rows: [Change<'_>; 20] = [
+    let rows: [Change<'_>; 14] = [
         ("open world", &|l| l.closed_world = false, refused()),
         (
             "no site of the assertion differs",
@@ -1693,6 +1707,32 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
             (vec![], vec![(Changed, d(1)), (Removed, d(10))]),
         ),
         (
+            "another site of the class differs and passes",
+            &|l| {
+                let gained = l.relaxed[1][1].sites[0].clone();
+                l.relaxed[0][0].sites.push(set_site(false, 1, false, vec![]));
+                l.relaxed[1][0].sites.push(gained);
+            },
+            (vec![d(1), d(11)], vec![]),
+        ),
+        (
+            "the old assertion holds a failed attempt",
+            &|l| holds_attempt(l, 10),
+            (vec![d(11)], vec![]),
+        ),
+        ("the class holds a failed attempt", &|l| holds_attempt(l, 1), (vec![d(11)], vec![])),
+    ];
+    compared(&rows);
+}
+
+/// What other steps decide about a class or its assertions stays theirs: a
+/// derived unit (step 4), an alternate (step 1a) and what is declared (step 2).
+/// The other findings stay too (WP-782).
+#[test]
+fn wp782_a_class_and_its_assertions_keep_what_other_steps_decide() {
+    use FindingKind::{Added, Changed, Removed};
+    let rows: [Change<'_>; 6] = [
+        (
             "derived in the other image",
             &|l| l.derived(&[], &[(d(10), 0x34, 0)]),
             (vec![], vec![(Changed, d(1)), (Changed, d(10)), (Added, d(11))]),
@@ -1714,7 +1754,7 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
                     alt_digest: d(0x32),
                 }];
             },
-            refused(),
+            (vec![], vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))]),
         ),
         (
             "a change that is declared",
@@ -1731,32 +1771,8 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
             &|l| l.exemptions[2] = vec![d(10)],
             (vec![], vec![(Changed, d(1)), (Added, d(11))]),
         ),
-        (
-            "another site of the class differs and passes",
-            &|l| {
-                let gained = l.relaxed[1][1].sites[0].clone();
-                l.relaxed[0][0].sites.push(set_site(false, 1, false, vec![]));
-                l.relaxed[1][0].sites.push(gained);
-            },
-            (vec![d(1), d(11)], vec![]),
-        ),
-        (
-            "the old assertion holds a failed attempt",
-            &|l| holds_attempt(l, 10),
-            (vec![d(11)], vec![]),
-        ),
-        ("the class holds a failed attempt", &|l| holds_attempt(l, 1), (vec![d(11)], vec![])),
     ];
-    let mut wrong = Vec::new();
-    for (name, change, expected) in rows {
-        let mut listed = Listed::new();
-        change(&mut listed);
-        let outcome = listed.compare();
-        if outcome != expected {
-            wrong.push((name, outcome));
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    compared(&rows);
 }
 
 /// The operand units of a pair are not counted as derived units of one image,
@@ -2796,7 +2812,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
         )
         .expect("compare")
     };
-    let attempt_finding = |c: &slip_verify::compare::Comparison| {
+    let attempt_finding = |c: &Comparison| {
         c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
     };
     // Key 3 differs and has no relaxed unit: its own `changed` finding.
