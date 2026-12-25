@@ -60,6 +60,12 @@ pub(crate) fn declares_closed_world(plan: &slip_model::Plan) -> bool {
     plan.closed_world && left_out(plan).is_none()
 }
 
+/// Whether the closed world that `plan` declares holds for a run over `selected`
+/// of its observers: none of its compiles is missing.
+pub(crate) fn closed_world_holds(plan: &slip_model::Plan, selected: usize) -> bool {
+    declares_closed_world(plan) && selected == plan.observers.len()
+}
+
 /// The first compile of its databases that `plan` left out.
 fn left_out(plan: &slip_model::Plan) -> Option<&slip_model::Excluded> {
     plan.excluded.iter().find(|x| x.reason != slip_model::Reason::NotACompile)

@@ -2403,6 +2403,10 @@ pub struct OdrUsesFact {
     pub used: Vec<OdrUsed>,
     /// Keys with incomplete ODR-use evidence, in ascending order, disjoint from used.
     pub unknown: Vec<Digest>,
+    /// The keys of `used` for which Kiln records no other kind than `ClassAllocation`,
+    /// in ascending order (WP-780). The definition of a constructor or destructor uses
+    /// them, and no code refers to them.
+    pub class_allocation: Vec<Digest>,
 }
 
 impl OdrUsesFact {
@@ -2432,8 +2436,23 @@ impl OdrUsesFact {
             }
             unknown.push(key);
         }
+        let count = d.count()?;
+        let mut class_allocation = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            let at = d.offset();
+            let key = d.digest()?;
+            if class_allocation.last().is_some_and(|prev| *prev >= key)
+                || used.binary_search_by_key(&key, |entry| entry.key).is_err()
+            {
+                return Err(malformed(
+                    at,
+                    "OdrUsesFact class_allocation key out of order or not a used key",
+                ));
+            }
+            class_allocation.push(key);
+        }
         d.finish()?;
-        Ok(Self { used, unknown })
+        Ok(Self { used, unknown, class_allocation })
     }
 
     /// Encodes as a canonical fact row.
@@ -2445,6 +2464,10 @@ impl OdrUsesFact {
         }
         e.count(self.unknown.len());
         for key in &self.unknown {
+            e.digest(key);
+        }
+        e.count(self.class_allocation.len());
+        for key in &self.class_allocation {
             e.digest(key);
         }
         FactRow { kind: FACT_KIND_ODR_USES, payload: e.into_bytes() }
