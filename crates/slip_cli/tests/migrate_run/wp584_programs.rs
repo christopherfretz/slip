@@ -197,7 +197,7 @@ stay legacy::f(legacy::A)",
             stop: "base_verified",
             stays: &[
                 "finding: legacy::C",
-                "finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)",
+                "lookup_apart: legacy::A; lookup_apart: legacy::f(void *)",
             ],
             value: 9,
         },
