@@ -206,6 +206,43 @@ fn wp713_a_shortened_name_follows_what_it_stands_for() {
     assert_eq!(renamed(&map, &source), Err(vec![source.clone()]));
 }
 
+/// A constructor of `std::tuple` as g++ 16 writes it with `-std=c++26
+/// -freflection`: its constraint is a fold, and `c++filt` 2.44 gives the symbol
+/// back as it is. A name that takes the other side is another symbol.
+#[test]
+fn wp713_a_constructor_with_a_fold_in_its_constraint_is_renamed() {
+    use super::super::compare::{Verdict, compare};
+    let map = |state| {
+        let rows = [
+            entity(KeyKind::Class, "legacy::net::Session", true),
+            entity(KeyKind::Class, "legacy::net::Session::State", state),
+        ];
+        Moved::new("legacy", "acme", rows.into_iter())
+    };
+    let symbol = |name: &str| {
+        format!(
+            "_ZNSt5tupleIJPN{name}ESt14default_deleteIS3_EEEC2EvQfraa26is_default_constructible_vIT_E"
+        )
+    };
+    let source = symbol("6legacy3net7Session5State");
+    let image = symbol("4acme3net7Session5State");
+    assert_eq!(renamed(&map(true), &source), Ok(image.clone()));
+    let text = |symbol: &str| {
+        format!(
+            "\t.text\n\t.globl\tmain\n\t.type\tmain, @function\nmain:\n.LFB0:\n\tcall\t{symbol}\n\
+             \tret\n.LFE0:\n\t.size\tmain, .-main\n"
+        )
+    };
+    let unread = |names: &[&str]| Ok(names.iter().map(|&n| n.to_owned()).collect());
+    let verdict = |other: &str| {
+        compare(&text(&source), &text(other), &map(true), unread).unwrap().verdict
+    };
+    assert_eq!(verdict(&image), Verdict::Equal);
+    for other in ["4acme3net7Session5Other", "4acme3net5Other5State", "6legacy3net7Session5State"] {
+        assert!(matches!(verdict(&symbol(other)), Verdict::Differs { .. }), "{other}");
+    }
+}
+
 #[test]
 fn wp713_parameters_have_one_spelling() {
     let one = |s| parameters(s).unwrap();

@@ -261,10 +261,9 @@ fn wp584_a_split_entity_rejects_its_reader() {
 }
 
 /// The halves of `f` are in two files. Each reader agrees with its own
-/// pre-image, so verify accepts both, but the program does not link. The
-/// split verdict holds this image back, and so does what the compiler emits:
-/// the reader calls `acme::f`, which moves nowhere (WP-713). The run has no
-/// judgment left for a stay of `f`.
+/// pre-image, so verify accepts both, but the program does not link. Only
+/// the split verdict holds this image back. The run has no judgment left for a
+/// stay of `f`.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
@@ -280,12 +279,12 @@ fn wp584_a_split_between_two_readers_is_not_published() {
     let reader = held_back(&run.summary, &run.patch, "/b.cpp", SPENT);
     assert_eq!(reader, [("split", true)]);
     let c = control_at(&run.summary, "budget");
-    // Verify has nothing against the reader with the stale row, or against
-    // the other one. The call in the first is a difference of what is emitted.
+    // Verify accepts the reader with the stale row, and has nothing against
+    // the other one.
     let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
     assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
     assert_eq!(get_str(reader, "reasons"), Some("stale"));
-    assert_eq!(reader.get("accepted"), Some(&Value::Bool(false)));
+    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
     assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
     let [issue] = rows(c.get("unpublished").unwrap(), "issues") else { panic!("{c:?}") };
     assert_eq!(get_str(issue, "cause"), Some("split"));
