@@ -39,7 +39,9 @@ order 1
 order-closed 0 skipped_group_23_m.cpp
 order-open 1
 other-callee 20 control_other_callee.cpp
-outside 16 control_outside_same_name.cpp
+outside 15 complete_outside_23_m.cpp control_outside_same_name.cpp
+outside-own 3 complete_outside_17_m.cpp complete_outside_20_m.cpp complete_outside_23_m.cpp control_outside_same_name.cpp
+outside-own-open 6 control_outside_same_name.cpp
 places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_23_m.cpp same_default_member_23_m.cpp same_generic_lambda_23_m.cpp same_member_init_23_m.cpp same_var_tmpl_23_m.cpp
 recorded 34 control_recorded.cpp
 statement 22 control_plain_23.cpp

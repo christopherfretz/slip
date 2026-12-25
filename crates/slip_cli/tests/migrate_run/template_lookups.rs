@@ -19,6 +19,8 @@ mod assertions;
 mod gains;
 #[path = "template_lookups/images.rs"]
 mod images;
+#[path = "template_lookups/local_types.rs"]
+mod local_types;
 #[path = "template_lookups/pins.rs"]
 mod pins;
 #[path = "template_lookups/programs.rs"]
