@@ -100,7 +100,7 @@ fn limit(tag: &str, main: &str) {
     }
 }
 
-fn movers(summary: &Value) -> Option<u64> {
+pub(super) fn movers(summary: &Value) -> Option<u64> {
     get_u64(get_field(summary, "stayer_census").unwrap(), "movers")
 }
 

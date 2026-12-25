@@ -4,6 +4,7 @@
 use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::rows;
+use super::wp584_compilers::movers;
 use super::wp630_flipped_value::{findings_of, image_report};
 use super::*;
 
@@ -18,13 +19,14 @@ const OTHER: &str = "the compiler emits something else";
 /// Files under `src`; `m.cpp` is the program, and `dep` is read-only.
 struct Case {
     tag: String,
+    policy: &'static str,
     files: Vec<(&'static str, String)>,
 }
 
 impl Case {
     fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
         let files = files.iter().map(|&(path, text)| (path, text.to_owned())).collect();
-        Self { tag: tag.to_owned(), files }
+        Self { tag: tag.to_owned(), policy: "", files }
     }
 
     fn file(&self, name: &str) -> &str {
@@ -50,7 +52,8 @@ impl Case {
         let options: Vec<_> = options.collect();
         let options: Vec<_> = options.iter().map(String::as_str).collect();
         let options = (&options[..], standard);
-        let summary = run_fixture(&root, "40", self.file("m.cpp"), "", &extra, options, |db| {
+        let main = self.file("m.cpp");
+        let summary = run_fixture(&root, "40", main, self.policy, &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
             fs::write(db, raw.replace("\"-c\"", level)).unwrap();
@@ -280,6 +283,78 @@ fn wp794_records_only_gives_no_second_opinion() {
         let options = [ENGINE, "--closed-world", "--records-only"];
         left_out(&case.run(&compiler, "c++23", &options[..2]), OTHER);
         moved(&case.run(&compiler, "c++23", &options), &compiler, "c++23", [7, 7]);
+    }
+}
+
+/// §8: each reader is counted once, by what accepted it. Verify accepts `b.cpp`
+/// by its own rule although a row stayed undecided, and nothing that moved is
+/// emitted for `n.cpp`.
+#[test]
+fn wp794_the_counts_of_a_run_add_up_to_its_readers() {
+    let can = CAN.replace("FIRST", "7").replace("SECOND", "50");
+    let dep = format!(
+        "{}template <class T> struct K {{ char c[1]; }};
+template <class T> struct Id {{ using type = T; }};
+template <class T> concept C = requires (T t) {{ alignof(typename Id<int(T)>::type); hit(t); }};
+namespace acme {{ int hit(const K<int> &); }}
+",
+        dep("other")
+    );
+    let main = |calls: &str| {
+        let can = can.replace("MOVED", G);
+        format!("{can}int main() {{ char s[{ASK}]; return sizeof s + legacy::g() + {calls}; }}\n")
+    };
+    let a = "namespace legacy { int own() { return 0; } }\nint a() { return legacy::own(); }\n";
+    let b = "#include \"dep/dep.h\"
+namespace legacy { struct V { int v = 0; }; }
+bool q = C<legacy::V>;
+int b() { return legacy::V().v; }
+";
+    // A class of its own, so that what stays for `n.cpp` is not in `m.cpp`.
+    let n = format!("{can}int n() {{ char s[{ASK}]; return sizeof s - 7; }}\n");
+    let n =
+        n.replace("MOVED", "").replace("struct E", "struct N").replace("legacy::E", "legacy::N");
+    let three = format!("int a();\nint b();\n{}", main("a() + b()"));
+    let four = format!("int a();\nint b();\nint n();\n{}", main("a() + b() + n()"));
+    let files = [("dep/dep.h", &*dep), ("a.cpp", a), ("b.cpp", b)];
+    let right = Case::new("sum", &[&files[..], &[("m.cpp", &three)]].concat());
+    let open = Case::new("sum-open", &[&files[..], &[("n.cpp", &n), ("m.cpp", &four)]].concat());
+    // `undecided` and `WHOSE` without it, then `refused`, then `readers`.
+    let sum = |ran: &Ran| {
+        let [undecided, records, accepted, by_compiler] = counted(ran, WHOSE).map(Option::unwrap);
+        let [refused, readers] = ["refused", "readers"].map(|name| {
+            get_u64(get_field(&ran.summary, "emitted_readers").unwrap(), name).unwrap()
+        });
+        assert_eq!(records + accepted + refused, readers, "{}: {}", ran.at, ran.said);
+        let line = format!(
+            "{readers} reader(s): {} decided by the records, {} of them although a row stayed \
+             undecided; {by_compiler} accepted by the compiled comparison; {refused} refused\n",
+            records + accepted - by_compiler,
+            accepted - by_compiler
+        );
+        let printed = fs::read_to_string(ran.root.join("stdout")).unwrap();
+        assert!(printed.contains(&line), "{}: {printed}", ran.at);
+        [undecided, records, accepted, by_compiler, refused]
+    };
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                let options = [mode, "--closed-world"];
+                let ran = right.run(&compiler, standard, &options);
+                moved(&ran, &compiler, standard, [7, 7]);
+                assert_eq!(sum(&ran), [1, 1, 2, 1, 0], "{}", ran.at);
+                let ran = open.run(&compiler, standard, &options);
+                if mode == LADDERS {
+                    left_open(&ran, NOTHING);
+                    assert_eq!(sum(&ran), [2, 1, 2, 1, 1], "{}", ran.at);
+                } else {
+                    // The class of `n.cpp` stays: no edit reaches that file, and
+                    // the records decide it.
+                    moved(&ran, &compiler, standard, [7, 7]);
+                    assert_eq!(sum(&ran), [1, 2, 2, 1, 0], "{}", ran.at);
+                }
+            }
+        }
     }
 }
 
@@ -713,4 +788,84 @@ int main() {{ return old() + mv(); }}
     }
     // The rows are those of the library, 447 with the headers of GCC 14.
     assert!(totals[0] > 100 && totals[1] == totals[0] + 2, "{totals:?}");
+}
+
+/// WP-713: a class stays, and the enumeration that an attribute of its member
+/// names moves. The front end keeps no record of that name, so the image has
+/// the old spelling, and verify has no row for it. GCC 13 and 14 ignore the
+/// attribute.
+fn preferred(tag: &str, other: &str, files: &[(&'static str, &str)]) -> Case {
+    let main = format!(
+        "{other}namespace legacy {{
+enum class kind {{ a, b }};
+struct holder {{
+  __attribute__((preferred_type(kind))) unsigned bits : 3;
+}};
+}}
+int main() {{ legacy::holder h{{}}; h.bits = unsigned(legacy::kind::b); return h.bits + legacy::other(); }}
+"
+    );
+    let tag = format!("preferred-{tag}");
+    let files = [&[("dep/dep.h", ""), ("m.cpp", &main)], files].concat();
+    Case { policy: "stay legacy::holder\n", ..Case::new(&tag, &files) }
+}
+
+const ALL_STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+const NO_COMPILE: &str = "does not compile";
+const UNKNOWN: &str = "unknown type name 'kind'";
+
+/// The image that Clang refuses is not published. The other mover is in the
+/// same file and does not move either.
+#[test]
+fn wp794_a_name_in_a_preferred_type_attribute_holds_back_its_file() {
+    let other = "namespace legacy { inline int other() { return 0; } }\n";
+    let case = preferred("one", other, &[]);
+    for standard in ALL_STANDARDS {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(&compiler, standard, &[mode]);
+                if compiler.name == "clang" {
+                    left_out(&ran, NO_COMPILE);
+                    left_out(&ran, UNKNOWN);
+                    let source = ran.root.join("src");
+                    assert_eq!(value(&compiler, standard, &source, "-O0"), 1, "{}", ran.at);
+                } else {
+                    moved(&ran, &compiler, standard, [1, 1]);
+                    assert_eq!(movers(&ran.summary), Some(2), "{}", ran.at);
+                }
+            }
+        }
+    }
+}
+
+/// With the other mover in a header of its own the engine moves that alone.
+/// The ladders publish nothing.
+#[test]
+fn wp794_a_name_in_a_preferred_type_attribute_leaves_the_other_file_free() {
+    let header = "#pragma once\nnamespace legacy { inline int other() { return 0; } }\n";
+    let case = preferred("two", "#include \"o.h\"\n", &[("o.h", header)]);
+    for standard in ALL_STANDARDS {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(&compiler, standard, &[mode]);
+                let clang = compiler.name == "clang";
+                if clang && mode == LADDERS {
+                    left_out(&ran, NO_COMPILE);
+                    left_out(&ran, UNKNOWN);
+                    continue;
+                }
+                moved(&ran, &compiler, standard, [1, 1]);
+                let both = if clang { 1 } else { 2 };
+                assert_eq!(movers(&ran.summary), Some(both), "{}", ran.at);
+                assert_eq!(ran.patch.contains("acme::kind::b"), !clang, "{}", ran.patch);
+                if clang {
+                    let [reader] = rows(&ran.summary, "unconfirmed") else {
+                        panic!("{}", ran.said)
+                    };
+                    let why = get_str(reader, "reason").unwrap();
+                    assert!(why.contains(NO_COMPILE) && why.contains(UNKNOWN), "{}: {why}", ran.at);
+                }
+            }
+        }
+    }
 }
