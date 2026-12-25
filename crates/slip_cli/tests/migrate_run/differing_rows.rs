@@ -42,11 +42,15 @@ fn acme(names: &str) -> String {
 /// A program that has `uses` and returns `value`. Every one emits a function
 /// that is written with the moved name.
 fn asking(tag: &str, names: &str, uses: &str, value: &str) -> Case {
+    asking_with(tag, CAN, names, uses, value)
+}
+
+fn asking_with(tag: &str, own: &str, names: &str, uses: &str, value: &str) -> Case {
     let main = format!(
         "#include \"own.h\"\n{uses}\nvoid named(legacy::K) {{ }}\nint main() {{ return {value} + legacy::K().k; }}\n"
     );
     let files =
-        [("dep/w.h", OTHERS), ("dep/t.h", &*acme(names)), ("own.h", CAN), ("m.cpp", &*main)];
+        [("dep/w.h", OTHERS), ("dep/t.h", &*acme(names)), ("own.h", own), ("m.cpp", &*main)];
     Case::new(tag, &files)
 }
 
@@ -152,6 +156,132 @@ fn a_released_row_says_what_code_it_is_in() {
         // The option holds it, whatever its class.
         let held = case.run(compiler, standard, &[ENGINE, CLOSED, HOLD]);
         left_open(&held, HOLD);
+    }
+}
+
+/// A class made from a template, a later use of a specialization, a use inside
+/// of it, a constraint: whatever the place, the comparison refuses the program
+/// whose code changes, and the same program is published where only the found
+/// set does.
+#[test]
+fn the_code_decides_wherever_the_row_happened() {
+    const OWN: &str = "#pragma once
+#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; }
+";
+    let itself = format!(
+        "{OWN}template <class T, class = void> struct can {{ static constexpr int v = 5; static int own() {{ return can<T>::v; }} }};
+template <class T> struct can<T, decltype(void(put(other::Os(), T())))> {{ static constexpr int v = 11; static int own() {{ return can<T>::v; }} }};
+"
+    );
+    let puts = "template <class T> concept puts = requires(T t) { put(other::Os(), t); };\n";
+    let constrained = format!(
+        "{OWN}{puts}template <class T> struct can {{ static constexpr int v = 5; }};
+template <class T> requires puts<T> struct can<T> {{ static constexpr int v = 11; }};
+"
+    );
+    let asks = format!(
+        "{OWN}{puts}template <class T> int ask() {{ if constexpr (puts<T>) return 11; else return 5; }}\n"
+    );
+    let size = "int size() { return sizeof(can<legacy::K>); }\n";
+    let later = format!("{size}int later() {{ return can<legacy::K>::v; }}");
+    let unused = "inline int first() { return can<legacy::K>::v; }
+int later() { return can<legacy::K>::v; }";
+    let class = "template <class T> struct C { char a[can<T>::v]; };";
+    let used = "int use() { return can<legacy::K>::v; }";
+    let here = Some(("compiled_here", "m.cpp:2"));
+    let forms: [(&str, &str, &str, &str, Option<(&str, &str)>); 6] = [
+        ("class", CAN, class, "sizeof(C<legacy::K>)", Some(("site_is_a_class", "m.cpp:2"))),
+        // The second use is not recorded: only the first is listed.
+        ("later", CAN, &later, "later()", here),
+        ("later-unused", CAN, unused, "later()", Some(("compiled_by_no_reader", "m.cpp:2"))),
+        ("itself", &itself, size, "can<legacy::K>::own()", here),
+        ("constrained", &constrained, used, "use()", here),
+        // The front end does not record the place in a template's body: a loss.
+        ("asks", &asks, "int use() { return ask<legacy::K>(); }", "use()", None),
+    ];
+    for (i, (tag, own, uses, value, site)) in forms.into_iter().enumerate() {
+        let standard = if i < 4 { "c++17" } else { "c++20" };
+        for compiler in compilers() {
+            for standard in [standard, "c++23"] {
+                let run = |end: &str, names| {
+                    asking_with(&format!("{tag}-{end}"), own, names, uses, value).run(
+                        &compiler,
+                        standard,
+                        &[ENGINE, CLOSED],
+                    )
+                };
+                left_open(&run("wrong", AMBIGUOUS), OTHER);
+                let right = run("right", DROPPED);
+                let Some((class, at)) = site else {
+                    left_open(&right, "place/incomplete (UnsweptSpecReplay)");
+                    continue;
+                };
+                moved(&right, &compiler, standard, [11, 11]);
+                let (found, place, further) = place(&right);
+                assert_eq!((&*found, further), (class, true), "{}", right.at);
+                assert!(place.starts_with("m.cpp:"), "{}: {place}", right.at);
+                if class != "compiled_here" {
+                    assert_eq!(place, at, "{}", right.at);
+                }
+            }
+        }
+    }
+}
+
+/// An `operator<<` of the destination for whatever has a `message()`: a
+/// printer asks whether a moved type can be printed, and finds it. It drops
+/// out; one that takes everything makes the call ambiguous.
+#[test]
+fn an_operator_of_the_destination_that_a_printer_finds() {
+    let own = "#pragma once
+#include \"dep/t.h\"
+namespace legacy {
+struct K { int k = 0; };
+template <class T, class = decltype(T().k)> other::Os &operator<<(other::Os &o, const T &) { return o; }
+}
+template <class T> T &&make();
+template <class T, class = void> struct prints { static constexpr int v = 5; };
+template <class T> struct prints<T, decltype(void(make<other::Os &>() << make<const T &>()))> { static constexpr int v = 11; };
+template <class T> int print(const T &) { return prints<T>::v; }
+";
+    let drops = "template <class S, class T, class = decltype(T().message())> S &operator<<(S &s, const T &) { return s; }\n";
+    let takes = "template <class T> other::Os &operator<<(other::Os &s, const T &) { return s; }\n";
+    for compiler in compilers() {
+        for standard in ["c++17", "c++23"] {
+            let run = |tag, names| {
+                let case = asking_with(tag, own, names, "", "print(legacy::K())");
+                case.run(&compiler, standard, &[ENGINE, CLOSED])
+            };
+            left_open(&run("printer-wrong", takes), OTHER);
+            let right = run("printer", drops);
+            moved(&right, &compiler, standard, [11, 11]);
+            assert_eq!(place(&right), ("compiled_here".into(), "own.h:9".into(), true));
+        }
+    }
+}
+
+/// Limit: the comparison has no entity for the variable of a structured
+/// binding at namespace scope that moves, and refuses the right program.
+#[test]
+fn a_structured_binding_that_moves_is_refused() {
+    let binding = "auto [x, y] = legacy::Two();";
+    let moves = "namespace legacy { auto [x, y] = Two(); }";
+    let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
+    let used = "int use() { return can<legacy::K>::v; }";
+    for compiler in compilers() {
+        for standard in ["c++17", "c++23"] {
+            let run = |tag, binding, sum| {
+                let uses = format!("{binding}\n{used}");
+                let value = format!("use() - {sum}");
+                let case = asking_with(tag, &own, DROPPED, &uses, &value);
+                case.run(&compiler, standard, &[ENGINE, CLOSED])
+            };
+            let stays = run("binding-stays", binding, "x - y");
+            moved(&stays, &compiler, standard, [0, 0]);
+            let refused = run("binding-moves", moves, "legacy::x - legacy::y");
+            left_open(&refused, "the entity map does not tell whether it moved");
+        }
     }
 }
 

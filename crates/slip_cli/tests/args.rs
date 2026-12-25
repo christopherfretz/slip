@@ -1253,3 +1253,24 @@ fn wp794_records_only_is_for_a_run_that_would_compare() {
         assert!(error.contains("`--records-only` compares nothing"), "{more}: {error}");
     }
 }
+
+/// `--hold-unseen-rows` is of a run that compares what is emitted.
+#[test]
+fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for (options, hold) in [
+        ("--judged-control", false),
+        ("--judged-control --hold-unseen-rows", true),
+        ("--site-ladders --hold-unseen-rows", true),
+    ] {
+        let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
+        assert_eq!(args.hold_unseen_rows, hold, "{options}");
+    }
+    for options in ["--hold-unseen-rows", "--judged-control --records-only --hold-unseen-rows"] {
+        let error = run(options).unwrap_err().to_string();
+        assert!(error.contains("`--hold-unseen-rows` requires"), "{options}: {error}");
+    }
+}

@@ -141,8 +141,8 @@ fn a_row_of_an_entity_happened_in_it() {
 }
 
 /// THE condition for places that the front end does not record: a match of a
-/// partial specialization on the chain of places. A deduction in an ordinary
-/// function has none.
+/// partial specialization, or the check of its constraints, on the chain of
+/// places. A deduction in an ordinary function has none.
 #[test]
 fn a_match_of_a_partial_specialization_can_have_further_places() {
     // `put(Out, K)` is a candidate and fails: `K` has no `+`.
@@ -157,6 +157,10 @@ template <class T> struct R<T, decltype(void(put(o::Os(), T())))> { static const
 int f() { return R<n::K>::v; }";
     let in_f = |line| vec![(HolderKind::Compiled, line, "f()".to_owned())];
     assert_eq!(deduced(chain), (in_f(6), true, String::new()));
+    let constrained = "template <class T> struct R { static constexpr int v = 0; };
+template <class T> requires requires { put(o::Os(), T()); } struct R<T> { static constexpr int v = 1; };
+int f() { return R<n::K>::v; }";
+    assert_eq!(deduced(constrained), (in_f(6), true, String::new()));
     let plain = "int f() { return put(o::Os(), n::K()); }";
     assert_eq!(deduced(plain), (in_f(4), false, String::new()));
 }

@@ -20,9 +20,7 @@ use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, NoSy
 use slip_kiln::kiln::abi::mangle::enclosing_function;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
-use slip_kiln::kiln::ast::written_refs::{
-    PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind, WrittenRefs,
-};
+use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind};
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::Loc;
 use slip_model::Digest;
@@ -66,10 +64,15 @@ const LEVELS: [u32; 2] = [19, 22];
 /// - a match of a partial specialization, whatever its mark: once the
 ///   specialization is instantiated, a later use of it needs no match and
 ///   leaves no place;
+/// - the check of the constraints of a partial specialization, for the same
+///   reason: it is a part of that match;
 /// - the mark `UnrecordedSelection`: every place recorded is a row that names
 ///   no selected function.
-fn further_places(refs: &WrittenRefs, id: SubstKeyId) -> bool {
-    refs.subst_key(id).kind == SubstKind::PartialMatch
+fn further_places(ast: &Ast, id: SubstKeyId) -> bool {
+    let refs = &ast.written_refs;
+    let key = refs.subst_key(id);
+    key.kind == SubstKind::PartialMatch
+        || (key.kind == SubstKind::Satisfaction && ast.partial_spec_info(key.template).is_some())
         || refs.subst_place_incomplete(id) == Some(PlaceIncomplete::UnrecordedSelection)
 }
 
@@ -161,7 +164,7 @@ impl Reader<'_, '_> {
         let mut seen: HashSet<SubstKeyId> = HashSet::from([id]);
         let mut todo = VecDeque::from([id]);
         while let Some(id) = todo.pop_front() {
-            if further_places(refs, id) {
+            if further_places(self.w.ast, id) {
                 *further = true;
             } else if let Some(why) = refs.subst_place_incomplete(id) {
                 return Err(format!("{INCOMPLETE} ({why:?})"));
