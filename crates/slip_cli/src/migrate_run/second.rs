@@ -252,6 +252,19 @@ pub(super) fn judge(
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
 
+fn again(took: &Again) -> (Value, Option<String>) {
+    let (n, compiles, cpu) = (took.commands.len(), took.compiles, took.cpu);
+    let line = format!(
+        "compiled again for the names of stack slots: {n} command(s), {compiles} compile(s), {cpu:.2} s of processor time"
+    );
+    let fields = vec![
+        ("commands", json_u64(n as u64)),
+        ("compiles", json_u64(compiles)),
+        ("cpu_seconds", Value::Float(cpu)),
+    ];
+    (json_obj(fields), (n > 0).then_some(line))
+}
+
 impl Second {
     pub fn new(
         judge: Judge,
@@ -273,17 +286,7 @@ impl Second {
     /// What the names of stack slots took in the run (WP-713 §3), for the
     /// summary and, if anything, as a line of the output.
     pub fn again(&self) -> (Value, Option<String>) {
-        let Again { commands, compiles, cpu } = self.judge.again();
-        let n = commands.len();
-        let line = format!(
-            "compiled again for the names of stack slots: {n} command(s), {compiles} compile(s), {cpu:.2} s of processor time"
-        );
-        let fields = vec![
-            ("commands", json_u64(n as u64)),
-            ("compiles", json_u64(compiles)),
-            ("cpu_seconds", Value::Float(cpu)),
-        ];
-        (json_obj(fields), (n > 0).then_some(line))
+        again(&self.judge.again())
     }
 
     /// Asks about the readers of an image that moves the units `movers`,
@@ -666,6 +669,21 @@ pub(super) mod tests {
         images.add(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
         assert_eq!(images.not_compiled(image), ["NOT COMPILED: 2 commands, /no/c++"]);
         assert!(images.not_compiled(Digest([8; 32])).is_empty());
+    }
+
+    /// WP-713 §3: what the names of slots took is in the summary as it was
+    /// counted, and there is no line if nothing was compiled for them.
+    #[test]
+    fn wp713_what_the_names_of_slots_took_is_written() {
+        let took = Again { commands: [Digest([1; 32])].into(), compiles: 3, cpu: 1.25 };
+        let (fields, line) = again(&took);
+        assert_eq!(fields.get("commands"), Some(&json_u64(1)));
+        assert_eq!(fields.get("compiles"), Some(&json_u64(3)));
+        assert_eq!(fields.get("cpu_seconds"), Some(&Value::Float(1.25)));
+        let said = "compiled again for the names of stack slots: 1 command(s), 3 compile(s), 1.25 s of processor time";
+        assert_eq!(line.as_deref(), Some(said));
+        let (fields, line) = again(&Again::default());
+        assert_eq!((fields.get("compiles"), line), (Some(&json_u64(0)), None));
     }
 
     /// WP-713 §9: every reader of the run is in one part, also one that was

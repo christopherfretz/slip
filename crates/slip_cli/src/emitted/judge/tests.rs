@@ -346,6 +346,35 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
     }
 }
 
+/// The header of `with_slots`.
+#[cfg(target_arch = "x86_64")]
+const SLOTS: &str = "namespace legacy { extern int v0, v1, v2, v3, v4, v5, v6, v7, v8; }\n";
+#[cfg(target_arch = "x86_64")]
+const BOTH: &str = "use(&legacy::v7); use(&legacy::v8);";
+
+/// A program for which g++ keeps the addresses of `v7` and `v8` on the stack.
+#[cfg(target_arch = "x86_64")]
+fn with_slots(last: &str) -> String {
+    let each = (0..7).fold(String::new(), |all, n| all + &format!("use(&legacy::v{n}); "));
+    format!(
+        "#include \"v.h\"\nvoid use(int *);\nbool more();
+void f() {{ if (more()) {{ {each}{BOTH} }} {each}{last} }}\n"
+    )
+}
+
+/// What moves in it.
+#[cfg(target_arch = "x86_64")]
+fn in_slots() -> Moved {
+    let names = (0..9).map(|n| &*format!("legacy::v{n}").leak());
+    let entity = |name: &'static str| Entity {
+        kind: KeyKind::Variable,
+        path: name,
+        display: name,
+        moved: true,
+    };
+    Moved::new("legacy", "acme", names.map(entity))
+}
+
 /// WP-713 §3: g++ keeps the addresses of `v7` and `v8` on the stack, ordered by
 /// their names. The judge has both sides compiled again for the names of the
 /// slots, and only a right image is confirmed by them. Where there are no names
@@ -357,31 +386,12 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
 fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
     use super::super::tests::known_gccs;
 
-    let both = "use(&legacy::v7); use(&legacy::v8);";
-    let program = |last: &str| {
-        let each: String =
-            (0..7).fold(String::new(), |all, n| all + &format!("use(&legacy::v{n}); "));
-        format!(
-            "#include \"v.h\"\nvoid use(int *);\nbool more();
-void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
-        )
-    };
-    let header = "namespace legacy { extern int v0, v1, v2, v3, v4, v5, v6, v7, v8; }\n";
+    let (both, program, header) = (BOTH, with_slots, SLOTS);
     let wrong = [
         "use(&legacy::v8); use(&legacy::v7);",
         "use(&legacy::v7); use(&legacy::v7);",
         "use(&legacy::v7); use(&legacy::v8 + 1);",
     ];
-    let names = || {
-        let names = (0..9).map(|n| &*format!("legacy::v{n}").leak());
-        let entity = |name: &'static str| Entity {
-            kind: KeyKind::Variable,
-            path: name,
-            display: name,
-            moved: true,
-        };
-        Moved::new("legacy", "acme", names.map(entity))
-    };
     let mut exchanged = 0;
     for compiler in known_gccs() {
         for standard in ["-std=c++17", "-std=c++23"] {
@@ -402,7 +412,7 @@ void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
                 let inputs = Some([main.clone(), read.clone()].into());
                 let readers = [Reader { observer: &reader, inputs }];
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(in_slots());
                 let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
                 said[&reader.id].clone()
             };
@@ -452,6 +462,65 @@ void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
         }
     }
     assert!(exchanged > 0, "no g++ here exchanges the slots");
+}
+
+/// WP-713 §3: a run says what the names of its slots took: the commands, each
+/// compile that was no answer of the cache, and the sum of their time. Here a
+/// second compile takes 100 s more than it does. A reader that has no slot is
+/// not compiled for them.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn wp713_what_the_names_of_slots_took_is_counted() {
+    let mut counted = 0;
+    for compiler in super::super::tests::known_gccs() {
+        let dir = scratch(&format!("counted-{compiler}"));
+        let text = format!(
+            "case \"$*\" in *-fverbose-asm*) echo '# more 99.00 1.00' >&2;; esac\nexec {compiler} \"$@\""
+        );
+        let program = script(&dir, "gcc.sh", &text);
+        let header = write(&dir, "v.h", SLOTS);
+        let texts = [
+            ("a.cpp", with_slots(BOTH)),
+            ("b.cpp", with_slots(BOTH) + "int b;\n"),
+            ("c.cpp", "#include \"v.h\"\nint c() { return legacy::v0; }\n".to_owned()),
+        ];
+        let readers = [1, 2, 3].map(|n| {
+            let (name, text) = &texts[usize::from(n) - 1];
+            let main = write(&dir, name, text);
+            let argv = [compiler, "-std=c++23", "-O2", "-fPIC", *name];
+            (observer(n, &dir, &argv), main, text)
+        });
+        let own = readers.each_ref().map(|r| r.0.clone());
+        let named = [(compiler.as_bytes().to_vec(), program)].into();
+        let options = Compilers { named, ..Compilers::default() };
+        let (pool, limits) = (Pool::none(), Limits::default());
+        let judge = Judge::new(dir.join("run"), &own, &options, pool, limits, 0, &mut |_| ());
+        let judge = judge.unwrap();
+        let ask = |n: usize| {
+            let (observer, main, text) = &readers[n];
+            let of = |text: &str| text.replace("legacy", "acme").into_bytes();
+            let changed = [(main.clone(), of(text)), (header.clone(), of(SLOTS))].into();
+            let inputs = Some([main.clone(), header.clone()].into());
+            let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+            let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(in_slots());
+            let reader = [Reader { observer, inputs }];
+            let said = judge.compare(&reader, &changed, &near, &map, &|_| 0).unwrap();
+            assert!(matches!(said[&observer.id], Answer::Same(_)), "{compiler}: {said:?}");
+            judge.again()
+        };
+        assert_eq!(ask(2), Again::default(), "{compiler}: no slot");
+        if ask(0) == Again::default() {
+            continue; // This g++ orders the two alike.
+        }
+        counted += 1;
+        for (reader, commands, compiles) in [(0, 1, 2), (1, 2, 4), (0, 2, 4), (2, 2, 4)] {
+            let again = ask(reader);
+            assert_eq!((again.commands.len(), again.compiles), (commands, compiles), "{compiler}");
+            let more = again.cpu - 100.0 * f64::from(u32::try_from(compiles).unwrap());
+            assert!(more > 0.0 && more < 60.0, "{compiler}: {again:?}");
+        }
+    }
+    assert!(counted > 0, "no g++ here exchanges the slots");
 }
 
 /// WP-713 §1, §5 and §6: the compiler reads a second changed file that the
