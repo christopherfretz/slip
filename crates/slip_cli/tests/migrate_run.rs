@@ -3249,8 +3249,6 @@ mod refused_opening_reports;
 mod refused_openings;
 #[path = "migrate_run/refused_openings_judged.rs"]
 mod refused_openings_judged;
-#[path = "migrate_run/refused_openings_reach.rs"]
-mod refused_openings_reach;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
 

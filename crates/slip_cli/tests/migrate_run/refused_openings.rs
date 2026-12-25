@@ -25,7 +25,7 @@ pub(super) const ASSUME: &str = "--placement-assumptions";
 /// Read-only. It declares `Fn` and the primary `Info`, so a definition of `Fn`
 /// and a specialization of `Info` stay. `number` needs the `Fn` of this
 /// namespace to be complete. `tell` is defined for what moves too, and `put` has
-/// other overloads in the sources. `MADE` names `Fn` without a scope.
+/// other overloads in the sources.
 const DEP: &str = "#pragma once
 namespace legacy {
 class Fn;
@@ -36,7 +36,6 @@ template <class T> bool same(const T &a, const T &b) { return a == b; }
 inline int put(long) { return 2; }
 }
 #define WRAP(ty, ref) inline ty *unwrap(ref p) { return reinterpret_cast<ty *>(p); }
-#define MADE() Fn{}
 typedef struct Opaque *Ref;
 ";
 pub(super) const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";

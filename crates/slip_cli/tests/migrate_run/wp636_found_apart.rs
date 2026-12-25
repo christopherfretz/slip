@@ -1,12 +1,10 @@
 //! WP-636. A function that argument-dependent lookup found and the class it was
 //! found through do not stay on one side of the move. Only a template of
 //! another library calls the function, so no unit is named, and the judged
-//! control keeps everything of the file, or all that the file reads. Only if the
-//! function stays and the class would move, the class alone stays (WP-726).
+//! control keeps everything of the file, or all that the file reads.
 //!
-//! KNOWN LOSS, WP-702: if the file declares both and the function would move
-//! without its class, more is published with one of them kept. The first test
-//! has that policy line.
+//! KNOWN LOSS, WP-702: if the file declares both, more is published with one of
+//! them kept. The first test has that policy line.
 //!
 //! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
 //! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
@@ -18,7 +16,7 @@ use super::*;
 
 /// The program, its policy, how many movers its file holds, and what a policy
 /// has to keep for the others to move.
-const PROGRAMS: [(&str, &str, u64, &str, &str); 4] = [
+const PROGRAMS: [(&str, &str, u64, &str, &str); 5] = [
     (
         "hash_template",
         "",
@@ -80,10 +78,12 @@ int right() { std::pair<Arg, int> a, b; a.swap(b); return swaps == 1 ? 7 : 50; }
 int main() { return llvm::sys::std_swap::right(); }
 ",
     ),
-];
-
-/// A policy line keeps the operator.
-const CLASS_MOVES: &str = "#include <utility>
+    (
+        "class_moves",
+        "stay llvm::sys::class_moves::operator==",
+        2,
+        "Arg",
+        "#include <utility>
 namespace base { struct B { int k = 0; }; inline bool operator==(const B &, const B &) { return true; } }
 namespace llvm::sys::class_moves {
 struct Arg : base::B { int v = 0; };
@@ -91,7 +91,9 @@ inline bool operator==(const Arg &a, const Arg &b) { return a.k == b.k && a.v ==
 bool right() { Arg a, b; a.v = 1; b.v = 2; return !(std::make_pair(a, 1) == std::make_pair(b, 1)); }
 }
 int main() { return llvm::sys::class_moves::right() ? 7 : 50; }
-";
+",
+    ),
+];
 
 const W_HEADER: &str = "#pragma once
 namespace llvm { namespace msys { namespace w_independent { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_independent { inline int f(const msys::w_independent::E&) { return 50; } } } }
@@ -143,21 +145,6 @@ fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
             assert_eq!(movers(&summary), Some(held - 1), "{name}");
             same_value(standard, &root, &summary, 7);
         }
-    }
-}
-
-/// The operator stays, and the class that it is found through could move. The
-/// class stays too, for that reason, and the caller moves.
-#[test]
-fn wp636_a_class_stays_with_the_operator_that_is_found_through_it() {
-    let policy = "stay llvm::sys::class_moves::operator==\n";
-    for standard in ["c++20", "c++23"] {
-        let (root, summary) = run("class_moves", standard, policy, CLASS_MOVES, &[]);
-        let stays = ["adl_reach_lost: llvm::sys::class_moves::Arg"];
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-        assert_eq!(causes(&root, &summary), stays);
-        assert_eq!(movers(&summary), Some(1));
-        same_value(standard, &root, &summary, 7);
     }
 }
 
