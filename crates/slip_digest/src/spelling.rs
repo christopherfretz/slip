@@ -463,7 +463,9 @@ fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
 /// Such a token carries the name to the end of the chain of `##` that it is
 /// in (`PpRecord::paste_chain`). The chain is one of the definition, so an
 /// expansion with an empty argument ends where the others do. A definition
-/// without a chain on record gives no carrier, and so no answer.
+/// without a chain on record gives no carrier, and so no answer. The `invalid`
+/// mark of a paste is not read: such a paste is an error of the front end, and
+/// a file with one ends the run before anything is planned.
 ///
 /// Bytes are Kiln's `PpRecord::body_tokens` (KM-5). Nothing here decides a
 /// token boundary or a paste: a name answers a head obligation through any
