@@ -965,3 +965,6 @@ fn wp713_one_reader_is_published_unconfirmed_by_its_name() {
     let said = run("two", &|root| root.join("src/m.cpp").display().to_string());
     assert!(said.contains("2 commands compile `") && said.contains("name one of "), "{said}");
 }
+
+#[path = "zz_emitted_holes.rs"]
+mod zz_emitted_holes;
