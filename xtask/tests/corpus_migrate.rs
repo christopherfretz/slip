@@ -9426,12 +9426,19 @@ fn wp713_a_run_with_an_exception_is_recorded_as_such() {
     assert_eq!(result.get("not_confirmed"), Some(&named));
 }
 
-/// The same for commands that do not say what they read.
+/// The same for a compiler that stood in for another, and for commands that do
+/// not say what they read.
 #[test]
-fn wp713_a_run_with_an_unknown_command_is_recorded_as_such() {
-    for (status, option, name, line) in
-        [("5", "--allow-not-asked", "not_confirmed", "NOT CONFIRMED: 2 commands, nasm, which")]
-    {
+fn wp713_a_run_with_another_compiler_or_an_unknown_command_is_recorded_as_such() {
+    for (status, option, name, line) in [
+        (
+            "4",
+            "--compiler",
+            "compiled_by_another",
+            "COMPILED BY ANOTHER: 2 commands, c++ by g++ (1)",
+        ),
+        ("5", "--allow-not-asked", "not_confirmed", "NOT CONFIRMED: 2 commands, nasm, which"),
+    ] {
         let fx = target_fixture();
         let path = fx.stage.join("summary.json");
         let mut args = fixture_args(&fx, "1");

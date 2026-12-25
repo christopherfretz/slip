@@ -87,37 +87,108 @@ fn wp713_a_missing_compiler_stops_the_run_at_its_start() {
     assert!(start(&dir, &mute, &Compilers::default()).0.unwrap_err().ends_with("`--version`"));
 }
 
+/// A script that answers `--version` as a compiler of `family` does.
+fn answers(dir: &Path, name: &str, family: &str, version: &str) -> PathBuf {
+    let text = match family {
+        "gcc" => format!(
+            "echo '{name} (Some 1) {version}'\necho 'Copyright (C) 2024 Free Software Foundation, \
+             Inc.'\necho 'This is free software; see the source for copying conditions.'"
+        ),
+        "clang" => format!("echo 'Some clang version {version} (1)'\necho 'Target: some'"),
+        _ => format!("echo 'a compiler {version}'"),
+    };
+    script(dir, name, &text)
+}
+
+/// The command line that lets `path` stand in for `argv0`.
+fn instead_of(argv0: &str, path: &Path) -> Compilers {
+    Compilers {
+        named: [(argv0.as_bytes().to_vec(), path.to_owned())].into(),
+        ..Compilers::default()
+    }
+}
+
 /// WP-713 §7: another compiler stands in only with the same major version;
 /// the lines name both.
 #[test]
 fn wp713_another_compiler_has_the_same_major_version() {
     let dir = scratch("major");
-    let of =
-        |name: &str, version: &str| script(&dir, name, &format!("echo 'a compiler {version}'"));
-    let own = of("own", "14.2.0").display().to_string();
-    let named = |argv0: &str, path: &Path| Compilers {
-        named: [(argv0.as_bytes().to_vec(), path.to_owned())].into(),
-        ..Compilers::default()
-    };
-    let near = of("near", "14.1.0");
-    let (judge, said) = start(&dir, &own, &named(&own, &near));
+    let own = answers(&dir, "own", "gcc", "14.2.0").display().to_string();
+    let near = answers(&dir, "near", "gcc", "14.1.0");
+    let (judge, said) = start(&dir, &own, &instead_of(&own, &near));
     assert!(judge.is_ok());
     let near = near.display();
     let lines = [
-        format!("`{own}` is run as {near} (a compiler 14.1.0)"),
-        format!("{own} is a compiler 14.2.0"),
+        format!("`{own}` is run as {near} (near (Some 1) 14.1.0)"),
+        format!("{own} is own (Some 1) 14.2.0"),
     ];
     assert_eq!(said, lines);
-    let far = of("far", "13.4.0");
-    let mut options = named(&own, &far);
+    let far = answers(&dir, "far", "gcc", "13.4.0");
+    let mut options = instead_of(&own, &far);
     let refused = start(&dir, &own, &options).0.unwrap_err();
     assert!(refused.contains("another major version"), "{refused}");
     assert!(refused.contains("13.4.0") && refused.contains("14.2.0"), "{refused}");
+    // The command line may take it, and the run says so.
     options.not_compiled.insert(own.as_bytes().to_vec());
-    assert!(start(&dir, &own, &options).0.is_ok());
-    // Without a compiler of its own there is nothing to hold it against.
-    let (judge, said) = start(&dir, "/no/c++", &named("/no/c++", &far));
-    assert!(judge.is_ok() && said.len() == 1, "{said:?}");
+    let (judge, said) = start(&dir, &own, &options);
+    assert!(judge.is_ok());
+    let line = format!(
+        "COMPILED BY ANOTHER: 1 commands, {own} by {} (far (Some 1) 13.4.0)",
+        far.display()
+    );
+    assert_eq!(said.last(), Some(&line), "{said:?}");
+}
+
+/// WP-713 §7: a compiler of another family does not stand in, whatever number
+/// it reports. Without the command's own compiler its name says which one it
+/// is, and where the name does not, the run says that nobody knows.
+#[test]
+fn wp713_another_compiler_is_of_the_same_family() {
+    let dir = scratch("family");
+    let clang = answers(&dir, "own", "clang", "19.1.7").display().to_string();
+    let gcc_19 = answers(&dir, "gcc-19", "gcc", "19.1.0");
+    let refused = start(&dir, &clang, &instead_of(&clang, &gcc_19)).0.unwrap_err();
+    assert!(refused.contains("another compiler than"), "{refused}");
+    // Nobody knows this family: the same line is the same compiler.
+    let odd = answers(&dir, "odd", "", "1.2.3").display().to_string();
+    for (version, marked) in [("1.2.3", false), ("1.2.4", true)] {
+        let other = answers(&dir, "odd-too", "", version);
+        let (judge, said) = start(&dir, &odd, &instead_of(&odd, &other));
+        assert!(judge.is_ok() && said.len() == if marked { 3 } else { 2 }, "{said:?}");
+    }
+
+    let clang_19 = answers(&dir, "clang-19", "clang", "19.1.7");
+    let gcc_13 = answers(&dir, "gcc-13", "gcc", "13.3.0");
+    let there = [("clang", &clang_19), ("gcc 19", &gcc_19), ("gcc 13", &gcc_13)];
+    // Those of `there` that pass without a mark, and with one.
+    for (written, same, marked) in [
+        ("/no/clang++-19", &["clang"][..], &[][..]),
+        ("/no/x86_64-linux-gnu-clang-19", &["clang"], &[]),
+        ("/no/clang++-18", &[], &[]),
+        ("/no/clang++", &[], &["clang"]),
+        ("/no/g++-13", &["gcc 13"], &[]),
+        ("/no/x86_64-linux-gnu-g++-13.3", &["gcc 13"], &[]),
+        ("/no/gcc-19", &["gcc 19"], &[]),
+        ("/no/g++", &[], &["gcc 19", "gcc 13"]),
+        ("/no/c++", &[], &["clang", "gcc 19", "gcc 13"]),
+        ("/no/c++-13", &[], &["clang", "gcc 19", "gcc 13"]),
+    ] {
+        for (name, other) in there {
+            let mut options = instead_of(written, other);
+            let (judge, said) = start(&dir, written, &options);
+            let at = format!("{written} by {name}: {said:?}");
+            let mark = |said: &[String]| said.iter().any(|l| l.starts_with("COMPILED BY ANOTHER"));
+            assert_eq!(judge.is_ok(), same.contains(&name) || marked.contains(&name), "{at}");
+            assert_eq!(mark(&said), marked.contains(&name), "{at}");
+            if let Err(why) = judge {
+                let option = format!("`--allow-not-compiled={written}` takes it");
+                assert!(why.contains("the name says another") && why.ends_with(&option), "{why}");
+                options.not_compiled.insert(written.as_bytes().to_vec());
+                let (judge, said) = start(&dir, written, &options);
+                assert!(judge.is_ok() && mark(&said), "{at}, then {said:?}");
+            }
+        }
+    }
 }
 
 /// WP-713 §1, §7 and §8, with the compiler this machine has: a reader whose

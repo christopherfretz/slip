@@ -18,7 +18,7 @@ use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
-use super::build::{Builder, Compiler, OfImage, Side, find_program, library};
+use super::build::{Builder, Compiler, OfImage, Side, find_program, library, said_by_name};
 use super::compare::{Changed, Comparison, Verdict, compare};
 use super::names::Moved;
 use super::tree::Tree;
@@ -87,6 +87,9 @@ pub(crate) enum Answer {
 pub(crate) struct Same {
     pub compiler: String,
     pub version: String,
+    /// For another compiler than the command's own, or one that may be
+    /// another: `<as written> by <path> (<version>)`.
+    pub instead: Option<String>,
     pub entities: u64,
     /// Entities that hold a name that moved.
     pub moved: u64,
@@ -141,6 +144,8 @@ fn not_compiled(observer: &Observer) -> Answer {
 #[derive(Clone, Debug)]
 enum Found {
     Here(Compiler),
+    /// This one instead, which is not known to be the same.
+    Instead(Compiler),
     /// Not on this machine, or it does not run.
     Missing,
 }
@@ -161,6 +166,31 @@ fn named_by(command: &Command) -> Named {
     let relative = argv0.contains(&b'/') && !argv0.starts_with(b"/");
     let directory = Path::new(OsStr::from_bytes(&command.directory));
     (argv0, relative.then(|| directory.to_owned()))
+}
+
+/// Whether `other`, which stands in for the compiler written `written`, may
+/// be another one, for nothing says that it is not. An error is why it is
+/// another: its family or major version is not that of `own`, or, if there is
+/// none, not what the name says.
+fn stands_in(written: &str, own: Option<&Compiler>, other: &Compiler) -> Result<bool, String> {
+    let Some(own) = own else {
+        let (family, major) = said_by_name(written.as_bytes());
+        if family.is_some_and(|family| other.family != Some(family))
+            || major.is_some_and(|major| other.major() != Some(major))
+        {
+            return Err(format!("the name says another compiler than {}", other.version));
+        }
+        return Ok(family.is_none() || major.is_none());
+    };
+    let what = if own.family != other.family {
+        "another compiler"
+    } else if own.major() != other.major() {
+        "another major version"
+    } else {
+        // Of a family that nobody knows, only the same line is the same.
+        return Ok(own.family.is_none() && own.version != other.version);
+    };
+    Err(format!("{what} than {} ({} and {})", own.program.display(), other.version, own.version))
 }
 
 /// Looks up the programs of `commands`. An error is what the user has to
@@ -196,20 +226,22 @@ fn look_up<'a>(
                     other.program.display(),
                     other.version
                 ));
-                if let Some(own) = own.and_then(|own| Compiler::ask(own).ok()) {
+                let own = own.and_then(|own| Compiler::ask(own).ok());
+                if let Some(own) = &own {
                     say(&format!("{} is {}", own.program.display(), own.version));
-                    if own.major() != other.major() && !allowed {
+                }
+                match stands_in(&written, own.as_ref(), &other) {
+                    Ok(false) => Found::Here(other),
+                    Ok(true) => Found::Instead(other),
+                    Err(_) if allowed => Found::Instead(other),
+                    Err(why) => {
                         return Err(format!(
-                            "`--compiler {written}={}`: another major version than {} \
-                             ({} and {}); `--allow-not-compiled={written}` takes it",
-                            other.program.display(),
-                            own.program.display(),
-                            other.version,
-                            own.version
+                            "`--compiler {written}={}`: {why}; `--allow-not-compiled={written}` \
+                             takes it",
+                            other.program.display()
                         ));
                     }
                 }
-                Found::Here(other)
             }
             (None, own) => match own.map(Compiler::ask) {
                 Some(Ok(own)) => Found::Here(own),
@@ -221,8 +253,15 @@ fn look_up<'a>(
                 }
             },
         };
-        if allowed && matches!(found, Found::Missing) {
-            say(&format!("NOT COMPILED: {commands} commands, {written}"));
+        match &found {
+            Found::Missing if allowed => {
+                say(&format!("NOT COMPILED: {commands} commands, {written}"));
+            }
+            Found::Instead(other) => {
+                let instead = instead(&written, other);
+                say(&format!("COMPILED BY ANOTHER: {commands} commands, {instead}"));
+            }
+            _ => {}
         }
         compilers.insert(name, found);
     }
@@ -236,6 +275,10 @@ fn look_up<'a>(
         ));
     }
     Ok(compilers)
+}
+
+fn instead(written: &str, other: &Compiler) -> String {
+    format!("{written} by {} ({})", other.program.display(), other.version)
 }
 
 fn shown(bytes: &[u8]) -> String {
@@ -466,7 +509,7 @@ impl Judge {
 
     fn compiler_of(&self, name: &Named) -> Result<Option<&Compiler>, String> {
         match self.compilers.get(name) {
-            Some(Found::Here(compiler)) => Ok(Some(compiler)),
+            Some(Found::Here(compiler) | Found::Instead(compiler)) => Ok(Some(compiler)),
             // `new` let it pass, so the command line allows it.
             Some(Found::Missing) => Ok(None),
             None => Err(format!("the compiler `{}` was not looked up", shown(&name.0))),
@@ -513,6 +556,10 @@ impl Judge {
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),
+            instead: match self.compilers.get(&named(observer)) {
+                Some(Found::Instead(other)) => Some(instead(&shown(&named(observer).0), other)),
+                _ => None,
+            },
             library: read,
             ..Same::default()
         };

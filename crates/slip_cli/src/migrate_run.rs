@@ -2201,7 +2201,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let not_confirmed = published.map_or_else(Vec::new, |image| {
         images.not_confirmed(image, &selected, &a.compilers.not_asked)
     });
-    let exceptions = [&*not_confirmed, &*not_compiled].concat();
+    let by_another = published.map_or_else(Vec::new, |image| images.compiled_by_another(image));
+    let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
     let not_selected = outside::not_selected(&plan, &selected, &left_out);
     let (emitted_readers, compared) = images.readers(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
@@ -2421,6 +2422,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             for (name, lines) in [
                 ("not_confirmed", &not_confirmed),
                 ("not_compiled", &not_compiled),
+                ("compiled_by_another", &by_another),
                 ("not_selected", &not_selected),
             ] {
                 let lines = lines.iter().cloned().map(Value::Str).collect();
@@ -2524,7 +2526,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         status::FINDINGS
     } else if !not_confirmed.is_empty() {
         status::UNCONFIRMED
-    } else if !not_compiled.is_empty() {
+    } else if !not_compiled.is_empty() || !by_another.is_empty() {
         status::INCOMPLETE
     } else {
         status::OK

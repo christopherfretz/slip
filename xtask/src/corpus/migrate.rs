@@ -1336,13 +1336,16 @@ fn execute_run(
     {
         return Err(ExecuteFailure::UnlistedFiles(stderr.trim().to_owned()));
     }
-    // Status 4: commands of an allowed compiler were not compiled. Status 5:
+    // Status 4: commands of an allowed compiler were not compiled, or another
+    // compiler than their own stood in. Status 5:
     // a named reader is published although the comparison refuses it.
     let given = |option: &str| opts.compilers.iter().any(|a| a == option);
     let excepted = match m_out.status.code() {
-        Some(4) if given("--allow-not-compiled") => Some("not_compiled"),
+        Some(4) if given("--allow-not-compiled") || given("--compiler") => {
+            Some(&["not_compiled", "compiled_by_another"][..])
+        }
         Some(5) if given("--publish-unconfirmed") || given("--allow-not-asked") => {
-            Some("not_confirmed")
+            Some(&["not_confirmed"][..])
         }
         _ => None,
     };
@@ -1389,10 +1392,10 @@ fn execute_run(
     }
     if let Some(why) = excepted {
         let lines = |name| summary_val.get(name).and_then(Value::as_array).unwrap_or_default();
-        if lines(why).is_empty() {
-            return Err(format!("migration summary has no line in `{why}`").into());
+        if why.iter().all(|name| lines(name).is_empty()) {
+            return Err(format!("migration summary has no line in `{}`", why.join("`, `")).into());
         }
-        for name in ["not_confirmed", "not_compiled"] {
+        for name in ["not_confirmed", "not_compiled", "compiled_by_another"] {
             for line in lines(name).iter().filter_map(Value::as_str) {
                 let _ = write!(judge_label, " [{line}]");
             }

@@ -1,6 +1,6 @@
 //! What the comparison of the emitted code cannot take for granted
-//! (`spec/landed/migrate/WP-713.md` §8): commands that the front
-//! end does not take.
+//! (`spec/landed/migrate/WP-713.md` §7 and §8): commands that the front
+//! end does not take, and another compiler than the command's own.
 
 use super::emitted_images::{Compiler, Left, RIGHT, clang, gccs};
 use super::wp438_judge::run_text;
@@ -306,4 +306,87 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
         let names = names.map(|n| Value::Str(root.join(n).display().to_string()));
         assert_eq!(listed, names.collect::<Vec<_>>(), "{}", left.said);
     }
+}
+
+/// Only Clang reads the range-based `for` of `sum` otherwise in the image.
+const RANGE_FOR: [&str; 2] = [
+    "#pragma once
+namespace other {
+struct It { const int *p; };
+struct Any { It i; Any(It x) : i(x) {} };
+inline bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }
+inline It &operator++(It &a) { ++a.p; return a; }
+inline int operator*(It a) { return *a.p; }
+struct R {
+  int d[3] = {1, 2, 4};
+  It begin() const { return {d}; }
+  It end() const { return {d + 3}; }
+};
+}
+namespace legacy { inline bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
+",
+    "#include \"dep/dep.h\"
+namespace legacy {
+inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
+int run() { return sum(other::R()); }
+}
+int main() { return legacy::run(); }
+",
+];
+
+/// §7: g++ emits the same for an image that Clang builds to 3 and not to 7. It
+/// does not stand in for Clang, which is there or is only a name, unless the
+/// command line takes it, and then the run, the summary and the patch say so.
+#[test]
+fn wp713_another_compiler_stands_in_only_with_a_mark() {
+    let own = clang();
+    let own_path = own.path.to_str().unwrap();
+    let extra = [("dep/dep.h", RANGE_FOR[0])];
+    for gcc in &gccs("a compiler that stands in for Clang") {
+        for standard in STANDARDS {
+            for (tag, written) in [("there", own_path), ("absent", "/nowhere/bin/clang++-19")] {
+                let program = Program {
+                    main: RANGE_FOR[1],
+                    extra: &extra,
+                    commands: &[(written, &[], "m.cpp")],
+                };
+                let named = format!("--compiler={written}={}", gcc.path.display());
+                let allowed = format!("--allow-not-compiled={written}");
+                let mode = LADDERS[0];
+
+                let root = place(&format!("instead-{tag}"), gcc, standard, "");
+                let options = |_: &Path| vec![named.clone()];
+                let left = program.run(&root, (mode, standard), options, |_| {});
+                assert_eq!((left.code, left.patch.as_str()), (3, ""), "{}", left.said);
+                assert!(left.summary.is_none(), "{}", left.said);
+                assert!(left.said.contains(&format!("`{allowed}` takes it")), "{}", left.said);
+
+                let root = place(&format!("instead-{tag}-allowed"), gcc, standard, "");
+                let options = |_: &Path| vec![named.clone(), allowed.clone()];
+                let left = program.run(&root, (mode, standard), options, |_| {});
+                assert_eq!(left.code, 4, "{}", left.said);
+                let line = format!(
+                    "COMPILED BY ANOTHER: 1 commands, {written} by {} (",
+                    gcc.path.display()
+                );
+                assert!(
+                    left.patch.starts_with(&line) && left.said.contains(&line),
+                    "{}",
+                    left.said
+                );
+                assert_eq!(rows(left.summary(), "compiled_by_another").len(), 1, "{}", left.said);
+                // KNOWN WRONG by that option.
+                returns(&root, &own, standard, None, [7, 3]);
+                returns(&root, gcc, standard, None, [7, 7]);
+            }
+        }
+    }
+    // The same compiler at another place has no mark.
+    let written = "/nowhere/bin/clang++-19";
+    let program = Program { main: RIGHT, extra: &[], commands: &[(written, &["-O2"], "m.cpp")] };
+    let root = place("instead-same", &own, "c++20", "");
+    let options = |_: &Path| vec![format!("--compiler={written}={own_path}")];
+    let left = program.run(&root, (LADDERS[0], "c++20"), options, |_| {});
+    assert_eq!(left.code, 0, "{}", left.said);
+    assert!(left.patch.starts_with("---"), "{}", left.patch);
 }

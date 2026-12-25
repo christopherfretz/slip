@@ -43,6 +43,28 @@ impl Family {
     }
 }
 
+/// The family and the major version that the name of a program says, as in
+/// `x86_64-linux-gnu-g++-13`.
+pub(super) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
+    let name = name.rsplit(|b| *b == b'/').next().unwrap_or_default();
+    let name = std::str::from_utf8(name).unwrap_or_default();
+    let version = name.rsplit_once('-').filter(|(_, version)| {
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    });
+    let (name, version) = version.map_or((name, None), |(name, version)| (name, Some(version)));
+    let is =
+        |tool: &&str| name.strip_suffix(*tool).is_some_and(|p| p.is_empty() || p.ends_with('-'));
+    let family = if ["clang", "clang++"].iter().any(|tool| is(&tool)) {
+        Some(Family::Clang)
+    } else if ["gcc", "g++", "gfortran"].iter().any(|tool| is(&tool)) {
+        Some(Family::Gcc)
+    } else {
+        None
+    };
+    (family, version.and_then(|v| v.split('.').next()).filter(|_| family.is_some()))
+}
+
 /// A program a command names, as this machine has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Compiler {

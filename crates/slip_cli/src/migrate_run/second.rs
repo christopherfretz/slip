@@ -558,6 +558,19 @@ impl Images {
         lines
     }
 
+    /// A line for each compiler that stood in for that of a command and is not
+    /// known to be the same.
+    pub fn compiled_by_another(&self, image: Digest) -> Vec<String> {
+        let mut commands: BTreeMap<&str, u64> = BTreeMap::new();
+        for answer in self.said.get(&image).into_iter().flat_map(|s| s.answers.values()) {
+            if let Answer::Same(Same { instead: Some(instead), .. }) = answer {
+                *commands.entry(instead).or_default() += 1;
+            }
+        }
+        let line = |(who, n): (&str, u64)| format!("COMPILED BY ANOTHER: {n} commands, {who}");
+        commands.into_iter().map(line).collect()
+    }
+
     /// A line for each compiler whose commands were not compiled for a
     /// published image.
     pub fn not_compiled(&self, image: Digest) -> Vec<String> {
@@ -667,6 +680,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("result", Value::Str("equal".into())),
         ("compiler", Value::Str(same.compiler.clone())),
         ("version", Value::Str(same.version.clone())),
+        ("instead", same.instead.clone().map_or(Value::Null, Value::Str)),
         ("library", library.unwrap_or(Value::Null)),
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
