@@ -3498,6 +3498,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/kept_callee.rs"]
+mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
