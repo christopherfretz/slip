@@ -21,7 +21,7 @@
 //! still cannot decide the lambda in the array bound, but no edit reaches it
 //! (WP-623).
 use super::built::{gcc, with_linker};
-use super::emitted_images::{compiled_by, gccs};
+use super::emitted_images::{Compiler, compiled_by, gccs};
 use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::{run_fixture, run_text, run_with_standard};
 use super::wp463_ladders::{report, rows};
@@ -187,6 +187,88 @@ int g() {
 int main() { return legacy::g(); }
 ";
 
+/// The closed-world rows of [`INSIDE`]: a database that names Clang, and one that
+/// names GCC 14. A `wrong` program returns `by_gcc` after the move with GCC.
+fn inside_in_the_closed_world(
+    at: &str,
+    standard: &str,
+    dep: &str,
+    (wrong, by_gcc): (bool, i32),
+    gccs: &[Compiler],
+) {
+    let ends = |root: &Path, text: &Path, by_gcc: i32| {
+        let clang = oracle::oracle().link();
+        assert_eq!(code_at(standard, root, clang, text), Some(7), "{at}");
+        for gcc in gccs {
+            if gcc.name != "gcc-13" {
+                let code = code_at(standard, root, (gcc.build)(), text);
+                assert_eq!(code, Some(by_gcc), "{at}");
+                continue;
+            }
+            let mut gcc = (gcc.build)();
+            gcc.arg(format!("-std={standard}")).arg("-I").arg(root.join("src"));
+            let out = gcc.arg("-fsyntax-only").arg(text).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            let why = "parameter not permitted in this context";
+            assert!(!out.status.success() && said.contains(why), "{at}: {said}");
+        }
+    };
+    let clang = oracle::oracle().as_command_word().to_owned();
+    let gcc = gccs.iter().find(|gcc| gcc.name == "gcc-14");
+    let databases = [Some(clang), gcc.map(|gcc| gcc.path.clone())];
+    for (of_gcc, compiler) in databases.into_iter().enumerate() {
+        let Some(compiler) = compiler else { continue };
+        for mode in ["--judged-control", "--site-ladders"] {
+            let at = format!("{at}-closed-{of_gcc}{mode}");
+            let root = test_root(&at);
+            let extra = [("dep/dep.h", dep)];
+            let options = (&[mode, "--closed-world"][..], standard);
+            let summary = run_fixture(&root, "40", INSIDE, "", &extra, options, |db| {
+                compiled_by(db, compiler.to_str().unwrap());
+            });
+            let stop = get_str(&summary, "stop_reason").unwrap();
+            ends(&root, &root.join("src/m.cpp"), 7);
+            if of_gcc == 1 && wrong {
+                let patch = fs::read_to_string(root.join("final.patch"));
+                assert_eq!(patch.unwrap_or_default(), "", "{at}");
+                let judged = mode == "--judged-control";
+                let refused = if judged { "base_verified" } else { "reader_not_accepted" };
+                assert_eq!(stop, refused, "{at}");
+                let [reader] = rows(&summary, "unconfirmed") else { panic!("{at}") };
+                let reason = "the compiler emits something else: the operand 7 became 50";
+                assert_eq!(get_str(reader, "reason"), Some(reason), "{at}");
+            } else {
+                assert_eq!((stop, movers(&summary)), ("refusal_free", Some(2)), "{at}");
+                ends(&root, &published(&root), by_gcc);
+            }
+        }
+    }
+}
+
+/// A second judge that is another compiler than the database names. The run ends
+/// for the two versions, before it compiles anything: GCC 14 takes the source.
+fn a_second_judge_of_another_version(at: &str, standard: &str, dep: &str, gccs: &[Compiler]) {
+    let written = oracle::oracle().as_command_word().display().to_string();
+    for gcc in gccs {
+        let named = format!("{written}={}", gcc.path.display());
+        for mode in ["--judged-control", "--site-ladders"] {
+            let at = format!("{at}-{}{mode}", gcc.name);
+            let root = test_root(&at);
+            let extra = [("dep/dep.h", dep)];
+            let options = [mode, "--closed-world", "--compiler", &named];
+            let options = (&options[..], standard);
+            let (code, said) = run_text(&root, "40", INSIDE, "", &extra, options, |_| {});
+            assert_eq!(code, 3, "{at}: {said}");
+            let why = format!("`--compiler {named}`: another major version than ");
+            let release = format!("; `--allow-not-compiled={written}` takes it");
+            assert!(said.contains(&why) && said.contains(&release), "{at}: {said}");
+            for file in ["final.patch", "summary.json", "vfs.json"] {
+                assert!(!root.join(file).exists(), "{at}: {file}");
+            }
+        }
+    }
+}
+
 /// The limit where a mode still publishes: the ordinary run, whose image gives
 /// 50 with GCC. That is the old loop's, and no package owns it.
 ///
@@ -257,76 +339,8 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             let reason = ["reason", "detail"].map(|key| get_str(reason, key).unwrap());
             assert_eq!(reason, ["undecided", NOT_CLOSED], "{at}");
 
-            // The closed world: what the program returns by Clang and by GCC.
-            let ends = |root: &Path, text: &Path, by_gcc: i32| {
-                let clang = oracle::oracle().link();
-                assert_eq!(code_at(standard, root, clang, text), Some(7), "{at}");
-                for gcc in &others {
-                    if gcc.name != "gcc-13" {
-                        let code = code_at(standard, root, (gcc.build)(), text);
-                        assert_eq!(code, Some(by_gcc), "{at}");
-                        continue;
-                    }
-                    let mut gcc = (gcc.build)();
-                    gcc.arg(format!("-std={standard}")).arg("-I").arg(root.join("src"));
-                    let out = gcc.arg("-fsyntax-only").arg(text).output().unwrap();
-                    let said = String::from_utf8_lossy(&out.stderr);
-                    let why = "parameter not permitted in this context";
-                    assert!(!out.status.success() && said.contains(why), "{at}: {said}");
-                }
-            };
-            let clang = oracle::oracle().as_command_word().to_owned();
-            let databases = [Some(clang), gcc.as_ref().map(|gcc| gcc.path().to_owned())];
-            for (of_gcc, compiler) in databases.into_iter().enumerate() {
-                let Some(compiler) = compiler else { continue };
-                for mode in ["--judged-control", "--site-ladders"] {
-                    let at = format!("{at}-closed-{of_gcc}{mode}");
-                    let root = test_root(&at);
-                    let extra = [("dep/dep.h", dep.as_str())];
-                    let options = (&[mode, "--closed-world"][..], standard);
-                    let summary = run_fixture(&root, "40", INSIDE, "", &extra, options, |db| {
-                        compiled_by(db, compiler.to_str().unwrap());
-                    });
-                    let stop = get_str(&summary, "stop_reason").unwrap();
-                    ends(&root, &root.join("src/m.cpp"), 7);
-                    if of_gcc == 1 && name == "k" {
-                        let patch = fs::read_to_string(root.join("final.patch"));
-                        assert_eq!(patch.unwrap_or_default(), "", "{at}");
-                        let judged = mode == "--judged-control";
-                        let refused = if judged { "base_verified" } else { "reader_not_accepted" };
-                        assert_eq!(stop, refused, "{at}");
-                        let [reader] = rows(&summary, "unconfirmed") else { panic!("{at}") };
-                        let reason = "the compiler emits something else: the operand 7 became 50";
-                        assert_eq!(get_str(reader, "reason"), Some(reason), "{at}");
-                    } else {
-                        assert_eq!((stop, movers(&summary)), ("refusal_free", Some(2)), "{at}");
-                        ends(&root, &published(&root), by_gcc);
-                    }
-                }
-            }
-
-            // A second judge that is another compiler. The run ends for the two
-            // versions, before it compiles anything: GCC 14 takes the source.
-            let written = oracle::oracle().as_command_word().display().to_string();
-            for other in &others {
-                let path = other.path.display();
-                let named = format!("{written}={path}");
-                for mode in ["--judged-control", "--site-ladders"] {
-                    let at = format!("{at}-{}{mode}", other.name);
-                    let root = test_root(&at);
-                    let extra = [("dep/dep.h", dep.as_str())];
-                    let options = [mode, "--closed-world", "--compiler", &named];
-                    let options = (&options[..], standard);
-                    let (code, said) = run_text(&root, "40", INSIDE, "", &extra, options, |_| {});
-                    assert_eq!(code, 3, "{at}: {said}");
-                    let why = format!("`--compiler {named}`: another major version than ");
-                    let release = format!("; `--allow-not-compiled={written}` takes it");
-                    assert!(said.contains(&why) && said.contains(&release), "{at}: {said}");
-                    for file in ["final.patch", "summary.json", "vfs.json"] {
-                        assert!(!root.join(file).exists(), "{at}: {file}");
-                    }
-                }
-            }
+            inside_in_the_closed_world(&at, standard, &dep, (name == "k", by_gcc), &others);
+            a_second_judge_of_another_version(&at, standard, &dep, &others);
 
             let (root, summary, _) = run(&[]);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
