@@ -18,6 +18,11 @@
 //! is kept, see [`Run::why`]: the first image of it that verify rejected, by
 //! the kind of the row and its unit, `<ordinary> || <ladders>` where the two
 //! modes differ. The engine's row is not compared, only that it is a finding.
+//! The engine's `-` and `held` speak of the first image it judged. A unit then
+//! stays (WP-636), and the run goes on. Where it publishes the rest of the
+//! program, the engine's end is `-+<after>`, which is what the program returned
+//! before, see [`Run::kept_by_the_engine`]; of no other program is anything
+//! published then.
 //! A program that something else refuses is so not taken for a proof of the
 //! gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
@@ -45,6 +50,8 @@ use slip_verify::run::RECORDED_PART_COUNTER;
 use super::*;
 
 use super::wp463_ladders::{report, rows};
+use super::wp584_operators::write_image;
+use super::wp636_stays::gccs;
 
 /// The standard at which the site ladders and the judged engine run: the one
 /// that code moved by this tool is built with.
@@ -70,6 +77,9 @@ struct Program<'a> {
     before: Exit,
     /// In the ordinary mode, with site ladders and with the judged engine.
     after: [After; 3],
+    /// What it returns where the judged engine publishes the rest of it beside
+    /// a unit that stays.
+    rest: Option<Exit>,
     /// Why it is kept, in the first two; empty where it is not.
     why: [&'a str; 2],
     stay: Vec<&'a str>,
@@ -101,7 +111,9 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                 name,
                 standard,
                 before: exit(before),
+                rest: after.split_once('+').map(|(_, rest)| exit(rest)),
                 after: {
+                    let after = after.split_once('+').map_or(after, |(after, _)| after);
                     let mut modes = after.split('/');
                     let ordinary = modes.next().unwrap();
                     let ladders = modes.next().unwrap_or(ordinary);
@@ -311,20 +323,72 @@ impl Run {
         get_field(list, "readers").unwrap().as_array()
     }
 
-    /// The readers that the judged engine rejected, for which it publishes
-    /// nothing, each with whether it has a finding or verify alone refuses it.
+    /// The readers that the judged engine rejected at the end of its first
+    /// search, each with whether it has a finding or verify alone refuses it.
+    /// The run does not end `rejected` for them: what they need stays, and a
+    /// run in which everything had to stay ends `base_verified` and publishes
+    /// nothing, as `rejected` did.
     fn rejected_by_the_engine(&self) -> Vec<(&Value, bool)> {
-        let stopped = get_str(&self.summary, "stop_reason") == Some("rejected");
-        let patch = fs::read(self.root.join("patch")).unwrap_or_default();
-        assert!(!stopped || patch.is_empty(), "{}", self.root.display());
-        if !stopped {
-            return Vec::new();
-        }
         let control = report(&self.summary).get("judged_control").unwrap();
-        let readers = rows(control.get("unpublished").unwrap(), "readers");
+        let stop = get_str(&self.summary, "stop_reason").unwrap();
+        let patch = fs::read(self.root.join("patch")).unwrap_or_default();
+        assert!(stop == "refusal_free" || patch.is_empty(), "{stop}: {}", self.root.display());
+        let Some(first) =
+            rows(control, "stays").first().or((stop == "rejected").then_some(control))
+        else {
+            return Vec::new();
+        };
+        let readers = rows(first.get("unpublished").unwrap(), "readers");
         assert!(!readers.is_empty(), "{}", self.root.display());
         let finding = |row: &Value| get_str(row, "reason") == Some("finding");
         readers.iter().map(|r| (r, rows(r, "rows").iter().any(finding))).collect()
+    }
+
+    /// Of the programs that the engine rejected at first, the names of those
+    /// with a change in the final image. Each returns there what it returned
+    /// before, with Clang, GCC 14, and GCC 13 where it is installed.
+    fn kept_by_the_engine<'a>(&self, programs: &[&Program<'a>]) -> Vec<&'a str> {
+        let patch = fs::read_to_string(self.root.join("patch")).unwrap_or_default();
+        let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+        let changed = |file: &str| changed.iter().any(|l| l.rsplit('/').next() == Some(file));
+        let mut programs = programs.to_vec();
+        programs.retain(|p| p.files.iter().any(|(file, _)| changed(file)));
+        if programs.is_empty() {
+            return Vec::new();
+        }
+        let src = self.root.join("src");
+        let image = write_image(&self.root, get_str(&self.summary, "overlay").unwrap());
+        for (file, _) in programs.iter().flat_map(|p| &p.files) {
+            if !file.starts_with("../") && !image.join(file).exists() {
+                fs::copy(src.join(file), image.join(file)).unwrap();
+            }
+        }
+        for p in &programs {
+            assert!(p.rest.is_none_or(|rest| rest == p.before), "{}", p.name);
+            for dir in [&src, &image] {
+                for mut compiler in [oracle::oracle().link()].into_iter().chain(gccs()) {
+                    let units = p.files.iter().map(|(file, _)| file).filter(|file| is_source(file));
+                    let executable = self.root.join(format!("{}-rest", p.name));
+                    compiler.arg(format!("-std={}", p.standard)).arg("-w");
+                    compiler.args(units.map(|file| dir.join(file))).arg("-o").arg(&executable);
+                    let out = compiler.output().unwrap();
+                    let said = String::from_utf8_lossy(&out.stderr);
+                    assert!(out.status.success(), "{compiler:?}: {said}");
+                    let code = proc::program(&executable).status().unwrap().code();
+                    assert_eq!(code, p.before, "{compiler:?} with a unit that stays: {patch}");
+                }
+            }
+        }
+        programs.iter().map(|p| p.name).collect()
+    }
+
+    /// The names of the files that the run changes.
+    fn published_files(&self) -> Vec<String> {
+        let patch = fs::read_to_string(self.root.join("patch")).unwrap_or_default();
+        let files = patch.lines().filter_map(|l| l.strip_prefix("+++ "));
+        let mut files: Vec<_> = files.map(|l| l.rsplit('/').next().unwrap().to_owned()).collect();
+        files.sort_unstable();
+        files
     }
 
     /// The result of each program of a run that publishes. One of them has to
@@ -377,6 +441,22 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let differs = shard.counters.iter().any(|c| c.name == RECORDED_PART_COUNTER && c.value > 0);
     let row = definite.or_else(|| differs.then(|| first(incomplete)).flatten());
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
+}
+
+/// What the judged engine does with all programs of a database at once: how many
+/// readers its first judgment refuses, and the files that it publishes in the
+/// end. A refused program keeps what its readers read (WP-636) and is
+/// `unchanged` then (WP-623), so it does not keep the others back, and none of
+/// its files may appear here, but for the rest that its first line names.
+fn at_once(tag: &str) -> (usize, Vec<String>) {
+    let all = include_str!("derived_rows/engine_at_once.txt");
+    let mut words = all
+        .lines()
+        .map(str::split_whitespace)
+        .find_map(|mut words| (words.next() == Some(tag)).then_some(words))
+        .unwrap_or_else(|| panic!("{tag}: not in engine_at_once.txt"));
+    let refused = words.next().unwrap().parse().unwrap();
+    (refused, words.map(str::to_owned).collect())
 }
 
 /// The programs that the site ladders and the engine run, all at one standard:
@@ -482,6 +562,10 @@ fn check_with(
         let flags = [&["--judged-control"][..], options].concat();
         let run = Run::new(root.join(format!("engine-{again}")), &left, &flags);
         let rejected = run.rejected_by_the_engine();
+        if again == 0 {
+            let first = (rejected.len(), run.published_files());
+            assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
+        }
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());
             break;
@@ -490,6 +574,10 @@ fn check_with(
         let (stopped, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|p| has(p));
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
+        let again = root.join(format!("engine-{again}-beside"));
+        let kept = kept_by_the_engine(&again, &run, &stopped, options);
+        let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
+        assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
         compare(2, &run, stopped.into_iter().map(|p| (p, result(p))).collect());
         left = rest;
@@ -498,6 +586,33 @@ fn check_with(
         }
     }
     assert!(wrong.is_empty(), "{tag}: {} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Which of the programs that the engine rejected at first it publishes a rest
+/// of. It publishes nothing at all beside a reader that it still rejects at the
+/// end, so the others are then run again without that one's program.
+fn kept_by_the_engine<'a>(
+    again: &Path,
+    run: &Run,
+    stopped: &[&Program<'a>],
+    options: &[&str],
+) -> Vec<&'a str> {
+    let stop = get_str(&run.summary, "stop_reason").unwrap();
+    if stop != "rejected" {
+        assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
+        return run.kept_by_the_engine(stopped);
+    }
+    let control = report(&run.summary).get("judged_control").unwrap();
+    let last = rows(control.get("unpublished").unwrap(), "readers");
+    let mut rest = stopped.to_vec();
+    rest.retain(|p| !last.iter().any(|reader| p.has(reader, "main")));
+    assert!(rest.len() < stopped.len(), "{}: {last:?}", again.display());
+    if rest.is_empty() {
+        return Vec::new();
+    }
+    let flags = [&["--judged-control"][..], options].concat();
+    let run = Run::new(again.to_owned(), &rest, &flags);
+    kept_by_the_engine(&again.join("again"), &run, &rest, options)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when

@@ -3,7 +3,9 @@
 //! judged search tries them, and only its judgment of the image decides.
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
-use super::wp571_split::{Run, migrate, migrate_at, migrate_values};
+use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
+use super::wp636_proposals::first_run;
+use super::wp636_stays::rejection;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -17,7 +19,7 @@ enum End {
     Published(&'static [&'static str]),
     /// As above, and verify accepts one reader by outcome instead of strictly.
     ByOutcome(&'static [&'static str]),
-    /// Nothing is published: a reader has rows with these reasons.
+    /// Nothing is published by the first search: the readers have these rows.
     Rejected(&'static [&'static str]),
     /// Nothing is published: every reader accepts, a spelling check does not.
     Gate,
@@ -52,15 +54,6 @@ fn judgments(run: &Run) -> u64 {
     get_u64(report(&run.summary).get("judged_control").unwrap(), "judgments").unwrap()
 }
 
-fn reasons(run: &Run) -> BTreeSet<&str> {
-    let control = report(&run.summary).get("judged_control").unwrap();
-    rows(control.get("unpublished").unwrap(), "readers")
-        .iter()
-        .flat_map(|reader| rows(reader, "rows"))
-        .map(|row| get_str(row, "reason").unwrap())
-        .collect()
-}
-
 /// Verify accepts every reader of the published image, `outcome` of them by
 /// outcome.
 fn verified(run: &Run, outcome: u64) -> Value {
@@ -77,14 +70,14 @@ fn verified(run: &Run, outcome: u64) -> Value {
 fn check(family: &str, cases: &[Case]) {
     for Case { name, main, extra, policy, judged, end } in cases {
         let tag = format!("wp603-{family}-{name}");
-        let run = migrate(&tag, main, extra, policy, JUDGED, None);
+        let (run, stop) = match end {
+            Published(_) | ByOutcome(_) => {
+                (migrate(&tag, main, extra, policy, JUDGED, None), "refusal_free")
+            }
+            Rejected(_) | Gate => first_run("c++20", &tag, main, extra, policy, JUDGED),
+        };
         assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
         assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
-        let stop = match end {
-            Published(_) | ByOutcome(_) => "refusal_free",
-            Rejected(_) => "rejected",
-            Gate => "gate_rejected",
-        };
         assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
         assert_eq!(judgments(&run), *judged, "{tag}");
         if let Published(lines) | ByOutcome(lines) = end {
@@ -93,8 +86,9 @@ fn check(family: &str, cases: &[Case]) {
             continue;
         }
         assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-        let expected = if let Rejected(reasons) = end { reasons } else { &[][..] };
-        assert_eq!(reasons(&run), expected.iter().copied().collect(), "{tag}");
+        let expected = if let Rejected(rows) = end { rows } else { &[][..] };
+        let why = report(&run.summary).get("judged_control").unwrap().get("unpublished");
+        assert_eq!(rejection(why.unwrap()), *expected, "{tag}");
     }
 }
 
@@ -343,7 +337,9 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&[
+            "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
+        ]),
     },
     Case {
         name: "alias",
@@ -368,7 +364,10 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&[
+            "m.cpp: diagnostic: redefinition of 'detail' as different kind of symbol x2",
+            "m.cpp: diagnostic: reference to 'detail' is ambiguous",
+        ]),
     },
 ];
 
@@ -397,7 +396,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "template",
@@ -421,7 +420,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "dependent-call",
@@ -446,7 +445,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "read-only-competitor",
@@ -477,7 +476,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         ],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "one-of-two-readers",
@@ -511,7 +510,7 @@ int g() { return TAKE(3); }
         ],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
         name: "one-of-two-readers-uninstantiated",
@@ -546,7 +545,7 @@ int g() { return 3; }
         ],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
         name: "second-overload-in-one-reader",
@@ -621,7 +620,7 @@ int g() { return TAKE(3); }
         ],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["k.cpp: finding: Changed"]),
     },
     Case {
         name: "macro-defined-late",
@@ -645,7 +644,7 @@ namespace alt { namespace detail { inline int Take(int e) { return 77; } } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-names-a-base-class",
@@ -668,7 +667,10 @@ namespace llvm { namespace detail { struct H { int v; }; } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&[
+            "m.cpp: diagnostic: no member named 'v' in 'Z' x2",
+            "m.cpp: diagnostic: use of undeclared identifier 'llvm'",
+        ]),
     },
     Case {
         name: "body-token-would-join-a-colon",
@@ -690,7 +692,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "macro-parameter-named-like-the-new-root",
@@ -712,7 +714,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-names-two-things",
@@ -726,7 +728,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-names-two-things-uninstantiated",
@@ -740,7 +742,7 @@ int main() { return 0; }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
 ];
 
@@ -909,7 +911,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "better-overload-uninstantiated",
@@ -930,7 +932,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "function",
@@ -951,7 +953,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "using-declaration",
@@ -973,7 +975,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "variable",
@@ -994,7 +996,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: redefinition of 'is_contained' as different kind of symbol"]),
     },
     Case {
         name: "one-of-two-readers",
@@ -1019,7 +1021,7 @@ int g() { llvm::V<long> v; v.verify(1); return v.n; }
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["k.cpp: finding: Changed", "k.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only",
@@ -1034,7 +1036,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only-uninstantiated",
@@ -1049,7 +1051,7 @@ int main() { return 0; }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "macro-named-like-the-new-root",
@@ -1064,7 +1066,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "macro-named-like-the-new-root-uninstantiated",
@@ -1079,7 +1081,7 @@ int main() { return 1; }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
 ];
 
@@ -1366,7 +1368,7 @@ int main() { return w::call(1) + more(); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "nested-macros",
@@ -1382,7 +1384,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "pasted-token",
@@ -1397,7 +1399,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-token",
@@ -1413,7 +1415,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "used-twice",
@@ -1427,7 +1429,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
 ];
 
@@ -1730,7 +1732,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["binding", "finding"]),
+        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
     },
     Case {
         name: "global-namespace-in-a-kept-function",
@@ -1760,7 +1762,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
         judged: 2,
-        end: Rejected(&["binding", "finding"]),
+        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
     },
     Case {
         name: "nothing-to-find",
@@ -1789,7 +1791,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: expected namespace name"]),
     },
 ];
 
@@ -1807,7 +1809,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x2"]),
     },
     Case {
         name: "row-in-a-trailing-return-type",
@@ -1821,7 +1823,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["binding", "finding"]),
+        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added", "m.cpp: finding: Changed", "m.cpp: finding: Removed"]),
     },
     Case {
         name: "row-at-the-operator-of-the-body",
@@ -1835,7 +1837,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "literal-as-an-array",
@@ -1856,7 +1858,7 @@ template <int N> int ar(const char (&)[N], int v) { return N + v; }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "literal-read-at-compile-time",
@@ -1878,7 +1880,7 @@ constexpr bool first(const char *s) { return s[0] == ':'; }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "literal-with-a-pasted-prefix",
@@ -1898,7 +1900,7 @@ namespace llvm { namespace detail { inline int Take(int e) { return e; } } }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "literal-size",
@@ -1919,7 +1921,7 @@ namespace llvm { namespace detail { inline int Take(int e) { return e; } } }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "kept-constant",
@@ -1944,7 +1946,7 @@ int g(int x){switch(x){CASE(keep) return 1;} return 0;}
 "#)],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: no member named 'first' in namespace 'llvm::Intrinsic'"]),
     },
     Case {
         name: "one-bad-unit-of-two",
@@ -1959,7 +1961,7 @@ int other() { return llvm::free_one(2); }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-argument",
@@ -1973,7 +1975,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-writes-a-using-declaration",
@@ -1993,7 +1995,7 @@ namespace llvm { namespace detail { struct S { int f() { return 3; } }; } }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'S'", "m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-writes-an-operator-name",
@@ -2012,7 +2014,7 @@ namespace llvm { namespace detail { struct O { int n; O operator-() const { retu
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "body-writes-the-qualifier-of-a-dependent-name",
@@ -2035,7 +2037,7 @@ using namespace llvm;
 "#)],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: reference to 'detail' is ambiguous"]),
     },
     Case {
         name: "macro-names-the-inner-namespace",
@@ -2050,7 +2052,7 @@ namespace llvm { namespace DET { inline int Take(long e) { return int(e); } } }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
     Case {
         name: "macro-opens-the-inner-namespace",
@@ -2071,7 +2073,7 @@ using namespace llvm;
 "#)],
         policy: "",
         judged: 1,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: reference to 'detail' is ambiguous"]),
     },
     Case {
         name: "body-leaves-out-an-inline-namespace",
@@ -2090,7 +2092,7 @@ inline int Take(long e) { return int(e); }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["diagnostic"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
 ];
 
@@ -2196,7 +2198,10 @@ fn refused_site(run: &Run, (file, text): (&str, &str), name: &str, candidates: u
 fn wp603_a_body_name_that_would_join_a_colon_is_not_tried() {
     let Case { name, main, extra, policy, .. } =
         case(WRITES_IMPORT, "body-token-would-join-a-colon");
-    let run = migrate(&format!("wp603-no-candidate-{name}"), main, extra, policy, JUDGED, None);
+    let tag = format!("wp603-no-candidate-{name}");
+    // The first search alone: with more judgments the name's unit stays.
+    let run = migrate_within(1, &tag, main, extra, policy, JUDGED, None);
+    assert_eq!(run.stop(), "budget_exhausted");
     refused_site(&run, extra[0], "llvm::detail::Take", 0);
 }
 
@@ -2701,7 +2706,7 @@ int main() { if constexpr (llvm::pick(__builtin_COLUMN()) == 39) return 1; else 
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
         name: "dependent-call",
@@ -2712,7 +2717,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "builtin-as-the-default-argument-of-another-call",
@@ -2726,7 +2731,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "location",
@@ -2742,7 +2747,7 @@ int main() { return f(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["finding"]),
+        end: Rejected(&["m.cpp: finding: DerivedChanged"]),
     },
 ];
 
@@ -2800,8 +2805,8 @@ fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("wp603-taken-call-{use_}-{standard}");
             let extra = [("dep/d.h", TAKEN_DEP)];
-            let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
-            assert_eq!(run.stop(), "rejected", "{tag}: {:?}", run.summary);
+            let (run, stop) = first_run(standard, &tag, &main, &extra, "", JUDGED);
+            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let control = report(&run.summary).get("judged_control").unwrap();
             let mut kinds = BTreeSet::new();
@@ -2859,9 +2864,15 @@ fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
                 let tag = format!("wp603-later-{form}-{stop}-{standard}");
                 let main = format!("{LATER}{body}\nint main() {{ return {main}; }}\n");
                 let extra = [("dep/d.h", dep)];
+                if stop == "rejected" {
+                    let (run, stop) = first_run(standard, &tag, &main, &extra, "", JUDGED);
+                    assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+                    continue;
+                }
                 let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
-                assert_eq!(run.patch.is_empty(), stop == "rejected", "{tag}: {}", run.patch);
+                assert!(!run.patch.is_empty(), "{tag}");
             }
         }
     }

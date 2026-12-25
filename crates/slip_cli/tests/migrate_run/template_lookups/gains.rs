@@ -116,25 +116,27 @@ fn right() -> Vec<(&'static str, i32, Program)> {
 fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     for (name, value, program) in right() {
         for standard in STANDARDS {
-            for mode in [ENGINE, LADDERS] {
+            for mode in MODES {
                 program.ran_in(name, standard, mode).publishes(value);
             }
-            // The ordinary mode has the open world's answer.
-            program.ran_in(name, standard, &[]).never_changes(value);
             // The lookup itself is the reason where other units may exist.
             let ran = program.ran(name, standard, &["--open-world"]);
-            ran.withholds("rejected");
+            ran.rejects();
             let rows = BTreeSet::from(["finding/Changed".to_owned()]);
             assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
         }
     }
 }
 
+/// Its name, its oldest standard, what it returns before and after, the
+/// program, and the rows of the refusal.
+type Twin = (String, &'static str, (i32, i32), Program, &'static [&'static str]);
+
 /// Wrong twins, and what each returns before and after. In the first the
 /// operator that arrives is called, and in the others it decides something.
-fn wrong() -> Vec<(String, &'static str, (i32, i32), Program, &'static [&'static str])> {
-    let call = &["finding/Changed"][..];
-    let overload = &["binding/", "finding/Changed"][..];
+fn wrong() -> Vec<Twin> {
+    let call = &["finding/Changed", "finding/DerivedChanged"][..];
+    let overload = &["binding/", "finding/Changed", "finding/DerivedChanged"][..];
     let mut twins = vec![
         ("gained".to_owned(), "c++17", (5, 11), CALLS.gained(), call),
         ("uncovered".to_owned(), "c++17", (5, 11), CALLS.uncovered(), call),
@@ -142,7 +144,7 @@ fn wrong() -> Vec<(String, &'static str, (i32, i32), Program, &'static [&'static
     ];
     for (name, first, form) in &DECIDES {
         let rows = match *name {
-            "specialization" => &["unverified/DerivedChanged"][..],
+            "specialization" => &["finding/DerivedChanged"][..],
             "overload" => overload,
             _ => call,
         };
@@ -186,7 +188,7 @@ fn wp730_an_instantiation_that_selects_a_gained_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &wrong() {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            ran.withholds("rejected");
+            ran.rejects();
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
@@ -200,9 +202,9 @@ fn wp730_an_instantiation_that_selects_a_gained_operator_is_refused() {
     }
 }
 
-/// The operator turns a partial specialization on or off. The ordinary mode
-/// publishes beside a reader that the comparison cannot decide, as this one,
-/// so no definition may rest on its instantiations there.
+/// The operator turns a partial specialization on or off, and no selection in
+/// the text differs. The comparison finds the other specialization itself, so
+/// the ordinary mode does not publish it either.
 #[test]
 fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
     let (_, _, form) = DECIDES.iter().find(|(name, ..)| *name == "specialization").unwrap();
@@ -219,8 +221,99 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
             for mode in MODES {
                 let ran = program.ran_in(&name, standard, mode);
                 ran.never_changes(before);
+                match mode {
+                    ENGINE if name.ends_with("owned") => ran.goes_on(&[("legacy::has", "finding")]),
+                    ENGINE => ran.rejects(),
+                    _ => (),
+                }
+            }
+        }
+    }
+}
+
+/// A unit reads `t.h`, a template beside a generic operator, and another reads
+/// the owned header alone.
+fn beside(ns: &str, template: &str, call: &str) -> Program {
+    let own = format!(
+        "{HEAD}#include \"dep/w.h\"\nnamespace $NS {{\nstruct K {{ int k = 0; }};
+inline int operator%(other::W, int) {{ return 11; }}\n}}\n#include \"dep/t.h\"\n"
+    );
+    program([
+        ("uses.cpp", format!("#include \"own.h\"\nint uses() {{ return {ns}::{call}; }}\n")),
+        (
+            "plain.cpp",
+            "#include \"own.h\"\nint uses();\nint main() { return uses() + $NS::K().k; }\n"
+                .to_owned(),
+        ),
+        ("own.h", own),
+        ("dep/w.h", format!("{HEAD}namespace other {{ struct W {{}}; }}\n")),
+        ("dep/t.h", format!("{HEAD}#include \"w.h\"\nnamespace {ns} {{\n{template}}}\n")),
+    ])
+}
+
+/// The operator that arrives in `acme` turns on a specialization of a
+/// read-only trait there. No selection in the text shows it: the changed row
+/// of the instantiation is the only thing that refuses the reader, and a judge
+/// that set such rows aside would publish 5 as 11.
+#[test]
+fn wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_instantiation() {
+    let has = DECIDES.iter().find(|(name, ..)| *name == "specialization").unwrap().2.template;
+    let trait_ = beside("acme", has, "has<other::W>::v");
+    for standard in STANDARDS {
+        let moved = trait_.moved("trait", standard);
+        assert_eq!(moved, vec![11; moved.len()], "{standard}");
+        for mode in MODES {
+            let ran = trait_.ran_in("trait", standard, mode);
+            ran.never_changes(5);
+            ran.has_no_patch("base_verified");
+            if mode.is_empty() {
+                let first = rows(&ran.summary, "rounds")[0].get("publication").unwrap();
+                let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
+                assert_eq!(file(reader), "uses.cpp");
+                let Some(Value::Object(found)) = reader.get("findings") else { panic!() };
+                let found: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
+                assert_eq!(found, ["derived_changed"], "{standard}");
+                continue;
+            }
+            // The rejected verify, then the one after everything stayed.
+            let blame = rows(report(&ran.summary), "blame").iter();
+            let rows: Vec<_> = blame.flat_map(|verify| rows(verify, "refutations")).collect();
+            assert!(!rows.is_empty(), "{standard} {mode:?}");
+            for row in rows {
+                let kind = get_str(row.get("evidence").unwrap(), "kind");
+                assert_eq!(kind, Some("DerivedChanged"), "{standard} {mode:?}: {row:?}");
+            }
+        }
+    }
+}
+
+/// The same for a function that calls the operator, in the namespace that the
+/// operator leaves and in the one where it arrives, and a right twin.
+#[test]
+fn wp730_a_template_beside_a_generic_operator_is_judged_by_what_it_selects() {
+    let pick = "template <class T> int operator%(T, int) { return 5; }
+template <class T> int pick(T t) { return t % 1; }\n";
+    for (name, ns, call, before, after) in [
+        ("beside-lost", "legacy", "pick(other::W())", 11, 5),
+        ("beside-gained", "acme", "pick(other::W())", 5, 11),
+        ("beside-right", "acme", "pick(3) + 5", 5, 5),
+    ] {
+        let program = beside(ns, pick, call);
+        for standard in STANDARDS {
+            let moved = program.moved(name, standard);
+            assert_eq!(moved, vec![after; moved.len()], "{name} {standard}");
+            for mode in MODES {
+                let ran = program.ran_in(name, standard, mode);
+                if before == after {
+                    ran.publishes(before);
+                    continue;
+                }
+                ran.never_changes(before);
                 if mode == ENGINE {
-                    ran.withholds("rejected");
+                    ran.rejects();
+                    let rows = ["finding/Changed", "finding/DerivedChanged"];
+                    let rows = rows.map(ToOwned::to_owned).into();
+                    assert_eq!(ran.refusing(), [("uses.cpp".to_owned(), rows)], "{name}");
                 }
             }
         }
@@ -229,7 +322,8 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
 
 /// The gained operator makes the call AMBIGUOUS: it is better for the second
 /// argument, and the other for the first, which it takes by a conversion. The
-/// image does not compile, and the reader is refused for that.
+/// image does not compile, and the reader is refused for that. The operator
+/// then stays, and the engine publishes the rest.
 #[test]
 fn wp730_a_gained_operator_that_makes_a_call_ambiguous_is_refused() {
     let program = Form {
@@ -242,7 +336,8 @@ template <class T> int pick(T t) { return t % 1; }\n",
     .gained();
     for standard in STANDARDS {
         let ran = program.ran("ambiguous", standard, &[]);
-        ran.withholds("rejected");
+        ran.never_changes(5);
+        ran.goes_on(&[("legacy::operator%(legacy::M, int)", "diagnostic")]);
         assert_eq!(ran.refused(), [("m.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
         for mode in [LADDERS, &[]] {
             program.ran_in("ambiguous", standard, mode).never_changes(5);
@@ -367,10 +462,9 @@ fn wp730_a_range_for_that_gains_operators_stays_right_when_its_instantiations_ke
     programs.extend(SUMS.map(|(name, template, call)| (name, program(template, call))));
     for (name, program) in &programs {
         for standard in STANDARDS {
-            for mode in [ENGINE, LADDERS] {
+            for mode in MODES {
                 program.ran_in(&format!("gains-{name}"), standard, mode).publishes(7);
             }
-            program.ran_in(&format!("gains-{name}"), standard, &[]).never_changes(7);
         }
     }
 }
@@ -387,9 +481,10 @@ fn wp730_a_range_for_that_selects_a_gained_operator_is_refused() {
                 let moved = program.moved(&name, standard);
                 assert_eq!(moved, [7, after][..moved.len()], "{name} {standard}");
                 let ran = program.ran(&name, standard, &[]);
-                ran.withholds("rejected");
+                ran.rejects();
                 ran.never_changes(7);
-                let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+                let rows = ["finding/Changed", "finding/DerivedChanged"];
+                let rows = rows.map(ToOwned::to_owned).into();
                 assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
                 for mode in [LADDERS, &[]] {
                     program.ran_in(&name, standard, mode).never_changes(7);
@@ -450,8 +545,14 @@ template <class T> constexpr int seen(...) {{ return 5; }}
         let moved = program.moved("gained-friend", standard);
         assert_eq!(moved, [11, 5][..moved.len()], "{standard}");
         let ran = program.ran_in("gained-friend", standard, ENGINE);
-        ran.withholds("rejected");
-        let rows = ["binding/", "finding/Changed", "finding/SideEffectUnplaced"];
+        ran.rejects();
+        let rows = [
+            "binding/",
+            "finding/Changed",
+            "finding/DerivedChanged",
+            "finding/DerivedOnlyPost",
+            "finding/SideEffectUnplaced",
+        ];
         let rows = rows.map(ToOwned::to_owned).into();
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{standard}");
         for mode in [LADDERS, &[]] {

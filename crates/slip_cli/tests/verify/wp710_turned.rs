@@ -3,7 +3,7 @@
 //! directives the change could turn, none for the others, and a refusal where
 //! the two images cannot be compared.
 
-use super::{Fixture, declare, get, image};
+use super::{Fixture, VerdictKind, assert_verdict, declare, get, image};
 
 const OWN: &str =
     "#pragma once\n#define OWN_NS old::size\nnamespace old { struct T { int v; }; }\n";
@@ -126,5 +126,90 @@ fn one_more_parse_for_a_reader_whose_directives_the_change_could_turn() {
 fn a_before_image_with_other_inputs_than_the_map_is_not_compared() {
     for std in ["c++17", "c++20", "c++23"] {
         assert_eq!(readers(std, true), (vec![3; 6], [0, 3, 3]), "{std}");
+    }
+}
+
+/// What the map leaves for the readers of [`uncompared`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Map {
+    /// A shard of each.
+    Whole,
+    /// None of the two readers.
+    Missing,
+    /// The edited header is written again after it.
+    Older,
+}
+
+/// Two readers that no rule matches, `stays` with a skipped group of a
+/// read-only header that reads an edited macro, with one outcome in both
+/// images, and `turns` with a directive that the change turns: the after image
+/// enters its group. The answer is
+/// the verdict of each and whether its shard keeps the cause in section 44.
+fn uncompared(std: &str, world: &str, map: Map) -> [(VerdictKind, bool); 2] {
+    let f = Fixture::new(&format!("wp710-uncompared-{std}{world}-{map:?}"));
+    let text = "#pragma once\n#define OWN_NS old::size\n";
+    f.write("s/own/name.h", text);
+    f.write("post/own/name.h", &text.replace("old", "fresh"));
+    let group = "#ifndef OWN_NS\n#include \"k.h\"\n#endif\n";
+    f.both("dep/stays.h", &format!("#pragma once\n{group}"));
+    f.both("dep/turns.h", &format!("{HEAD}{TURNS}"));
+    f.both("dep/k.h", "// Nothing.\n");
+    f.both("dep/y/fresh::size.h", "");
+    let used = "namespace old { struct T; }\nint used(old::T* p) { return p != nullptr; }\n";
+    f.write("s/used.cpp", used);
+    f.write("post/used.cpp", &used.replace("old", "fresh"));
+    for unit in ["stays", "turns"] {
+        let main = format!("#include \"own/name.h\"\n#include \"dep/{unit}.h\"\nint {unit}();\n");
+        f.both(&format!("{unit}.cpp"), &main);
+    }
+    let dir = Fixture::text(&f.path("s"));
+    let entries = ["used", "stays", "turns"].map(|unit| {
+        format!(
+            "{{\"directory\": \"{dir}\", \"file\": \"{unit}.cpp\", \
+             \"command\": \"clang++ -std={std} -I. -c {unit}.cpp\"}}"
+        )
+    });
+    f.write("cdb.json", &format!("[{}]", entries.join(",")));
+    f.write("t.txt", "relocate old => :: fresh\n");
+    let only: &[&str] = if map == Map::Missing { &["--only", "used.cpp"] } else { &[] };
+    let plan = f.parse_with(&[&[world], only].concat());
+    let mut roots = Vec::new();
+    let mut args = image(&f, &mut roots);
+    let mut declared = args.clone();
+    declared.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let out = declare(&f, &plan, "t.txt", &declared);
+    assert_eq!(out.code(), Some(0), "{std} {world} {map:?}: {out:?}");
+    if map == Map::Older {
+        f.write("s/own/name.h", &format!("{text}// More.\n"));
+    }
+    args.extend(["--declared", "d.decl"]);
+    let (out, report) = f.verify_report(&plan, &args);
+    assert_verdict(&out, &report, "not_verified");
+    let units = f.observers(&plan);
+    ["/stays.cpp", "/turns.cpp"].map(|name| {
+        let (id, _) = units.iter().find(|(_, main)| main.ends_with(name)).unwrap();
+        let shard = f.shard(&plan, "verify", 0, id).0;
+        let kept = shard.ownership_pending.map(|pending| pending.causes);
+        let cause = [format!("unsupported {CAUSE}")];
+        assert!(kept.as_deref().is_none_or(|causes| causes == cause), "{kept:?}: {out:?}");
+        (shard.verdict.unwrap().kind, kept.is_some())
+    })
+}
+
+/// Section 44 keeps the cause of a reader that is not compared: where a
+/// before image is there and is not the map's, in both worlds, and where there
+/// is none, for the open world's reason alone. A reader that is compared has
+/// the cause of a turned directive in its verdict.
+#[test]
+fn a_reader_that_is_not_compared_keeps_the_cause_in_section_44() {
+    use VerdictKind::{Mismatch, Unverifiable, Verified};
+    for std in ["c++20", "c++23"] {
+        for (world, open) in [("--closed-world", false), ("--open-world", true)] {
+            let run = |map| uncompared(std, world, map);
+            let said = format!("{std} {world}");
+            assert_eq!(run(Map::Whole), [(Verified, open), (Mismatch, false)], "{said}");
+            assert_eq!(run(Map::Missing), [(Unverifiable, open), (Unverifiable, false)], "{said}");
+            assert_eq!(run(Map::Older), [(Unverifiable, true); 2], "{said}");
+        }
     }
 }

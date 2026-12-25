@@ -7,8 +7,11 @@ use super::built::{gcc, with_linker};
 use super::skipped_includes::image_tree;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp630_definition_proposals::clang22;
+use super::wp636_stays::first_search;
 use super::*;
 use std::collections::BTreeSet;
+use std::process::Command;
 
 #[path = "template_lookups/assertions.rs"]
 mod assertions;
@@ -95,16 +98,24 @@ struct Ran {
 
 /// The exit code of the program in `tree` by each compiler.
 pub(super) fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
-    values_by(root, tree, units, standard, true)
+    values_by(root, tree, units, standard, compilers())
 }
 
-/// [`values`], by clang alone unless `also_gcc`.
-fn values_by(root: &Path, tree: &Path, units: &[&str], standard: &str, also_gcc: bool) -> Vec<i32> {
-    let mut compilers = vec![oracle::oracle().link()];
-    if also_gcc {
-        compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
-    }
-    let value = |mut compiler: std::process::Command| {
+/// Clang and g++, if there is one.
+fn compilers() -> Vec<Command> {
+    let gcc = gcc("the value of a program");
+    [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker)).collect()
+}
+
+/// [`values`], by each of `compilers`.
+fn values_by(
+    root: &Path,
+    tree: &Path,
+    units: &[&str],
+    standard: &str,
+    compilers: Vec<Command>,
+) -> Vec<i32> {
+    let value = |mut compiler: Command| {
         let program = root.join("program");
         compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(tree);
         compiler.args(units.iter().map(|u| tree.join(u))).arg("-o").arg(&program);
@@ -116,10 +127,24 @@ fn values_by(root: &Path, tree: &Path, units: &[&str], standard: &str, also_gcc:
 }
 
 fn migrate(name: &str, standard: &str, files: &Files, options: &[&str]) -> Ran {
+    migrate_within("40", name, standard, files, options)
+}
+
+/// The run `all` again, with the judgments of its first search alone: it ends
+/// with the rejection that `all` went on from.
+fn first_end(name: &str, standard: &str, files: &Files, options: &[&str], all: &Ran) -> Ran {
+    let limit = first_search(&all.summary).to_string();
+    let ran = migrate_within(&limit, &format!("{name}-first"), standard, files, options);
+    ran.withholds("budget_exhausted");
+    assert_eq!(ran.refused(), all.refused());
+    ran
+}
+
+fn migrate_within(limit: &str, name: &str, standard: &str, files: &Files, options: &[&str]) -> Ran {
     let tag = format!("template-lookups-{name}-{standard}{}", options.concat());
     let root = test_root(&tag);
     let [("m.cpp", main), others @ ..] = files else { panic!("{name}") };
-    let summary = run_with_standard(&root, "40", main, "", others, options, standard);
+    let summary = run_with_standard(&root, limit, main, "", others, options, standard);
     let units: Vec<_> =
         files.iter().map(|(file, _)| *file).filter(|f| f.split_once(".cpp").is_some()).collect();
     let src = root.join("src");
@@ -155,20 +180,53 @@ impl Ran {
         }
     }
 
-    /// Nothing is published, and the run ends with `stop`.
-    fn withholds(&self, stop: &str) {
+    /// The run ends with `stop` and has no patch. `base_verified`
+    /// still names the overlay that it verified.
+    fn has_no_patch(&self, stop: &str) {
         assert_eq!(self.stop(), stop, "{:?}", self.summary);
         assert!(self.patch.is_empty(), "{}", self.patch);
+    }
+
+    /// The same, and it has no overlay.
+    fn withholds(&self, stop: &str) {
+        self.has_no_patch(stop);
         assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
+    }
+
+    /// The engine rejected its first image and named no unit of it that can
+    /// stay alone. Every mover that the reader reads stays, and that is all.
+    fn rejects(&self) {
+        self.has_no_patch("base_verified");
+        let census = self.summary.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(0));
+        assert!(!self.refusing().is_empty(), "{:?}", self.summary);
+    }
+
+    /// The engine rejected its first image, left the units `held` in the old
+    /// namespace, each for the reason beside it, and published the rest. No
+    /// value changes.
+    fn goes_on(&self, held: &[(&str, &str)]) {
+        assert_eq!(self.stop(), "refusal_free", "{:?}", self.summary);
+        assert!(!self.refusing().is_empty(), "{:?}", self.summary);
+        let units = rows(self.control(), "stays").iter().flat_map(|stay| rows(stay, "units"));
+        let units = units.map(|u| (get_str(u, "name").unwrap(), get_str(u, "reason").unwrap()));
+        assert_eq!(units.collect::<Vec<_>>(), held);
+        assert_eq!(self.after.as_ref(), Some(&self.before), "{}", self.patch);
     }
 
     fn control(&self) -> &Value {
         report(&self.summary).get("judged_control").unwrap()
     }
 
-    /// The file and the reasons of each reader that the last image lost.
+    /// The readers that the first rejected image lost.
+    fn lost(&self) -> &[Value] {
+        let first = rows(self.control(), "stays").first().unwrap_or(self.control());
+        rows(first.get("unpublished").unwrap(), "readers")
+    }
+
+    /// The file and the reasons of each reader that the first rejected image lost.
     fn refused(&self) -> Vec<(String, BTreeSet<&str>)> {
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        let readers = self.lost().iter();
         let mut readers: Vec<_> = readers
             .map(|r| {
                 (file(r), rows(r, "rows").iter().map(|r| get_str(r, "reason").unwrap()).collect())
@@ -184,7 +242,7 @@ impl Ran {
             let kind = row.get("evidence").and_then(|e| get_str(e, "kind")).unwrap_or_default();
             format!("{}/{kind}", get_str(row, "reason").unwrap())
         };
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        let readers = self.lost().iter();
         readers.map(|r| (file(r), rows(r, "rows").iter().map(kind).collect())).collect()
     }
 
@@ -268,12 +326,12 @@ inline os &operator<<(os &o, int v) { o.n += v; return o; }
     }
 }
 
-/// The reader that breaks cannot be repaired. The engine publishes nothing,
-/// stops for that reader, and names it and the provisional one. The other
-/// modes leave a template in the old namespace, after which every reader
-/// parses. `wp477_worker_loss` has a reader that is lost.
+/// The reader that breaks cannot be repaired. The engine publishes no image
+/// with a provisional reader: it names that reader and the broken one, and
+/// goes on as the other modes do, with a template left in the old namespace,
+/// after which every reader parses. `wp477_worker_loss` has a reader that is lost.
 #[test]
-fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
+fn wp730_an_image_with_provisional_readers_is_not_published() {
     let one = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
     let another = "#include \"b.h\"
 namespace legacy { int title() { return B::name(); } }
@@ -289,10 +347,11 @@ int h() { return legacy::title(); }
                     ran.publishes(14);
                     continue;
                 }
-                ran.withholds("rejected");
+                ran.never_changes(14);
+                ran.goes_on(&[("legacy::Info", "diagnostic")]);
+                let ran = first_end(&name, standard, files, mode, &ran);
                 assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
                 let round = rows(&ran.summary, "rounds").last().unwrap();
-                assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
                 let refused = broken.iter();
                 let refused: Vec<_> =
                     refused.map(|b| ((*b).to_owned(), BTreeSet::from(["diagnostic"]))).collect();
@@ -366,7 +425,9 @@ namespace legacy { inline int operator%(other::W, int) { return 11; } }
     .concat();
     for standard in STANDARDS {
         let ran = migrate("wrong", standard, &files, ENGINE);
-        ran.withholds("rejected");
+        ran.never_changes(18);
+        ran.goes_on(&[("legacy::use", "finding"), ("legacy::Info", "diagnostic")]);
+        let ran = first_end("wrong", standard, &files, ENGINE, &ran);
         let row = |file: &str, reason| (file.to_owned(), BTreeSet::from([reason]));
         assert_eq!(ran.refused(), [row("b.cpp", "diagnostic"), row("m.cpp", "finding")]);
         assert!(ran.provisional().is_none(), "{:?}", ran.summary);
@@ -399,8 +460,10 @@ int main() { return legacy::run() + g(); }
                 ran.publishes(14);
                 continue;
             }
-            ran.withholds("rejected");
+            ran.never_changes(14);
+            ran.goes_on(&[("legacy::Info", "diagnostic")]);
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
+            let ran = first_end("main-file", "c++20", &files, &[mode, &[world]].concat(), &ran);
             assert!(ran.provisional().is_none(), "{:?}", ran.summary);
             assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
             assert!(!ran.stdout.contains("rest on the closed world"), "{}", ran.stdout);
@@ -454,11 +517,14 @@ struct P : Mixin<P> { static int name() { return 7; } };
         let run = |name, main| {
             // The text lives as long as the test process, as `Files` asks.
             let main: &'static str = String::leak(main);
-            migrate(name, standard, &[&[("m.cpp", main)], &others[..]].concat(), &options)
+            let files = [&[("m.cpp", main)], &others[..]].concat();
+            (migrate(name, standard, &files, &options), files)
         };
-        run("pre-image", kept.clone()).publishes(14);
-        let ran = run("no-pre-image", lost.clone());
-        ran.withholds("rejected");
+        run("pre-image", kept.clone()).0.publishes(14);
+        let (ran, files) = run("no-pre-image", lost.clone());
+        ran.never_changes(14);
+        ran.goes_on(&[("legacy::sys::Mixin", "finding"), ("legacy::sys::f()", "inputs")]);
+        let ran = first_end("no-pre-image", standard, &files, &options, &ran);
         let changed = BTreeSet::from(["finding/Changed".to_owned()]);
         let mut refusing = ran.refusing();
         refusing.sort();

@@ -120,14 +120,12 @@ world and is no gap. An `.S` file can include a C header that the change edits,
 so `migrate run` names it with the owned files and macros that it reads
 (`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
 
-**The judges of a migration** (WP-730). In the judged modes
-(`--judged-control`, `--site-ladders`) `migrate run` compares its images
-under the premise when it holds for the run and every selected reader has a
-pre-image to be compared with. In any other run the comparison is that of
-the open world. So is that of the ordinary mode, always: it publishes beside
-a reader that verify could not decide, and then an instantiation can differ
-unseen. A gained operator that turns a partial specialization on is such a
-case. That one of the readers does not parse *after* the change is
+**The judges of a migration** (WP-730). In every mode `migrate run`
+compares its images under the premise when it holds for the run and every
+selected reader has a pre-image to be compared with. In any other run the
+comparison is that of the open world. The ordinary mode publishes beside
+readers that verify could not decide, so its result is not the judged
+engine's. That one of the readers does not parse *after* the change is
 known only once the image has been compared. The premise then does not hold
 for that image, and a reader that is accepted only by it is **provisional**
 (`spec/verify.md` §7.4): not accepted, and not rejected either. A template of
@@ -200,6 +198,13 @@ rewrite of the macro's definition reaches that build: 17 becomes 1. The group is
 listed (`spec/verify.md` §2.1 rule (2)). With the build in the database, or with
 `--open-world`, the definition is kept
 (`wp710_the_build_that_enters_a_skipped_group_is_read_or_outside_the_answer`).
+
+The same holds for a skipped group with an include of an owned file. A build
+that the database does not show enters it, and a library function then finds
+another overload than before: 12 becomes 45. The include is listed. With the
+build in the database the overload stays where it is, and with `--open-world`
+the include refuses the run
+(`wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part`).
 
 One answer is stricter in the closed world than it need be. A changed template
 that no unit of the run instantiates has no comparison behind it, so

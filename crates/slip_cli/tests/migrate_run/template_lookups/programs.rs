@@ -18,10 +18,18 @@ pub(super) struct Program {
     options: Vec<&'static str>,
     /// g++ rejects the program before the change too.
     pub(super) clang_only: bool,
+    /// Clang 22 is asked too, where the host has it.
+    pub(super) clang_22: bool,
 }
 
 pub(super) fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
-    Program { files: files.into(), absent: &[], options: Vec::new(), clang_only: false }
+    Program {
+        files: files.into(),
+        absent: &[],
+        options: Vec::new(),
+        clang_only: false,
+        clang_22: false,
+    }
 }
 
 impl Program {
@@ -40,6 +48,18 @@ impl Program {
             "dep/acme.h",
             "#pragma once\nnamespace acme { struct dep_only { int d = 0; }; }\n".to_owned(),
         )
+    }
+
+    /// What the values of the program are taken with. The last is Clang 22.
+    fn compilers(&self) -> Vec<Command> {
+        let mut all = compilers();
+        if self.clang_only {
+            all.truncate(1);
+        }
+        if self.clang_22 {
+            all.extend(clang22().as_ref().map(with_linker));
+        }
+        all
     }
 
     fn units(&self) -> Vec<&'static str> {
@@ -63,7 +83,7 @@ impl Program {
         let tree = root.join("src");
         fs::create_dir_all(&tree).unwrap();
         self.write(&tree, true);
-        values(&root, &tree, &self.units(), standard)
+        values_by(&root, &tree, &self.units(), standard, self.compilers())
     }
 
     /// [`Self::run_in`] with the engine.
@@ -119,7 +139,7 @@ impl Program {
         let summary = fs::read(root.join("summary.json")).ok();
         let ran = summary.map(|summary| {
             let before = if code == 0 {
-                values_by(root, &src, &units, standard, !self.clang_only)
+                values_by(root, &src, &units, standard, self.compilers())
             } else {
                 vec![]
             };
@@ -127,7 +147,7 @@ impl Program {
             let after = (!patch.is_empty()).then(|| {
                 let image = root.join("image");
                 image_tree(&src, &root.join("vfs.json"), &image);
-                values_by(root, &image, &units, standard, !self.clang_only)
+                values_by(root, &image, &units, standard, self.compilers())
             });
             Ran { summary: json::parse(&summary).unwrap(), stdout, patch, before, after }
         });
@@ -372,7 +392,7 @@ fn range(operators: &[&str]) -> String {
 
 /// The templates that have the loop, each with its call: a class template, a
 /// generic lambda in one, and a generic lambda in no template.
-const LOOPS: [(&str, &str, &str); 3] = [
+pub(super) const LOOPS: [(&str, &str, &str); 3] = [
     (
         "class",
         "template <class T> struct Sum { static int of(const T &r) {
@@ -395,6 +415,47 @@ const LOOPS: [(&str, &str, &str); 3] = [
         "$DEPsum(other::R())",
     ),
 ];
+
+/// The loop finds the operators of the global namespace, and after the move
+/// those of `acme`, which hide them. It uses the range's own.
+fn hides() -> Program {
+    let own = |template: &str| {
+        ("own.h", format!("{HEAD}#include \"dep/op.h\"\nnamespace $NS {{\n{template}}}\n"))
+    };
+    program([
+        main("return pick(other::R());"),
+        own(
+            "template <class T> int pick(const T &r) { int s = 0; for (int v : r) s += v; return s; }\n",
+        ),
+        (
+            "dep/op.h",
+            format!(
+                "{HEAD}namespace other {{
+struct It {{
+  const int *p;
+  bool operator!=(It b) const {{ return p != b.p; }}
+  It &operator++() {{ ++p; return *this; }}
+  int operator*() const {{ return *p; }}
+}};
+struct R {{
+  int a[3] = {{1, 2, 4}};
+  It begin() const {{ return {{a}}; }}
+  It end() const {{ return {{a + 3}}; }}
+}};
+struct W {{}};
+}}
+inline bool operator!=(other::W, other::W) {{ return false; }}
+inline other::W &operator++(other::W &w) {{ return w; }}
+inline int operator*(other::W) {{ return 0; }}
+namespace acme {{
+inline bool operator!=(other::R, other::R) {{ return false; }}
+inline other::R &operator++(other::R &r) {{ return r; }}
+inline int operator*(other::R) {{ return 0; }}
+}}\n"
+            ),
+        ),
+    ])
+}
 
 /// Right programs, and what each returns.
 fn right() -> Vec<(&'static str, i32, Program)> {
@@ -474,43 +535,8 @@ namespace legacy {{ struct Z {{}}; inline bool operator!=(Z, Z) {{ return false;
             ),
         ),
     ]);
-    // The loop finds the operators of the global namespace, and after the move
-    // those of `acme`, which hide them. It uses the range's own.
-    let hides = program([
-        main("return pick(other::R());"),
-        own(
-            "template <class T> int pick(const T &r) { int s = 0; for (int v : r) s += v; return s; }\n",
-        ),
-        (
-            "dep/op.h",
-            format!(
-                "{HEAD}namespace other {{
-struct It {{
-  const int *p;
-  bool operator!=(It b) const {{ return p != b.p; }}
-  It &operator++() {{ ++p; return *this; }}
-  int operator*() const {{ return *p; }}
-}};
-struct R {{
-  int a[3] = {{1, 2, 4}};
-  It begin() const {{ return {{a}}; }}
-  It end() const {{ return {{a + 3}}; }}
-}};
-struct W {{}};
-}}
-inline bool operator!=(other::W, other::W) {{ return false; }}
-inline other::W &operator++(other::W &w) {{ return w; }}
-inline int operator*(other::W) {{ return 0; }}
-namespace acme {{
-inline bool operator!=(other::R, other::R) {{ return false; }}
-inline other::R &operator++(other::R &r) {{ return r; }}
-inline int operator*(other::R) {{ return 0; }}
-}}\n"
-            ),
-        ),
-    ]);
     vec![
-        ("range-for-hides-the-operators-around-it", 7, hides),
+        ("range-for-hides-the-operators-around-it", 7, hides()),
         ("range-for-class", 7, loops[0].owned()),
         ("range-for-class-read-only", 7, loops[0].read_only()),
         ("range-for-lambda-in-class", 7, loops[1].owned()),
@@ -553,7 +579,7 @@ fn wp730_a_template_that_loses_operators_moves_when_its_instantiations_keep_thei
 
 #[test]
 fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
-    let call = &["finding/Changed"][..];
+    let call = &["finding/Changed", "finding/DerivedChanged"][..];
     let mut twins = vec![
         ("read-only".to_owned(), "c++17", (11, 5), shows(SHOWN), call),
         ("read-only-opened".to_owned(), "c++17", (11, 5), shows(SHOWN).opened(), call),
@@ -566,8 +592,8 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, form) in &DECIDES {
         // The call of `pick` in `m.cpp` changes also where `pick` moves.
         let [owned, read_only]: [&[&str]; 2] = match *name {
-            "overload" => [&["binding/", "finding/Changed"], call],
-            "specialization" => [&["unverified/DerivedChanged"]; 2],
+            "overload" => [&["binding/", "finding/Changed", "finding/DerivedChanged"], call],
+            "specialization" => [&["finding/DerivedChanged"]; 2],
             _ => [call; 2],
         };
         twins.push((format!("{name}-owned"), first, (11, 5), form.owned(), owned));
@@ -576,7 +602,21 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &twins {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            ran.withholds("rejected");
+            // An owned template stays, and its caller moves without it (of the
+            // overloads, the other template does). Where the template is
+            // read-only the refusal names no unit, or the caller alone, and
+            // everything stays.
+            match (name.strip_suffix("-owned").unwrap_or(name), name.ends_with("-read-only")) {
+                ("read-only" | "read-only-opened" | "written", _) | (_, true) => ran.rejects(),
+                ("specialization", _) => ran.goes_on(&[("legacy::has", "finding")]),
+                ("concept", _) => {
+                    ran.goes_on(&[("legacy::Mod", "finding"), ("legacy::pick", "finding")]);
+                }
+                ("overload", _) => {
+                    ran.goes_on(&[("legacy::pick", "finding"), ("legacy::run()", "finding")]);
+                }
+                _ => ran.goes_on(&[("legacy::pick", "finding")]),
+            }
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
@@ -586,12 +626,10 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     }
 }
 
-/// A range-for has no token for its operators. Each program loses the one
-/// that its loop selects, and a worse one, `other`'s, is left. In a class
-/// template g++ alone looks in the definition, as the standard says. There
-/// Clang selects `other`'s from the start, so g++ is the one that decides.
-#[test]
-fn wp730_a_range_for_that_selects_another_operator_is_refused() {
+/// The operators of a range-for of which one leaves: its name, the oldest
+/// standard, the sum without it (7 before), its text, and what is left beside
+/// `other::It`, where a worse one takes its place.
+pub(super) fn leaving() -> [(&'static str, &'static str, i32, &'static str, String); 4] {
     let ne = "inline bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }\n";
     let inc = "struct Ref { It &i; Ref(It &x) : i(x) {} };
 inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
@@ -600,33 +638,50 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
     let equal = "inline bool operator==(other::It a, other::It b) { return a.p == b.p; }";
     let next = "inline other::It &operator++(other::It &a) { ++a.p; return a; }";
     let value = "inline int operator*(other::It a) { return *a.p; }";
-    for (operator, from, after, lost, operators) in [
-        ("ne", "c++17", 3, first, [ne, INC, DEREF]),
+    [
+        ("ne", "c++17", 3, first, range(&[ne, INC, DEREF])),
         // `a != b` as `!(a == b)`.
-        ("eq", "c++20", 3, equal, [ne, INC, DEREF]),
-        ("inc", "c++17", 5, next, [NE, inc, DEREF]),
-        ("deref", "c++17", 10, value, [NE, INC, deref]),
-    ] {
-        let other = range(&operators);
+        ("eq", "c++20", 3, equal, range(&[ne, INC, DEREF])),
+        ("inc", "c++17", 5, next, range(&[NE, inc, DEREF])),
+        ("deref", "c++17", 10, value, range(&[NE, INC, deref])),
+    ]
+}
+
+/// A range-for has no token for its operators. Each program loses the one
+/// that its loop selects, and a worse one, `other`'s, is left. In a class
+/// template g++ alone looks in the definition, as the standard says. There
+/// Clang selects `other`'s from the start, so g++ is the one that decides.
+/// For the owned lambda in no template, see
+/// `wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong`.
+#[test]
+fn wp730_a_range_for_that_selects_another_operator_is_refused() {
+    for (operator, from, after, lost, other) in &leaving() {
         for (kind, template, call) in LOOPS {
-            let form = Form { other: &other, lost, template, call };
-            let mut programs = vec![("owned", form.owned())];
+            let form = Form { other, lost, template, call };
+            let mut programs = vec![];
+            if kind != "lambda" {
+                programs.push(("owned", form.owned()));
+            }
             if kind != "lambda-in-class" {
                 programs.push(("read-only", form.read_only()));
             }
             for (owner, program) in &programs {
-                for standard in STANDARDS.into_iter().filter(|s| *s >= from) {
+                for standard in STANDARDS.into_iter().filter(|s| s >= from) {
                     let name = format!("for-{operator}-{kind}-{owner}");
                     let ran = program.ran(&name, standard, &[]);
-                    ran.withholds("rejected");
-                    let clang = if kind == "lambda" { 7 } else { after };
+                    match *owner {
+                        "owned" => ran.goes_on(&[("legacy::Sum", "finding")]),
+                        _ => ran.rejects(),
+                    }
+                    let clang = if kind == "lambda" { 7 } else { *after };
                     assert_eq!(ran.before, [clang, 7][..ran.before.len()], "{name} {standard}");
                     // Clang looks from the caller of a generic lambda, which
                     // moves with an owned operator.
                     let moved = program.moved(&name, standard);
-                    let with = if (kind, *owner) == ("lambda", "read-only") { 7 } else { after };
-                    assert_eq!(moved, [with, after][..moved.len()], "{name} {standard}");
-                    let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+                    let with = if kind == "lambda" { 7 } else { *after };
+                    assert_eq!(moved, [with, *after][..moved.len()], "{name} {standard}");
+                    let rows = ["finding/Changed", "finding/DerivedChanged"];
+                    let rows = rows.map(ToOwned::to_owned).into();
                     assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
                 }
             }
@@ -642,7 +697,7 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
 fn wp730_a_string_of_a_read_only_template_is_compared_as_it_is_known_limit() {
     for standard in STANDARDS {
         let ran = writes("return $DEPput<int>();").ran("written-equal", standard, &[]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert_eq!(ran.before, vec![5; ran.before.len()]);
         let rows = BTreeSet::from(["finding/Changed".to_owned()]);
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{standard}");
@@ -663,17 +718,16 @@ fn apart(unit: &'static str, text: &str) -> Program {
     shows(SHOWN).with("m.cpp", format!("#include \"own.h\"\n{FAR}")).with(unit, text.to_owned())
 }
 
-/// The unit that instantiates the template is in the database: refused.
+/// The unit that instantiates the template is in the database: refused. The
+/// other unit then moves without the operator that this one reads.
 #[test]
 fn wp730_an_instantiation_in_another_command_is_compared() {
     for standard in STANDARDS {
         let ran = apart("w.cpp", SHOWS_FAR).ran("seen", standard, &[]);
-        ran.withholds("rejected");
+        ran.goes_on(&[("legacy::operator<<(legacy::os &, const other::W &)", "inputs")]);
         assert_eq!(ran.before, vec![11; ran.before.len()]);
-        assert_eq!(
-            ran.refusing(),
-            [("w.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
-        );
+        let rows = ["finding/Changed", "finding/DerivedChanged"].map(ToOwned::to_owned).into();
+        assert_eq!(ran.refusing(), [("w.cpp".to_owned(), rows)]);
     }
 }
 
@@ -699,7 +753,11 @@ fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limi
             assert_eq!(ran.before, vec![11; ran.before.len()]);
             assert_eq!(ran.after, Some(vec![5; ran.before.len()]), "{}", ran.patch);
             let ran = program.ran(name, standard, &["--open-world"]);
-            ran.withholds("rejected");
+            match name {
+                // The owned template stays, and no edit is left for its caller.
+                "absent-owned" => ran.has_no_patch("gate_rejected"),
+                _ => ran.rejects(),
+            }
             assert_eq!(
                 ran.refusing(),
                 [("m.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
@@ -733,7 +791,7 @@ fn wp730_an_owned_unit_named_unobserved_changes_and_is_said_not_to_be_covered_kn
             )
         );
         let ran = named.ran("named-unobserved", standard, &["--open-world"]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert!(ran.stdout.contains("world: open; 1 owned file(s) named by"), "{}", ran.stdout);
     }
 }

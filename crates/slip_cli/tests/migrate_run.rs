@@ -3472,6 +3472,30 @@ mod wp610_equal_texts;
 #[path = "migrate_run/wp610_many_readers.rs"]
 mod wp610_many_readers;
 
+#[path = "migrate_run/wp636_found_apart.rs"]
+mod wp636_found_apart;
+
+#[path = "migrate_run/wp636_library.rs"]
+mod wp636_library;
+
+#[path = "migrate_run/wp636_local_comparisons.rs"]
+mod wp636_local_comparisons;
+
+#[path = "migrate_run/wp636_mixed.rs"]
+mod wp636_mixed;
+
+#[path = "migrate_run/wp636_programs.rs"]
+mod wp636_programs;
+
+#[path = "migrate_run/wp636_proposals.rs"]
+mod wp636_proposals;
+
+#[path = "migrate_run/wp636_rejected_readers.rs"]
+mod wp636_rejected_readers;
+
+#[path = "migrate_run/wp636_stays.rs"]
+mod wp636_stays;
+
 #[path = "migrate_run/derived_rows.rs"]
 mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]
@@ -3699,6 +3723,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/guide_constraint_rows.rs"]
+mod guide_constraint_rows;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]

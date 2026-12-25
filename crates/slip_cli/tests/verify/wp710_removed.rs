@@ -15,7 +15,8 @@ const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
 
 /// A row: its name, an owned header with the change to it (`{-` removed `-}`,
 /// `{+` written `+}`), the condition that the change turns, and the same
-/// reading with one outcome in both images.
+/// reading with one outcome in both images. Where the change writes in the
+/// condition itself, only the owned header has it.
 type Row = (&'static str, &'static str, &'static str, &'static str);
 
 const IFDEF: &str = "#ifdef OWN_K";
@@ -38,6 +39,19 @@ const ROWS: &[Row] = &[
         "#if OWN_K || 1",
     ),
     ("body-call", "#define OWN_K{- -}{+()+} 1\n", "#if OWN_K", "#if OWN_K || 1"),
+    (
+        "body-popped",
+        "#define OWN_K {-0-}{+1+}\n#pragma push_macro(\"OWN_K\")\n#undef OWN_K\n\
+         #define OWN_K 2\n#pragma pop_macro(\"OWN_K\")\n",
+        "#if OWN_K",
+        "#if OWN_K || 1",
+    ),
+    (
+        "body-names-file",
+        "#define OWN_H \"own/CASE/{-on-}{+off+}.h\"\n",
+        "#include OWN_H\n#ifdef OWN_K",
+        "#ifdef OWN_H",
+    ),
     ("line", "{-#define OWN_K\n-}", IFDEF, STAYS),
     ("comment", "{+/*+}\n#define OWN_K\n{+*/+}\n", IFDEF, STAYS),
     ("line-comment", "{+//+}#define OWN_K\n", IFDEF, STAYS),
@@ -70,6 +84,12 @@ const ROWS: &[Row] = &[
         "#if __INCLUDE_LEVEL__ > 1",
         "#if __INCLUDE_LEVEL__ || 1",
     ),
+];
+
+/// Neither condition reads a name that owned text defines.
+const WRITTEN: &[Row] = &[
+    ("number", "", "#if {-0-}{+1+}", "#if {-2-}{+1+}"),
+    ("name", "", "#if{-def-}{+ndef+} OWN_NONE", "#if{-ndef-}{+ !defined+} OWN_NONE"),
 ];
 
 /// The two images of a marked text, and the places of its edits.
@@ -110,29 +130,27 @@ fn refused(rows: &[Row], std: &str, overlay: bool, world: &[&str]) -> BTreeSet<S
     let dir = Fixture::text(&f.path("s"));
     let (mut entries, mut files) = (Vec::new(), Vec::new());
     let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    f.both("dep/none.h", "");
     for &(name, hook, turns, stays) in rows {
         for (place, cond) in
             [("dep", turns), ("own", turns), ("dep-stays", stays), ("own-stays", stays)]
         {
+            if place.starts_with("dep") && cond.contains("{-") {
+                continue;
+            }
             let case = format!("{name}-{place}");
             let group = format!("{}/{case}/group.h", &place[..3]);
             let pushed = if name.starts_with('p') { PUSHED } else { "" };
             let text = format!(
                 "#pragma once\n{pushed}{}namespace {{-old-}}{{+fresh+}} {{ struct T; }}\n",
-                hook.replace("GROUP", &format!("../{group}"))
+                hook.replace("GROUP", &format!("../{group}")).replace("CASE", &case)
             );
-            let (pre, post, spans) = marked(&text);
-            f.write(&format!("s/own/{case}/hook.h"), &pre);
-            f.write(&format!("post/own/{case}/hook.h"), &post);
             f.both(&format!("own/{case}/on.h"), "#define OWN_K\n");
             f.both(&format!("own/{case}/off.h"), "#undef OWN_K\n");
-            f.both(
-                &group,
-                &format!(
-                    "#pragma once\n{cond}\n#line 90\n#else\n#line 7\n#endif\n\
-                     inline int l(int v = __builtin_LINE()) {{ return v; }}\n\
-                     inline int z() {{ return l(); }}\n"
-                ),
+            let read = format!(
+                "#pragma once\n{cond}\n#line 90\n#else\n#line 7\n#endif\n\
+                 inline int l(int v = __builtin_LINE()) {{ return v; }}\n\
+                 inline int z() {{ return l(); }}\n"
             );
             f.both(
                 &format!("{case}.cpp"),
@@ -149,13 +167,21 @@ fn refused(rows: &[Row], std: &str, overlay: bool, world: &[&str]) -> BTreeSet<S
                 size: text.len() as u64,
                 content: slip_model::hash::content_digest(text.as_bytes()),
             };
-            store.publish_blob(post.as_bytes()).unwrap();
-            files.push(OverlayFile {
-                path: real_path(&f, &format!("s/own/{case}/hook.h")),
-                pre: content(&pre),
-                post: content(&post),
-                spans,
-            });
+            for (file, text) in [(format!("own/{case}/hook.h"), &text), (group, &read)] {
+                let (pre, post, spans) = marked(text);
+                f.write(&format!("s/{file}"), &pre);
+                f.write(&format!("post/{file}"), &post);
+                if spans.is_empty() {
+                    continue;
+                }
+                store.publish_blob(post.as_bytes()).unwrap();
+                files.push(OverlayFile {
+                    path: real_path(&f, &format!("s/{file}")),
+                    pre: content(&pre),
+                    post: content(&post),
+                    spans,
+                });
+            }
         }
     }
     f.write("cdb.json", &format!("[{}]", entries.join(",")));
@@ -220,4 +246,18 @@ fn a_directive_turns_when_what_decides_it_is_taken_away_or_written_cxx17() {
 #[test]
 fn a_directive_turns_when_what_decides_it_is_taken_away_or_written_cxx23() {
     all_turned("c++23");
+}
+
+/// The change writes the condition itself, in an owned header.
+#[test]
+fn a_condition_that_the_change_itself_writes_turns() {
+    let turned = BTreeSet::from(["name-own", "number-own"].map(String::from));
+    for std in ["c++17", "c++20", "c++23"] {
+        for overlay in [false, true] {
+            for world in [&[][..], &["--open-world"]] {
+                let refused = refused(WRITTEN, std, overlay, world);
+                assert_eq!(refused, turned, "{std} overlay {overlay} {world:?}");
+            }
+        }
+    }
 }

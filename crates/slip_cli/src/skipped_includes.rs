@@ -45,11 +45,11 @@ impl SkippedIncludes {
     }
 
     /// The policy with `owned_named` ([`Self::owned_named`]) and the reader's
-    /// before image.
+    /// before image, if it has one.
     pub(crate) fn policy<'a>(
         &self,
         owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
-        before: &'a dyn BeforeImage,
+        before: Option<&'a dyn BeforeImage>,
     ) -> SkippedIncludePolicy<'a> {
         SkippedIncludePolicy { closed_world: self.closed_world, before, owned_named }
     }

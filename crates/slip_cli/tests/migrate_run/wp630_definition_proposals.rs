@@ -2,13 +2,14 @@
 //! the template's definition finds, what the proposal is good for, and where it is wrong.
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::refused_an_image;
 use super::*;
 use std::io::Write as _;
 
 const EMPTY_BASE: &str = "template <class T> struct A {};\n";
 
 /// Clang 22, if the host has it. The judge is Clang 19.
-fn clang22() -> Option<oracle::Subject> {
+pub(super) fn clang22() -> Option<oracle::Subject> {
     let found = oracle::find_subject(&["clang++-22"]);
     if found.is_none() {
         // The test harness does not capture a direct write.
@@ -202,7 +203,7 @@ const NESTED: &str =
 
 /// Known loss (Kiln WP-5523). A known base behind a dependent object, named in a macro
 /// ARGUMENT. The proposal is made for names written in the file only, so the name keeps
-/// `legacy::`: the engine rejects the run, the ladders publish the image with the name as
+/// `legacy::`: the engine keeps the file, the ladders publish the image with the name as
 /// written and `slip verify` does not confirm it, and the ordinary mode keeps the file.
 /// WP-737 is to offer the spelling at a macro site too.
 ///
@@ -248,12 +249,15 @@ fn wp630_known_loss_the_ladders_publish_nothing_for_some_macro_bodies() {
                   int g() { return CALL; }\n};\nint main() { return C<int>{}.g(); }\n";
     for standard in ["c++20", "c++23"] {
         for (mode, options, end) in
-            [("engine", ENGINE, "rejected"), ("ladders", LADDERS, "base_verified")]
+            [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, "base_verified")]
         {
             let tag = format!("macro-lines-{mode}-{standard}");
             let (patch, _, summary) = run(&tag, standard, options, source, "");
             let stop = get_str(&summary, "stop_reason");
             assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+            if mode == "engine" {
+                refused_an_image(&tag, &summary);
+            }
         }
     }
 }
@@ -299,8 +303,8 @@ fn wp630_a_known_base_named_through_a_namespace_alias_moves() {
 
 /// The name reaches its class through a using-directive that is written in `legacy`.
 /// Such a step gives no proposal: whether the directive is there after the move is
-/// another question than what the definition finds. So the engine rejects the program and
-/// the ladders publish nothing.
+/// another question than what the definition finds. So neither the engine nor the ladders
+/// publish anything.
 #[test]
 fn wp630_a_known_base_behind_a_written_using_directive_gets_no_proposal() {
     let declared = "namespace legacy {\nnamespace Z {\nnamespace In {\n\
@@ -311,12 +315,15 @@ fn wp630_a_known_base_behind_a_written_using_directive_gets_no_proposal() {
     ] {
         for standard in ["c++20", "c++23"] {
             for (mode, options, end) in
-                [("engine", ENGINE, "rejected"), ("ladders", LADDERS, "base_verified")]
+                [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, "base_verified")]
             {
                 let tag = format!("through-directive-{carrier}-{mode}-{standard}");
                 let (patch, _, summary) = run(&tag, standard, options, &source, "");
                 let stop = get_str(&summary, "stop_reason");
                 assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+                if mode == "engine" {
+                    refused_an_image(&tag, &summary);
+                }
             }
         }
     }

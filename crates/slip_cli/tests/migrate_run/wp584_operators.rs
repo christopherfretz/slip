@@ -7,6 +7,7 @@
 //! the run refused are checked with Clang.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp636_stays::{Then, first_answer, stays};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -465,11 +466,22 @@ struct Ran {
 }
 
 fn run(tag: &str, standard: &str, programs: &[Program], split: bool) -> Ran {
+    run_within("40", tag, standard, programs, split)
+}
+
+fn run_within(
+    judge_rounds: &str,
+    tag: &str,
+    standard: &str,
+    programs: &[Program],
+    split: bool,
+) -> Ran {
     let root = test_root(&format!("wp584-operators-{tag}-{standard}"));
     let Files { units, main, policy } = files(programs, split);
     let extra: Vec<_> = units.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
     let options = ["--judged-control", "-j", "4"];
-    let summary = run_with_standard(&root, "40", &main, &policy, &extra, &options, standard);
+    let summary =
+        run_with_standard(&root, judge_rounds, &main, &policy, &extra, &options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let before = answer(&root, standard, &sources(&root.join("src"), programs.len()), false);
     assert_eq!(before, (7, String::new()), "{tag}");
@@ -487,8 +499,9 @@ impl Ran {
     }
 
     /// The rows of each rejected reader as `(reason, kind, file)`, by unit.
-    fn rejected(&self) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
-        assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"), "{:?}", self.control());
+    fn rejected(&self, stop: &str) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
+        assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{:?}", self.control());
+        assert!(stays(&self.summary).is_empty(), "{:?}", self.control());
         assert!(self.patch.is_empty(), "{}", self.patch);
         let readers = rows(self.control().get("unpublished").unwrap(), "readers");
         let row = |r| {
@@ -543,15 +556,16 @@ pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
 /// Every reader whose answer changes is rejected by its own row, and Clang
 /// gives the image that the run refused the answers that the row stands for.
 /// A reader whose answer stays rests on the closed world, which the readers
-/// that no longer parse leave open.
+/// that no longer parse leave open. The run has one judgment, so no unit can
+/// stay (WP-636).
 fn refused(standard: &str, programs: &[Program]) {
-    let ran = run("split", standard, programs, true);
+    let ran = run_within("1", "split", standard, programs, true);
     assert_eq!(get_u64(ran.control(), "judgments"), Some(1));
     let same: BTreeSet<_> = (programs.iter().enumerate())
         .filter(|(_, p)| p.row == Pattern { same_answer: true })
         .map(|(i, _)| unit(i))
         .collect();
-    let rejected = ran.rejected();
+    let rejected = ran.rejected("budget_exhausted");
     let not_accepted = if same.is_empty() { 0 } else { rejected.len() as u64 };
     assert_eq!(ran.provisional(), (same.clone(), not_accepted), "{standard}");
     let image = judged_image(&ran.root, &ran.summary);
@@ -597,6 +611,27 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
     refused("c++20", &watch);
 }
 
+/// The image of the first split is refused. The function that lost its class
+/// then stays with it, and that image is published if it is right.
+#[test]
+fn wp636_a_function_stays_with_the_class_that_it_uses() {
+    let mut programs = all();
+    programs.retain(|p| p.name == "equal-none-optional" && p.keep.is_none());
+    assert_eq!(programs.len(), 1);
+    for standard in ["c++20", "c++23"] {
+        let ran = run("stays", standard, &programs, true);
+        let [(units, reason, readers)] = &stays(&ran.summary)[..] else {
+            panic!("{:?}", ran.control())
+        };
+        assert_eq!((*reason, &readers[..]), ("diagnostic", &["u00.cpp"][..]), "{units:?}");
+        let expected = ["legacy::operator==(const legacy::Arg00 &, const legacy::Arg00 &)"];
+        assert_eq!(units[..], expected);
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"));
+        let after = answer(&ran.root, standard, &sources(&ran.root.join("src"), 1), true);
+        assert_eq!(after, (7, String::new()), "{standard}: {}", ran.patch);
+    }
+}
+
 /// The same programs without the member that holds the class back.
 fn moves_together(standard: &str, names: &[&str]) {
     let mut programs = all();
@@ -632,13 +667,25 @@ fn wp584_a_class_that_moves_with_its_functions_is_published() {
 /// A STATED LIMIT, not wanted behaviour. Since C++20 the range forms of
 /// `<algorithm>` and `<iterator>` have substitutions that verify cannot
 /// account for. Every row is one of these, equal before and after. No other
-/// row stands in the way of this image (WP-619).
+/// row stands in the way of this image (WP-619). No edit is the cause, so all
+/// that the reader reads stays, and nothing is left to publish.
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let mut programs = all();
     programs.retain(|p| p.name == "print-conversion");
-    let ran = run("substitution", "c++23", &programs, false);
-    let rejected = ran.rejected();
+    let run = |rounds: u64, mark: &str| {
+        let tag = format!("substitution-{mark}");
+        run_within(&rounds.to_string(), &tag, "c++23", &programs, false)
+    };
+    let then = Then {
+        stop: "base_verified",
+        stays: &["unaccounted substitution/unaccounted: all that u00.cpp reads: \
+            legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
+            legacy::right00()"],
+        value: 7,
+    };
+    let ran = first_answer("c++23", &then, |ran: &Ran| (&ran.root, &ran.summary), run);
+    let rejected = ran.rejected("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
         assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");
