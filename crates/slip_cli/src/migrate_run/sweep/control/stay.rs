@@ -9,7 +9,10 @@ use super::{
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::second::trial;
+use crate::migrate_run::sweep::site;
+use slip_model::edits::Stance;
 use slip_model::migrate::UnitRef;
+use slip_model::{Phase, Shard};
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -84,7 +87,8 @@ impl Projection {
             apart.clear();
         }
         // Then a type that a function which stays is found through, the units
-        // that are named, those around the names, and whole files.
+        // that are named, what a name that no edit can write refers
+        // to, the units around the names, and whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
@@ -106,6 +110,9 @@ impl Projection {
                     doubts.push((reader, true, refusal.movers.clone()));
                 }
             }
+        }
+        if units.is_empty() {
+            units = Self::refused_names(basis, m, rejected, movers);
         }
         if units.is_empty() {
             units.clone_from(&m.around);
@@ -211,6 +218,39 @@ impl Projection {
             function && !stays(&lost.from) && read.contains(&lost.file)
         });
         lost.map(|lost| (lost.from, "adl_reach_lost")).collect()
+    }
+
+    /// What a rejected reader needs to stay for a name that the plan refuses to
+    /// write, at a place that an error or a difference refutes. A refusal names
+    /// all that any use of its text needs: a macro's body has one refusal for
+    /// all its uses. So if it names a unit around the error, only that one is
+    /// taken. Another reader can read the same text and find something else, so
+    /// each reader's own refusal is read. One without a shard refused nothing.
+    fn refused_names(
+        basis: &Basis<'_>,
+        m: &Measured,
+        rejected: &protocol::Readers,
+        movers: &BTreeSet<Digest>,
+    ) -> Units {
+        let shards = rejected.iter().filter_map(|id| {
+            let read =
+                basis.store.read_shard(&basis.plan_id, Phase::Map, basis.round, &Digest(*id));
+            Shard::from_bytes(&read.ok()??).ok()?.edits
+        });
+        let mut named = Units::new();
+        for edits in shards {
+            for c in edits.claims.iter().filter(|c| c.stance == Stance::Refuse) {
+                let at = site(&edits.files[c.file as usize].path, c.lo, c.hi);
+                if m.failures.contains(&at) {
+                    let keys = c.subjects.iter().filter(|key| movers.contains(key));
+                    named.extend(keys.map(|&key| (key, "refused_name")));
+                }
+            }
+        }
+        if named.keys().any(|key| m.around.contains_key(key)) {
+            named.retain(|key, _| m.around.contains_key(key));
+        }
+        named
     }
 
     /// The report of the units that stayed, and of those that could not.
