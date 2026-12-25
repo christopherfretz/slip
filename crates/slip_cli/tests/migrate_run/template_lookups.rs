@@ -268,12 +268,15 @@ impl Ran {
 /// kinds of its findings.
 fn rejected(publication: &Value) -> Vec<(String, Vec<&str>)> {
     let readers = rows(publication, "rejected").iter();
-    readers
+    let mut readers: Vec<_> = readers
         .map(|reader| {
             let Some(Value::Object(found)) = reader.get("findings") else { panic!("{reader:?}") };
             (file(reader), found.iter().map(|(kind, _)| kind.as_str()).collect())
         })
-        .collect()
+        .collect();
+    // The run lists them by an address that has the directory of the test.
+    readers.sort();
+    readers
 }
 
 /// The name of a reader's main file.
