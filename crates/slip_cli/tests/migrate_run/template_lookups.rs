@@ -178,14 +178,14 @@ impl Ran {
         }
     }
 
-    /// The run ends with `stop` and has no patch.
+    /// The run ends with `stop` and has no patch. `base_verified`
+    /// still names the overlay that it verified.
     fn has_no_patch(&self, stop: &str) {
         assert_eq!(self.stop(), stop, "{:?}", self.summary);
         assert!(self.patch.is_empty(), "{}", self.patch);
     }
 
-    /// The same, and it has no overlay. A mode that is not judged keeps the
-    /// one that verify refused.
+    /// The same, and it has no overlay.
     fn withholds(&self, stop: &str) {
         self.has_no_patch(stop);
         assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
@@ -194,7 +194,9 @@ impl Ran {
     /// The engine rejected its first image and named no unit of it that can
     /// stay alone. Every mover that the reader reads stays, and that is all.
     fn rejects(&self) {
-        self.withholds("base_verified");
+        self.has_no_patch("base_verified");
+        let census = self.summary.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(0));
         assert!(!self.refusing().is_empty(), "{:?}", self.summary);
     }
 

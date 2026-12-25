@@ -755,7 +755,7 @@ fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limi
             let ran = program.ran(name, standard, &["--open-world"]);
             match name {
                 // The owned template stays, and no edit is left for its caller.
-                "absent-owned" => ran.withholds("gate_rejected"),
+                "absent-owned" => ran.has_no_patch("gate_rejected"),
                 _ => ran.rejects(),
             }
             assert_eq!(
