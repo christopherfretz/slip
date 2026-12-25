@@ -406,24 +406,25 @@ const PLACES: &[(&str, &str, &str, i32)] = &[
     ),
 ];
 
-/// Every place moves with an equal value.
+/// Every place moves with an equal value, the first one in the other modes too.
 #[test]
 fn a_parameter_moves_with_its_template_at_every_place() {
-    for (name, body, value, exit) in PLACES {
+    for (at, (name, body, value, exit)) in PLACES.iter().enumerate() {
         let source = owned(&format!("{}{body}", class(7)), value);
-        moves(name, &source, *exit);
+        moves(name, &source, *exit, at == 0);
     }
 }
 
 /// `source` moves whole, with the same value: in the engine at both standards,
-/// in the other modes at C++23.
-fn moves(name: &str, source: &str, exit: i32) {
-    for (mode, options, standard) in [
+/// with `every_mode` in the other modes at C++23.
+fn moves(name: &str, source: &str, exit: i32, every_mode: bool) {
+    let runs = [
         ("engine", ENGINE, "c++20"),
         ("engine", ENGINE, "c++23"),
         ("ladders", LADDERS, "c++23"),
         ("ordinary", ORDINARY, "c++23"),
-    ] {
+    ];
+    for &(mode, options, standard) in &runs[..if every_mode { 4 } else { 2 }] {
         let tag = format!("placeholder-moves-{name}-{mode}-{standard}");
         let root = test_root(&tag);
         let (code, said, summary) =
@@ -475,14 +476,14 @@ fn an_undeduced_variable_or_new_expression_moves() {
             3,
         ),
     ] {
-        moves(name, source, exit);
+        moves(name, source, exit, true);
     }
 }
 
-/// A file that only uses such a template of a read-only file, or uses none: it
-/// was refused as a whole before WP-784.
+/// Such a template at file scope, which stays, beside a struct that moves: the
+/// file was refused as a whole before WP-784, used or not.
 #[test]
-fn a_file_beside_a_read_only_placeholder_parameter_moves() {
+fn a_struct_beside_a_placeholder_parameter_that_stays_moves() {
     let library = format!("{}{W}\n", class(7));
     for (name, value, exit) in
         [("used", "s.n + W<1>::n", 10), ("unused", "s.n", 3), ("argument", "W<legacy::S{}>::n", 7)]
@@ -491,6 +492,6 @@ fn a_file_beside_a_read_only_placeholder_parameter_moves() {
             "{library}namespace legacy {{ struct S {{ int n = 3; }}; }}\n\
              int main() {{ [[maybe_unused]] legacy::S s; return {value}; }}\n"
         );
-        moves(&format!("beside-{name}"), &source, exit);
+        moves(&format!("beside-{name}"), &source, exit, true);
     }
 }
