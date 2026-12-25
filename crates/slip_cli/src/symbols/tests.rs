@@ -19,7 +19,7 @@ fn published(symbols: &[(u8, &str, bool)], more: &[u8]) -> Vec<SymbolRow> {
     let symbols: Vec<Symbol> =
         symbols.iter().map(|(n, s, always)| Symbol { row: row(*n, s), always: *always }).collect();
     let more = more.iter().map(|n| key(*n)).collect();
-    let id = publish(&store, b"m.cpp", &symbols, &more).unwrap();
+    let id = publish(&store, b"/m.cpp", &symbols, &more).unwrap();
     let blob = FactBlob::from_bytes(&store.read_blob(&id).unwrap().unwrap()).unwrap();
     SymbolRow::read(blob.row(FACT_KIND_SYMBOLS).unwrap()).unwrap()
 }
