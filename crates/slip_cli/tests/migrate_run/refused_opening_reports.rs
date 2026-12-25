@@ -116,6 +116,37 @@ fn limit_one_refused_header_moves_only_in_the_ordinary_mode() {
     }
 }
 
+/// Six functions stay in an opening that cannot be cut, and nothing uses them.
+/// The three modes publish the same patch.
+#[test]
+fn the_three_modes_can_agree_beside_a_refused_opening() {
+    let six: Vec<_> = (1..=6).map(|i| format!("struct T{i} {{ int a = 1; }};\n")).collect();
+    let puts = (1..=6).map(|i| format!("inline int put(const T{i} &) {{ return {i}; }}\n"));
+    let mut files = header(&[FN, &puts.collect::<String>()].concat(), true);
+    let kind = "#include \"kind.h\"\n";
+    files[0].1 = files[0].1.replace(kind, &format!("{kind}#include \"frag.h\"\n"));
+    let frag = format!("#pragma once\nnamespace legacy {{\n{}}}\n", six.concat());
+    let main = "int main() { return legacy::T1{}.a + 2; }\n";
+    files.extend([("frag.h", frag), main_file(&["a.h"], main)]);
+    let gcc = gcc("a refused opening with a function for each type");
+    for standard in STANDARDS {
+        let patches = [ENGINE, LADDERS, ORDINARY].map(|mode| {
+            let ran = run("agree", &files, standard, mode, gcc.as_slice());
+            // The ordinary mode has no report of its places.
+            if mode != ORDINARY {
+                assert_eq!(ran.refused(), ["a.h"], "{standard} {mode:?}");
+            }
+            let changed = ["a.h", "frag.h", "kind.h", "m.cpp"];
+            assert_eq!(ran.published(&files), changed, "{standard} {mode:?}");
+            let census = ran.summary.get("stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(7), "{standard} {mode:?}");
+            let overlay = get_str(&ran.summary, "overlay").unwrap();
+            changed.map(|name| ran.text(overlay, name))
+        });
+        assert!(patches.iter().all(|patch| *patch == patches[0]), "{standard}: {patches:?}");
+    }
+}
+
 /// STATED LIMIT. A template of the dependency calls `==` for `Mask` and for
 /// `Other`, and the refused opening defines both. `Mask` stays before the
 /// first image and its operator does not, so that image is rejected. The
