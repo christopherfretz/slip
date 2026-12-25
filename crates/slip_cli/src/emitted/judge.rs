@@ -168,31 +168,29 @@ fn named_by(command: &Command) -> Named {
     (argv0, relative.then(|| directory.to_owned()))
 }
 
-/// Why `other`, which stands in for the compiler written `written`, may not
-/// be the same: an error if it is another family or major version than
-/// `own`, or than the name says; and whether nothing says that it is not.
+/// Whether `other`, which stands in for the compiler written `written`, may
+/// be another one, for nothing says that it is not. An error is why it is
+/// another: its family or major version is not that of `own`, or, if there is
+/// none, not what the name says.
 fn stands_in(written: &str, own: Option<&Compiler>, other: &Compiler) -> Result<bool, String> {
-    if let Some(own) = own {
-        let family = own.family != other.family
-            || own.family.is_none() && own.version != other.version && own.program != other.program;
-        let what = match (family, own.major() != other.major()) {
-            (true, _) if own.family.is_some() || other.family.is_some() => "another compiler",
-            (_, true) => "another major version",
-            _ => return Ok(false),
-        };
-        return Err(format!(
-            "{what} than {} ({} and {})",
-            own.program.display(),
-            other.version,
-            own.version
-        ));
-    }
-    let (family, major) = said_by_name(written.as_bytes());
-    let other_family = family.is_some_and(|family| other.family != Some(family));
-    if other_family || major.is_some_and(|major| other.major() != Some(major)) {
-        return Err(format!("the name says another compiler than {}", other.version));
-    }
-    Ok(family.is_none() || major.is_none())
+    let Some(own) = own else {
+        let (family, major) = said_by_name(written.as_bytes());
+        if family.is_some_and(|family| other.family != Some(family))
+            || major.is_some_and(|major| other.major() != Some(major))
+        {
+            return Err(format!("the name says another compiler than {}", other.version));
+        }
+        return Ok(family.is_none() || major.is_none());
+    };
+    let what = if own.family != other.family {
+        "another compiler"
+    } else if own.major() != other.major() {
+        "another major version"
+    } else {
+        // Of a family that nobody knows, only the same line is the same.
+        return Ok(own.family.is_none() && own.version != other.version);
+    };
+    Err(format!("{what} than {} ({} and {})", own.program.display(), other.version, own.version))
 }
 
 /// Looks up the programs of `commands`. An error is what the user has to
