@@ -1,0 +1,178 @@
+//! Where a row happened (WP-799, `spec/model.md` §8.15): what holds the
+//! places of a unit, and why they are not known.
+//!
+//! A snippet is parsed without the front end's record of uses, so a function
+//! that is compiled only where it is used is not classed here. The classes of
+//! such functions are tested on whole runs (`slip_cli`,
+//! `migrate_run/differing_rows.rs`).
+
+mod common;
+
+use slip_digest::trace::trace_with_sites;
+use slip_digest::{Detail, Input, Options, ReadOnly};
+use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+use slip_model::Digest;
+use slip_model::differing::{HolderKind, RowSites};
+use slip_model::keys::RuleTable;
+
+/// The sites of every unit of `text` whose name `wanted` holds of, with its
+/// name, and the names of the units of the holders.
+fn sites(
+    text: &str,
+    wanted: impl Fn(&str) -> bool + Send + Sync,
+) -> Vec<(String, RowSites, Vec<String>)> {
+    let files = [("m.cpp", text)];
+    let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++23" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let (ast, sm) = (p.ast, p.sm);
+        common::on_walk_stack(|| {
+            let path = |_| b"m.cpp".to_vec();
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
+            let rules = RuleTable::empty();
+            let options = Options {
+                rules: &rules,
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                tokens: &[],
+                owned_lists: false,
+            };
+            let names = slip_digest::digest(&input, &options).names;
+            let name = |key: &Digest| {
+                names.iter().find(|(k, _)| k == key).map_or("<unnamed>", |(_, n)| n).to_owned()
+            };
+            let mut keys: Vec<Digest> =
+                names.iter().filter(|(_, n)| wanted(n)).map(|(k, _)| *k).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            assert!(!keys.is_empty(), "{names:?}");
+            let run = trace_with_sites(&input, &options, &[], &keys);
+            let found = run.sites.into_iter().map(|(key, sites)| {
+                let holders = sites.holders.iter().flat_map(|h| &h.units).map(name).collect();
+                (name(&key), sites, holders)
+            });
+            found.collect()
+        })
+    })
+    .expect("the snippet parses")
+}
+
+/// The one substitution unit of `text` whose name has `part`: the holders'
+/// kinds, lines and units, whether there can be further places, and why they
+/// are not known.
+fn one(text: &str, part: &str) -> (Vec<(HolderKind, u64, String)>, bool, String) {
+    let found = sites(text, |n| n.starts_with("bindings in") && n.contains(part));
+    let [(_, sites, names)] = &found[..] else { panic!("{part}: {found:?}") };
+    let holders = sites.holders.iter().zip(names);
+    let holders = holders.map(|(h, n)| (h.kind, h.line, n.clone())).collect();
+    (holders, sites.further, sites.unknown.clone())
+}
+
+/// The specialization of `P` matches where `T() % 1` is an expression.
+const P: &str = "struct W {}; int operator%(W, int);
+template <class T, class = void> struct P { static constexpr int v = 5; };
+template <class T> struct P<T, decltype(void(T() % 1))> { static constexpr int v = 11; };
+";
+
+/// The match of `P` in `text`, which begins on line 4.
+fn matched(text: &str) -> (Vec<(HolderKind, u64, String)>, bool, String) {
+    one(&format!("{P}{text}\n"), "the match of P<type-parameter-0-0, decltype")
+}
+
+/// The functions and classes that hold the places, each once.
+#[test]
+fn a_match_happens_where_the_specialization_is_named() {
+    let f = |line, name: &str| (HolderKind::Compiled, line, name.to_owned());
+    assert_eq!(matched("int f() { return P<W>::v; }"), (vec![f(4, "f()")], true, String::new()));
+    // The second use is found again, not matched again, and has a place too.
+    let two = matched("int f() { return sizeof(P<W>) + P<W>::v; }\nint g() { return P<W>::v; }");
+    let mut holders = two.0;
+    holders.sort_by_key(|h| h.1);
+    assert_eq!(holders, [f(4, "f()"), f(5, "g()")]);
+    // Every call of it is evaluated by the compiler.
+    let (holders, ..) = matched("consteval int f() { return P<W>::v; }");
+    assert_eq!(holders, [(HolderKind::NotCompiled, 4, "f()".to_owned())]);
+    let text =
+        "template <class T> struct C { char a[P<T>::v]; };\nint f(C<W> *c) { return sizeof *c; }";
+    let (holders, _, why) = matched(text);
+    assert_eq!(why, "");
+    assert!(holders.iter().all(|(kind, line, _)| (*kind, *line) == (HolderKind::Class, 4)));
+    assert!(holders.iter().any(|(_, _, name)| name.starts_with("C<W>")), "{holders:?}");
+}
+
+/// A place that is no function and no class of a template is not known, and
+/// neither is one in a function that is compiled only where it is used, when
+/// the uses are not recorded.
+#[test]
+fn a_place_that_is_not_known_says_why() {
+    for (text, why) in [
+        ("const int n = P<W>::v;", "place/variable"),
+        (
+            "template <class T> struct C { static constexpr int n = P<T>::v; };\nint f() { return C<W>::n; }",
+            "place/variable",
+        ),
+        ("struct N { char c[P<W>::v]; };", "place/namespace"),
+        ("static int f() { return P<W>::v; }", "use/unknown"),
+        ("template <class T> int f(T) { return P<W>::v; }", "use/unknown"),
+        ("int f() { return [] { return P<W>::v; }(); }", "use/unknown"),
+    ] {
+        assert_eq!(matched(text), (Vec::new(), true, why.to_owned()), "{text}");
+    }
+}
+
+/// Another row's place is its own entity, and that of a template is the
+/// function that it declares.
+#[test]
+fn a_row_of_an_entity_happened_in_it() {
+    let text = "template <class T> int t(T) { return 1; }\nint f() { return 1; }\n";
+    let found = sites(text, |n| n == "f()" || n.starts_with("template <class> int t("));
+    assert_eq!(found.len(), 2, "{found:?}");
+    for (name, sites, _) in found {
+        assert!(!sites.further, "{name}");
+        let why = if name == "f()" { "" } else { "use/unknown" };
+        assert_eq!(sites.unknown, why, "{name}");
+    }
+}
+
+/// THE condition for places that the front end does not record: a match of a
+/// partial specialization on the chain of places. A deduction in an ordinary
+/// function has none.
+#[test]
+fn a_match_of_a_partial_specialization_can_have_further_places() {
+    // `put(Out, K)` is a candidate and fails: `K` has no `+`.
+    let put = "namespace o { struct Os {}; template <class T> int put(Os, const T &); }
+namespace n { struct Out {}; struct K {};
+template <class T, class = decltype(T() + 1)> int put(Out, T); }
+";
+    let deduced = |uses: &str| one(&format!("{put}{uses}\n"), "deduction of");
+    // The place is another match, whose place is `f`.
+    let chain = "template <class T, class = void> struct R { static constexpr int v = 0; };
+template <class T> struct R<T, decltype(void(put(o::Os(), T())))> { static constexpr int v = 1; };
+int f() { return R<n::K>::v; }";
+    let in_f = |line| vec![(HolderKind::Compiled, line, "f()".to_owned())];
+    assert_eq!(deduced(chain), (in_f(6), true, String::new()));
+    let plain = "int f() { return put(o::Os(), n::K()); }";
+    assert_eq!(deduced(plain), (in_f(4), false, String::new()));
+}
+
+/// A deduction against `P<T *> &` needs the match of `P<int *>`. The front end
+/// lists the function that names the specialization, also through the type of
+/// its parameter.
+#[test]
+fn a_deduction_against_a_specialization() {
+    let text = "template <class T> struct P<T *, void> { };
+template <class T> int d(const P<T *> &) { return 1; }
+int f(P<int *> &s) { return d(s); }
+int g() { P<int *> s; return sizeof s; }
+";
+    let (mut holders, further, why) = one(&format!("{P}{text}"), "P<type-parameter-0-0 *, void>");
+    holders.sort_by_key(|h| h.1);
+    let f = |line, name: &str| (HolderKind::Compiled, line, name.to_owned());
+    assert_eq!((holders, further, &*why), (vec![f(6, "f(P<int *> &)"), f(7, "g()")], true, ""));
+}

@@ -3492,6 +3492,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/differing_rows.rs"]
+mod differing_rows;
 #[path = "migrate_run/emitted_ends.rs"]
 mod emitted_ends;
 #[path = "migrate_run/emitted_images.rs"]

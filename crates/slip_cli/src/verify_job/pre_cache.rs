@@ -302,6 +302,8 @@ mod tests {
                 |unit, _| {
                     assert_eq!(unit.pp_record().is_some(), opts.pp_record);
                     assert_eq!(unit.ast().decl_extents.is_on(), ladder);
+                    // From the snapshot as well as from the parse.
+                    assert_eq!(unit.ast().odr_uses.is_on(), ladder);
                     if ladder {
                         assert!(unit.ast().decl_extents.iter().next().is_some());
                     }
@@ -586,6 +588,7 @@ mod tests {
         // exercise the latter check independently of the former.
         let mut ladder = opts;
         ladder.decl_extents_only = true;
+        ladder.odr_uses = true;
         let ladder_id = f.recording_id(ladder, true);
         assert_ne!(id, ladder_id);
         assert_eq!(

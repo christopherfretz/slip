@@ -203,6 +203,8 @@ impl Reader<'_, '_> {
     /// What declaration `d` is as the holder of a place at `loc`.
     fn holder(&self, d: DeclId, loc: Loc) -> Result<RowHolder, &'static str> {
         let ast = self.w.ast;
+        // A template is no function; what it declares is.
+        let d = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
         let kind = ast.decls.get(d).kind();
         let function = if kind.is_function() { Some(d) } else { enclosing_function(ast, d) };
         let (kind, units) = if let Some(f) = function {

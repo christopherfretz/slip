@@ -17,14 +17,14 @@ const NOTHING: &str = "the compiler emits nothing that is written with a moved n
 const OTHER: &str = "the compiler emits something else";
 
 /// Files under `src`; `m.cpp` is the program, and `dep` is read-only.
-struct Case {
+pub(super) struct Case {
     tag: String,
     policy: &'static str,
     files: Vec<(&'static str, String)>,
 }
 
 impl Case {
-    fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
+    pub fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
         let files = files.iter().map(|&(path, text)| (path, text.to_owned())).collect();
         Self { tag: tag.to_owned(), policy: "", files }
     }
@@ -33,7 +33,7 @@ impl Case {
         &self.files.iter().find(|(path, _)| *path == name).unwrap().1
     }
 
-    fn run(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ran {
+    pub fn run(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ran {
         self.run_with(compiler, standard, options, "\"-c\"")
     }
 
@@ -78,7 +78,12 @@ fn value(compiler: &Compiler, standard: &str, tree: &Path, level: &str) -> i32 {
 
 /// The image is published, and the program returns `values` before and after.
 /// The result has the directory of each.
-fn moved(ran: &Ran, compiler: &Compiler, standard: &str, values: [i32; 2]) -> [PathBuf; 2] {
+pub(super) fn moved(
+    ran: &Ran,
+    compiler: &Compiler,
+    standard: &str,
+    values: [i32; 2],
+) -> [PathBuf; 2] {
     assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
     assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.patch);
     let trees = ["src", "image"].map(|dir| ran.root.join(dir));
@@ -119,7 +124,7 @@ fn decided(ran: &Ran) {
 
 /// Nothing is published, and the report says why the comparison does not
 /// decide `m.cpp`, and that no option does.
-fn left_open(ran: &Ran, why: &str) {
+pub(super) fn left_open(ran: &Ran, why: &str) {
     left_out(ran, why);
     let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
     assert_eq!(get_field(reader, "release"), Some(&Value::Null), "{}", ran.at);
@@ -168,7 +173,7 @@ fn array(name: &str) -> Case {
     asking("array", name, G, VALUES, rest)
 }
 
-fn compilers() -> Vec<Compiler> {
+pub(super) fn compilers() -> Vec<Compiler> {
     let mut all = gccs("rows that verify cannot decide");
     all.push(clang());
     all
@@ -359,7 +364,7 @@ int b() { return legacy::V().v; }
 }
 
 /// Nothing is published, as the comparison refused `m.cpp`.
-fn left_out(ran: &Ran, why: &str) {
+pub(super) fn left_out(ran: &Ran, why: &str) {
     assert_eq!(ran.patch, "", "{}", ran.at);
     let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
     let reason = get_str(reader, "reason").unwrap();

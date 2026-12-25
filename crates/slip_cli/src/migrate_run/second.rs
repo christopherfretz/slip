@@ -874,6 +874,7 @@ fn undecided_json(undecided: &Undecided) -> Value {
     let causes = causes.iter().map(|(cause, n)| (cause.clone(), json_u64(*n)));
     json_obj(vec![
         ("rows", json_u64(rows.rows())),
+        ("equal", json_u64(rows.equal)),
         ("differing", Value::Array(rows.differing.iter().map(rows::json).collect())),
         ("causes", Value::Object(causes.collect())),
         ("accepted", Value::Bool(open.is_none())),
