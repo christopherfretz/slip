@@ -1879,6 +1879,62 @@ fn an_alias_named_only_in_an_unexpanded_macro_is_accepted_without_what_it_reache
     alias_without_what_it_reached("macro", text, "7", false);
 }
 
+/// An alias is accepted where something of the namespace it named is at the new one, or where
+/// that namespace has nothing anywhere. It keeps its finding where all of it stays, also where
+/// the destination has names of its own there. No program uses the alias, so each returns 7.
+#[test]
+fn an_alias_keeps_its_finding_where_nothing_of_its_target_has_arrived() {
+    let (k, z) = ("constexpr int k(int) { return 7; }", "struct Z {};");
+    let own = "namespace fresh { constexpr int w(int) { return 50; } }";
+    let same = "namespace fresh { constexpr int k(int) { return 50; } }";
+    let part = "namespace old { struct D {}; }";
+    let both = format!("{part} {own}");
+    let old = format!("namespace old {{ {k} {z} }}");
+    let stays = format!("{old} namespace fresh {{ }}");
+    let some = format!("namespace old {{ {k} }} namespace fresh {{ {z} }}");
+    let some_inside = format!("namespace old {{ {k} }} namespace fresh::n {{ {z} }}");
+    let inside = format!("namespace old {{ {k} namespace n {{ {z} }} }}");
+    let (empty, moved) = ("namespace old { }", "namespace fresh { }");
+    for (tag, dep, before, after, accepted) in [
+        ("empty", "", &*old, &*stays, false),
+        ("dest", own, &old, &stays, false),
+        ("dest-same-name", same, &old, &stays, false),
+        ("part-dest", &both, &old, &stays, false),
+        ("arrived", "", &old, &some, true),
+        ("arrived-dest", own, &old, &some, true),
+        ("arrived-inside", own, &inside, &some_inside, true),
+        ("nowhere", "", empty, moved, true),
+        ("nowhere-part", part, empty, moved, true),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let f = Fixture::new(&format!("alias-arrived-{tag}-{standard}"));
+            f.both("dep/d.h", &format!("{dep}\n"));
+            let program = |openings: &str, name: &str| {
+                format!(
+                    "#include \"dep/d.h\"\n{openings}\nnamespace L = {name};\n\
+                     int u() {{ return 7; }}\n"
+                )
+            };
+            f.write("s/u0.cpp", &program(before, "old"));
+            f.write("post/u0.cpp", &program(after, "fresh"));
+            f.db_std(&["u0.cpp"], standard);
+            let plan = f.parse();
+            let mut s = Vec::new();
+            let image = image(&f, &mut s);
+            f.write("t.txt", "relocate old => :: fresh\n");
+            let mut extra = image.clone();
+            extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+            let out = declare(&f, &plan, "t.txt", &extra);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            let mut with = image.clone();
+            with.extend(["--declared", "d.decl"]);
+            let (out, report) = f.verify_report(&plan, &with);
+            let right = str_at(&report, "verdict") == "verified" || by_outcome(&report);
+            assert_eq!(right, accepted, "{tag} {standard}: {out:?} {:?}", groups(&report));
+        }
+    }
+}
+
 // WP-143 Fix Round 1 (MF1 + SF2):
 // 1. C7 in O1: pre has both `using namespace legacy;` and `using namespace acme;`;
 //    post keeps `using namespace acme;` (with alternate `legacy`). Neither written

@@ -587,6 +587,120 @@ int main() { return other::g() * 10 + g(); }
     }
 }
 
+/// Migrates two units that read the alias in `al.inc` below another namespace, `first` in
+/// `m.cpp` and `second` in `b.cpp`. `ends` has for each mode how the run ends, what moves, and
+/// what stays (an ordinary run has only the count).
+#[track_caller]
+fn one_alias_line_below_two_namespaces(
+    tag: &str,
+    header: &str,
+    alias: &str,
+    (first, second): ([&str; 3], [&str; 3]),
+    policy: &str,
+    ends: [(&[&str], &str, u64, &[&str]); 3],
+) {
+    let line = format!("{alias}\ninline int u() {{ return L::f(); }}\n");
+    let unit = |[open, close, value]: [&str; 3], name: &str, or: &str| {
+        format!(
+            "#include \"h.h\"\n{open}\n#include \"al.inc\"\n{close}\nint t();\n\
+             int {name}() {{ return {value}{or}; }}\n"
+        )
+    };
+    let main = unit(first, "main", " == 7 ? t() : 1");
+    let files = [("h.h", header), ("al.inc", &*line), ("b.cpp", &unit(second, "t", ""))];
+    for (options, end, movers, stay) in ends {
+        for standard in STANDARDS {
+            let tag = format!("alias-{tag}-{standard}{}", options.concat());
+            let run = migrate_at(standard, &tag, &main, &files, policy, options, None);
+            assert_eq!(run.code, 7, "{tag}");
+            assert_eq!(get_str(&run.summary, "stop_reason"), Some(end), "{tag}: {}", run.patch);
+            let census = run.summary.get("stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {}", run.patch);
+            assert_eq!(run.patch.is_empty(), movers == 0, "{tag}");
+            if !stay.is_empty() {
+                assert_eq!(held(&run), stay, "{tag}");
+            }
+        }
+    }
+}
+
+/// One line is an alias of what moves in one unit and of what stays in the other. An image
+/// with both aliases at the new namespace has a wrong use in the first unit. In the second one
+/// only the alias is wrong, and nothing it named has arrived. That finding tells the ladders
+/// which side to leave.
+#[test]
+fn one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest() {
+    let header = "#pragma once
+namespace legacy { namespace in { inline int f() { return 7; } }
+namespace sub { namespace in { inline int f() { return 7; } } } }
+";
+    let stay: &[&str] = &["legacy::sub::u()", "legacy::sub::in::f()", "legacy::sub::L"];
+    one_alias_line_below_two_namespaces(
+        "one-stays",
+        header,
+        "namespace L = in;",
+        (
+            ["namespace legacy {", "}", "legacy::u()"],
+            ["namespace legacy { namespace sub {", "} }", "legacy::sub::u()"],
+        ),
+        "stay legacy::sub::in::f()\n",
+        [
+            (JUDGED, "rejected", 0, &[]),
+            (LADDERS, "refusal_free", 3, stay),
+            (&[], "refusal_free", 3, &[]),
+        ],
+    );
+}
+
+const OTHER: &str = "#pragma once
+namespace legacy { namespace in { inline int f() { return 7; } }
+namespace sub { namespace in { inline int f() { return 7; } } } }
+namespace app { namespace legacy { namespace in { inline int f() { return 7; } } } }
+";
+const TARGET: &str = "namespace L = legacy::in;";
+
+/// The line names another namespace in the second unit, which does not move at all. The site
+/// ladders leave `f`. A STATED LIMIT, not wanted behaviour: the ordinary mode moves nothing.
+#[test]
+fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
+    let moved: &[&str] = &["legacy::in::f()"];
+    one_alias_line_below_two_namespaces(
+        "other-outside",
+        OTHER,
+        TARGET,
+        (["namespace one {", "}", "one::u()"], ["namespace app {", "}", "app::u()"]),
+        "",
+        [
+            (JUDGED, "rejected", 0, &[]),
+            (LADDERS, "refusal_free", 1, moved),
+            (&[], "base_verified", 0, &[]),
+        ],
+    );
+}
+
+/// The same with both openings in one unit: the site ladders leave `f` too.
+#[test]
+fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
+    let main = "#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\nnamespace app {\n\
+                #include \"al.inc\"\n}\nint main() { return one::u() == 7 ? app::u() : 1; }\n";
+    let line = format!("{TARGET}\ninline int u() {{ return L::f(); }}\n");
+    for standard in STANDARDS {
+        for (options, end) in
+            [(JUDGED, "rejected"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
+        {
+            let tag = format!("alias-two-openings-{standard}{}", options.concat());
+            let files = [("h.h", OTHER), ("al.inc", &*line)];
+            let run = migrate_at(standard, &tag, main, &files, "", options, None);
+            assert_eq!(run.code, 7, "{tag}");
+            assert_eq!(get_str(&run.summary, "stop_reason"), Some(end), "{tag}: {}", run.patch);
+            if end == "refusal_free" {
+                assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
+                assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);
+            }
+        }
+    }
+}
+
 /// A STATED LIMIT, not wanted behaviour. The new namespace is not declared before the
 /// alias. The site ladders keep one unit, so that the alias still has its old target. The
 /// judged control never keeps a unit, and publishes nothing.

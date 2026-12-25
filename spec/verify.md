@@ -2355,6 +2355,13 @@ The observer is **verified** when there is no finding.
      and only another entity moved to the namespace it now names. No value
      differs.
 
+     It is not accepted where nothing has arrived: the owned part of the
+     namespace it named is all in namespaces it does not name now. Names
+     that a dependency has in the new one do not count, and neither does
+     its part of the old one. Where an owned part is in no namespace of the
+     translation unit, there is nothing to compare with, and the digest
+     alone decides.
+
      An alias at block scope has no unit and is not cleared here: what is
      written through it is in the digest of its function or template.
      Section 49 lists the alias as a pair with

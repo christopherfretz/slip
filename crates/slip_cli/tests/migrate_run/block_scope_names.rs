@@ -1031,10 +1031,8 @@ fn lost_move_of_a_directive_into_a_dependency_s_namespace() {
     }
 }
 
-/// An alias is lost beside the dependency too. It is lost without one as
-/// well, for another reason: a run does not retarget an alias of the
-/// namespace that moves
-/// (`wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination`).
+/// An alias in the block is lost beside the dependency too. Without one it moves
+/// (`wp630_a_block_scope_alias_of_a_whole_moving_namespace_moves_with_it`).
 #[test]
 fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
     for (tag, rest) in [
