@@ -49,7 +49,7 @@ impl Row {
 /// Those of the run, and what their compilers said once.
 #[derive(Debug, Default)]
 pub(super) struct Rows {
-    rows: Vec<Row>,
+    commands: Vec<Row>,
     processes: u64,
     seconds: f64,
 }
@@ -136,7 +136,7 @@ impl Rows {
                 released: false,
             }
         });
-        let rows = Self { rows: rows.collect(), processes, seconds };
+        let rows = Self { commands: rows.collect(), processes, seconds };
         let _ = writeln!(err, "slip: {}", rows.line());
         for (compiler, group) in rows.silent(|_| true) {
             let _ = writeln!(
@@ -157,14 +157,15 @@ impl Rows {
         ids: &BTreeSet<Digest>,
         compilers: &BTreeSet<Vec<u8>>,
     ) -> Result<(), String> {
-        let named = |given: &&Vec<u8>| self.rows.iter().any(|r| r.compiler.as_bytes() == **given);
+        let named =
+            |given: &&Vec<u8>| self.commands.iter().any(|r| r.compiler.as_bytes() == **given);
         if let Some(given) = compilers.iter().find(|given| !named(given)) {
             return Err(format!(
                 "--allow-not-asked: the front end takes every command of `{}`",
                 String::from_utf8_lossy(given)
             ));
         }
-        for row in &mut self.rows {
+        for row in &mut self.commands {
             let group =
                 matches!(row.said, Asked::Silent(_)) && compilers.contains(row.compiler.as_bytes());
             row.released = group || row.id.is_some_and(|id| ids.contains(&id));
@@ -174,7 +175,7 @@ impl Rows {
 
     /// How many of the commands compile `main`.
     pub fn of_main(&self, main: &str) -> usize {
-        self.rows.iter().filter(|row| row.main == main).count()
+        self.commands.iter().filter(|row| row.main == main).count()
     }
 
     /// What holds an image that changes `changed`, released or not.
@@ -182,7 +183,7 @@ impl Rows {
         if changed.is_empty() {
             return Vec::new();
         }
-        let held = self.rows.iter().enumerate().filter_map(|(at, row)| match &row.said {
+        let held = self.commands.iter().enumerate().filter_map(|(at, row)| match &row.said {
             Asked::Reads(_) => Some((at, Some(row.reads(changed.keys())?.to_owned()))),
             Asked::Silent(_) | Asked::NotCompiled => Some((at, None)),
         });
@@ -192,7 +193,7 @@ impl Rows {
     /// Whether `held` lets an image pass: each of them is released.
     pub fn passes(&self, held: &[Held]) -> bool {
         held.iter().all(|(at, _)| {
-            self.rows
+            self.commands
                 .get(*at)
                 .is_some_and(|row| row.released || matches!(row.said, Asked::NotCompiled))
         })
@@ -200,7 +201,7 @@ impl Rows {
 
     fn silent(&self, which: impl Fn(&Row) -> bool) -> BTreeMap<&str, Silent<'_>> {
         let mut groups: BTreeMap<&str, Silent<'_>> = BTreeMap::new();
-        for row in self.rows.iter().filter(|row| which(row)) {
+        for row in self.commands.iter().filter(|row| which(row)) {
             if let Asked::Silent(why) = &row.said {
                 let group = groups.entry(&row.compiler).or_insert(Silent {
                     commands: 0,
@@ -214,12 +215,12 @@ impl Rows {
     }
 
     fn line(&self) -> String {
-        let not = self.rows.iter().filter(|r| !matches!(r.said, Asked::Reads(_))).count();
+        let not = self.commands.iter().filter(|r| !matches!(r.said, Asked::Reads(_))).count();
         format!(
             "the front end does not take {} command(s) of the database: the compiler says of {} \
              which files it reads, not of {not}; {} process(es), {:.1} s",
-            self.rows.len(),
-            self.rows.len() - not,
+            self.commands.len(),
+            self.commands.len() - not,
             self.processes,
             self.seconds
         )
@@ -234,7 +235,7 @@ impl Rows {
             let only = same + self.of_main(&row.main) == 1;
             row.id.filter(|_| !only).map_or(row.main.clone(), |id| id.to_string())
         };
-        let open = |at: &usize| self.rows.get(*at).filter(|row| !row.released);
+        let open = |at: &usize| self.commands.get(*at).filter(|row| !row.released);
         let mut lines: Vec<String> = held
             .iter()
             .filter_map(|(at, file)| {
@@ -268,7 +269,7 @@ impl Rows {
     pub fn not_confirmed(&self, held: &[Held], compilers: &BTreeSet<Vec<u8>>) -> Vec<String> {
         let mut mains: BTreeMap<&str, u64> = BTreeMap::new();
         let mut groups: BTreeMap<&str, u64> = BTreeMap::new();
-        for row in held.iter().filter_map(|(at, _)| self.rows.get(*at)).filter(|r| r.released) {
+        for row in held.iter().filter_map(|(at, _)| self.commands.get(*at)).filter(|r| r.released) {
             let group =
                 matches!(row.said, Asked::Silent(_)) && compilers.contains(row.compiler.as_bytes());
             let (to, name) =
@@ -286,7 +287,7 @@ impl Rows {
 
     /// The compilers of `held` that are not on the machine, one per command.
     pub fn not_compiled<'a>(&'a self, held: &'a [Held]) -> impl Iterator<Item = &'a str> {
-        let rows = held.iter().filter_map(|(at, _)| self.rows.get(*at));
+        let rows = held.iter().filter_map(|(at, _)| self.commands.get(*at));
         rows.filter(|row| row.said == Asked::NotCompiled).map(|row| row.compiler.as_str())
     }
 
@@ -295,7 +296,7 @@ impl Rows {
     pub fn json(&self, held: &[Held]) -> Value {
         let text = |s: &str| Value::Str(s.to_owned());
         let reads = held.iter().filter_map(|(at, file)| {
-            let (row, file) = (self.rows.get(*at)?, file.as_ref()?);
+            let (row, file) = (self.commands.get(*at)?, file.as_ref()?);
             Some(json_obj(vec![
                 ("observer", row.id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
                 ("main", text(&row.main)),
@@ -306,7 +307,7 @@ impl Rows {
         });
         let groups = self.silent(|_| true).into_iter().map(|(compiler, group)| {
             let of = |row: &&Row| row.compiler == compiler && matches!(row.said, Asked::Silent(_));
-            let rows = self.rows.iter().filter(of);
+            let rows = self.commands.iter().filter(of);
             json_obj(vec![
                 ("compiler", text(compiler)),
                 ("commands", json_u64(group.commands)),
@@ -316,7 +317,7 @@ impl Rows {
             ])
         });
         json_obj(vec![
-            ("commands", json_u64(self.rows.len() as u64)),
+            ("commands", json_u64(self.commands.len() as u64)),
             ("processes", json_u64(self.processes)),
             ("seconds", Value::Float(self.seconds)),
             ("read_changed", Value::Array(reads.collect())),
@@ -326,7 +327,7 @@ impl Rows {
 
     /// The line of the output, if there is any such command.
     pub fn output(&self) -> Option<String> {
-        (!self.rows.is_empty()).then(|| self.line())
+        (!self.commands.is_empty()).then(|| self.line())
     }
 }
 

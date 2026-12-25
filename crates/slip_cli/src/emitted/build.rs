@@ -55,9 +55,9 @@ pub(super) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
     let (name, version) = version.map_or((name, None), |(name, version)| (name, Some(version)));
     let is =
         |tool: &&str| name.strip_suffix(*tool).is_some_and(|p| p.is_empty() || p.ends_with('-'));
-    let family = if ["clang", "clang++"].iter().any(|tool| is(&tool)) {
+    let family = if ["clang", "clang++"].iter().any(&is) {
         Some(Family::Clang)
-    } else if ["gcc", "g++", "gfortran"].iter().any(|tool| is(&tool)) {
+    } else if ["gcc", "g++", "gfortran"].iter().any(is) {
         Some(Family::Gcc)
     } else {
         None
