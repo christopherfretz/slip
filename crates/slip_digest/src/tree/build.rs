@@ -3525,7 +3525,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 s.indeterminate(Cause::Unsupported("ExprKind/UnresolvedMemberExpr"));
             }
             ExprKind::CXXReflectExpr => {
-                s.indeterminate(Cause::Unsupported("ExprKind/CXXReflectExpr"));
+                crate::value::write_reflect_expr(self.w, &mut s, e);
             }
             ExprKind::CXXSpliceExpr => {
                 s.indeterminate(Cause::Unsupported("ExprKind/CXXSpliceExpr"));

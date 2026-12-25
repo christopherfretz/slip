@@ -51,9 +51,12 @@ use slip_kiln::kiln::ast::consts::{
     ByteImage, ByteRange, ConstValue, FloatKind, MemberKind, NullKind, PtrBase, Reloc, Scalar,
     UnionMember,
 };
-use slip_kiln::kiln::ast::decl::LetData;
+use slip_kiln::kiln::ast::decl::{DeclKind, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
-use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, StringLitId};
+use slip_kiln::kiln::ast::reflect::Reflectee;
+use slip_kiln::kiln::ast::reflected_entity::ReflectedEntity;
+use slip_kiln::kiln::ast::types::TypeView;
+use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, QualType, StringLitId};
 use slip_model::Digest;
 
 use crate::Cause;
@@ -259,12 +262,94 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             s.bool(derived);
             w.write_refs(s, path);
         }
-        Scalar::Reflection { ty: _, id: _, alignment: _ } => {
-            // Reflection and its fields are unsupported (§12). The
-            // tag keeps the stream well formed.
-            variant(s, value_kind::REFLECTION, "ValueKind/Reflection");
+        Scalar::Reflection { ty, id, alignment } => match w.ast.reflected_entity(id) {
+            ReflectedEntity::Type(q) => {
+                s.tag(value_kind::REFLECTION);
+                w.write_type(s, ty);
+                s.uv(u64::from(alignment));
+                write_reflected_type(w, s, q);
+            }
+            // The entity is a specialization's own declaration, so its key
+            // says which template it is of.
+            ReflectedEntity::Entity { entity, template: _ } => {
+                s.tag(value_kind::REFLECTION);
+                w.write_type(s, ty);
+                s.uv(u64::from(alignment)).uv(3);
+                w.write_ref(s, entity);
+            }
+            // Any other reflection is unsupported (§12). The tag keeps the
+            // stream well formed.
+            ReflectedEntity::Part { .. }
+            | ReflectedEntity::Value(_)
+            | ReflectedEntity::Object(_)
+            | ReflectedEntity::MemberSpec(_)
+            | ReflectedEntity::Null => {
+                variant(s, value_kind::REFLECTION, "ValueKind/Reflection");
+            }
+        },
+    }
+}
+
+/// The type a reflection holds (`Ast::reflection_type`): the type digest,
+/// and the alias it names, if any, which a type digest leaves out: the
+/// alias's `Ref`, or the alias template and its converted arguments.
+/// `^^A` and `^^T` are two reflections although `A` is `T`.
+pub(crate) fn write_reflected_type(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
+    w.write_type(s, q);
+    match w.ast.types.view(q.ty()) {
+        TypeView::Typedef { decl, underlying: _ } => {
+            s.uv(1);
+            w.write_ref(s, decl);
+        }
+        TypeView::TemplateSpecialization { name, args, underlying: _, alias: true } => {
+            s.uv(2);
+            w.write_template_name(s, name);
+            w.write_args(s, args);
+        }
+        _ => {
+            s.uv(0);
         }
     }
+}
+
+/// A `CXXReflectExpr`: the reflected type or declaration, or, while a type
+/// is dependent, the written one with the alias `Ast::type_entity` gives.
+/// Every other operand is unsupported (§12).
+pub(crate) fn write_reflect_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let ast = w.ast;
+    if let Some(id) = ast.exprs.reflect_value(e) {
+        match ast.reflected_entity(id) {
+            ReflectedEntity::Type(q) => {
+                s.uv(1);
+                write_reflected_type(w, s, q);
+                return;
+            }
+            ReflectedEntity::Entity { entity, template: _ } => {
+                s.uv(3);
+                w.write_ref(s, entity);
+                return;
+            }
+            ReflectedEntity::Part { .. }
+            | ReflectedEntity::Value(_)
+            | ReflectedEntity::Object(_)
+            | ReflectedEntity::MemberSpec(_)
+            | ReflectedEntity::Null => {}
+        }
+    } else if ast.exprs.reflect_dependent_name(e).is_none()
+        && let Reflectee::Type(q) = ast.exprs.reflect_operand(e)
+    {
+        let named = ast.type_entity(q).map(|t| t.entity);
+        let kind = named.map(|d| ast.decls.get(d).kind());
+        // An alias template's arguments are not in that answer.
+        if !matches!(kind, Some(DeclKind::TypeAliasTemplate)) {
+            let alias = named.filter(|_| matches!(kind, Some(DeclKind::Typedef | DeclKind::TypeAlias)));
+            s.uv(2);
+            w.write_type(s, q);
+            w.write_ref_opt(s, alias);
+            return;
+        }
+    }
+    s.uv(0).indeterminate(Cause::Unsupported("ExprKind/CXXReflectExpr"));
 }
 
 /// The cause name of a `FloatKind` row.
@@ -592,7 +677,7 @@ pub(crate) const IMPL_NAME_CAUSE: Cause = Cause::Unaccounted("value/source-locat
 /// is no record with a layout and such a field.
 fn impl_field_offset(
     ast: &slip_kiln::kiln::ast::Ast,
-    ty: slip_kiln::kiln::ast::QualType,
+    ty: QualType,
     name: &str,
 ) -> Option<u32> {
     use slip_kiln::kiln::ast::decl::DeclKind;
