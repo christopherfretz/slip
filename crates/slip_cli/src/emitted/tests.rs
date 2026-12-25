@@ -88,7 +88,7 @@ pub(super) fn known_gccs() -> Vec<&'static str> {
     let known = |name: &&str| {
         let program = find_program(name.as_ref(), Path::new("/"));
         let compiler = program.and_then(|program| Compiler::ask(program).ok());
-        compiler.is_some_and(|c| c.major().is_some_and(super::slots::is_known))
+        compiler.is_some_and(|c| super::slots::known(&c).is_ok())
     };
     let found: Vec<_> = ["g++-13", "g++-14", "g++"].into_iter().filter(known).collect();
     assert!(!found.is_empty(), "this test needs g++ 13 or 14");

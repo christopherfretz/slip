@@ -348,8 +348,10 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
 
 /// WP-713 §3: g++ keeps the addresses of `v7` and `v8` on the stack, ordered by
 /// their names. The judge has both sides compiled again for the names of the
-/// slots, and only a right image is confirmed by them. A g++ of a version that
-/// no test knows is not asked for the names.
+/// slots, and only a right image is confirmed by them. Where there are no names
+/// the right image is refused too, and the reason says why there are none: a
+/// g++ of a version that no test knows, which is not asked for them, one that
+/// does not compile with the names, and one that writes another program then.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
@@ -420,17 +422,31 @@ void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
             // The source is of the cache now.
             assert!(known.again().compiles <= 5, "{at}: {:?}", known.again());
 
-            let text = format!(
-                "case $1 in --version) echo 'g++ 12.1.0';; *) exec {compiler} \"$@\";; esac"
-            );
-            let other = script(&dir, "other", &text);
-            let given = || compiler.as_bytes().to_vec();
-            let options =
-                Compilers { named: [(given(), other)].into(), not_compiled: [given()].into() };
-            let unknown = judge(&options, "unknown");
-            let said = answer(&unknown, both);
-            assert_eq!(matches!(said, Answer::Same(_)), !asked, "{at}: {said:?}");
-            assert_eq!(unknown.again(), Again::default(), "{at}");
+            for (run, version, named, unread, compiles) in [
+                ("version", "16.1.0", "", "the stack slots of g++ 16 are not read", 0),
+                ("fails", "13.3.0", "exit 1", "are not read: the second compile: ", 1),
+                ("other", "13.3.0", "set -- \"$@\" -O1", "with their names the text is another", 1),
+            ] {
+                let text = format!(
+                    "case \"$*\" in --version) echo 'g++ (GCC) {version}'; exit;; \
+                     *-fverbose-asm*) {named};; esac\nexec {compiler} \"$@\""
+                );
+                let program = script(&dir, &format!("{run}.sh"), &text);
+                let given = || compiler.as_bytes().to_vec();
+                let options = Compilers {
+                    named: [(given(), program)].into(),
+                    not_compiled: [given()].into(),
+                };
+                let judge = judge(&options, run);
+                let said = answer(&judge, both);
+                assert_eq!(matches!(said, Answer::Same(_)), !asked, "{at} {run}: {said:?}");
+                assert_eq!(judge.again().compiles, if asked { compiles } else { 0 }, "{at} {run}");
+                if asked {
+                    let why = why(&said);
+                    assert!(why.starts_with("the compiler emits something else: `"), "{at}: {why}");
+                    assert!(why.contains(unread), "{at} {run}: {why}");
+                }
+            }
         }
     }
     assert!(exchanged > 0, "no g++ here exchanges the slots");

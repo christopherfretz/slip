@@ -446,9 +446,7 @@ impl Judge {
         let moved = moved(observer, &more)?;
         let filter = |names: &[&str]| demangle(&self.filter, names);
         let verbose = |of_image: bool| {
-            if !slots::is_known(compiler.major()?) {
-                return None;
-            }
+            slots::known(compiler)?;
             let image = of_image.then_some(image);
             let side = self.builder.side(command, compiler, image, &["-fverbose-asm", "-time"]);
             let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
@@ -456,7 +454,8 @@ impl Judge {
             // One of the cache took no time.
             again.compiles += u64::from(side.as_ref().map_or(true, |side| side.seconds > 0.0));
             again.cpu += side.as_ref().map_or(0.0, |side| side.cpu);
-            Some(side.ok()?.text)
+            let failed = |why| format!("the stack slots are not read: the second compile: {why}");
+            Ok(side.map_err(failed)?.text)
         };
         let found = slots::compare(&source.text, &after.text, &moved, filter, verbose)?;
         let same = Same {

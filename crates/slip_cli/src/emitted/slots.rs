@@ -6,9 +6,12 @@
 //! names them: g++ writes `%sfp` for the memory of a register it spilled and
 //! for nothing else that is on the stack. A slot is read only in a function
 //! of which every line that touches the stack pointer is understood.
+//!
+//! This module reads what a compiler wrote, never source text.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::build::Compiler;
 use super::compare::{self, Comparison, Verdict, operands};
 use super::names::Moved;
 
@@ -22,9 +25,19 @@ const SPILLED: &str = "%sfp";
 const KNOWN: [&str; 2] = ["13", "14"];
 /// What an access may reach whose width is not known.
 const WIDEST: i64 = 64;
+/// Why the names of a text are not read.
+const OTHER_TEXT: &str = "the stack slots are not read: with their names the text is another";
 
-pub(super) fn is_known(major: &str) -> bool {
-    KNOWN.contains(&major)
+/// An error is the reason why no slot of `compiler` is read.
+pub(super) fn known(compiler: &Compiler) -> Result<(), String> {
+    let name = if compiler.version.contains("clang") { "clang" } else { "g++" };
+    match compiler.major() {
+        Some(major) if name == "g++" && KNOWN.contains(&major) => Ok(()),
+        major => {
+            let major = major.unwrap_or("of an unknown version");
+            Err(format!("the stack slots of {name} {major} are not read"))
+        }
+    }
 }
 
 /// The lines of `plain`, each with the names that `verbose` gives its
@@ -263,9 +276,10 @@ impl Function {
 }
 
 /// `plain` with what is known of each slot at every use of it, as `verbose`
-/// says; `None` if that is not the same text or names no slot.
-fn marked(plain: &str, verbose: &str) -> Option<String> {
-    let lines = named(plain, verbose)?;
+/// says; `None` if it names no slot. An error is the reason why the names are
+/// not read.
+fn marked(plain: &str, verbose: &str) -> Result<Option<String>, String> {
+    let lines = named(plain, verbose).ok_or(OTHER_TEXT)?;
     let mut functions: Vec<Function> = Vec::new();
     let mut of_symbol: HashMap<&str, usize> = HashMap::new();
     let mut symbol = "";
@@ -311,13 +325,13 @@ fn marked(plain: &str, verbose: &str) -> Option<String> {
     for (id, function) in functions.iter().enumerate() {
         let Some(slots) = function.slots() else { continue };
         for a in function.accesses.iter().filter(|a| a.spilled) {
-            let (from, _) = slots.range(..=a.at).next_back()?;
+            let Some((from, _)) = slots.range(..=a.at).next_back() else { return Ok(None) };
             let mark = format!("{OPEN}{id},{from},{}{CLOSE}", a.at - from);
             marks.insert(a.line, (a.end, mark));
         }
     }
     if marks.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut out = String::with_capacity(plain.len());
     for (n, (line, _)) in lines.iter().enumerate() {
@@ -327,7 +341,7 @@ fn marked(plain: &str, verbose: &str) -> Option<String> {
         }
         out.push('\n');
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 fn of_number(c: char) -> bool {
@@ -362,15 +376,16 @@ fn masked(text: &str) -> String {
 /// Compares what `source` and `image` emit. Where they differ in a place on
 /// the stack, `verbose` is asked for the text of the source and of the image
 /// (`true`) with the names of the operands, and the slots are compared by
-/// their use.
+/// their use. An error of it is the reason why there is no such text: the
+/// numbers decide then, and the difference says so.
 pub(super) fn compare(
     source: &str,
     image: &str,
     moved: &Moved,
     demangle: impl Fn(&[&str]) -> Result<Vec<String>, String> + Copy,
-    verbose: impl Fn(bool) -> Option<String>,
+    verbose: impl Fn(bool) -> Result<String, String>,
 ) -> Result<Comparison, String> {
-    let found = compare::compare(source, image, moved, demangle)?;
+    let mut found = compare::compare(source, image, moved, demangle)?;
     if !matches!(found.verdict, Verdict::Differs { .. })
         || compare::compare(&masked(source), &masked(image), moved, demangle)?.verdict
             == found.verdict
@@ -378,8 +393,16 @@ pub(super) fn compare(
         return Ok(found);
     }
     let marked = |plain, of_image| marked(plain, &verbose(of_image)?);
-    let texts = marked(source, false).and_then(|p| Some((p, marked(image, true)?)));
-    texts.map_or(Ok(found), |(p, q)| compare::compare(&p, &q, moved, demangle))
+    match marked(source, false).and_then(|p| Ok(p.zip(marked(image, true)?))) {
+        Ok(Some((p, q))) => return compare::compare(&p, &q, moved, demangle),
+        Ok(None) => {}
+        Err(unread) => {
+            if let Verdict::Differs { why, .. } = &mut found.verdict {
+                why.extend(["; ", &unread]);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// A slot: the number of its function in the text and where it begins.

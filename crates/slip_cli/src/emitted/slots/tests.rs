@@ -1,6 +1,7 @@
 //! `spec/landed/migrate/WP-713.md` §3: the slots of a function, on what g++
 //! writes, on such a text with one thing changed, and on texts by hand.
 
+use slip_model::Digest;
 use slip_model::keys::KeyKind;
 
 use super::super::judge::demangle;
@@ -13,6 +14,11 @@ type Pair = [String; 2];
 
 /// Some variables of `legacy` moved to `acme`.
 fn verdict(source: &Pair, image: &Pair) -> Verdict {
+    verdict_in("acme", source, image)
+}
+
+/// The same with another name in the place of `acme`.
+fn verdict_in(space: &'static str, source: &Pair, image: &Pair) -> Verdict {
     let names: Vec<String> = (0..9).map(|n| format!("legacy::v{n}")).collect();
     let entity = |name: &'static str| Entity {
         kind: KeyKind::Variable,
@@ -21,8 +27,8 @@ fn verdict(source: &Pair, image: &Pair) -> Verdict {
         moved: true,
     };
     let names = names.into_iter().map(|name| entity(name.leak()));
-    let moved = Moved::new("legacy", "acme", names);
-    let verbose = |of_image: bool| Some(if of_image { image } else { source }[1].clone());
+    let moved = Moved::new("legacy", space, names);
+    let verbose = |of_image: bool| Ok(if of_image { image } else { source }[1].clone());
     let filter = filter();
     let read = |names: &[&str]| demangle(&filter, names);
     compare(&source[0], &image[0], &moved, read, verbose).unwrap().verdict
@@ -92,6 +98,10 @@ fn wp713_a_slot_has_to_be_exchanged_at_every_use() {
             &format!("\tmovq\t{d}(%rsp), %rsi\t# %sfp,"),
         ])
     };
+    // Below the pointer, where a function that calls none may keep them.
+    let below = text(["-16", "-8", "-16", "-8"]);
+    assert_eq!(verdict(&below, &text(["-8", "-16", "-8", "-16"])), Verdict::Equal);
+    assert!(differs(&below, &text(["-8", "-16", "-16", "-8"])));
     let source = text(["8", "16", "8", "16"]);
     assert_eq!(verdict(&source, &source), Verdict::Equal);
     assert_eq!(verdict(&source, &text(["16", "8", "16", "8"])), Verdict::Equal);
@@ -131,7 +141,8 @@ fn wp713_a_slot_and_its_function_have_one_other() {
 
 /// §3: the names are asked for where a place on the stack differs, also if
 /// something else does: the reason is then that alone. A difference that has
-/// nothing to do with the stack takes no compile.
+/// nothing to do with the stack takes no compile. Where there are no names the
+/// numbers decide, and the reason says why there are none.
 #[test]
 fn wp713_names_are_asked_for_only_where_places_on_the_stack_differ() {
     let text = |at: &str, to: &str| {
@@ -151,13 +162,37 @@ fn wp713_names_are_asked_for_only_where_places_on_the_stack_differ() {
         let calls = std::cell::Cell::new(false);
         let verbose = |_| {
             calls.set(true);
-            None
+            Err("no names".to_owned())
         };
         let filter = filter();
         let read = |names: &[&str]| demangle(&filter, names);
         let moved = Moved::new("legacy", "acme", std::iter::empty());
-        compare(&source[0], &image[0], &moved, read, verbose).unwrap();
+        let found = compare(&source[0], &image[0], &moved, read, verbose).unwrap();
         assert_eq!(calls.get(), asked, "{}", image[0]);
+        if let Verdict::Differs { why, .. } = found.verdict {
+            assert_eq!(why.ends_with("`; no names"), asked, "{why}");
+        }
+    }
+}
+
+/// §3: the slots are read of the versions of g++ that tests hold, and the
+/// reason names any other one as its user knows it.
+#[test]
+fn wp713_the_slots_of_two_versions_are_read() {
+    let known = |version: &str| {
+        let version = version.to_owned();
+        known(&Compiler { program: "c++".into(), version, content: Digest([0; 32]) })
+    };
+    for version in ["g++-13 (Debian 13.3.0-16) 13.3.0", "g++ (GCC) 14.2.0"] {
+        assert_eq!(known(version), Ok(()), "{version}");
+    }
+    for (version, name) in [
+        ("g++ (GCC) 12.4.0", "g++ 12"),
+        ("g++ (GCC) 16.1.0", "g++ 16"),
+        ("Debian clang version 14.0.6", "clang 14"),
+        ("cc", "g++ of an unknown version"),
+    ] {
+        assert_eq!(known(version), Err(format!("the stack slots of {name} are not read")));
     }
 }
 
@@ -176,7 +211,7 @@ fn wp713_each_function_with_other_slots_names_its_units() {
     let image = text("_ZN4acme1gEv", ["16", "8"]);
     let moved = super::super::tests::functions(&["legacy::g()"], &[]);
     let filter = filter();
-    let verbose = |of_image: bool| Some(if of_image { &image } else { &source }[1].clone());
+    let verbose = |of_image: bool| Ok(if of_image { &image } else { &source }[1].clone());
     let read = |names: &[&str]| demangle(&filter, names);
     let found = compare(&source[0], &image[0], &moved, read, verbose).unwrap();
     let Verdict::Differs { first, why, movers } = found.verdict else { panic!("{found:?}") };
@@ -360,6 +395,7 @@ fn wp713_names_come_from_the_compiler_only() {
         ])
     };
     let [plain, verbose] = text("8", "8");
+    let marked = |plain: &str, verbose: &str| marked(plain, verbose).ok().flatten();
     assert!(marked(&plain, &verbose).is_some());
     assert!(marked(&plain, &verbose.replace("%rdi", "%rsi")).is_none());
     assert!(marked(&plain, &verbose.replace("\tret\t#\n", "")).is_none());
@@ -516,6 +552,28 @@ int f(int a, int b, int c, int d, int e, int h) {
         }
     }
 
+    /// A right image is equal with a shorter and with a longer name than the
+    /// source has, also without optimisation, where g++ keeps no register.
+    #[test]
+    fn wp713_right_images_with_short_and_long_names_are_equal() {
+        const SPACES: [&str; 2] = ["a", "a_name_that_is_longer_than_it_was"];
+        let source = program("", "", SAME);
+        let mut programs = vec![source.clone()];
+        programs.extend(SPACES.map(|space| source.replace("legacy", space)));
+        for gcc in known_gccs() {
+            for standard in STANDARDS {
+                for level in ["-O0", "-O2", "-O3"] {
+                    let name = format!("names{standard}{level}");
+                    let texts = compiled(gcc, &name, &[standard, level, "-fPIC"], &programs);
+                    for (space, image) in SPACES.iter().zip(&texts[1..]) {
+                        let found = verdict_in(space, &texts[0], image);
+                        assert_eq!(found, Verdict::Equal, "{gcc} {name} {space}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Another program puts something else on the stack or takes it from
     /// another place.
     #[test]
@@ -544,7 +602,8 @@ int f(int a, int b, int c, int d, int e, int h) {
                 let name = format!("stack-{name}{standard}");
                 let texts = compiled(gcc, &name, &[standard, "-O2", "-fPIC"], &programs);
                 let [right, wrong, source] = &texts[..] else { panic!() };
-                assert!(marked(&source[0], &source[1]).is_some(), "{name}: no slot");
+                let slots = marked(&source[0], &source[1]);
+                assert!(slots.is_ok_and(|text| text.is_some()), "{name}: no slot");
                 assert_eq!(verdict(source, right), Verdict::Equal, "{name}");
                 assert!(differs(source, wrong), "{name}");
             }
