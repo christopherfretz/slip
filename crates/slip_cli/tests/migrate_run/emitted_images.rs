@@ -9,6 +9,7 @@ use super::built::{gcc, with_linker};
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
+use super::wp630_flipped_value::{findings_of, hand_report};
 use super::*;
 
 const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
@@ -338,6 +339,98 @@ int main() { f(); return sum; }
     }
 }
 
+/// §1: verify cannot decide five rows of this program, and they are equal in
+/// both images. GCC takes the explicit constructor that `acme::k` brings for a
+/// second candidate, and the value changes from 7 to 50. Clang does not take
+/// it, and its value stays 7. So equal is no answer: no run that compares
+/// accepts the reader, with either compiler, whatever it is told about its
+/// compiler, its reader or its store, and neither does `slip verify`. Only what
+/// a compiler emits may ever accept such rows.
+#[test]
+fn wp713_undecided_rows_that_are_equal_are_accepted_nowhere() {
+    let dep = "#pragma once
+struct X { explicit constexpr X() {} };
+struct Y { };
+struct B { };
+constexpr int k(Y, const B &) { return 7; }
+namespace legacy { }
+namespace acme { constexpr int k(X, const B &) { return 9; } }
+";
+    let main = "namespace legacy { struct E : B { int v; }; }
+template <class T> T &&dv();
+template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>
+constexpr int can(L, int) { return 7; }
+template <class F, class A, class L> constexpr int can(L, long) { return 50; }
+constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
+int main() {
+  char a[([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())];
+  return sizeof a;
+}
+";
+    let program = Program { tag: "equal-rows", dep, main };
+    let mut compilers = gccs("rows that verify cannot decide");
+    compilers.push(clang());
+    let source = format!("#include \"dep/dep.h\"\n{main}");
+    for standard in STANDARDS {
+        for compiler in &compilers {
+            // KNOWN WRONG: a run without ladders publishes what verify cannot
+            // decide, and lists it.
+            let ran = program.run(compiler, standard, "");
+            let after = if compiler.name == "clang" { 7 } else { 50 };
+            ran.published(compiler, standard, [7, after]);
+            let Some(round) = rows(&ran.summary, "rounds").last() else { panic!("{}", ran.said) };
+            let gate = get_field(round, "publication").unwrap();
+            assert_eq!(get_u64(gate, "unverified"), Some(1), "{}", ran.at);
+            for mode in LADDERS {
+                let ran = program.run(compiler, standard, mode);
+                let stop = if mode == LADDERS[1] { "base_verified" } else { "reader_not_accepted" };
+                assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
+                assert_eq!(ran.patch, "", "{}", ran.at);
+                // Verify refuses it. It does not get as far as the compiler.
+                assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}", ran.said);
+            }
+        }
+        let tag = format!("equal-rows-{standard}");
+        let others: Vec<_> = gcc("rows that verify cannot decide").into_iter().collect();
+        let (report, values) = hand_report(&others, &tag, standard, &source, dep);
+        let (by_clang, by_gcc) = values.split_last().unwrap();
+        assert!(*by_clang == 7 && by_gcc.iter().all(|v| *v == 50), "{tag}: {values:?}");
+        assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{tag}");
+        let by_outcome = get_field(&report, "observers")
+            .and_then(|observers| get_u64(observers, "verified_by_outcome"));
+        let findings = findings_of(&report);
+        assert_eq!((by_outcome, findings.len()), (Some(0), 5), "{tag}: {findings:?}");
+        let undecided = |f: &String| f.contains("indeterminate ");
+        assert!(findings.iter().all(undecided), "{tag}: {findings:?}");
+
+        for mode in LADDERS {
+            let root = test_root(&format!("wp713-equal-rows-{standard}{mode}-options"));
+            let file = root.join("src/m.cpp");
+            let released = format!("--publish-unconfirmed={}", file.display());
+            let missing = format!("--allow-not-compiled={ABSENT}");
+            let fails = format!("{ABSENT}={}", failing(&root).display());
+            let clang = oracle::oracle().as_command_word().to_str().unwrap();
+            // The second run has the store of the first.
+            for (options, compiler) in [
+                (vec![mode, &released], clang),
+                (vec![mode, &released], clang),
+                (vec![mode, &missing], ABSENT),
+                (vec![mode, &missing, &released], ABSENT),
+                (vec![mode, "--compiler", &fails], ABSENT),
+                (vec![mode, "--compiler", &fails, &released], ABSENT),
+            ] {
+                let extra = [("dep/dep.h", dep)];
+                let configure = |db: &Path| compiled_by(db, compiler);
+                let options = (&options[..], standard);
+                let (_, said) = run_text(&root, "20", &source, "", &extra, options, configure);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                assert_eq!(patch, "", "{standard}{mode} {compiler}: {said}");
+                assert!(!said.contains("NOT CONFIRMED"), "{standard}{mode} {compiler}: {said}");
+            }
+        }
+    }
+}
+
 /// §1: in the image `acme::S` is the class by a directive and the `int` of an
 /// unnamed namespace. Clang refuses `struct acme::S` there, and g++ takes the
 /// `int` without a message, so the call goes to the other `which`.
@@ -532,13 +625,10 @@ int refused() { return legacy::call(legacy::E{0}); }
     }
 }
 
-/// §1 and §4: a compiler that fails is no `equal`. Nothing is published, also
-/// when no round is left to try, and the reason is what the compiler said.
-#[test]
-fn wp713_a_compiler_that_fails_accepts_nothing() {
+/// A program in `dir` that has the version of Clang and compiles nothing.
+fn failing(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let root = test_root("wp713-fails");
-    let program = root.join("c++");
+    let program = dir.join("c++");
     let clang = oracle::oracle().as_command_word().display();
     let text = format!(
         "#!/bin/sh\ncase \"$*\" in *' -S '*|*' -c '*) echo 'error: out of luck' >&2; exit 1;; esac\n\
@@ -546,6 +636,15 @@ fn wp713_a_compiler_that_fails_accepts_nothing() {
     );
     fs::write(&program, text).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// §1 and §4: a compiler that fails is no `equal`. Nothing is published, also
+/// when no round is left to try, and the reason is what the compiler said.
+#[test]
+fn wp713_a_compiler_that_fails_accepts_nothing() {
+    let root = test_root("wp713-fails");
+    let program = failing(&root);
     let named = format!("{ABSENT}={}", program.display());
     for (tag, limit) in [("rounds", "5"), ("last-round", "1")] {
         let left = absent(tag, limit, RIGHT, "", &["--compiler", &named]);

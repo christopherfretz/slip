@@ -26,6 +26,27 @@ fn hand_image(
     source: &str,
     dependency: &str,
 ) -> (String, Vec<String>, Vec<i32>) {
+    let (report, values) = hand_report(others, tag, standard, source, dependency);
+    (get_str(&report, "verdict").unwrap().to_owned(), findings_of(&report), values)
+}
+
+/// The findings of a report as `kind name`.
+pub(super) fn findings_of(report: &Value) -> Vec<String> {
+    let groups = get_field(report, "findings").and_then(|found| get_field(found, "groups"));
+    let findings = groups.and_then(Value::as_array).unwrap().iter();
+    findings
+        .map(|row| format!("{} {}", get_str(row, "kind").unwrap(), get_str(row, "name").unwrap()))
+        .collect()
+}
+
+/// What [`hand_image`] says, with the whole report.
+pub(super) fn hand_report(
+    others: &[oracle::Subject],
+    tag: &str,
+    standard: &str,
+    source: &str,
+    dependency: &str,
+) -> (Value, Vec<i32>) {
     let root = test_root(&format!("wp630-{tag}-hand"));
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("store"));
     let image = source.replace("legacy", "acme");
@@ -74,12 +95,7 @@ fn hand_image(
     let (code, out, err) = slip(&["verify", "-j", "1", "--plan", plan], &paths);
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
 
-    let report = json::parse(&fs::read(&report).unwrap()).unwrap();
-    let groups = get_field(&report, "findings").and_then(|found| get_field(found, "groups"));
-    let findings = groups.and_then(Value::as_array).unwrap().iter();
-    let findings = findings
-        .map(|row| format!("{} {}", get_str(row, "kind").unwrap(), get_str(row, "name").unwrap()));
-    (get_str(&report, "verdict").unwrap().to_owned(), findings.collect(), values)
+    (json::parse(&fs::read(&report).unwrap()).unwrap(), values)
 }
 
 /// A name, the program after the declaration of the type, how the site ladders stop, and
