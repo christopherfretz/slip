@@ -283,7 +283,13 @@ fn local_holder(w: &mut Walk<'_>, h: DeclId) -> Option<DeclId> {
     let ast = w.ast;
     let mut x = w.entity(ast.written_refs.text_owner(h));
     for _ in 0..CHAIN_LIMIT {
-        if !w.is_local(x) || w.is_local_extern(x) {
+        // Both conditions can only refuse: a place without a holder proves nothing.
+        // A declaration that is not local has units of its own, or none.
+        if !w.is_local(x)
+            // A function or `extern` variable that a body declares is a member of the
+            // namespace; the unit of the body does not write what is in its type.
+            || w.is_local_extern(x)
+        {
             return None;
         }
         if let Some(u) = crate::local::unit_of(w, x) {

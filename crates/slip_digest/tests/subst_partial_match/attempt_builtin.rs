@@ -695,9 +695,11 @@ const OWN_PLACES: &[Place] = &[
     ),
 ];
 
-/// What is left: a lambda outside every function, variable and field, and the
-/// signature of a friend that names a specialisation. The unit of the class or
-/// of the namespace around them is not taken for a holder.
+/// What is left: a lambda to which Kiln gives no owner (an
+/// enumerator's is one, a local enumeration's too), a parameter in a function
+/// type in a declaration that is not local or is at block scope with linkage,
+/// and the signature of a friend that names a specialisation. The unit of the
+/// function, the class or the namespace around them is not taken for a holder.
 const UNHELD_PLACES: &[Place] = &[
     (
         "prototype parameter at namespace scope",
@@ -717,7 +719,37 @@ const UNHELD_PLACES: &[Place] = &[
         "ALT\nint f(int (*p)(char (*)[~A + 9])) { return !p; }",
         Err(NO_UNIT),
     ),
+    (
+        "prototype parameter in a block-scope function's parameter",
+        false,
+        "ALT\nint f() { int g(int (*)(char (*)[~A + 9])); return 0; }",
+        Err(NO_UNIT),
+    ),
+    (
+        "prototype parameter in a block-scope variable's type",
+        false,
+        "ALT\nint f() { extern int (*x)(char (*)[~A + 9]); return 0; }",
+        Err(NO_UNIT),
+    ),
     ("lambda in enumerator", false, "ALT\nenum { X = [] { return ~A; }() };", Err(NO_UNIT)),
+    (
+        "lambda in a local enumerator",
+        false,
+        "ALT\nint f() { enum { X = [] { return ~A; }() }; return X; }",
+        Err(NO_UNIT),
+    ),
+    (
+        "lambda in a member enumerator",
+        false,
+        "ALT\nstruct G { enum { X = [] { return ~A; }() }; };",
+        Err(NO_UNIT),
+    ),
+    (
+        "lambda in a member static_assert",
+        false,
+        "ALT\nstruct G { static_assert([] { return ~A; }() != 0); };",
+        Err(NO_UNIT),
+    ),
     (
         "lambda in base",
         true,
@@ -752,32 +784,43 @@ const UNHELD_PLACES: &[Place] = &[
 
 /// The units that hold a place are not the same when the function `ALT` is
 /// selected there instead of the built-in operator, so their equality is the
-/// selection's.
+/// selection's. All places of a list are in one source, each with an operator
+/// and a namespace of its own.
 fn the_holder_records_the_selection(places: &[Place]) {
     let extra = Extra { args: &["-fclang-compat=19"], ..Extra::default() };
     let alt = "constexpr int operator~(F) { return 6; }";
     for std in ["c++17", "c++20", "c++23"] {
-        let digest = |src: &str| inspect_std(src, std, &RuleTable::empty(), &extra, |_| ()).0;
-        for &(name, late, body, holder) in places {
-            if late && std == "c++17" {
-                continue;
-            }
+        let places: Vec<_> = (0..).zip(places).filter(|(_, p)| !p.1 || std != "c++17").collect();
+        let digest = |alt: &str| {
+            let program = |&(i, p): &(usize, &Place)| {
+                let one = VARIANTS.replace("BODY", &p.2.replace("ALT", alt));
+                one.replace("namespace outer", &format!("namespace p{i}"))
+                    .replace("kit", &format!("kit{i}"))
+            };
+            let source: String = places.iter().map(program).collect();
+            inspect_std(&source, std, &RuleTable::empty(), &extra, |_| ()).0
+        };
+        let (o, p) = (digest(""), digest(alt));
+        for &(i, &(name, _, _, holder)) in &places {
             let name = format!("{name}, {std}");
-            let o = digest(&VARIANTS.replace("BODY", &body.replace("ALT", "")));
-            let attempts: Vec<_> = o.attempts.iter().filter(|f| f.outers.is_empty()).collect();
+            let own = format!("p{i}::operator~(");
+            let of_place = |f: &&slip_model::relaxed::AttemptFeed| {
+                f.outers.is_empty()
+                    && o.names.iter().any(|(key, name)| *key == f.key && name.contains(&own))
+            };
+            let attempts: Vec<_> = o.attempts.iter().filter(of_place).collect();
             assert!(!attempts.is_empty(), "{name}: no attempt: {:?}", o.attempts);
             for f in attempts {
                 let prefix = match holder {
-                    Ok(prefix) => prefix,
+                    Ok(prefix) => prefix.replace("outer::", &format!("p{i}::")),
                     Err(why) => {
                         assert_eq!(f.holders, Err(why), "{name}: {f:?}");
                         continue;
                     }
                 };
                 let names = holder_names(&o, f);
-                assert!(names.iter().all(|n| n.starts_with(prefix)), "{name}: {names:?}");
+                assert!(names.iter().all(|n| n.starts_with(&prefix)), "{name}: {names:?}");
                 let Ok(keys) = &f.holders else { unreachable!("holder_names checked it") };
-                let p = digest(&VARIANTS.replace("BODY", &body.replace("ALT", alt)));
                 let (before, after) = (units_of(&o, keys), units_of(&p, keys));
                 assert!(!before.is_empty(), "{name}");
                 assert_ne!(before, after, "{name}: the holder is the same");

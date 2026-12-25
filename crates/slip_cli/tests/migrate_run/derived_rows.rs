@@ -769,18 +769,14 @@ fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
     });
 }
 
-/// The same wherever a call can be written, in all three modes at `standard`.
-/// What the engine publishes also returns the same with GCC 14, and with GCC 13
-/// where it is installed.
-fn local_places(standard: &str) {
-    let mut programs = programs(include_str!("derived_rows/local_places.txt"));
+/// The programs of `fixture` at `standard`, in all three modes. What the engine
+/// publishes also returns the same with GCC 14, and with GCC 13 where it is
+/// installed.
+fn check_standard(tag: &str, fixture: &str, standard: &str, right: impl Fn(&Program<'_>) -> bool) {
+    let mut programs = programs(fixture);
     programs.retain(|p| p.name.ends_with(standard) || p.name.starts_with("control_"));
-    let tag = format!("local-places-{standard}");
-    check_with(&tag, &programs, &programs, |p| match p.name {
-        name if name.starts_with("right_concept_lambda") => p.after[2] == After::Held,
-        name if name.starts_with("right_") => moved(p),
-        _ => p.after[2] == After::Kept,
-    });
+    let tag = format!("{tag}-{standard}");
+    check_with(&tag, &programs, &programs, right);
     if oracle::find_subject(&["g++-13"]).is_none() {
         let said =
             format!("\n*** SKIPPED: {tag}, the values with GCC 13. No g++-13 on PATH. ***\n");
@@ -791,6 +787,42 @@ fn local_places(standard: &str) {
     let root = test_root(&format!("{tag}-gcc"));
     let run = Run::new(root.join("engine"), &all, &["--judged-control"]);
     assert_eq!(run.kept_by_the_engine(&all).len(), all.len(), "{tag}");
+}
+
+/// The same wherever a call can be written.
+fn local_places(standard: &str) {
+    let fixture = include_str!("derived_rows/local_places.txt");
+    check_standard("local-places", fixture, standard, |p| match p.name {
+        name if name.starts_with("right_concept_lambda") => p.after[2] == After::Held,
+        name if name.starts_with("right_list_only_pick") => {
+            p.after == [After::Kept, After::Published(p.before), After::Published(p.before)]
+        }
+        name if name.starts_with("right_") => moved(p),
+        _ => p.after[2] == After::Kept,
+    });
+}
+
+/// A function or variable that only a body declares moves with the text of that
+/// body, and does not stop the run of its reader or of the others.
+fn block_scope(standard: &str) {
+    check_standard("block-scope", include_str!("derived_rows/block_scope.txt"), standard, |p| {
+        p.after == [After::Published(p.before); 3]
+    });
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_17() {
+    block_scope("17");
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_20() {
+    block_scope("20");
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_23() {
+    block_scope("23");
 }
 
 #[test]
