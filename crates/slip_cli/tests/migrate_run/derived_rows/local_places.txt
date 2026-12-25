@@ -419,7 +419,7 @@ template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int op
 //-- main.cpp
 #include "../wrong_operator_17_dep.h"
 namespace llvm::sys { namespace wrong_operator_17 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_17::f(); }
@@ -825,7 +825,7 @@ template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int o
 //-- main.cpp
 #include "../right_operator_17_dep.h"
 namespace llvm::sys { namespace right_operator_17 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::right_operator_17::f(); }
@@ -1296,7 +1296,7 @@ template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int op
 //-- main.cpp
 #include "../wrong_operator_20_dep.h"
 namespace llvm::sys { namespace wrong_operator_20 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_20::f(); }
@@ -1734,7 +1734,7 @@ template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int o
 //-- main.cpp
 #include "../right_operator_20_dep.h"
 namespace llvm::sys { namespace right_operator_20 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::right_operator_20::f(); }
@@ -2205,7 +2205,7 @@ template <class T, class = typename when<sizeof(T) == 1>::type> constexpr int op
 //-- main.cpp
 #include "../wrong_operator_23_dep.h"
 namespace llvm::sys { namespace wrong_operator_23 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::wrong_operator_23::f(); }
@@ -2643,7 +2643,7 @@ template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int o
 //-- main.cpp
 #include "../right_operator_23_dep.h"
 namespace llvm::sys { namespace right_operator_23 {
-enum E : char { a = -2 };
+enum E : signed char { a = -2 };
 inline int f() { auto l = [] { int x = ~a; return x; }; return l(); }
 } }
 int main() { return llvm::sys::right_operator_23::f(); }
