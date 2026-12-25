@@ -115,6 +115,8 @@ mod wp492;
 mod wp611;
 #[path = "verify_wrong_images/wp783.rs"]
 mod wp783;
+#[path = "verify_wrong_images/zz_wp783_owned.rs"]
+mod zz_wp783_owned;
 
 use std::fmt::Write as _;
 use std::io::Read;
