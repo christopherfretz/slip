@@ -10,6 +10,7 @@
 //! ladders, then in the ordinary mode. Each is built with the library's own
 //! source, and its exit code is taken before and after the published change,
 //! with clang and, where one is installed, g++.
+use super::wp636_stays::{control, stays};
 use super::*;
 use slip_model::Shard;
 
@@ -71,6 +72,8 @@ struct Program<'a> {
     full: bool,
     /// Its values are clang's alone: g++ 14 has no `#embed`.
     clang_only: bool,
+    /// Its values are taken with g++ 13 too, where that is installed.
+    old_gcc: bool,
 }
 
 /// `dep/dep.h` whose first lines are `skipped`, and the library's source.
@@ -94,6 +97,7 @@ fn library(skipped: &str) -> Program<'static> {
         more: &[],
         full: false,
         clang_only: false,
+        old_gcc: false,
     }
 }
 
@@ -112,29 +116,28 @@ struct Did {
     other_after: Option<Vec<i32>>,
 }
 
-/// The program's exit code by clang, and by g++ where there is one.
+/// The program's exit code by clang, and by the first g++ of each list of
+/// `names` where there is one.
 fn values(
     root: &Path,
     src: &Path,
     units: &[(&str, &[&str])],
     std: &str,
-    clang_only: bool,
+    names: &[&[&str]],
 ) -> Vec<i32> {
     let clang = |link: bool| {
         let oracle = oracle::oracle();
         if link { oracle.link() } else { oracle.compile() }
     };
-    let gxx = oracle::find_subject(&["g++-14", "g++"]).filter(|_| !clang_only);
-    let gxx = gxx.as_ref().map(|gxx| {
-        move |_| {
+    let mut out = vec![value(root, src, units, std, &clang)];
+    for gxx in names.iter().filter_map(|names| oracle::find_subject(names)) {
+        out.push(value(root, src, units, std, &|_| {
             let mut c = gxx.command();
             // It starts the assembler and the linker by name.
             c.env("PATH", std::env::var_os("PATH").unwrap());
             c
-        }
-    });
-    let mut out = vec![value(root, src, units, std, &clang)];
-    out.extend(gxx.map(|gxx| value(root, src, units, std, &gxx)));
+        }));
+    }
     out
 }
 
@@ -198,6 +201,15 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 impl Program<'_> {
+    /// The names of each g++ that its values are taken with.
+    fn gxx(&self) -> &'static [&'static [&'static str]] {
+        match (self.clang_only, self.old_gcc) {
+            (true, _) => &[],
+            (false, false) => &[&["g++-14", "g++"]],
+            (false, true) => &[&["g++-14", "g++"], &["g++-13"]],
+        }
+    }
+
     fn with(mut self, file: &'static str, text: &str) -> Self {
         self.files.retain(|(f, _)| *f != file);
         self.files.push((file, text.to_owned()));
@@ -264,14 +276,15 @@ impl Program<'_> {
         let entries = self.entries(src.to_str().unwrap(), std, units.iter().chain(&second));
         let db = root.join("compile_commands.json");
         fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
+        let gxx = self.gxx();
         let both = |src: &Path| {
             let other = !self.other.is_empty();
-            let other = other.then(|| values(&root, src, &other_units, std, self.clang_only));
+            let other = other.then(|| values(&root, src, &other_units, std, gxx));
             let mut units = units.clone();
             for unit in units.iter_mut().filter(|unit| unit.0.starts_with("code/")) {
                 unit.1 = self.compiled.unwrap_or(unit.1);
             }
-            (values(&root, src, &units, std, self.clang_only), other.unwrap_or_default())
+            (values(&root, src, &units, std, gxx), other.unwrap_or_default())
         };
         let (before, other_before) = both(&src);
         let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
@@ -366,14 +379,20 @@ impl Program<'_> {
     /// test of its own runs.
     fn refused(&self, name: &str, (file, line): (&str, u64), written: &str, target: &str) {
         self.every(name, OPEN, |what, did| {
-            assert!(did.after.is_none(), "{what}: published\n{}", did.patch);
-            assert_eq!(did.patch, "", "{what}");
+            did.publishes_nothing(what);
             did.rests_on_the_declaration(what, 0, 0);
             let row = did.only(what, (file, line), written, target);
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
-            // The engine judges the reader and finds no edit to blame.
+            // The engine judges the reader and finds no edit to blame. All that
+            // the reader reads stays (WP-636), and the gate refuses the include
+            // all the same.
             let engine = what.contains(ENGINE[0]);
-            let stop = if engine { "rejected" } else { "unattributed_ownership" };
+            let stop = if engine { "gate_rejected" } else { "unattributed_ownership" };
+            if engine {
+                let kept = stays(&did.summary);
+                let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+                assert_eq!(units, &["legacy::size(int)"], "{what}");
+            }
             assert_eq!(get_str(&did.summary, "stop_reason"), Some(stop), "{what}: {}", did.text);
             let place = format!("/{file}:{line}:");
             let directive = get_str(row, "directive").unwrap();
@@ -449,25 +468,34 @@ impl Did {
         assert!(self.patch.contains("namespace acme"), "{what}: {}", self.patch);
     }
 
+    /// No patch and no changed file, whatever the stop is called.
+    fn publishes_nothing(&self, what: &str) {
+        assert!(self.after.is_none() && self.patch.is_empty(), "{what}: published {}", self.patch);
+        let changed = self.summary.get("changed_files").and_then(Value::as_array).unwrap();
+        assert!(changed.is_empty(), "{what}: {changed:?}");
+    }
+
     /// Nothing published. In a judged mode that is because a reader is not
-    /// accepted; `row` is a part that every row of the reader has.
-    fn is_withheld(&self, what: &str, row: Option<&str>) {
-        assert!(self.after.is_none() && self.patch.is_empty(), "{what}: {}", self.patch);
+    /// accepted, and the engine ends with `judged`; `row` is a part that every
+    /// row of the reader has.
+    fn is_withheld(&self, what: &str, judged: &str, row: Option<&str>) {
+        self.publishes_nothing(what);
         let engine = what.contains(ENGINE[0]);
-        let stop = if engine { "rejected" } else { "reader_not_accepted" };
+        let stop = if engine { judged } else { "reader_not_accepted" };
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{what}: {}", self.text);
         let Some(row) = row.filter(|_| engine) else { return };
         for said in self.rows(what) {
-            let post = said.get("post").and_then(|p| get_str(p, "what")).unwrap();
+            let post = said.get("evidence").and_then(|e| get_str(e.get("post")?, "what")).unwrap();
             assert!(post.contains(row), "{what}: {post}");
         }
     }
 
-    /// The rows of the one reader the engine did not accept.
+    /// The rows of the one reader for which the engine refused its first image.
     fn rows(&self, what: &str) -> &[Value] {
         let rounds = rounds_of(&self.summary);
         let control = rounds.last().and_then(|r| r.get("site_ladders")?.get("judged_control"));
-        let readers = control.and_then(|c| c.get("stopped_by_verify_alone")?.as_array()).unwrap();
+        let first = control.and_then(|c| c.get("stays")?.as_array()?.first()).unwrap();
+        let readers = first.get("unpublished").and_then(|u| u.get("readers")?.as_array()).unwrap();
         let [reader] = readers else { panic!("{what}: {readers:?}") };
         let rows = reader.get("rows").and_then(Value::as_array).unwrap();
         assert!(!rows.is_empty(), "{what}");
@@ -624,7 +652,8 @@ fn framework(name: &str) {
 /// `program` includes `<string>`: published at C++17 with the reader
 /// accepted. Since C++20 the front end does not say what some substitutions
 /// in the standard library's concepts depend on, so the reader is not
-/// accepted, whatever the library skips. No row is a skipped include's.
+/// accepted, whatever the library skips. No row is a skipped include's. In the
+/// engine all that the reader has stays then, and nothing is left to publish.
 fn reads_string(program: &Program<'_>, name: &str) {
     const UNACCOUNTED: &str = "unaccounted substitution/";
     program.every(name, OPEN, |what, did| {
@@ -632,7 +661,7 @@ fn reads_string(program: &Program<'_>, name: &str) {
         if what.contains(STANDARDS[0]) {
             did.is_published(what, (8, 8));
         } else if judged(what) {
-            did.is_withheld(what, Some(UNACCOUNTED));
+            did.is_withheld(what, "base_verified", Some(UNACCOUNTED));
         } else {
             did.has_value(what, (8, 8));
             assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
@@ -1314,7 +1343,11 @@ fn a_config_hook_that_owned_code_reads_first_withholds_in_the_closed_world_too()
             let row = did.only(what, at, written, target);
             assert_eq!(get_str(row, "answer"), Some("closed world"), "{what}");
             if judged(what) {
-                did.is_withheld(what, Some("ownership/skipped-group-in-tainted-file"));
+                did.is_withheld(
+                    what,
+                    "base_verified",
+                    Some("ownership/skipped-group-in-tainted-file"),
+                );
             } else {
                 did.has_value(what, (7, 44));
                 assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
@@ -1565,11 +1598,12 @@ fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing_open
 // the attempt that finds the dependency's operator before the move and not
 // after it is not accounted for, and two of its substitutions are gone. The
 // changed rows refuse the reader in every mode (WP-609), though the change is
-// right: the engine withholds everything, and the other two leave `Info`
-// where it is and move the rest.
+// right: every mode leaves `Info` where it is and moves the rest, which the
+// reader does not read. In the engine that is a stay (WP-636).
 #[test]
 fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause_open_world() {
-    under_flag(&TRIES_THE_ROOT, &["-DM=0"]).every("two-causes", OPEN, |what, did| {
+    let program = Program { old_gcc: true, ..under_flag(&TRIES_THE_ROOT, &["-DM=0"]) };
+    program.every("two-causes", OPEN, |what, did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
         if !what.contains(ENGINE[0]) {
             did.is_published(what, (40, 40));
@@ -1588,19 +1622,24 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause_open_worl
             assert_eq!(name.rsplit("::").next(), Some("Info"), "{what}: {name}");
             return;
         }
-        did.is_withheld(what, None);
-        let rounds = rounds_of(&did.summary);
-        let control = rounds.last().and_then(|r| r.get("site_ladders")?.get("judged_control"));
-        let of = |member: &str| control.and_then(|c| c.get(member));
+        did.is_published(what, (40, 40));
+        let kept = stays(&did.summary);
+        // The rows are in the dependency's headers and `m.cpp` has no mover, so
+        // what stays is all that `m.cpp` reads.
+        let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+        assert_eq!(units, &["legacy::Info"], "{what}");
+        assert!(!did.patch.contains("code/a.h"), "{what}: {}", did.patch);
+        // The rows of the reader in the judgment that the stay answers.
+        let first = control(&did.summary).get("stays").and_then(Value::as_array).unwrap()[0]
+            .get("unpublished")
+            .and_then(|u| u.get("readers")?.as_array())
+            .unwrap();
+        let [reader] = first else { panic!("{what}: {first:?}") };
+        let rows = reader.get("rows").and_then(Value::as_array).unwrap().iter();
         // Not verify alone: the gate refuses the reader for its changed rows.
-        let alone = of("stopped_by_verify_alone").and_then(Value::as_array);
-        assert_eq!(alone, Some(&[][..]), "{what}");
-        let readers = of("unpublished").and_then(|u| u.get("readers")?.as_array()).unwrap();
-        let [reader] = readers else { panic!("{what}: {readers:?}") };
-        let rows = reader.get("rows").and_then(Value::as_array).unwrap();
         let mut rows: Vec<_> = rows
-            .iter()
             .map(|row| {
+                assert_eq!(get_str(row, "reason"), Some("finding"), "{what}");
                 let row = row.get("evidence").unwrap();
                 let said = row.get("post").and_then(|p| get_str(p, "what")).unwrap();
                 let file = get_str(row, "file").unwrap().rsplit('/').next().unwrap();
@@ -1616,6 +1655,44 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause_open_worl
         ];
         assert_eq!(rows, left, "{what}");
     });
+}
+
+// What a skipped include of owned code withholds is published in no mode, also
+// where the engine lets units stay and what is left would be accepted (WP-636).
+// - The program above, whose library now skips an owned header. The stay cures
+//   its other cause, as it does there, and the include still stops the change.
+// - A header that a macro names.
+// - A library's optional part, read by one file. That file's mover stays. The
+//   movers of the other files, which do not read the library, are not published
+//   either: a skipped include refuses the run and not a file.
+#[test]
+fn a_change_that_a_skipped_include_withholds_is_published_in_no_mode_open_world() {
+    let kit = TRIES_THE_ROOT
+        .map(|(file, text)| (file, text.replace("#include <typeinfo>", "#include \"own/own.h\"")));
+    assert_ne!(kit[1].1, TRIES_THE_ROOT[1].1);
+    let kit = kit.each_ref().map(|(file, text)| (*file, text.as_str()));
+    let own = "#include \"dep/dep.h\"\n\
+               namespace legacy { static int q() { return lib(); } }\n\
+               int t() { return legacy::q(); }\n";
+    for (name, program, value) in [
+        ("both-causes", under_flag(&kit, &["-DM=0"]), 40),
+        ("macro", library(MACRO_OPERAND).full(), 7),
+        ("one-reader", optional_part(own), 15),
+    ] {
+        program.every(&format!("withheld-{name}"), OPEN, |what, did| {
+            did.publishes_nothing(what);
+            assert!(did.before.iter().all(|&v| v == value), "{what}: {:?}", did.before);
+            assert_eq!(named(&did.summary).len(), 1, "{what}: {}", did.text);
+            assert_eq!(get_str(&named(&did.summary)[0], "answer"), Some("refused"), "{what}");
+            let stop = get_str(&did.summary, "stop_reason");
+            if what.contains(ENGINE[0]) {
+                assert!(!stays(&did.summary).is_empty(), "{what}: {}", did.text);
+                assert_eq!(stop, Some("gate_rejected"), "{what}");
+            } else {
+                assert_eq!(stop, Some("unattributed_ownership"), "{what}");
+            }
+        });
+    }
 }
 
 // Known limit (`spec/landed/verify/WP-242.md` §6): the name is not found, and
@@ -1870,15 +1947,28 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves_open_world() {
     for (reader, t) in OPTIONAL_READERS {
         let name = format!("optional-{reader}");
         optional_part(t).every(&name, OPEN, |what, did| {
-            assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
+            did.publishes_nothing(what);
             let row = did.only(what, at, "\"../code/b.h\"", "/code/b.h");
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
-            let stop = match (what.contains(ENGINE[0]), reader == "none") {
-                // The gate refuses it: the judge has no reader to blame.
-                (true, true) => "gate_rejected",
-                (true, false) => "rejected",
-                (false, _) => "unattributed_ownership",
-            };
+            // The gate refuses it, after a stay of each mover that the reader
+            // holds or reads. The judge has no reader to blame without one.
+            let engine = what.contains(ENGINE[0]);
+            let stop = if engine { "gate_rejected" } else { "unattributed_ownership" };
+            if engine {
+                let kept = stays(&did.summary);
+                let kept: Vec<_> = kept.iter().map(|(units, why, _)| (&units[..], *why)).collect();
+                let of_file = (&["legacy::q()"][..], "file");
+                let of_header = (&["legacy::f()"][..], "inputs");
+                let all = [of_file, of_header];
+                let expected = if reader == "none" {
+                    &[]
+                } else if reader == "own" {
+                    &all[..1]
+                } else {
+                    &all[..]
+                };
+                assert_eq!(kept, expected, "{what}");
+            }
             assert_eq!(get_str(&did.summary, "stop_reason"), Some(stop), "{what}: {}", did.text);
             if stop == "gate_rejected" {
                 // No edit reaches the reader, and WP-623 accepts it. That
