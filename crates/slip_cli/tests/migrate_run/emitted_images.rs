@@ -1021,3 +1021,40 @@ fn wp713_one_reader_is_published_unconfirmed_by_its_name() {
     let said = run("two", &|root| root.join("src/m.cpp").display().to_string());
     assert!(said.contains("2 commands compile `") && said.contains("name one of "), "{said}");
 }
+
+/// A name with a character that the comparison marks a slot with. With the
+/// `typedef` of the header g++ takes the other `which` in the image, and `at`
+/// is the element 50 instead of 7.
+#[test]
+fn zz_a_mark_in_a_name_hides_no_difference() {
+    let main = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+char (&which(legacy::v1::S *))[7];
+char (&which(void *))[50];
+struct Row { int of[60]; };
+extern Row row asm(\"\\\"MARKrow\\\"\");
+Row row = {{0, 0, 0, 0, 0, 0, 0, 7}};
+int f() {
+  struct legacy::S *p = nullptr;
+  static int *const volatile at = row.of + sizeof(which(p));
+  return *at;
+}
+int main() { return f(); }
+";
+    let wrong = "namespace acme { namespace { typedef int S; } }\n";
+    for compiler in gccs("a mark in a name") {
+        for (tag, mark) in [("plain", ""), ("three", "\\3"), ("four", "\\4")] {
+            let main = main.replace("MARK", mark);
+            for mode in LADDERS {
+                let [right, wrong] = [("right", ""), ("wrong", wrong)].map(|(image, dep)| {
+                    let tag = &format!("mark-{image}-{tag}");
+                    Program { tag, dep, main: &main }.run(&compiler, "c++20", mode)
+                });
+                right.published(&compiler, "c++20", [7, 7]);
+                assert_eq!(wrong.patch, "", "{}: 7 becomes 0", wrong.at);
+            }
+        }
+    }
+}
