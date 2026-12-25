@@ -20,7 +20,8 @@ use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
     ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, SubstitutionSites, pattern_digest, set_payload_digest_checked,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, SubstitutionSites, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{

@@ -112,8 +112,6 @@ pub(super) fn settle(found: Comparison, held: Held, same: Same) -> Answer {
 }
 
 /// TRIAL: each changed text with the function it is in, whether proven or not.
-pub(crate) static PROBE_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 fn trial_texts(observer: &Observer, held: &[Text]) {
     let Some(file) = std::env::var_os("SLIP_TRIAL_ROWS").filter(|_| !held.is_empty()) else {
         return;
@@ -474,24 +472,6 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        if let Some(dir) = std::env::var_os("SLIP_PROBE_SECOND") {
-            let main = PathBuf::from(OsStr::from_bytes(&observer.main.path));
-            let round = PROBE_ROUND.load(Ordering::Relaxed);
-            let name = format!("{}-{round}", main.file_name().unwrap().to_string_lossy());
-            let dir = PathBuf::from(dir).join(name);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("source.s"), &source.text).unwrap();
-            fs::write(dir.join("image.s"), &after.text).unwrap();
-            let added = compiler.as_written().unwrap();
-            for (image, name) in [(None, "plain-source.s"), (Some(image), "plain-image.s")] {
-                match self.builder.side(command, compiler, image, added.to_vec()) {
-                    Ok(side) => fs::write(dir.join(name), side.text).unwrap(),
-                    Err(e) => fs::write(dir.join(format!("{name}.error")), e).unwrap(),
-                }
-            }
-            let r = recorded(observer);
-            fs::write(dir.join("record"), format!("{:#?}\n{:#?}\nmore {}\n", r.units, r.open, r.more)).unwrap();
-        }
         // Only without optimisation does a text stand in the function it is
         // written in: a compiler moves it with the code it copies into a
         // caller, or, as an argument that is always the same, into the callee.

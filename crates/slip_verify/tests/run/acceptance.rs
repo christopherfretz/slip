@@ -63,6 +63,7 @@ fn rule_tier_shard(obs: u8, declared: &Declared) -> Shard {
 fn with_pattern(mut s: Shard, rows: u64, flags: u64) -> Shard {
     s.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
     s.relaxed = Some(vec![Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(6),
         relaxed: d(7),

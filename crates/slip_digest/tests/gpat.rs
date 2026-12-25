@@ -388,6 +388,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
 
     if post_errors > 0 {
         let dummy = Output {
+            sites: Vec::new(),
             digests: slip_model::digests::Digests {
                 scheme: SCHEME,
                 tu: Digest([0; 32]),
@@ -535,6 +536,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     let pre_alts = pre_out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
     let claim_holds = |_: u64| false;
     let rcx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &pre_out.relaxed,
         post: &post_out.relaxed,
         has_namespace_rule: has_ns_rule,

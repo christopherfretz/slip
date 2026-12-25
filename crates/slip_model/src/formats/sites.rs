@@ -50,8 +50,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<Vec<SubstitutionSites>> {
     dec_list(d, None, |d| {
         let key = d.digest()?;
         let known = d.bool()?;
-        let holders =
-            known.then(|| dec_list(d, None, |d| Ok(d.str()?.to_owned()))).transpose()?;
+        let holders = known.then(|| dec_list(d, None, |d| Ok(d.str()?.to_owned()))).transpose()?;
         Ok(SubstitutionSites { key, holders, further: d.bool()? })
     })
 }

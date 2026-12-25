@@ -2177,6 +2177,7 @@ fn rule_u_strict_strings_note_is_information_only() {
     let mut post = run.verified(0x10);
     let frame = frame_digest(b"sp", b"");
     post.relaxed = Some(vec![Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(0x90),
         relaxed: relaxed_digest(b"sp", b"", b"sel"),

@@ -139,6 +139,7 @@ impl Pair {
             self.post.digests.groups.iter().collect::<Vec<_>>(),
         );
         let cx = RelaxedContext {
+            sites: [&[], &[]],
             pre: &self.pre.relaxed,
             post: &self.post.relaxed,
             pre_alternates: &[],

@@ -442,27 +442,13 @@ impl Second {
             let own = rows.iter().flat_map(|rows| rows.iter());
             // What the front end did not read for this command, other
             // commands know.
-            let more: Vec<&Row> =
-                more.iter().flat_map(|file| self.entities.in_file(file)).collect();
-            let entities = own.clone().chain(more.iter().copied()).map(|row| Entity {
+            let more = more.iter().flat_map(|file| self.entities.in_file(file));
+            let entities = own.chain(more).map(|row| Entity {
                 kind: row.kind,
                 path: &row.path,
                 display: &row.display,
                 moved: movers.contains(&row.unit),
             });
-            if let Some(dir) = std::env::var_os("SLIP_PROBE_SECOND") {
-                let main = path(&observer.main.path);
-                let name = format!("{}-{round}", main.file_name().unwrap().to_string_lossy());
-                let dir = PathBuf::from(dir).join(name);
-                std::fs::create_dir_all(&dir).unwrap();
-                let mut text = String::new();
-                for e in own.clone().chain(more.iter().copied()) {
-                    use std::fmt::Write as _;
-                    let moved = movers.contains(&e.unit);
-                    writeln!(text, "{}\u{1}{}\u{1}{}\u{1}{moved}", e.kind.code(), e.path, e.display).unwrap();
-                }
-                std::fs::write(dir.join("entities"), text).unwrap();
-            }
             Ok(Moved::new(&self.from, &self.to, entities))
         };
         let (store, plan) = (basis.store, basis.plan_id);
@@ -490,7 +476,6 @@ impl Second {
             }
         };
         let began = std::time::Instant::now();
-        super::super::emitted::PROBE_ROUND.store(round, std::sync::atomic::Ordering::Relaxed);
         let answers = self
             .judge
             .compare(&readers, &changed, &near, &moved, &recorded)
@@ -969,7 +954,10 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("texts", Value::Array(texts)),
-        ("further_places_possible", Value::Array(same.further.iter().cloned().map(Value::Str).collect())),
+        (
+            "further_places_possible",
+            Value::Array(same.further.iter().cloned().map(Value::Str).collect()),
+        ),
     ]
 }
 

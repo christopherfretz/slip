@@ -68,6 +68,7 @@ fn run(
     let post_v = group(GroupClass::Derived, b"a.cpp", vec![unit(CALLER_OPERANDS, 1)]);
     let holds = |_: u64| false;
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],
@@ -151,6 +152,7 @@ fn wp289_string_holder(
     let post_feeds: Vec<AttemptFeed> =
         post_unit.map(|u| feed(ATTEMPT, u.digest.0[0], Ok(vec![CALLER]))).into_iter().collect();
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &pre,
         post: &post,
         pre_alternates: &[],
@@ -251,6 +253,7 @@ fn wp289_without_a_used_namespace_rule_a_set_site_holder_does_not_discharge() {
         let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
         let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
         let cx = RelaxedContext {
+            sites: [&[], &[]],
             pre: &pre,
             post: &post,
             pre_alternates: &[],
@@ -362,6 +365,7 @@ fn an_attempt_that_differs_needs_both_images_proof() {
     let post_ok = [feed(ATTEMPT, 3, Ok(vec![CALLER]))];
     let compare = |pre_attempts: &[AttemptFeed], post_attempts: &[AttemptFeed]| {
         let cx = RelaxedContext {
+            sites: [&[], &[]],
             pre: &[],
             post: &[],
             pre_alternates: &[],
@@ -400,6 +404,7 @@ fn an_unmatched_unit_that_is_not_an_attempt_is_a_finding() {
     // Even a feed for the success (the walk gives none) is no proof.
     let post_feeds = [feed(ATTEMPT, 3, Ok(vec![CALLER]))];
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],
@@ -431,6 +436,7 @@ fn an_indeterminate_holder_is_no_proof() {
     let holds = |_: u64| false;
     let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],
@@ -466,6 +472,7 @@ fn one_sided_attempt_with_a_holder_that_differs_only_in_a_derived_unit_is_a_find
     let compare = |holders: Vec<u8>| {
         let feeds = [feed(ATTEMPT, 2, Ok(holders))];
         let cx = RelaxedContext {
+            sites: [&[], &[]],
             pre: &[],
             post: &[],
             pre_alternates: &[],
@@ -530,6 +537,7 @@ fn run_nested(
     let post_v = group(GroupClass::Derived, b"a.cpp", post_v);
     let holds = |_: u64| false;
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],
@@ -868,6 +876,7 @@ fn run_holder(
     let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
     let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre,
         post,
         pre_alternates: &[],
@@ -989,6 +998,7 @@ fn run_units(
     let pre_v = group(GroupClass::Derived, b"a.cpp", derived.0);
     let post_v = group(GroupClass::Derived, b"a.cpp", derived.1);
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],
@@ -1060,6 +1070,7 @@ fn wp285_string_and_attempt(post: Option<u8>, holder: u8, has_namespace_rule: bo
     let pre = [caller_relaxed(5, 7, vec![string_site(3)])];
     let post = [caller_relaxed(6, 7, vec![string_site(4)])];
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &pre,
         post: &post,
         pre_alternates: &[],
@@ -1231,6 +1242,7 @@ fn wp299_no_namespace_rule_not_listed() {
     let pre = group(GroupClass::Derived, b"a.cpp", vec![indeterminate_attempt(ATTEMPT, 2)]);
     let post = group(GroupClass::Derived, b"a.cpp", vec![]);
     let cx = RelaxedContext {
+        sites: [&[], &[]],
         pre: &[],
         post: &[],
         pre_alternates: &[],

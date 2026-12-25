@@ -311,6 +311,7 @@ fn s8_5_same_shard_bytes_from_two_runs() {
 fn s8_5_cause_counters() {
     let k = |n: u8| Digest([n; 32]);
     let output = Output {
+        sites: Vec::new(),
         digests: Digests { scheme: SCHEME, tu: Digest([0; 32]), groups: Vec::new(), alt: None },
         counters: vec![
             Counter { name: "digest.bytes".into(), value: 9 },

@@ -37,7 +37,7 @@ fn shard(phase: Phase, sites: Vec<SubstitutionSites>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
-        pending_sites: Some(sites),
+        pending_sites: None,
         facts: None,
         consulted: None,
         cmdline_skipped: None,
@@ -55,7 +55,8 @@ fn shard(phase: Phase, sites: Vec<SubstitutionSites>) -> Shard {
 
 fn sample() -> Vec<SubstitutionSites> {
     let known = vec!["f(int)".to_owned(), "n::C<int>".to_owned()];
-    let place = |key, holders, further| SubstitutionSites { key: Digest([key; 32]), holders, further };
+    let place =
+        |key, holders, further| SubstitutionSites { key: Digest([key; 32]), holders, further };
     vec![place(1, None, false), place(2, Some(known), true), place(3, Some(Vec::new()), false)]
 }
 
@@ -65,7 +66,9 @@ fn wp799_sites_round_trip_in_both_forms() {
     let s = shard(Phase::Verify, sample());
     let bytes = s.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
-    assert!(Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap().section(SECTION_ID).is_some());
+    assert!(
+        Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap().section(SECTION_ID).is_some()
+    );
     let text = dump(&bytes).unwrap();
     assert!(text.contains("\"sites\"") && !text.contains("\"#70\""), "{text}");
     let v = json::parse(text.as_bytes()).unwrap();

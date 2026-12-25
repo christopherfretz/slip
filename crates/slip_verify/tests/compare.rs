@@ -128,6 +128,7 @@ fn os(side: OneSidedSide, k: u8, file: &str) -> OneSidedDerived {
 
 fn none() -> Comparison {
     Comparison {
+        sites: Vec::new(),
         findings: vec![],
         only_pre: 0,
         only_post: 0,
@@ -608,6 +609,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
     assert_eq!(
         plain(&pre, &post),
         Comparison {
+            sites: Vec::new(),
             findings: vec![
                 f(DerivedIndeterminate, 3, "/a.h", Some(3), None),
                 f(DerivedIndeterminate, 4, "/b.h", None, Some(4)),
@@ -645,6 +647,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
     assert_eq!(
         plain(&pre, &post),
         Comparison {
+            sites: Vec::new(),
             findings: vec![
                 f(DerivedOnlyPre, 1, "/a.h", Some(1), None),
                 f(DerivedOnlyPost, 4, "/b.h", None, Some(4)),
@@ -959,6 +962,7 @@ fn s4_1_the_mark_is_part_of_no_sum() {
 fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) -> Comparison {
     let used = used.iter().map(|&n| key(n)).collect();
     Comparison {
+        sites: Vec::new(),
         findings,
         only_pre,
         only_post,

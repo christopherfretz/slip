@@ -265,7 +265,8 @@ fn wp799_an_unnamed_type_goes_with_all_that_is_in_its_namespace() {
         ];
         Moved::new("old", "neu", rows.into_iter())
     };
-    let symbol = "_Z1fIN3old4diag3$_0ETnPNSt9enable_ifIXntsr3std10is_pointerIT_EE5valueEvE4typeELPv0EEiv";
+    let symbol =
+        "_Z1fIN3old4diag3$_0ETnPNSt9enable_ifIXntsr3std10is_pointerIT_EE5valueEvE4typeELPv0EEiv";
     let inner = "g::f<old::(anonymous namespace)::(anonymous enum for a)>(int)";
     let whole = map(entity(KeyKind::Variable, "old::diag::closure", true));
     assert_eq!(renamed(&whole, symbol).as_deref(), Ok(&*symbol.replace("old", "neu")));

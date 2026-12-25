@@ -43,6 +43,7 @@ fn u(key: u8, dig: u8) -> Unit {
 
 fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedSite {
     RelaxedSite {
+        text: None,
         kind: SiteKind::Set,
         payload: set_payload_digest(&elems),
         keep,
@@ -59,6 +60,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
 
 fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
     RelaxedSite {
+        text: None,
         kind: SiteKind::String,
         payload: payload_digest(payload_bytes),
         keep: false,
@@ -1123,6 +1125,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
 
     // 3) Duplicate `ref_bytes` in post elems even if payload matches deduplicated hash.
     let dup_post_site = RelaxedSite {
+        text: None,
         kind: SiteKind::Set,
         payload: set_payload_digest(std::slice::from_ref(&e_post)),
         keep: false,
@@ -1623,6 +1626,7 @@ fn verify_shard_with_relaxed(
 fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
     let frame = frame_digest(b"sp", b"");
     Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(0x90),
         relaxed: relaxed_digest(b"sp", b"", b"sel"),
@@ -1776,6 +1780,7 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         &[(d(0x30), d(0x31)), (d(0x32), d(0x33))],
     );
     let make_acc = |rows0: u64, rows1: u64| Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
@@ -1870,6 +1875,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
     let decl = make_declared(vec![ns_rule()]);
     let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
     let acc = Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(0x42),
         file: b"/src/pat.h".to_vec(),
@@ -2008,6 +2014,7 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
     let decl = make_declared(vec![ns_rule()]);
     let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
     let acc0 = Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
@@ -2065,6 +2072,7 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
         pat_bytes[0] = 0x60;
         pat_bytes[31] = i;
         accepted.push(Accepted {
+            texts: Vec::new(),
             class: GroupClass::Declared,
             key: Digest(key_bytes),
             file: format!("/src/hdr_{i:03}.h").into_bytes(),
@@ -2124,6 +2132,7 @@ fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
         pat_bytes[0] = 0x62;
         pat_bytes[31] = tag;
         Accepted {
+            texts: Vec::new(),
             class: GroupClass::Declared,
             key: Digest(key_bytes),
             file: b"/src/hdr.h".to_vec(),
@@ -2489,6 +2498,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             outers: Vec::new(),
         }];
         let cx = RelaxedContext {
+            sites: [&[], &[]],
             pre: &ru_pre,
             post: &ru_post,
             has_namespace_rule: true,

@@ -1027,6 +1027,7 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
     let mut first = rule_shard(1, &declared);
     first.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
     first.relaxed = Some(vec![Accepted {
+        texts: Vec::new(),
         class: GroupClass::Declared,
         key: d(6),
         relaxed: d(7),

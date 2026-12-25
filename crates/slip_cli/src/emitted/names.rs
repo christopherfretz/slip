@@ -352,7 +352,15 @@ impl Moved {
             word.moved |= sides.moved;
             word.stayed |= sides.stayed;
         }
-        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, scopes, words }
+        Self {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            names,
+            templates,
+            overloads,
+            scopes,
+            words,
+        }
     }
 
     /// Whether the entity that `text` begins with moved; `None`: the map

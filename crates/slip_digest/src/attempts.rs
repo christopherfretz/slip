@@ -67,8 +67,8 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
-    PlaceIncomplete, RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
-    WrittenRef, WrittenRefs,
+    PlaceIncomplete, RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome,
+    TokenLessRole, WrittenRef, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::written::{is_builtin_operator_entry, is_builtin_operator_spec_row};
@@ -276,9 +276,8 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
 /// Where each substitution unit in `written` was made, sorted by key.
 pub(crate) fn sites(w: &mut Walk<'_>, written: &[Written]) -> Vec<SubstitutionSites> {
     let ast = w.ast;
-    let substitution = |u: &Written| {
-        u.part.as_deref().and_then(|p| p.substitution.as_ref()).map(|s| s.key)
-    };
+    let substitution =
+        |u: &Written| u.part.as_deref().and_then(|p| p.substitution.as_ref()).map(|s| s.key);
     let units: Vec<(Digest, Option<SubstKeyId>)> =
         written.iter().filter_map(|u| Some((u.key, substitution(u)?))).collect();
     if units.is_empty() {
@@ -298,8 +297,7 @@ pub(crate) fn sites(w: &mut Walk<'_>, written: &[Written]) -> Vec<SubstitutionSi
             .find_map(|d| by_entity.get(&d))
     };
     let mut units_of = |h: DeclId| -> Option<Vec<String>> {
-        let units =
-            written_units(h).or_else(|| local_holder(w, h).and_then(written_units))?;
+        let units = written_units(h).or_else(|| local_holder(w, h).and_then(written_units))?;
         units.iter().map(|key| names.get(key).cloned()).collect()
     };
     let mut out: Vec<SubstitutionSites> = units

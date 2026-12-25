@@ -245,7 +245,10 @@ fn wp713_a_text_made_inside_a_macro_body_is_counted() {
             assert_eq!(rooted.verdict, Verdict::Strings, "{compiler} {level}");
             let pair = ("legacy::f(1)".to_owned(), "::acme::f(1)".to_owned());
             assert_eq!(rooted.unexplained.keys().collect::<Vec<_>>(), [&pair]);
-            let Answer::Same(same) = settle(rooted.clone(), Default::default(), Same::default()) else { panic!() };
+            let Answer::Same(same) = settle(rooted.clone(), Default::default(), Same::default())
+            else {
+                panic!()
+            };
             assert!(same.unpaired.contains_key(&pair), "{same:?}");
         }
     }
