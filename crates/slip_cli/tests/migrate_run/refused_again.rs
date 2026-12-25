@@ -95,7 +95,7 @@ fn refused_in_app(summary: &Value) -> usize {
 /// right. The plan with the stay begins with the right one.
 #[test]
 fn an_edit_that_the_search_stepped_past_is_not_refused_again() {
-    let end = ("refusal_free", 4, STAYS, &["all.h", "m.cpp"][..]);
+    let end = ("refusal_free", 4, STAYS, &["all.h"][..]);
     for (summary, patch) in beside_look("past", BASE, "app::Base::type()", 9, end) {
         assert!(patch.contains("using ::acme::Base;"), "{patch}");
         assert_eq!(refused_in_app(&summary), 1);
@@ -183,7 +183,7 @@ fn a_right_edit_in_the_file_of_the_wrong_ones_is_published() {
     let main = format!("#include \"pick.h\"\n{main}");
     let changed = ["kinds.def", "m.cpp", "pick.h", "spell.cpp", "spell.h"];
     let end = ("refusal_free", 6, &[LOOK_STAYS][..], &changed[..]);
-    for (_, patch) in patches("again-same-file", &main, &files, 93, end) {
+    for (_, patch) in patches("again-same-file", &main, &files, 94, end) {
         assert!(patch.contains("+USE(::legacy::tok::r_square)\n"), "{patch}");
         assert!(!patch.contains("PUNCTUATOR(::"), "{patch}");
     }
@@ -252,9 +252,9 @@ fn limit_a_right_and_a_wrong_refused_edit_of_one_file_fall_together() {
     ];
     let stays = [
         "diagnostic: legacy::mid()",
-        "diagnostic: use of undeclared identifier 'ka': all of look.cpp: \
-         legacy::tok::look(legacy::tok::Kind)",
-        "diagnostic: use of undeclared identifier 'kc': all of used.cpp: legacy::tok::pick()",
+        "diagnostic: use of undeclared identifier 'ka': all of look.cpp; \
+         diagnostic: use of undeclared identifier 'kc': all of used.cpp: \
+         legacy::tok::look(legacy::tok::Kind); legacy::tok::pick()",
     ];
     patches("again-limit", main, &files, 7, ("base_verified", 5, &stays, &[]));
 }
@@ -269,18 +269,19 @@ fn limit_a_right_and_a_wrong_refused_edit_of_one_file_fall_together() {
 #[test]
 fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay() {
     let def = "#ifndef TOK\n#define TOK(X)\n#endif\nTOK(ka)\nTOK(kb)\n#undef TOK\n";
-    let all = "#pragma once\n#include \"kinds.h\"\n#define ID(X) X\n\
+    let kinds = KINDS.replacen("namespace", "#define ID(X) X\nnamespace", 1);
+    let all = "#pragma once\n#include \"kinds.h\"\n\
                namespace legacy { inline int first() { return ID(tok::ka); } }\n\
                namespace legacy { namespace tok { inline int near() { return ka; } } }\n\
                namespace legacy { inline int far() { using namespace tok; int s = 0;\n\
                #define TOK(X) s += X + sizeof(#X);\n#include \"kinds.def\"\n return s; } }\n";
     let main = "#include \"all.h\"\nint main() \
                 { return legacy::tok::near() + legacy::far() + legacy::first(); }\n";
-    let files = [("dep/dep.h", DEP), ("kinds.def", def), ("kinds.h", KINDS), ("all.h", all)];
+    let files = [("dep/dep.h", DEP), ("kinds.def", def), ("kinds.h", &*kinds), ("all.h", all)];
     let stays = [
         "diagnostic: legacy::first()",
         "diagnostic: use of undeclared identifier 'ka': all that m.cpp reads: \
-         legacy::far(), legacy::tok::near()",
+         legacy::far(); legacy::tok::near()",
     ];
     patches("again-limit-reader", main, &files, 7, ("base_verified", 6, &stays, &[]));
 }
@@ -313,7 +314,7 @@ fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay_in_a_source() 
     let stays = [
         "diagnostic: legacy::First",
         "diagnostic: use of undeclared identifier 'ka': all of a.cpp: \
-         legacy::far(legacy::tok::Kind), legacy::tok::near()",
+         legacy::far(legacy::tok::Kind); legacy::tok::near()",
     ];
     let end = ("refusal_free", 6, &stays[..], &["all.h", "m.cpp"][..]);
     for (_, patch) in patches("again-limit-source", main, &files, 6, end) {
