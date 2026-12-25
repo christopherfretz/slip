@@ -214,6 +214,7 @@ impl Engine<'_, '_> {
         audit::start();
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
         let result = protocol::run(self, first, readers, self.budget)?;
+        self.p.trace.originals_judged += result.last_judgments;
         #[cfg(test)]
         result.control.iter().try_for_each(|c| self.audit(c))?;
         Ok(result)
@@ -267,9 +268,6 @@ pub(super) fn run(
         Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
     };
-    if let Ok(result) = &searched {
-        engine.p.trace.originals_judged += result.last_judgments;
-    }
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
@@ -327,7 +325,6 @@ pub(super) fn run(
         }
     };
     if let Value::Object(fields) = &mut trace {
-        fields.push(("original_text_judgments".into(), json_u64(p.trace.originals_judged)));
         fields.extend(p.stayed());
     }
     let gate = (gate, refutations);

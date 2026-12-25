@@ -336,9 +336,9 @@ fn chain(length: usize, second: bool) -> (Vec<(String, String)>, String, String)
                 ),
             ),
         ]);
-        policy += &format!("stay legacy::keepC{n}\n");
-        main += &format!("int got{n}();\n");
-        sum += &format!(" + got{n}()");
+        writeln!(policy, "stay legacy::keepC{n}").unwrap();
+        writeln!(main, "int got{n}();").unwrap();
+        write!(sum, " + got{n}()").unwrap();
         if !second {
             continue;
         }
@@ -356,9 +356,9 @@ fn chain(length: usize, second: bool) -> (Vec<(String, String)>, String, String)
                 ),
             ),
         ]);
-        policy += &format!("stay legacy::keepD{n}\n");
-        main += &format!("int saw{n}();\n");
-        sum += &format!(" + saw{n}()");
+        writeln!(policy, "stay legacy::keepD{n}").unwrap();
+        writeln!(main, "int saw{n}();").unwrap();
+        write!(sum, " + saw{n}()").unwrap();
     }
     main = format!(
         "#include \"other.h\"\n{main}int main() {{ return (legacy::other(3){sum}) % 100; }}\n"
