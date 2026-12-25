@@ -5,7 +5,7 @@
 //! members row has it, and the whole run ended as `fold_error`.
 use std::fs;
 
-use super::wp438_judge::run_fixture;
+use super::wp438_judge::{run_fixture, run_that_stops};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
 use super::wp636_stays::{gccs, same_value};
@@ -177,11 +177,12 @@ fn run_all(
 }
 
 /// The namespace that `what` is written in, in the file that [`same_value`] built.
+/// The file opens namespaces one by one, each with its bracket on the same line.
 fn home(run: &Run, file: &str, what: &str) -> String {
     let text = fs::read_to_string(run.root.join("image").join(file)).unwrap();
-    let before = &text[..text.find(what).unwrap()];
-    let (_, opened) = before.rsplit_once("namespace ").unwrap();
-    opened.split(' ').next().unwrap().to_owned()
+    let at = text.find(what).unwrap_or_else(|| panic!("no {what} in {text}"));
+    let opened = text[..at].rsplit("namespace ").find_map(|rest| rest.split_once(" {"));
+    opened.unwrap().0.to_owned()
 }
 
 /// The run ended as `fold_error` where the class stays.
@@ -189,7 +190,7 @@ fn home(run: &Run, file: &str, what: &str) -> String {
 fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
         for run in ends_at(&["c++17", "c++20", "c++23"], p, STAYS, PUBLISHED, 12) {
-            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}: {}", p.name, run.patch);
+            assert_eq!(home(&run, "a.h", "class Args"), "legacy", "{}: {}", p.name, run.patch);
         }
     }
 }
@@ -199,7 +200,7 @@ fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
 fn wp791_a_class_moves_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
         for run in ends(p, MOVES, PUBLISHED, 12) {
-            assert_eq!(home(&run, "a.h", p.head), "acme", "{}: {}", p.name, run.patch);
+            assert_eq!(home(&run, "a.h", "class Args"), "acme", "{}: {}", p.name, run.patch);
         }
     }
 }
@@ -267,7 +268,7 @@ fn wp791_a_friend_class_line_still_ties_the_class_that_it_declares() {
     };
     for body in [STAYS, MOVES] {
         for run in ends(&p, body, PUBLISHED, 22) {
-            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}", run.patch);
+            assert_eq!(home(&run, "a.h", "class Args"), "legacy", "{}", run.patch);
         }
     }
 }
@@ -286,7 +287,7 @@ fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
     };
     for body in [STAYS, MOVES] {
         for run in ends(&p, body, PUBLISHED, 12) {
-            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}", run.patch);
+            assert_eq!(home(&run, "a.h", "class Args"), "legacy", "{}", run.patch);
         }
     }
 }
@@ -343,7 +344,7 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
     };
     for (body, side) in [(STAYS, "legacy"), (MOVES, "acme")] {
         for run in ends(&p, body, PUBLISHED, 12) {
-            assert_eq!(home(&run, "a.h", p.head), side, "{}", run.patch);
+            assert_eq!(home(&run, "a.h", "class Args"), side, "{}", run.patch);
             assert_eq!(home(&run, "a.h", "struct Mine"), side, "{}", run.patch);
         }
     }
@@ -404,8 +405,12 @@ fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
             let at = format!("{tag} {mode} {standard}");
             let root = test_root(&format!("wp791-{tag}-{mode}-{standard}"));
-            let options = (&["--closed-world", option][..], standard);
-            let summary = run_fixture(&root, rounds, main, "", files, options, |_| {});
+            let options = ["--closed-world", option];
+            let summary = if end == "fold_error" {
+                run_that_stops(&root, main, "", files, &options, standard)
+            } else {
+                run_fixture(&root, rounds, main, "", files, (&options, standard), |_| {})
+            };
             let stop = get_str(&summary, "stop_reason").unwrap();
             assert_eq!(stop, end, "{at}: {summary:?}");
             let src = root.join("src");
