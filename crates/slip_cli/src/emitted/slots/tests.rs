@@ -531,6 +531,22 @@ fn wp713_a_stack_pointer_outside_of_all_functions_is_seen() {
     }
 }
 
+/// §3: a reason shows the lines as the compiler wrote them, without what was
+/// added to them for the slots.
+#[test]
+fn wp713_a_reason_has_no_marks() {
+    let text = |[a, b]: [&str; 2], to: &str| {
+        framed(&[
+            &format!("\tmovq\t%rax, {a}(%rsp)\t# t, %sfp"),
+            &format!("\tmovq\t%rdx, {b}(%rsp)\t# u, %sfp"),
+            &format!("\tmovq\t{a}(%rsp), {to}\t# %sfp,"),
+        ])
+    };
+    let found = verdict(&text(["8", "16"], "%rdi"), &text(["16", "8"], "%rsi"));
+    let Verdict::Differs { why, .. } = found else { panic!("{found:?}") };
+    assert_eq!(why, "`movq %rax, 8(%rsp)` became `movq %rax, 16(%rsp)`");
+}
+
 /// §3: the marks of a slot are read only in a text that got them here. In any
 /// other one they are characters like all others and hide nothing.
 #[test]
