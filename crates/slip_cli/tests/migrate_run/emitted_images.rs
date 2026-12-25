@@ -104,6 +104,39 @@ impl Ran {
         }
     }
 
+    /// The image is refused, since it has `made`, for which there is no name.
+    /// With the judged control only what `made` names stays, if the judge finds
+    /// a unit in it, and otherwise all `units` that the reader reads.
+    fn no_name(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        mode: &str,
+        made: &str,
+        units: [u64; 2],
+    ) {
+        let at = &self.at;
+        let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
+        let why = get_str(reader, "reason").unwrap();
+        assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
+        let first = get_str(reader, "first").unwrap();
+        assert!(first.starts_with(made), "{at}: {first}");
+        if mode != "--judged-control" {
+            assert_eq!(self.patch, "", "{at}");
+            assert_eq!(get_str(reader, "now"), Some("refused"), "{at}: {reader:?}");
+        } else {
+            let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
+            assert_eq!(held, units.map(Some), "{at}: {reader:?}");
+            if units[1] == 0 {
+                assert_eq!(get_str(reader, "now"), Some("equal"), "{at}: {reader:?}");
+                self.published(compiler, standard, [7, 7]);
+            } else {
+                assert_eq!(get_str(reader, "now"), Some("unchanged"), "{at}: {reader:?}");
+                assert_eq!(self.patch, "", "{at}");
+            }
+        }
+    }
+
     /// Nothing is published: verify accepts the reader, as `level` says, and
     /// the comparison refuses it. The order at start-up names no unit, so
     /// the judged control keeps all that the reader reads.
@@ -669,8 +702,8 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
 }
 
 /// §2, a limit: `h` moves, and its name holds the lambda in `k`, for which the
-/// front end gives no name. So this right image is refused by name, with every
-/// compiler.
+/// front end gives no name. So this right image is refused by name with g++.
+/// With Clang verify keeps `k`, and `h` is published.
 #[test]
 fn wp713_known_loss_a_name_that_holds_a_lambda() {
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
@@ -686,14 +719,14 @@ int main() { return legacy::k(); }
     compilers.push(clang());
     for standard in STANDARDS {
         for compiler in &compilers {
-            let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
-            let at = &ran.at;
-            assert_eq!(ran.patch, "", "{at}");
-            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-            let why = get_str(reader, "reason").unwrap();
-            assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
-            let first = get_str(reader, "first").unwrap();
-            assert!(first.starts_with("_ZN4acme1hI"), "{at}: {first}");
+            // With ladders alone verify keeps the file before anything is compared.
+            let mode = "--judged-control";
+            let ran = program.run_with(compiler, standard, mode, &["-O0"]);
+            if compiler.name == "clang" {
+                ran.published(compiler, standard, [7, 7]);
+            } else {
+                ran.no_name(compiler, standard, mode, "_ZN4acme1hI", [0, 1]);
+            }
         }
     }
 }
@@ -718,22 +751,18 @@ int main() { legacy::S s; legacy::B *b = &s; return b->b(); }
     };
     let mut compilers = gccs("a thunk, a guard and a thread_local");
     compilers.push(clang());
-    for (tag, main, made) in [
-        ("thunk", thunk.to_owned(), "_ZThn"),
-        ("guard", variable(""), "_ZGVN4acme"),
-        ("thread", variable("thread_local "), "_Z"),
+    for (tag, main, made, units) in [
+        ("thunk", thunk.to_owned(), "_ZThn", [1, 0]),
+        ("guard", variable(""), "_ZGVN4acme", [0, 2]),
+        ("thread", variable("thread_local "), "_Z", [0, 2]),
     ] {
         let program = Program { tag, dep: "", main: &main };
         for standard in STANDARDS {
             for compiler in &compilers {
-                let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
-                let at = &ran.at;
-                assert_eq!(ran.patch, "", "{at}");
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
-                let first = get_str(reader, "first").unwrap();
-                assert!(first.starts_with(made), "{at}: {first}");
+                for mode in LADDERS {
+                    let ran = program.run_with(compiler, standard, mode, &["-O0"]);
+                    ran.no_name(compiler, standard, mode, made, units);
+                }
             }
         }
     }
@@ -745,21 +774,29 @@ int main() { legacy::S s; legacy::B *b = &s; return b->b(); }
 #[test]
 fn wp713_known_loss_a_condition_in_a_name_with_gcc() {
     let forms = [
-        "template <class T, std::enable_if_t<(sizeof(T) > 1), int> = 0> int f(const T &t)",
+        "template <class T, tr::enable_if_t<(sizeof(T) > 1), int> = 0> int f(const T &t)",
         "template <class T> requires(sizeof(T) > 1) int f(const T &t)",
-        "template <class T> auto f(const T &t) -> decltype(std::declval<T>().id)",
-        "template <class T> std::enable_if_t<std::is_convertible<T, T>::value, int> f(const T &t)",
-        "template <class T> std::enable_if_t<std::is_convertible_v<T, T>, int> f(const T &t)",
+        "template <class T> auto f(const T &t) -> decltype(tr::declval<T>().id)",
+        "template <class T> tr::enable_if_t<tr::is_convertible<T, T>::value, int> f(const T &t)",
+        "template <class T> tr::enable_if_t<tr::is_convertible_v<T, T>, int> f(const T &t)",
     ];
     let main = "namespace legacy { struct Loc { int id = 7; }; }
 int main() { return dep::f(legacy::Loc{}); }
 ";
+    // No header, so that the front end needs no library of the compiler's version.
+    let traits = "namespace tr {
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval() noexcept;
+template <class, class> struct is_convertible { static constexpr bool value = true; };
+template <class A, class B> inline constexpr bool is_convertible_v = is_convertible<A, B>::value;
+}
+";
     let mut compilers = gccs("a condition in the name of a template");
     compilers.push(clang());
     for form in forms {
-        let dep = format!(
-            "#include <type_traits>\n#include <utility>\nnamespace dep {{\n{form} {{ return t.id; }}\n}}\n"
-        );
+        let dep = format!("{traits}namespace dep {{\n{form} {{ return t.id; }}\n}}\n");
         let program = Program { tag: "condition", dep: &dep, main };
         for standard in STANDARDS {
             for compiler in &compilers {
