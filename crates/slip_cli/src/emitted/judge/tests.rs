@@ -191,6 +191,71 @@ fn wp713_another_compiler_is_of_the_same_family() {
     }
 }
 
+/// WP-713 §5: a compile of the image that takes the precompiled header of the
+/// source never reads the header that the image changes, and is no answer. The
+/// twin has a precompiled header of a file that no image changes.
+#[test]
+fn wp713_a_compile_that_takes_a_precompiled_header_is_refused() {
+    let gccs = ["g++-13", "g++-14", "g++"];
+    let there = |name: &&str| find_program(name.as_ref(), Path::new("/")).is_some();
+    for compiler in gccs.iter().filter(|name| there(name)) {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("precompiled-{compiler}{standard}"));
+            let text = "namespace legacy { inline int f() { return 1; } }\n";
+            let changed = write(&dir, "all.h", &format!("#pragma once\n{text}"));
+            let kept = write(&dir, "kept.h", "#pragma once\ninline int k() { return 1; }\n");
+            let main = "#include PCH\n#ifdef OWN\n#include \"all.h\"\n#endif\nint g() { return legacy::f(); }\n";
+            let main = write(&dir, "a.cpp", main);
+            for name in ["all.h", "kept.h"] {
+                fs::create_dir_all(dir.join("pch")).unwrap();
+                let mut build = process::command(compiler);
+                build.args([standard, "-O1", "-x", "c++-header", "-o"]);
+                build.arg(dir.join(format!("pch/{name}.gch"))).arg(dir.join(name));
+                assert!(build.status().unwrap().success(), "{at}");
+            }
+            let answer = |header: &str, own: &str, value: u8| {
+                let define = format!("-DPCH=<{header}>");
+                let argv = [compiler, standard, "-O1", &define, own, "-Ipch", "-I.", "a.cpp"];
+                let reader = observer(1, &dir, &argv);
+                let judge = Judge::new(
+                    dir.join("run"),
+                    std::slice::from_ref(&reader),
+                    &Compilers::default(),
+                    Pool::none(),
+                    Limits::default(),
+                    0,
+                    &mut |line| panic!("{line}"),
+                )
+                .unwrap();
+                let read = [main.clone(), changed.clone(), kept.clone()].into();
+                let readers = [Reader { observer: &reader, inputs: Some(read) }];
+                let image = format!(
+                    "#pragma once\nnamespace acme {{ inline int f() {{ return {value}; }} }}\n\
+                     namespace legacy = acme;\n"
+                );
+                let changed = [(changed.clone(), image.into_bytes())].into();
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map =
+                    |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&["legacy::f()"], &["g()"]));
+                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                said[&reader.id].clone()
+            };
+            for value in [1, 2] {
+                let said = answer("all.h", "-UOWN", value);
+                let why = why(&said);
+                let begin = format!("the compile of the image did not read {}", changed.display());
+                assert!(why.starts_with(&begin), "{at}: {why}");
+                assert!(why.contains("precompiled header pch/all.h.gch instead"), "{at}: {why}");
+            }
+            let same = answer("kept.h", "-DOWN", 1);
+            assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+            let said = answer("kept.h", "-DOWN", 2);
+            assert!(why(&said).starts_with("the compiler emits something else"), "{at}: {said:?}");
+        }
+    }
+}
+
 /// WP-713 §1, §7 and §8, with the compiler this machine has: a reader whose
 /// compiler reads no changed file has no answer, one without a list of its
 /// files is refused, and so is a change of what is emitted. The third reads

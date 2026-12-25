@@ -346,6 +346,24 @@ impl Builder {
         answer(&list, &line)
     }
 
+    /// The precompiled header that the compiler takes for `command` on the
+    /// image `tree`, if it says so.
+    pub fn precompiled(
+        &self,
+        command: &Command,
+        compiler: &Compiler,
+        tree: &Tree,
+    ) -> Option<String> {
+        let mut line = tree.line(&Line::of(command));
+        line.add([b"-fsyntax-only".to_vec(), b"-H".to_vec()]);
+        let files = self.files();
+        let [_, _, errors] = &files.0;
+        self.run(&line, command, compiler, errors, None).ok()?;
+        let said = fs::read(errors).ok()?;
+        let said = String::from_utf8_lossy(&said);
+        said.lines().find_map(|line| line.strip_prefix("! ")).map(str::to_owned)
+    }
+
     /// Names for what one run of a compiler writes.
     fn files(&self) -> Files {
         let n = self.next.fetch_add(1, Ordering::Relaxed);

@@ -1,7 +1,7 @@
 //! What the comparison of the emitted code cannot take for granted
 //! (`spec/landed/migrate/WP-713.md` §5, §7 and §8): commands that the front
-//! end does not take, another compiler than the command's own, and options
-//! that write files.
+//! end does not take, another compiler than the command's own, options that
+//! write files, and precompiled headers.
 
 use super::emitted_images::{Compiler, Left, RIGHT, clang, gccs};
 use super::wp438_judge::run_text;
@@ -425,6 +425,71 @@ int main() { return legacy::E{X}.v; }
                     assert_eq!(own, "of the build\n");
                     returns(&root, compiler, standard, Some("-DX=7"), [7, 7]);
                 }
+            }
+        }
+    }
+}
+
+/// §5: both compiles take the precompiled header of the source and never read
+/// the changed file, whose image returns 50 and not 7. The twin has no
+/// precompiled header there, and the comparison sees the call.
+#[test]
+fn wp713_a_precompiled_header_of_a_changed_file_is_refused() {
+    let all = "#pragma once
+namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+namespace acme { namespace { typedef int S; } }
+inline int which(legacy::v1::S *) { return 7; }
+inline int which(void *) { return 50; }
+inline int run() { struct legacy::S *p = nullptr; return which(p); }
+";
+    let same = "#pragma once
+namespace legacy { inline int one() { return 7; } }
+inline int run() { return legacy::one(); }
+";
+    let main = "#include <all.h>\nint main() { return run(); }\n";
+    for compiler in &gccs("a precompiled header") {
+        let path = compiler.path.to_str().unwrap();
+        for standard in STANDARDS {
+            for (tag, text, precompiled) in
+                [("wrong", all, true), ("right", same, true), ("plain", same, false)]
+            {
+                let root = place(&format!("precompiled-{tag}"), compiler, standard, "");
+                let pch = root.join("pch");
+                let flags = ["-O2", &format!("-I{}", pch.display()), "-I."];
+                let program = Program {
+                    main,
+                    extra: &[("all.h", text)],
+                    commands: &[(path, &flags, "m.cpp")],
+                };
+                let left = program.run(&root, (LADDERS[1], standard), nothing, |src| {
+                    fs::create_dir_all(&pch).unwrap();
+                    if !precompiled {
+                        return;
+                    }
+                    let mut run = (compiler.build)();
+                    run.args([&format!("-std={standard}"), "-O2", "-x", "c++-header"]);
+                    run.arg(src.join("all.h")).arg("-o").arg(pch.join("all.h.gch"));
+                    let out = run.output().unwrap();
+                    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                });
+                if !precompiled {
+                    assert_eq!(left.code, 0, "{}", left.said);
+                    assert!(left.patch.contains("namespace acme"), "{}", left.said);
+                    continue;
+                }
+                assert_eq!(left.patch, "", "{}", left.said);
+                let summary = format!("{:?}", left.summary());
+                let header = root.join("src/all.h");
+                let why = format!(
+                    "the compile of the image did not read {}: the compiler takes the \
+                     precompiled header {} instead",
+                    header.display(),
+                    pch.join("all.h.gch").display()
+                );
+                assert!(summary.contains(&why), "{summary}");
             }
         }
     }

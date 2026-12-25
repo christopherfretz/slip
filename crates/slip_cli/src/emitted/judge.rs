@@ -539,6 +539,7 @@ impl Judge {
         let after =
             self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
+        self.read_all(observer, compiler, image, [&source, &after])?;
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
         let own = front_end.headers.map(|h| real_path(h.as_ref()).unwrap_or_else(|_| h.into()));
@@ -564,6 +565,40 @@ impl Judge {
             ..Same::default()
         };
         Ok(settle(found, stringized(observer), same))
+    }
+}
+
+impl Judge {
+    /// Whether the compile of the image read each changed file that the
+    /// compiler reads. One that did not says nothing about that file: g++
+    /// takes a precompiled header for a header of the source, and lists
+    /// neither. The compiler's own list, for which it takes none, tells such
+    /// a file from one that only the front end reads.
+    fn read_all(
+        &self,
+        observer: &Observer,
+        compiler: &Compiler,
+        image: &OfImage<'_>,
+        [source, after]: [&Side; 2],
+    ) -> Result<(), String> {
+        // A header that was not read is missing here too, whatever it holds.
+        if image.inputs.iter().all(|file| after.read.contains_key(file)) {
+            return Ok(());
+        }
+        let list = self.reads(observer)?.unwrap_or_default();
+        let left = image.changed.keys().find(|file| {
+            !after.read.contains_key(*file)
+                && (list.contains(*file) || source.read.contains_key(*file))
+        });
+        let Some(file) = left else { return Ok(()) };
+        let taken = self.builder.precompiled(&observer.command, compiler, image.tree);
+        let why = taken.map_or_else(String::new, |header| {
+            format!(
+                ": the compiler takes the precompiled header {header} instead. Remove it, or take \
+                 its option out of the database, and run again"
+            )
+        });
+        Err(format!("the compile of the image did not read {}{why}", file.display()))
     }
 }
 
