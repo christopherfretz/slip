@@ -311,6 +311,9 @@ struct S : {bases} {{ int b() override {{ return 0; }} }};"
                         left_open(&ran, if wrong { "the compiler" } else { NO_NAME });
                         let [_, _, _, by_compiler] = counted(&ran, WHOSE);
                         assert_eq!(by_compiler, Some(0), "{}", ran.at);
+                        let [row] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+                        let accepted = get_field(get_field(row, "undecided").unwrap(), "accepted");
+                        assert_eq!(accepted, Some(&Value::Bool(false)), "{}: {row:?}", ran.at);
                     }
                     let engine = [ENGINE, "--closed-world"];
                     let ran = case(held).run(&compiler, standard, &engine);

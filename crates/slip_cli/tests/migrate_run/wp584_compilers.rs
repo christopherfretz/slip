@@ -246,8 +246,8 @@ fn inside_in_the_closed_world(
 }
 
 /// A second judge that is another compiler than the database names. The run ends
-/// for the two versions, before it compiles anything: GCC 14 takes the source.
-fn a_second_judge_of_another_version(at: &str, standard: &str, dep: &str, gccs: &[Compiler]) {
+/// for that, before it compiles anything: GCC 14 takes the source.
+fn a_second_judge_of_another_family(at: &str, standard: &str, dep: &str, gccs: &[Compiler]) {
     let written = oracle::oracle().as_command_word().display().to_string();
     for gcc in gccs {
         let named = format!("{written}={}", gcc.path.display());
@@ -259,7 +259,7 @@ fn a_second_judge_of_another_version(at: &str, standard: &str, dep: &str, gccs: 
             let options = (&options[..], standard);
             let (code, said) = run_text(&root, "40", INSIDE, "", &extra, options, |_| {});
             assert_eq!(code, 3, "{at}: {said}");
-            let why = format!("`--compiler {named}`: another major version than ");
+            let why = format!("`--compiler {named}`: another compiler than ");
             let release = format!("; `--allow-not-compiled={written}` takes it");
             assert!(said.contains(&why) && said.contains(&release), "{at}: {said}");
             for file in ["final.patch", "summary.json", "vfs.json"] {
@@ -340,7 +340,7 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             assert_eq!(reason, ["undecided", NOT_CLOSED], "{at}");
 
             inside_in_the_closed_world(&at, standard, &dep, (name == "k", by_gcc), &others);
-            a_second_judge_of_another_version(&at, standard, &dep, &others);
+            a_second_judge_of_another_family(&at, standard, &dep, &others);
 
             let (root, summary, _) = run(&[]);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
