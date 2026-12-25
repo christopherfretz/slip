@@ -229,6 +229,73 @@ fn wp713_a_changed_text_is_listed_with_its_function() {
     }
 }
 
+/// §4: `AArch64` takes the address of a constant in two instructions, its page
+/// and its low part. The two are one use of the text, and every further use
+/// counts, also one that shares the page. No other form is halved.
+#[test]
+fn wp713_the_two_halves_of_an_address_are_one_use_of_its_text() {
+    let map = map(&["legacy::f()"], &[]);
+    let adrp = "adrp\tx0, .L.str";
+    let add = "add\tx0, x0, :lo12:.L.str";
+    let load = "ldr\tq0, [x0, :lo12:.L.str]";
+    let lea = "leaq\t.L.str(%rip), %rdi";
+    for (body, uses) in [
+        (&[adrp, add][..], 1),
+        // As g++ writes the low part.
+        (&[adrp, "add\tx0, x0, #:lo12:.L.str"], 1),
+        (&[adrp, load], 1),
+        (&[adrp, add, adrp, add], 2),
+        (&[adrp, add, load], 2),
+        (&[adrp, adrp, add], 2),
+        (&[add, add], 2),
+        (&[adrp, adrp], 2),
+        (&["adr\tx0, .L.str"], 1),
+        (&["adr\tx0, .L.str", adrp, add], 2),
+        // Any other form counts line by line: too much, never nothing.
+        (&["adrp\tx0, :got:.L.str", "ldr\tx0, [x0, :got_lo12:.L.str]"], 2),
+        (&["movz\tx0, #:abs_g1:.L.str", "movk\tx0, #:abs_g0_nc:.L.str"], 2),
+        (&["ldr\tx0, =.L.str"], 1),
+        (&[".xword\t.L.str", adrp, add], 2),
+        (&[lea], 1),
+        (&[lea, lea], 2),
+    ] {
+        let body = [body, &["ret"]].concat();
+        let program = |symbol, text| literal(".L.str", text) + &function(symbol, &body);
+        // What the text says of an address does not count.
+        for (old, new) in [(OLD, "acme::f() == 4"), ("legacy :lo12:<", "adrp\\t:lo12:<")] {
+            let image = program("_ZN4acme1fEv", new);
+            let found = said(&program("_ZN6legacy1fEv", old), &image, &map);
+            assert_eq!(found.verdict, Verdict::Strings, "{body:?}: {found:?}");
+            assert_eq!(texts(&found), [(Some("_ZN6legacy1fEv"), old, new, uses)], "{body:?}");
+            if old == OLD {
+                assert_eq!(passes(&found, (old, new)), uses == 1, "{body:?}");
+            }
+        }
+    }
+    // Each text has halves of its own, and so has each function.
+    let other = "add\tx1, x1, :lo12:.L.str.1";
+    let program = |space: &str| {
+        let body = [adrp, add, "adrp\tx1, .L.str.1", other, "ret"];
+        let f = function(&format!("_ZN{space}1fEv"), &body);
+        let g = function(&format!("_ZN{space}1gEv"), &[adrp, add, "ret"]);
+        let root = &space[1..];
+        let texts = [(".L.str", "f()"), (".L.str.1", "g()")];
+        let texts = texts.map(|(label, call)| literal(label, &format!("{root}::{call}")));
+        texts.concat() + &f + &g
+    };
+    let map = self::map(&["legacy::f()", "legacy::g()"], &[]);
+    let found = said(&program("6legacy"), &program("4acme"), &map);
+    let (f, g) = (("legacy::f()", "acme::f()"), ("legacy::g()", "acme::g()"));
+    assert_eq!(
+        texts(&found),
+        [
+            (Some("_ZN6legacy1fEv"), f.0, f.1, 1),
+            (Some("_ZN6legacy1fEv"), g.0, g.1, 1),
+            (Some("_ZN6legacy1gEv"), f.0, f.1, 1),
+        ]
+    );
+}
+
 /// §4: only a constant that the compiler itself names so is the text of the
 /// name of a function, and only as the entity map renames it.
 #[test]

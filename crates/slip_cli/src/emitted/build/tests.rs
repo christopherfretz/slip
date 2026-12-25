@@ -325,6 +325,22 @@ fn wp713_the_question_leaves_the_directory_of_the_command_as_it_is() {
     }
 }
 
+/// Whether the GCC `name` has a Fortran compiler. It gives the bare name of a
+/// program that it does not have.
+fn compiles_fortran(name: &str) -> bool {
+    let asked = process::command(name).arg("-print-prog-name=f951").output();
+    let said = asked.ok().filter(|asked| asked.status.success());
+    let program = said.map(|said| String::from_utf8(said.stdout).unwrap());
+    let there = program.is_some_and(|program| Path::new(program.trim()).is_absolute());
+    if !there {
+        let said = format!(
+            "\n*** SKIPPED: what a compiler reads, 1 command: {name} has no Fortran compiler (f951). ***\n"
+        );
+        io::Write::write_all(&mut io::stderr(), said.as_bytes()).unwrap();
+    }
+    there
+}
+
 /// WP-713 §8: the files of a command in another language than C++, and where
 /// the compiler does not say them. An empty list is no answer: clang gives one
 /// for what it hands on to another program.
@@ -342,8 +358,11 @@ fn wp713_a_compiler_lists_what_it_reads_in_its_language() {
         let (runs, said) = question.asked(&compiler, &["-c", "b.s"]);
         if name == "clang++-19" {
             assert_eq!(said.unwrap_err(), empty);
-            let (_, said) = question.asked(&compiler, &["-c", "m.F90"]);
-            assert_eq!(said.unwrap_err(), empty);
+            // clang gives Fortran to the `g++` of the machine.
+            if compiles_fortran("g++") {
+                let (_, said) = question.asked(&compiler, &["-c", "m.F90"]);
+                assert_eq!(said.unwrap_err(), empty);
+            }
         } else {
             let read = ["b.inc", "b.s", "blob"].map(str::to_owned).to_vec();
             assert_eq!((runs, said), (2, Ok(read)), "{name}");

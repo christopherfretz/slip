@@ -940,6 +940,30 @@ pub(super) struct Texts<'a> {
     pub of_function: bool,
 }
 
+/// How an instruction names an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Address {
+    /// All of it, or in any other form: each such line is a use.
+    Whole,
+    /// `AArch64` takes an address in two instructions: its page (`adrp x0, S`)
+    /// and the low part (`add x0, x0, :lo12:S`).
+    Page,
+    Low,
+}
+
+/// How `line`, with the constants written out, names the address in it.
+pub(super) fn address(line: &str) -> Address {
+    // Behind the first text a program can have written anything.
+    let line = line.split_once(OPEN).map_or(line, |(line, _)| line);
+    if line.starts_with("adrp\t") {
+        Address::Page
+    } else if line.contains(":lo12:<") {
+        Address::Low
+    } else {
+        Address::Whole
+    }
+}
+
 /// Whether two lines are equal apart from the text of string constants; if
 /// so the constants that differ.
 pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<Texts<'a>>> {

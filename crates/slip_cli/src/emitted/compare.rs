@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 
-use super::asm::{self, Emitted, Part};
+use super::asm::{self, Address, Emitted, Part};
 use super::identity::{Sides, Symbols, identity};
 use super::names::Moved;
 
@@ -61,7 +61,7 @@ pub(crate) struct Comparison {
 /// The texts in which two definitions of an entity differ, by the symbol that
 /// the source gives it.
 #[derive(Default)]
-struct Rest(Vec<(Option<String>, Text)>);
+struct Rest(Vec<(Option<String>, Text, Address)>);
 
 impl Rest {
     /// `false`: something else differs. A number is no text, even where it is
@@ -83,9 +83,11 @@ impl Rest {
             return true;
         }
         let Some(texts) = asm::string_differences(a, b) else { return false };
+        let address = asm::address(a);
         self.0.extend(texts.iter().map(|t| {
             let (before, after) = (t.before.to_owned(), t.after.to_owned());
-            (symbol.map(str::to_owned), Text { before, after, of_function: t.of_function })
+            let text = Text { before, after, of_function: t.of_function };
+            (symbol.map(str::to_owned), text, address)
         }));
         true
     }
@@ -324,12 +326,30 @@ fn differs(
     if let Some(found) = exchanged(p, q) {
         return Some(found);
     }
-    for (symbol, mut text) in rest.0 {
+    // The two halves of an address are one use. Several uses can share a page,
+    // so the larger number is taken: in doubt the count is too high, and a
+    // right image is refused. It is never lower than the number of times that
+    // the code takes the address. The code generator can take one address for
+    // two uses in a function, and that is not seen here, on any machine
+    // (`spec/landed/migrate/WP-713.md` §4, the limits).
+    let mut halves: BTreeMap<_, [u64; 2]> = BTreeMap::new();
+    for (symbol, mut text, address) in rest.0 {
         let mut unknown = BTreeSet::new();
         text.of_function = text.of_function
             && moved.rename_text(&text.before, &mut unknown) == text.after
             && unknown.is_empty();
-        *out.texts.entry(symbol).or_default().entry(text).or_default() += 1;
+        let half = match address {
+            Address::Whole => {
+                *out.texts.entry(symbol).or_default().entry(text).or_default() += 1;
+                continue;
+            }
+            Address::Page => 0,
+            Address::Low => 1,
+        };
+        halves.entry((symbol, text)).or_default()[half] += 1;
+    }
+    for ((symbol, text), [pages, low]) in halves {
+        *out.texts.entry(symbol).or_default().entry(text).or_default() += pages.max(low);
     }
     let both = p.type_names.iter().filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
     let changed = both.filter(|(a, b)| a != b);
