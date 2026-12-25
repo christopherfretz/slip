@@ -273,22 +273,13 @@ fn wp798_the_class_stays_where_that_reader_finds_another_function() {
         ("owned", "other.h", owned),
         ("inline", "dep/other.h", inside("namespace acme { inline namespace v1 {", "} }")),
         (
-            "directive",
-            "dep/other.h",
-            inside("namespace ext {", "} namespace acme { using namespace ext; }"),
-        ),
-        (
             "alias",
             "dep/other.h",
             inside("namespace ext {", "} namespace acme { namespace std = ext::std; }"),
         ),
         ("grown", "dep/other.h", grown.to_owned()),
     ] {
-        let mut program =
-            unplanned_reader_uses_it(name, (file, &other), opt(INCLUDE, "", MOVE), true);
-        if name == "directive" {
-            program.ladders = "base_verified";
-        }
+        let program = unplanned_reader_uses_it(name, (file, &other), opt(INCLUDE, "", MOVE), true);
         publishes(&program, "legacy");
         for std in STANDARDS {
             assert_eq!(value(&by_hand(&program, std), "hand", std), 90, "{name} {std}");
@@ -304,13 +295,24 @@ fn wp798_the_class_stays_where_that_reader_finds_another_function() {
     publishes(&program, "legacy");
 }
 
-/// `acme::std` has no `move` there, so the image would not compile.
+/// The image would not compile in that reader: `acme::std` has no `move`, or
+/// `std` is ambiguous between the real one and the one of a using-directive.
+/// The engine keeps the class and publishes the rest. The ladders have no
+/// repair for a kept name that the front end rejects. They take back what the
+/// reader writes until nothing is left, and publish nothing.
 #[test]
 fn wp798_the_class_stays_where_that_reader_could_not_parse_it() {
-    let other = "namespace acme { namespace std { struct none; } }\n";
-    let program =
-        unplanned_reader_uses_it("no-parse", ("dep/other.h", other), opt(INCLUDE, "", MOVE), true);
-    publishes(&program, "legacy");
+    let directive =
+        format!("namespace ext {{ {NESTED} }}\nnamespace acme {{ using namespace ext; }}\n");
+    for (name, other) in [
+        ("no-function", "namespace acme { namespace std { struct none; } }\n"),
+        ("directive", &directive),
+    ] {
+        let file = ("dep/other.h", other);
+        let mut program = unplanned_reader_uses_it(name, file, opt(INCLUDE, "", MOVE), true);
+        program.ladders = "base_verified";
+        publishes(&program, "legacy");
+    }
 }
 
 /// The kept call finds the same function in both images, and that function
@@ -335,6 +337,17 @@ namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r;
     publishes(&program, "legacy");
 }
 
+/// The same program without the collision, so every reader has a movement.
+fn with_a_movement(mut program: Program, name: &'static str) -> Program {
+    program.name = name;
+    for (_, text) in &mut program.files {
+        *text = text
+            .replace("namespace legacy { using acme::Dep; }\n", "")
+            .replace("legacy::Dep", "acme::Dep");
+    }
+    program
+}
+
 /// The candidates are under the old root. Without a movement nothing says
 /// where they go, so this reader has no answer and the patch is kept back.
 #[test]
@@ -342,16 +355,18 @@ fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     keeps_back(&program, "detail::twist");
+    publishes(&with_a_movement(program, "under-planned"), "acme");
 }
 
 /// A limit. The call finds `std::move` through a using-declaration of the old
 /// root. The function stays where it is, but the using-declaration moves, and
 /// it is part of the set. The cause is not here: the front end counts
 /// `using acme::Dep;` as a collision with `acme::Dep`, the class it names.
-/// With a movement the reader would know the set.
+/// With a movement the reader knows the set, and the patch is published.
 #[test]
 fn wp798_known_limit_a_using_declaration_in_the_old_root_keeps_the_patch_back() {
     let ut = "namespace legacy { namespace ut { using std::move; } }\n";
     let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
     keeps_back(&program, "ut::move");
+    publishes(&with_a_movement(program, "using-planned"), "acme");
 }

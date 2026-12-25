@@ -216,6 +216,9 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y);
             // Without one the key of an unmoved set is the same.
             let why = without.0.unwrap_err();
             assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
+            // One set without a key takes the others with it.
+            assert_eq!(without.2, Err(why), "{standard}");
+            assert_eq!(with.2, Ok(with.1.len()), "{standard}");
             for (name, answer) in without.1 {
                 let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
                 assert_eq!(answer, expected, "{standard} {name}");
@@ -223,8 +226,10 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y);
         }
     }
 
-    /// The answer for no site, then for each qualified call alone.
-    type Answers = (Result<(), Failure>, Vec<(String, Result<Digest, Failure>)>);
+    /// The answer for no site, for each qualified call alone, and how many keys
+    /// the calls have together.
+    type Answers =
+        (Result<(), Failure>, Vec<(String, Result<Digest, Failure>)>, Result<usize, Failure>);
 
     /// Everything under the old root moves.
     fn answers(unit: &Unit<'_>) -> Answers {
@@ -256,11 +261,11 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y);
             unit.sm().text(file)[at.1 as usize..at.2 as usize].to_owned()
         };
         let ask = |sites| recheck_definitions(unit, &rule, &movers, &sites);
-        let each = sites
+        let calls: BTreeSet<_> = sites.into_iter().filter(|at| text(at).contains("::")).collect();
+        let each = calls
             .iter()
-            .filter(|at| text(at).contains("::"))
             .map(|at| (text(at), ask(BTreeSet::from([at.clone()])).map(|keys| keys[at])))
             .collect();
-        (ask(BTreeSet::new()).map(|_| ()), each)
+        (ask(BTreeSet::new()).map(|_| ()), each, ask(calls).map(|keys| keys.len()))
     }
 }
