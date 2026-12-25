@@ -2723,6 +2723,11 @@ member of a rule's namespaces that the edit put into the lookup or took out
 of it: a mover, a member that was there and that the owned text no longer
 hides (3) or now shows (4). Which of them it is does not matter, since the
 selection of every instantiation is compared.
+So a gained candidate passes only while a changed row of an instantiation
+refuses its reader (`derived_changed`; a class template can show the change
+in no other row). No rule may set such rows aside, by name or by cause, while
+this one stands
+(`wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_instantiation`).
 `scoped == 0` never passes. The `scoped == 1` hider conditions apply
 unchanged. A site with `keep` true never passes: beside a G-dep node, a name
 with template arguments whose set has no template before C++20

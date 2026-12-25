@@ -231,6 +231,95 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
     }
 }
 
+/// A unit reads `t.h`, a template beside a generic operator, and another reads
+/// the owned header alone.
+fn beside(ns: &str, template: &str, call: &str) -> Program {
+    let own = format!(
+        "{HEAD}#include \"dep/w.h\"\nnamespace $NS {{\nstruct K {{ int k = 0; }};
+inline int operator%(other::W, int) {{ return 11; }}\n}}\n#include \"dep/t.h\"\n"
+    );
+    program([
+        ("uses.cpp", format!("#include \"own.h\"\nint uses() {{ return {ns}::{call}; }}\n")),
+        (
+            "plain.cpp",
+            "#include \"own.h\"\nint uses();\nint main() { return uses() + $NS::K().k; }\n"
+                .to_owned(),
+        ),
+        ("own.h", own),
+        ("dep/w.h", format!("{HEAD}namespace other {{ struct W {{}}; }}\n")),
+        ("dep/t.h", format!("{HEAD}#include \"w.h\"\nnamespace {ns} {{\n{template}}}\n")),
+    ])
+}
+
+/// The operator that arrives in `acme` turns on a specialization of a
+/// read-only trait there. No selection in the text shows it: the changed row
+/// of the instantiation is the only thing that refuses the reader, and a judge
+/// that set such rows aside would publish 5 as 11.
+#[test]
+fn wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_instantiation() {
+    let has = DECIDES.iter().find(|(name, ..)| *name == "specialization").unwrap().2.template;
+    let trait_ = beside("acme", has, "has<other::W>::v");
+    for standard in STANDARDS {
+        let moved = trait_.moved("trait", standard);
+        assert_eq!(moved, vec![11; moved.len()], "{standard}");
+        for mode in MODES {
+            let ran = trait_.ran_in("trait", standard, mode);
+            ran.never_changes(5);
+            ran.has_no_patch("base_verified");
+            if mode.is_empty() {
+                let first = rows(&ran.summary, "rounds")[0].get("publication").unwrap();
+                let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
+                assert_eq!(file(reader), "uses.cpp");
+                let Some(Value::Object(found)) = reader.get("findings") else { panic!() };
+                let found: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
+                assert_eq!(found, ["derived_changed"], "{standard}");
+                continue;
+            }
+            // The rejected verify, then the one after everything stayed.
+            let blame = rows(report(&ran.summary), "blame").iter();
+            let rows: Vec<_> = blame.flat_map(|verify| rows(verify, "refutations")).collect();
+            assert!(!rows.is_empty(), "{standard} {mode:?}");
+            for row in rows {
+                let kind = get_str(row.get("evidence").unwrap(), "kind");
+                assert_eq!(kind, Some("DerivedChanged"), "{standard} {mode:?}: {row:?}");
+            }
+        }
+    }
+}
+
+/// The same for a function that calls the operator, in the namespace that the
+/// operator leaves and in the one where it arrives, and a right twin.
+#[test]
+fn wp730_a_template_beside_a_generic_operator_is_judged_by_what_it_selects() {
+    let pick = "template <class T> int operator%(T, int) { return 5; }
+template <class T> int pick(T t) { return t % 1; }\n";
+    for (name, ns, call, before, after) in [
+        ("beside-lost", "legacy", "pick(other::W())", 11, 5),
+        ("beside-gained", "acme", "pick(other::W())", 5, 11),
+        ("beside-right", "acme", "pick(3) + 5", 5, 5),
+    ] {
+        let program = beside(ns, pick, call);
+        for standard in STANDARDS {
+            let moved = program.moved(name, standard);
+            assert_eq!(moved, vec![after; moved.len()], "{name} {standard}");
+            for mode in MODES {
+                let ran = program.ran_in(name, standard, mode);
+                if before == after {
+                    ran.publishes(before);
+                    continue;
+                }
+                ran.never_changes(before);
+                if mode == ENGINE {
+                    ran.rejects();
+                    let rows = ["finding/Changed", "finding/DerivedChanged"];
+                    let rows = rows.map(ToOwned::to_owned).into();
+                    assert_eq!(ran.refusing(), [("uses.cpp".to_owned(), rows)], "{name}");
+                }
+            }
+        }
+    }
+}
+
 /// The gained operator makes the call AMBIGUOUS: it is better for the second
 /// argument, and the other for the first, which it takes by a conversion. The
 /// image does not compile, and the reader is refused for that. The operator
