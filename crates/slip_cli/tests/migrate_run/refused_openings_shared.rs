@@ -208,6 +208,38 @@ fn each_opening_of_a_plan_has_its_own_step() {
     }
 }
 
+/// Neither `Mask` nor `Other` has a written opening in the first plan, since both
+/// of their openings are refused. No class can stay for `a.h` then, and its first
+/// step is still to come. With `First` kept the other opening is written, and now
+/// that step keeps `Mask` alone. The order of the two files changes nothing.
+#[test]
+fn an_opening_takes_its_first_step_in_the_plan_that_can_use_it() {
+    let both = "#define BOTH class Fn; class Mask;\nBOTH\n";
+    let first = "#define ONE class Fn; class First;\nONE\nclass Mask;\nclass Other;
+int size(const Mask &);\nint size(const Other &);\nint size(const First &);\n";
+    let defined = "#pragma once\nnamespace legacy {\nclass First {\npublic:\n  int f = 1;\n};\n}\n";
+    let sizes = "int legacy::size(const Mask &m) { return m.bits; }
+int legacy::size(const Other &m) { return m.o; }
+int legacy::size(const First &m) { return m.f; }\n";
+    let sum = "legacy::size(legacy::Mask()) + legacy::size(legacy::Other()) + \
+               legacy::size(legacy::First())";
+    let classes = [both, FN, MASK, OTHER].concat();
+    let end: End = ("refusal_free", &["a.h", "m.cpp", "p.h"]);
+    for (tag, [a, p]) in [("late-step", ["a.h", "p.h"]), ("late-step-turned", ["p.h", "a.h"])] {
+        let one = |name, body: &str| (name, header(body, false).remove(0).1);
+        let files = vec![
+            one(a, &classes),
+            one(p, first),
+            ("q.h", defined.into()),
+            main_file(&[a, p, "q.h"], sizes, sum, 3),
+        ];
+        let steps = [(p, "First"), (a, "Mask")];
+        let steps = steps.map(|(at, class)| format!("{at}: {class} (stay_not_honoured, named)"));
+        let steps = steps.each_ref().map(String::as_str);
+        kept(tag, &files, &[], &steps, end.1, end);
+    }
+}
+
 /// `Low` stays with `Mask`, and shares a text with a class that moves. So the
 /// opening is refused again, and now all of it stays. The third plan has
 /// nothing more to keep and is judged, although its refusal names a part only.

@@ -8,7 +8,7 @@
 use super::refused_openings::{ENGINE, Files, LADDERS, ORDINARY, Ran, STANDARDS, header, run};
 use super::wp463_ladders::rows;
 use super::wp630_known_base::both_gcc;
-use super::wp636_stays::control;
+use super::wp636_stays::{control, moved};
 use super::*;
 
 /// `put(long)` is in the read-only header, so it stays.
@@ -37,14 +37,25 @@ fn stayed(ran: &Ran) -> Vec<Vec<String>> {
     stays.collect()
 }
 
-/// The engine makes `kept` stay, a judgment each, and publishes `changed`.
-fn ends(tag: &str, files: &Files, options: &[&str], kept: &[Stay<'_>], changed: &[&str]) {
+/// The engine makes `kept` stay, a judgment each. Then `moves` units move, and
+/// it publishes `changed`.
+fn ends(
+    tag: &str,
+    files: &Files,
+    options: &[&str],
+    kept: &[Stay<'_>],
+    (moves, changed): (u64, &[&str]),
+) {
     let gcc = both_gcc();
     for standard in STANDARDS {
         let ran = run(&format!("name-{tag}"), files, standard, options, &gcc);
         assert_eq!(stayed(&ran), kept, "{tag} {standard}");
         assert_eq!(ran.stop(), "refusal_free", "{tag} {standard}");
-        assert_eq!(ran.published(files), changed, "{tag} {standard}");
+        assert_eq!(
+            (moved(&ran.summary), &*ran.published(files)),
+            (moves, changed),
+            "{tag} {standard}"
+        );
     }
 }
 
@@ -64,13 +75,15 @@ inline int two(Wide x) { return PUT(x); }\n";
 }\n";
     with_main(&[WIDE, PUT, uses, FREE].concat(), main)
 }
-const OVERLOAD: [Stay<'_>; 2] = [&["diagnostic: put(Wide)"], &["adl_reach_lost: Wide"]];
+const OVERLOAD: Stay<'_> = &["diagnostic: put(Wide)"];
 
 /// Of the functions that the refusal names, only the one around the error stays.
+/// `Wide` moves without `put(Wide)`, so `two` has the next error and stays then.
 #[test]
 fn a_refusal_that_names_several_holds_the_one_around_the_error() {
-    let kept = [&OVERLOAD[..], &[&["refused_name: one(long)"]]].concat();
-    ends("holders", &holders(), ENGINE, &kept, &["a.h", "m.cpp"]);
+    let kept: [Stay<'_>; 3] =
+        [OVERLOAD, &["refused_name: one(long)"], &["refused_name: two(Wide)"]];
+    ends("holders", &holders(), ENGINE, &kept, (2, &["a.h", "m.cpp"]));
 }
 
 /// The functions `n0`, `n1` and `n2` each need `put(long)`. `wide` does not,
@@ -92,10 +105,12 @@ inline int n2(long x) { return PUT(x); }\n";
 /// many there are.
 #[test]
 fn the_judgments_do_not_grow_with_the_units_that_a_refusal_names() {
-    let more: [Stay<'_>; 2] =
-        [&["refused_name: n0(long)"], &["refused_name: n1(long)", "refused_name: n2(long)"]];
-    let kept = [&OVERLOAD[..], &more].concat();
-    ends("several", &several(), ENGINE, &kept, &["a.h", "m.cpp"]);
+    let kept: [Stay<'_>; 3] = [
+        OVERLOAD,
+        &["refused_name: wide(Wide)"],
+        &["refused_name: n0(long)", "refused_name: n1(long)", "refused_name: n2(long)"],
+    ];
+    ends("several", &several(), ENGINE, &kept, (2, &["a.h", "m.cpp"]));
 }
 
 /// The class stays and `use` moves. The error in the class causes one in `use`,
@@ -117,7 +132,7 @@ fn what_a_refused_name_refers_to_stays_before_the_users_of_its_error() {
 }\n";
         let files = with_main(&[WIDE, LOW, &class, &used, FREE].concat(), main);
         let kept: [Stay<'_>; 1] = [&["refused_name: low(Wide)", "refused_name: low(int)"]];
-        ends(tag, &files, ENGINE, &kept, &["a.h", "m.cpp"]);
+        ends(tag, &files, ENGINE, &kept, (3, &["a.h", "m.cpp"]));
     }
 }
 
@@ -140,7 +155,7 @@ fn limit_all_that_the_uses_of_one_body_find_stays_for_a_class_that_stays() {
 }\n";
     let files = with_main(&[WIDE, LOW, &class, FREE].concat(), main);
     let kept: [Stay<'_>; 1] = [&["refused_name: low(Wide)", "refused_name: low(int)"]];
-    ends("limit", &files, ENGINE, &kept, &["a.h", "m.cpp"]);
+    ends("limit", &files, ENGINE, &kept, (2, &["a.h", "m.cpp"]));
 }
 
 /// Two readers read `f.inc` with other types and find other functions. Only the
@@ -163,7 +178,7 @@ int k() { return legacy::Fn::one(legacy::Wide{2}) + legacy::Fn::two(legacy::Tall
     let mut files = with_main(&[low, FREE].concat(), main);
     files.extend([("f.inc", shared), ("k.cpp", other.into())]);
     let kept: [Stay<'_>; 1] = [&["refused_name: low(int)", "refused_name: low(long)"]];
-    ends("readers", &files, ENGINE, &kept, &["a.h", "k.cpp", "m.cpp"]);
+    ends("readers", &files, ENGINE, &kept, (5, &["a.h", "k.cpp", "m.cpp"]));
 }
 
 /// Read-only. No edit can write the names in these bodies, and nothing refuses
@@ -182,7 +197,7 @@ const ONLY_H: &str = "../dep/only.h";
 
 /// Each rejected reader gives its own units to a stay. `m.cpp` has refused
 /// names, `k.cpp` has an error in `W` that causes those in `g` and `h`. `W` is
-/// tried with `n0`, and that `m.cpp` has errors after that does not make `g`
+/// tried with `wide`, and that `m.cpp` has errors after that does not make `g`
 /// and `h` stay.
 #[test]
 fn each_rejected_reader_has_its_units_in_one_stay() {
@@ -197,12 +212,12 @@ int h() { W::type t; return t.get(); }
 }
 int k() { return legacy::g() + legacy::h(); }\n";
     files.extend([("m.cpp", main), (ONLY_H, ONLY.into()), ("k.cpp", other.into())]);
-    let more: [Stay<'_>; 2] = [
-        &["diagnostic: W", "refused_name: n0(long)"],
-        &["refused_name: n1(long)", "refused_name: n2(long)"],
+    let kept: [Stay<'_>; 3] = [
+        OVERLOAD,
+        &["diagnostic: W", "refused_name: wide(Wide)"],
+        &["refused_name: n0(long)", "refused_name: n1(long)", "refused_name: n2(long)"],
     ];
-    let kept = [&OVERLOAD[..], &more].concat();
-    ends("cross", &files, ENGINE, &kept, &["a.h", "k.cpp", "m.cpp"]);
+    ends("cross", &files, ENGINE, &kept, (4, &["a.h", "k.cpp", "m.cpp"]));
 }
 
 /// A chain in each of two readers, of which each stay makes the next function
@@ -241,23 +256,31 @@ int k() {{ return legacy::spare() + legacy::g3(); }}\n"
 /// longer one. With a budget of 11 the last judgment is not reached before both
 /// are through, and `spare` moves. If the chains came one after the other, all
 /// that `k.cpp` reads would stay.
+///
+/// WP-795 has to change this end: `Wide` stays with `put(Wide)`, and the four
+/// functions `u0` to `u3` move. This moves 3 of 19 units.
 #[test]
 fn the_chains_of_two_readers_do_not_add_up() {
-    let kept: [Stay<'_>; 9] = [
-        &["diagnostic: put(Wide)"],
-        &["adl_reach_lost: Wide"],
+    let kept: [Stay<'_>; 8] = [
+        OVERLOAD,
         &["diagnostic: g0()", "refused_name: f0(long)"],
         &["diagnostic: f0(Wide)"],
-        &["diagnostic: g1()", "refused_name: f1(long)"],
+        &[
+            "diagnostic: g1()",
+            "refused_name: f1(long)",
+            "refused_name: u0(Wide)",
+            "refused_name: u1(Wide)",
+        ],
         &["diagnostic: f1(Wide)"],
-        &["diagnostic: g2()", "refused_name: f2(long)"],
+        &["diagnostic: g2()", "refused_name: f2(long)", "refused_name: u2(Wide)"],
         &["diagnostic: f2(Wide)"],
-        &["diagnostic: g3()", "refused_name: f3(long)"],
+        &["diagnostic: g3()", "refused_name: f3(long)", "refused_name: u3(Wide)"],
     ];
     let files = two_chains();
     for budget in ["40", "11"] {
         let options = ["--judged-control", "--judge-rounds", budget];
-        ends(&format!("chains-{budget}"), &files, &options, &kept, &["a.h", "k.cpp", "m.cpp"]);
+        let changed: &[&str] = &["a.h", "k.cpp", "m.cpp"];
+        ends(&format!("chains-{budget}"), &files, &options, &kept, (3, changed));
     }
 }
 
@@ -276,7 +299,7 @@ fn a_refused_name_that_finds_another_function_is_not_published() {
     let apart = "#pragma once\ninline int low(long) { return 7; }\n";
     files[0].1 = files[0].1.replacen("#pragma once\n", apart, 1);
     let kept: [Stay<'_>; 1] = [&["refused_name: low(Wide)", "refused_name: low(int)"]];
-    ends("another", &files, ENGINE, &kept, &["a.h", "m.cpp"]);
+    ends("another", &files, ENGINE, &kept, (2, &["a.h", "m.cpp"]));
 }
 
 /// The ordinary mode and the ladders have no such step.
@@ -296,8 +319,7 @@ fn the_other_modes_do_without_the_step() {
 }
 
 /// The refused name is not around the error, so no unit around an error was
-/// tried with it. `W` has the next first error and still goes alone. `Wide`
-/// stays because `low(Wide)` does.
+/// tried with it. `W` has the next first error and still goes alone.
 #[test]
 fn the_first_error_after_a_refused_name_goes_alone() {
     let class = one_body(
@@ -315,10 +337,7 @@ int main() {
 }\n";
     let mut files = with_main(&[WIDE, LOW, &class, FREE].concat(), main);
     files.push((ONLY_H, ONLY.into()));
-    let kept: [Stay<'_>; 3] = [
-        &["refused_name: low(Wide)", "refused_name: low(int)"],
-        &["adl_reach_lost: Wide"],
-        &["diagnostic: W"],
-    ];
-    ends("after", &files, ENGINE, &kept, &["a.h", "m.cpp"]);
+    let kept: [Stay<'_>; 2] =
+        [&["refused_name: low(Wide)", "refused_name: low(int)"], &["diagnostic: W"]];
+    ends("after", &files, ENGINE, &kept, (4, &["a.h", "m.cpp"]));
 }

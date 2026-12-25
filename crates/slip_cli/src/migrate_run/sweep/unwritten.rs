@@ -28,8 +28,9 @@ struct Refused {
     named: BTreeSet<Digest>,
 }
 
-/// The movers with no written opening, each with the planner's word for the first
-/// refusal and that opening.
+/// The units of the refused openings, each with the planner's word for the first
+/// refusal and that opening. The census asks for one only where it would say
+/// `base`, which gives no reason.
 pub(super) type Movers = BTreeMap<Digest, (String, Site)>;
 
 /// An opening that the edits leave as it is, and the units that it leaves.
@@ -120,7 +121,7 @@ impl Projection {
             let Some(refused) = self.refusals.of(opening) else { continue };
             // The census has only the planner's word, as for a refused name.
             let word = refused.why.split(':').next().unwrap_or_default();
-            for &key in opening.units.difference(&moved) {
+            for &key in &opening.units {
                 self.refused.entry(key).or_insert_with(|| (word.to_owned(), opening.at()));
             }
         }
@@ -192,11 +193,16 @@ impl Projection {
         moved: &BTreeSet<Digest>,
         plan: &FoldOutput,
     ) -> Vec<(Digest, Held)> {
-        // What no refusal explains is left to the judgment.
+        // The planner writes or refuses each opening that holds a mover. The
+        // exception is an opening that a macro's body writes: if the body
+        // cannot be edited, the fold keeps its units (`unwritable_opening`). An
+        // opening without a refusal would be left to the judgment.
         let Some(refused) = self.refusals.of(opening) else { return Vec::new() };
         let mut movers = opening.units.clone();
         movers.retain(|key| plan.mover_units.binary_search(key).is_ok());
         let split: BTreeSet<_> = movers.intersection(moved).copied().collect();
+        // None can stay for this opening now, so its first step is still to
+        // come. A mover can have a written opening in a later plan.
         if split.is_empty() {
             return Vec::new();
         }

@@ -1,11 +1,10 @@
 //! WP-726 (`spec/landed/migrate/WP-726.md`). A function stays with its opening,
 //! and one of its parameter types moves. Argument-dependent lookup no longer
-//! finds the function then. If a judgment refutes the image, that type stays,
-//! and the rest still moves. If nothing calls the function like that, no
-//! judgment refutes the image and the type moves.
+//! finds the function then, and a judgment refutes the image.
 //!
-//! Each program returns 3, built with Clang and with GCC, before the run and in
-//! what it publishes.
+//! KNOWN LOSS in the programs that call such a function: if the type stayed too,
+//! the rest could move. The engine and the ladders publish nothing. Each program
+//! returns 3, built with Clang and with GCC.
 use super::refused_openings::{ENGINE, FN, Files, LADDERS, STANDARDS, header, run};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
@@ -29,8 +28,6 @@ int main() { return other::ask(legacy::Frag{}); }
 ";
 const NOT_CALLED: &str = "int main() { return legacy::Frag{}.a + 2; }\n";
 
-const FRAG_STAYS: (&str, &str) = ("legacy::Frag", "adl_reach_lost");
-
 /// `a.h` holds `function` beside a class that stays. If the table comes before
 /// that opening, the opening cannot be cut and keeps its text.
 fn program(function: &str, main: &str, table_first: bool) -> Files {
@@ -44,114 +41,89 @@ fn program(function: &str, main: &str, table_first: bool) -> Files {
     files
 }
 
-/// The engine makes these stay, each for its reason after a judgment, and
-/// publishes `engine`. The ladders have no such step and publish `ladders`.
-fn ends(tag: &str, files: &Files, kept: &[(&str, &str)], engine: &[&str], ladders: &[&str]) {
+/// Nothing is published. The engine makes `first` stay, if there is one, for a
+/// diagnostic, and then all that `m.cpp` reads, `function` and the type with it.
+fn nothing_moves(tag: &str, files: &Files, first: Option<&str>, function: &str) {
     let gcc = both_gcc();
-    let kept: Vec<_> =
-        kept.iter().map(|&(name, reason)| (vec![name], reason, vec!["m.cpp"])).collect();
     for standard in STANDARDS {
         let ran = run(tag, files, standard, ENGINE, &gcc);
-        assert_eq!(stays(&ran.summary), kept, "{tag} {standard}");
-        assert_eq!(ran.stop(), "refusal_free", "{tag} {standard}");
-        assert_eq!(ran.published(files), engine, "{tag} {standard}");
+        let mut kept = stays(&ran.summary);
+        if let Some(first) = first {
+            assert_eq!(kept.remove(0), (vec![first], "diagnostic", vec!["m.cpp"]), "{standard}");
+        }
+        let [(units, "inputs", mains)] = &mut kept[..] else { panic!("{standard}: {kept:?}") };
+        units.sort_unstable();
+        assert_eq!(units[..], ["legacy::Frag", "legacy::Kind", function], "{tag} {standard}");
+        assert_eq!(mains[..], ["m.cpp"], "{tag} {standard}");
+        assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
+        assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
         let ran = run(tag, files, standard, LADDERS, &gcc);
-        assert_eq!(ran.published(files), ladders, "{tag} {standard}");
+        assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
     }
 }
 
+fn all_is_published(tag: &str, files: &Files) {
+    let gcc = both_gcc();
+    for standard in STANDARDS {
+        for mode in [ENGINE, LADDERS] {
+            let ran = run(tag, files, standard, mode, &gcc);
+            assert_eq!(ran.stop(), "refusal_free", "{tag} {standard} {mode:?}");
+            let all = ["a.h", "frag.h", "kind.h", "m.cpp"];
+            assert_eq!(ran.published(files), all, "{tag} {standard} {mode:?}");
+        }
+    }
+}
+
+const OPERATOR: &str = "legacy::operator==(const legacy::Frag &, const legacy::Frag &)";
+
 /// An `optional` compares two objects of `Frag`. With `Frag` moved it finds no
 /// `operator==`, and the image does not compile.
+/// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
 #[test]
-fn a_type_stays_with_the_operator_that_a_library_finds_through_it() {
-    let files = program(EQUAL, COMPARE, true);
-    ends("reach-equal", &files, &[FRAG_STAYS], &["kind.h"], &[]);
+fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_file() {
+    nothing_moves("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
 }
 
 /// With `Frag` moved the call finds another function. The image compiles, and
 /// the comparison refutes it.
+/// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
 #[test]
-fn a_type_stays_with_the_function_that_another_would_replace() {
-    let files = program(PICK, ASK, true);
-    ends("reach-other", &files, &[FRAG_STAYS], &["kind.h"], &[]);
+fn known_loss_a_function_that_another_would_replace_holds_back_the_file() {
+    let pick = "legacy::pick(const legacy::Frag &)";
+    nothing_moves("reach-other", &program(PICK, ASK, true), None, pick);
+}
+
+/// A class that moves makes the call. The error is in its member.
+/// WP-795 has to change this end: `Frag` stays, and `User` and `Kind` move.
+#[test]
+fn known_loss_a_class_whose_member_calls_an_operator_that_stays_holds_back_the_file() {
+    let mut files = program(EQUAL, "", true);
+    files.retain(|f| f.0 != "m.cpp");
+    let user = "#pragma once
+#include <optional>
+#include <tuple>
+#include \"a.h\"
+namespace legacy {
+class User {
+  std::optional<Frag> f{Frag{}};
+public:
+  bool same() const { return std::tie(f) == std::tie(f); }
+};
+}
+";
+    let main = "#include \"u.h\"\nint main() { return legacy::User().same() ? 3 : 1; }\n";
+    files.extend([("u.h", user.into()), ("m.cpp", main.into())]);
+    nothing_moves("reach-caller", &files, Some("legacy::User"), OPERATOR);
 }
 
 /// The table comes after the opening, which is cut. All of it moves.
 #[test]
 fn a_type_moves_with_the_operator_out_of_an_opening_that_is_cut() {
-    let all = ["a.h", "frag.h", "kind.h", "m.cpp"];
-    ends("reach-cut", &program(EQUAL, COMPARE, false), &[], &all, &all);
+    all_is_published("reach-cut", &program(EQUAL, COMPARE, false));
 }
 
 /// The operator stays, but nothing calls it. No judgment refutes the image.
 #[test]
 fn a_type_moves_away_from_an_operator_that_nothing_calls() {
-    let all = ["a.h", "frag.h", "kind.h", "m.cpp"];
-    ends("reach-none", &program(EQUAL, NOT_CALLED, true), &[], &all, &all);
-}
-
-/// `u.h` holds `text` in one opening, and `main` is the main file.
-fn with_header(text: &str, main: &str) -> Files {
-    let mut files = program(EQUAL, "", true);
-    files.retain(|f| f.0 != "m.cpp");
-    let text = format!(
-        "#pragma once\n#include <optional>\n#include <tuple>\n#include \"a.h\"\n\
-         namespace legacy {{\n{text}}}\n"
-    );
-    files.extend([("u.h", text), ("m.cpp", format!("#include \"u.h\"\n{main}"))]);
-    files
-}
-
-/// A class that moves makes the call. The error is in its member, but the class
-/// need not stay.
-#[test]
-fn a_class_moves_whose_member_calls_an_operator_that_stays() {
-    let user = "class User {
-  std::optional<Frag> f{Frag{}};
-public:
-  bool same() const { return std::tie(f) == std::tie(f); }
-};
-";
-    let main = "int main() { return legacy::User().same() ? 3 : 1; }\n";
-    let rest = ["kind.h", "m.cpp", "u.h"];
-    ends("reach-caller", &with_header(user, main), &[FRAG_STAYS], &rest, &[]);
-}
-
-/// The program of the next two tests. `Frag` is the first type to stay, and the
-/// reader is rejected again for `use`.
-fn two_causes() -> Files {
-    let user = "inline int use() { return MADE().n; }\n";
-    let main = "int main() { return legacy::Frag{}.a + legacy::use(); }\n";
-    with_header(user, main)
-}
-
-/// KNOWN LIMIT, not wanted behaviour. A macro of the read-only header names a
-/// class that stays, so its user has to stay. Nothing calls the operator, but
-/// the plan has it as one that `Frag` could reach, and `Frag` stays first. That
-/// cures nothing. `Frag` could move: only `Kind` does.
-#[test]
-fn known_limit_a_type_stays_for_a_rejection_that_has_another_cause() {
-    let kept = [FRAG_STAYS, ("legacy::use()", "diagnostic")];
-    ends("reach-other-cause", &two_causes(), &kept, &["kind.h"], &[]);
-}
-
-/// The budget has one judgment left after the first image (WP-636). So all that
-/// the rejected reader reads stays at once, and what it does not read is
-/// published. If `Frag` stayed alone, the budget would end with the rejection for
-/// `use`, and nothing would be published.
-#[test]
-fn the_last_stay_of_the_budget_is_not_for_the_type_alone() {
-    let mut files = two_causes();
-    files.push(("other.cpp", "namespace legacy {\nint other() { return 0; }\n}\n".into()));
-    let options = ["--judged-control", "--judge-rounds", "2"];
-    let gcc = both_gcc();
-    for standard in STANDARDS {
-        let ran = run("reach-last", &files, standard, &options, &gcc);
-        let kept = stays(&ran.summary);
-        let [(units, "inputs", mains)] = &kept[..] else { panic!("{standard}: {kept:?}") };
-        assert!(units.contains(&"legacy::Frag") && units.contains(&"legacy::use()"), "{units:?}");
-        assert_eq!(mains[..], ["m.cpp"], "{standard}");
-        assert_eq!(ran.stop(), "refusal_free", "{standard}");
-        assert_eq!(ran.published(&files), ["other.cpp"], "{standard}");
-    }
+    all_is_published("reach-none", &program(EQUAL, NOT_CALLED, true));
 }

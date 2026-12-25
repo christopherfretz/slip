@@ -388,7 +388,7 @@ int k() { return legacy::z(); }")],
         first: RowsFor(&["m.cpp: finding: DerivedChanged x2"]),
         then: Then {
             stop: "refusal_free",
-            stays: &["adl_reach_lost: legacy::A"],
+            stays: &["finding: DerivedChanged: all that m.cpp reads: legacy::A"],
             value: 9,
         },
     },
@@ -403,7 +403,7 @@ namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, 
         first: Row("finding"),
         then: Then {
             stop: "base_verified",
-            stays: &["adl_reach_lost: legacy::A"],
+            stays: &["finding: DerivedChanged: all of m.cpp: legacy::A"],
             value: 9,
         },
     },
@@ -426,11 +426,6 @@ int main() { return legacy::call(legacy::A{}); }",
 /// A kept template calls or tests `f` with a type whose namespace finds more
 /// overloads than the template sees by itself. An image that moves the type
 /// or the later overload alone changes the answer.
-///
-/// `swp` stays in the two programs whose template is in a header, and it is
-/// found through `A`. So `A` stays for that (`adl_reach_lost`). The first one
-/// publishes the independent file, and the value is 9 before and after. The
-/// second has no other mover.
 #[test]
 fn wp584_a_lookup_that_changes_with_the_move_is_not_published() {
     check("lookup", LOOKUP);
