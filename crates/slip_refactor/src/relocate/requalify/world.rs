@@ -67,6 +67,17 @@ pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> +
     })
 }
 
+/// What the using-declarations under `--from` name, by [`Ast::entity_key`].
+pub(super) fn named_by_old_root(ast: &Ast, rule: &MigrateRule) -> HashSet<DeclId> {
+    let mut namespaces = NsCache::new(rule);
+    ast.decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingShadow)
+        .filter(|&d| namespaces.under_from(ast, d))
+        .map(|d| ast.entity_key(ast.strip_shadow(d)))
+        .collect()
+}
+
 /// Bound on every walk up a context chain.
 const MAX_CTX: usize = 1024;
 
@@ -370,18 +381,9 @@ impl<'u> World<'u> {
             && !self.has_refused_openings()
     }
 
-    /// What the using-declarations under `--from` name, by [`Ast::entity_key`].
+    /// [`named_by_old_root`] of this unit.
     pub(super) fn named_by_old_root(&self, rule: &MigrateRule) -> &HashSet<DeclId> {
-        self.named.get_or_init(|| {
-            let ast = self.ast;
-            let mut namespaces = NsCache::new(rule);
-            ast.decls
-                .ids()
-                .filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingShadow)
-                .filter(|&d| namespaces.under_from(ast, d))
-                .map(|d| ast.entity_key(ast.strip_shadow(d)))
-                .collect()
-        })
+        self.named.get_or_init(|| named_by_old_root(self.ast, rule))
     }
 
     /// Encode the planned sides of written entities. Selecting a namespace

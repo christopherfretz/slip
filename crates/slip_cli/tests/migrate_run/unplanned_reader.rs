@@ -409,7 +409,10 @@ const DIRECTIVE: &str = "namespace legacy { using namespace std; }\n";
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
     let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
-    publishes(&planned_reader_uses_it("respelled", class), "acme");
+    publishes(&planned_reader_uses_it("respelled", class.clone()), "acme");
+    // The call does not find a using-declaration after it, in either image.
+    let later = class + "namespace legacy { using std::move; }\n";
+    publishes(&planned_reader_uses_it("respelled-later", later), "acme");
 }
 
 /// Only that reader sees that `acme::move` finds another function than
@@ -585,14 +588,58 @@ fn unedited_reader_shares_it(name: &'static str, own: &str, take: &str, fixed: b
 
 const TAKE: &str = "namespace acme { template <class T> T take(T &t) { return t; } }\n";
 
+/// The kept call names a function of the old root that has to stay, as the
+/// destination has the same one. WP-801 asks nobody about a function of the
+/// destination itself.
+fn with_own_callee(mut program: Program) -> Program {
+    const DETAIL: &str = "namespace detail { template <class T> T twist(T &t) { return t; } }\n";
+    for (path, text) in &mut program.files {
+        match *path {
+            "dep/dep.h" => *text += &format!("namespace acme {{ {DETAIL} }}\n"),
+            "opt.h" => {
+                *text = text
+                    .replace("namespace legacy {\n", &format!("namespace legacy {{\n{DETAIL}"))
+                    .replace("acme::take(y)", "detail::twist(y)");
+            }
+            _ => {}
+        }
+    }
+    program
+}
+
+/// The program is published everywhere, and the run and `slip verify` name
+/// only the reader of `main` as one that no edit reaches. With `ladders` the
+/// site ladders ask about the call too. Else they name no reader.
+fn leaves_out(
+    program: &Program,
+    (main, ladders): (&str, bool),
+    check: impl Fn(&Path, &Value, &str),
+) {
+    for std in STANDARDS {
+        for mode in MODES {
+            // It asks `slip verify` for the same readers.
+            let root = published(program, mode, "refusal_free", std).unwrap();
+            let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+            let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
+            let of = |u: &&Value| get_str(u, "main_path").unwrap().ends_with(&format!("/{main}"));
+            let reader = get_str(units.iter().find(of).unwrap(), "observer").unwrap().to_owned();
+            let expected = (ladders || mode == MODES[0]).then_some(reader);
+            let expected = BTreeSet::from_iter(expected);
+            assert_eq!(judged_left_out(&summary), expected, "{} {std}", mode.0);
+            check(&root, &summary, std);
+        }
+    }
+}
+
 /// `two` states a key for the kept call and confirms it. `main` states none,
 /// and it reads nothing that is edited. It reads the base program, so it is
-/// not asked, and `X` moves.
+/// not asked, and `X` moves. With the site ladders no reader states a key for
+/// this call, so there is nobody to leave out.
 #[test]
 fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
-    let mut program = unedited_reader_shares_it("unedited", "", TAKE, true);
+    let mut program = with_own_callee(unedited_reader_shares_it("unedited", "", TAKE, true));
     program.writes = "namespace acme { struct X";
-    publishes(&program, "legacy");
+    leaves_out(&program, ("m.cpp", false), |_, _, _| {});
 }
 
 /// Both readers make the object, and only `main` reads the header of `X`. The
@@ -640,24 +687,15 @@ fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
             ),
         ],
     };
-    for std in STANDARDS {
-        for mode in MODES {
-            let root = published(&program, mode, "refusal_free", std).unwrap();
-            // `published` has asked `slip verify` for the same readers.
-            let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-            let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
-            let two = |u: &&Value| get_str(u, "main_path").unwrap().ends_with("/two.cpp");
-            let two = get_str(units.iter().find(two).unwrap(), "observer").unwrap().to_owned();
-            assert_eq!(judged_left_out(&summary), BTreeSet::from([two]), "{} {std}", mode.0);
-            // With another database the files of a command are not known, and
-            // then nobody is left out.
-            let db = root.join("src/compile_commands.json");
-            let text = fs::read_to_string(&db).unwrap();
-            fs::write(&db, text + "\n").unwrap();
-            let (code, report) = verify(&root, &summary, false, std);
-            assert_eq!((code, left_out(&report)), (1, BTreeSet::new()), "{} {std}", mode.0);
-        }
-    }
+    leaves_out(&program, ("two.cpp", true), |root, summary, std| {
+        // With another database the files of a command are not known, and
+        // then nobody is left out.
+        let db = root.join("src/compile_commands.json");
+        let text = fs::read_to_string(&db).unwrap();
+        fs::write(&db, text + "\n").unwrap();
+        let (code, report) = verify(root, summary, false, std);
+        assert_eq!((code, left_out(&report)), (1, BTreeSet::new()), "{std}");
+    });
 }
 
 /// `X` brings a function that the kept call would find: a better overload, or
@@ -708,18 +746,26 @@ fn finds_another(summary: &Value) -> bool {
 /// in a file that the image does not list is confirmed by nobody.
 #[test]
 fn wp798_known_limit_a_kept_call_in_a_file_the_image_does_not_list_keeps_the_patch_back() {
-    let mut program = unedited_reader_shares_it("unlisted", "", TAKE, false);
+    let mut program = with_own_callee(unedited_reader_shares_it("unlisted-own", "", TAKE, false));
     program.writes = "namespace acme { struct X";
-    engine_keeps_back(&program, "acme::take");
+    engine_keeps_back(&program, "detail::twist");
 }
 
-/// A limit, which WP-801 is to turn. The kept call names a function that the
-/// destination has already. A reader in which everything moves has no key for
-/// it, and neither has one without a movement. `two` has a movement and a key,
-/// as its own `Opt` stays, so the others count as missing. 7 stays 7 if the
-/// rest is moved by hand, and the ladders do so.
+/// The same where the kept call names a function of the destination: no reader
+/// states a key for it (WP-801), so nobody is asked about the place.
 #[test]
-fn wp798_known_limit_a_kept_call_into_the_destination_keeps_the_patch_back() {
+fn wp798_a_kept_call_into_the_destination_is_published_from_a_file_without_an_edit() {
+    let mut program = unedited_reader_shares_it("unlisted", "", TAKE, false);
+    program.writes = "namespace acme { struct X";
+    publishes(&program, "legacy");
+}
+
+/// `two` has a movement, as its own `Opt` stays. In the other reader everything
+/// moves, or it has no movement. Neither had a key for the kept call into the
+/// destination, `two` had one, and the engine published nothing. Since WP-801
+/// nobody states it.
+#[test]
+fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
     let files = |main: &str| {
         vec![
             (
@@ -748,12 +794,25 @@ fn wp798_known_limit_a_kept_call_into_the_destination_keeps_the_patch_back() {
     let program = |name, main| Program {
         name,
         ladders: "refusal_free",
-        writes: "struct Token",
+        writes: "+namespace acme {",
         files: files(main),
     };
     let whole = "#include \"a.h\"\nint main() { return legacy::go(legacy::Token{6}); }\n";
-    engine_keeps_back(&program("destination", whole), "acme::isa");
     let unplanned = "#include \"a.h\"\nnamespace legacy { using acme::Dep; struct Opt { int x; }; }\n\
                      int main() { return legacy::go(legacy::Token{6}) + legacy::Dep{0}.n; }\n";
-    keeps_back(&program("destination-unplanned", unplanned), "acme::isa");
+    for program in [program("destination", whole), program("destination-unplanned", unplanned)] {
+        for std in STANDARDS {
+            for mode in MODES {
+                assert!(published(&program, mode, "refusal_free", std).is_some());
+            }
+        }
+    }
+}
+
+/// `using std::move;` in the old root moves, and `std::move(y)` finds the
+/// member of `std` that it names all the same.
+#[test]
+fn wp798_a_reader_without_a_movement_confirms_a_call_beside_a_using_declaration() {
+    let own = "namespace legacy { using std::move; }\n";
+    publishes(&planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE)), "acme");
 }

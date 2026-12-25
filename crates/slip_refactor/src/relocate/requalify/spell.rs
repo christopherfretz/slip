@@ -35,6 +35,8 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::collections::HashSet;
+
 use slip_digest::query::Keys;
 use slip_digest::spelling::{
     Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
@@ -70,7 +72,7 @@ use slip_model::migrate::MigrateRule;
 
 use crate::relocate::NsCache;
 
-use super::rows::Site;
+use super::rows::{Site, found_decls};
 use super::world::{Side, World};
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
@@ -521,9 +523,48 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     exact_binding(ask, keys)
 }
 
+/// [`judge_binding`] for a name that keeps its text.
+///
+/// The verifier needs the expected binding of a site from every reader of a
+/// changed file, or from none. A call of a set that already stands in the
+/// destination has a key only in a reader that has a selective move
+/// ([`Ask::partial_move`]). A reader with nothing to move has none, and neither
+/// has one whose own move collides. So no reader states that key, as none does
+/// when the whole namespace is renamed. The comparison of the two images covers
+/// the call: a lookup in the template that finds another set is a `Changed` row
+/// of the lookup, and an instance that calls another function is a
+/// `DerivedChanged` row of the reference.
+pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+    judge_binding(ask, keys).filter(|expected| {
+        expected.requirement != Requirement::DefinitionCandidates
+            || ask.world.whole_namespace_renamed()
+            || !stands_in_destination(ask)
+    })
+}
+
+/// Whether the call's closed set is outside `--from` and has no key when the
+/// whole namespace is renamed. Both answers are properties of the set Kiln
+/// recorded, so all readers with this set agree. A set outside both roots has
+/// the same key under every selection, and keeps it.
+fn stands_in_destination(ask: &Ask<'_>) -> bool {
+    let ast = ask.unit.ast();
+    let Some(set) = closed_set(ask.unit, ask.terminal) else { return false };
+    let mut namespaces = NsCache::new(ask.rule);
+    if set
+        .iter()
+        .any(|&(d, found)| namespaces.under_from(ast, d) || namespaces.under_from(ast, found))
+    {
+        return false;
+    }
+    namespace_paths(ask.rule).is_some_and(|(from, to)| {
+        let rename = NamespaceRename { from: &from, to: &to };
+        definition_set_key(ask.unit, ask.terminal, rename).is_none()
+    })
+}
+
 /// The candidates of the call's closed set, each with the declaration found.
-fn closed_set(ask: &Ask<'_>) -> Option<Vec<(DeclId, DeclId)>> {
-    match definition_candidates(ask.unit.ast(), ask.unit.sm(), ask.terminal, None) {
+fn closed_set(unit: &Unit<'_>, id: WrittenRefId) -> Option<Vec<(DeclId, DeclId)>> {
+    match definition_candidates(unit.ast(), unit.sm(), id, None) {
         Ok(DefinitionCandidates::Closed(set)) => {
             Some(set.into_iter().map(|c| (c.decl, c.found)).collect())
         }
@@ -536,22 +577,47 @@ fn closed_set(ask: &Ask<'_>) -> Option<Vec<(DeclId, DeclId)>> {
 /// answers, a moved `using third::f;` stands in `acme` and is found first. The
 /// function is the same and the way to it is not, which neither the rename of
 /// the whole namespace nor that of nothing shows. A member of the namespace
-/// that the call names is found first in any case.
-fn moved_name_can_answer(ask: &Ask<'_>) -> bool {
-    let ast = ask.unit.ast();
-    let named = ask.world.named_by_old_root(ask.rule);
+/// that the call names is found first in any case. In a namespace of the old
+/// root such a declaration would have answered before the move too.
+fn moved_name_can_answer(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    named: &HashSet<DeclId>,
+) -> bool {
     if named.is_empty() {
         return false;
     }
-    let mut namespaces = NsCache::new(ask.rule);
-    let qualifier = ask.qualifiers.last().and_then(|found| found.first().copied());
-    let qualifier = qualifier.filter(|&q| !namespaces.under_to(ast, q));
-    closed_set(ask).is_some_and(|set| {
+    let ast = unit.ast();
+    let mut namespaces = NsCache::new(rule);
+    let refs = &ast.written_refs;
+    let qualifier = match refs.get(id).qualifier.link() {
+        QualLink::Entry(q) => found_decls(refs, q, refs.get(q)),
+        QualLink::None | QualLink::Global | QualLink::Specifier => None,
+    };
+    let qualifier = qualifier.and_then(|found| found.first().copied());
+    if qualifier.is_some_and(|q| namespaces.under_from(ast, q)) {
+        return false;
+    }
+    closed_set(unit, id).is_some_and(|set| {
         set.iter().any(|&(d, found)| {
             named.contains(&ast.entity_key(d))
                 && !qualifier.is_some_and(|q| is_member_of(ast, found, q))
         })
     })
+}
+
+/// The key that a reader without a movement states for the call at `id`.
+/// `named` is [`named_by_old_root`](super::world::named_by_old_root).
+pub(super) fn unplanned_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    rename: NamespaceRename<'_>,
+    named: &HashSet<DeclId>,
+) -> Option<Digest> {
+    let key = unmoved_definition_set_key(unit, id, rename)?;
+    (!moved_name_can_answer(unit, id, rule, named)).then_some(key)
 }
 
 /// Whether `d` is a member of `namespace` or of an inline namespace in it.
@@ -770,8 +836,10 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
             Movement::Unasked => return None,
             // The reader still knows the set when no candidate depends on
             // what moves.
-            Movement::Unplanned if moved_name_can_answer(ask) => return None,
-            Movement::Unplanned => unmoved_definition_set_key(ask.unit, ask.terminal, rename)?,
+            Movement::Unplanned => {
+                let named = ask.world.named_by_old_root(ask.rule);
+                unplanned_key(ask.unit, ask.terminal, ask.rule, rename, named)?
+            }
             Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
         }
     };

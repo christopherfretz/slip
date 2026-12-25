@@ -1,5 +1,6 @@
 //! Published bytes and the owned partition must describe the same move.
 use super::wp438_judge::run_with_options;
+use super::wp571_split::with_one_pass;
 use super::*;
 
 pub(super) fn check(summary: &Value, moved: u64, stayed: u64, pct: f64, causes: &[(&str, u64)]) {
@@ -81,13 +82,25 @@ template<class T> int call(T t) { return legacy::pick(t); }
     assert!(!patch.contains("acme::next"), "{patch}");
 }
 
+const PARTIAL: &str =
+    "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
+const TIED: &str =
+    "namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace legacy{int spare;}\n";
+const BOTH: &str = "namespace legacy{extern int x,y,w;} namespace legacy{inline int y; inline int w;} namespace legacy{inline int z;}\n";
+const MAIN: &str = "int main() { return 3; }\n";
+
 #[test]
 fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
+    let image = PARTIAL.trim_end().replace("legacy{int z", "acme{int z");
+    let extra = [("main.cpp", MAIN)];
+    let end = (&[&image[..]][..], [1, 2], 3);
+    with_one_pass("wp495-partial", PARTIAL, &extra, "stay legacy::x\n", &["legacy::y"], end);
+}
+
+#[test]
+fn wp495_a_moved_definition_cannot_cover_a_held_declaration_with_two_passes() {
     let root = test_root("wp495-partial");
-    let source =
-        "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
-    let summary =
-        run_with_options(&root, "10", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "10", PARTIAL, "stay legacy::x\n", &[], REPAIR);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
     let gate = round.get("publication").unwrap();
@@ -110,6 +123,10 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
     );
     assert_split_diagnosis(&summary, 1);
 }
+
+/// The ladders with two passes, where a judgment finds that an opening of a
+/// mover is not written. With one pass the mover stays before it (WP-726).
+const REPAIR: &[&str] = &["--site-ladders", "--passes", "2"];
 
 fn assert_split_diagnosis(summary: &Value, n: u64) {
     use super::wp463_ladders::{report, rows};
@@ -150,10 +167,16 @@ fn assert_split_diagnosis(summary: &Value, n: u64) {
 
 #[test]
 fn wp502_split_declarator_holds_an_indivisible_neighbour_only() {
+    let image = TIED.trim_end().replace("legacy{int spare", "acme{int spare");
+    let extra = [("main.cpp", MAIN)];
+    let end = (&[&image[..]][..], [1, 3], 3);
+    with_one_pass("wp502-tied", TIED, &extra, "stay legacy::x\n", &["legacy::y"], end);
+}
+
+#[test]
+fn wp502_split_declarator_holds_an_indivisible_neighbour_only_with_two_passes() {
     let root = test_root("wp502-tied");
-    let source = "namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace legacy{int spare;}\n";
-    let summary =
-        run_with_options(&root, "5", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "5", TIED, "stay legacy::x\n", &[], REPAIR);
     check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 1), ("-:stay_not_honoured", 1)]);
     assert_split_diagnosis(&summary, 1);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -162,18 +185,31 @@ fn wp502_split_declarator_holds_an_indivisible_neighbour_only() {
 
 #[test]
 fn wp502_two_split_declarators_in_both_observer_orders() {
+    let image = BOTH.trim_end().replace("legacy{inline int z", "acme{inline int z");
+    let include = "#include \"api.h\"\n";
+    for (order, files) in [("first", ["a.cpp", "main.cpp"]), ("last", ["main.cpp", "z.cpp"])] {
+        let text = |file| if file == "main.cpp" { MAIN } else { include };
+        let extra = [("api.h", BOTH), (files[0], text(files[0])), (files[1], text(files[1]))];
+        let end = (&[&image[..]][..], [1, 3], 3);
+        let stay = ["legacy::w", "legacy::y"];
+        let tag = format!("wp502-both-{order}");
+        with_one_pass(&tag, include, &extra, "stay legacy::x\n", &stay, end);
+    }
+}
+
+#[test]
+fn wp502_two_split_declarators_in_both_observer_orders_with_two_passes() {
     let mut expected = None;
     for reverse in [false, true] {
         let root = test_root("wp502-both");
         let source = "#include \"api.h\"\n";
-        let header = "namespace legacy{extern int x,y,w;} namespace legacy{inline int y; inline int w;} namespace legacy{inline int z;}\n";
         let summary = wp438_judge::run_configured(
             &root,
             "5",
             source,
             "stay legacy::x\n",
-            &[("api.h", header), ("b.cpp", source)],
-            &["--site-ladders"],
+            &[("api.h", BOTH), ("b.cpp", source)],
+            REPAIR,
             |db| {
                 if reverse {
                     write_cdb(
