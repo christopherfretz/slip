@@ -405,22 +405,25 @@ fn summary_of_chain(length: usize, second: bool, budget: u64, standard: &str) ->
 #[test]
 fn the_trial_is_a_judgment_of_the_first_search_if_one_more_is_left() {
     for standard in &STANDARDS[1..] {
-        let ends: [(u64, &str, &[[u64; 2]], [u64; 2]); 4] = [
-            (40, "refusal_free", &[[2, 1], [1, 0]], [1, 0]),
-            (3, "refusal_free", &[[2, 1]], [1, 0]),
-            (2, "refusal_free", &[[1, 0]], [1, 0]),
-            (1, "budget_exhausted", &[], [1, 0]),
+        // Of each search: its judgments, and how many the trial took of them.
+        let last = [1, 0];
+        let ends: [(_, _, &[_]); 4] = [
+            (40, "refusal_free", &[[2, 1], [1, 0], last]),
+            (3, "refusal_free", &[[2, 1], last]),
+            (2, "refusal_free", &[[1, 0], last]),
+            (1, "budget_exhausted", &[last]),
         ];
-        for (budget, stop, stays, last) in ends {
+        for (budget, stop, searches) in ends {
             let summary = summary_of_chain(1, false, budget, standard);
             let control = report(&summary).get("judged_control").unwrap();
             let judged = |search: &Value| {
                 ["judgments", "original_text_judgments"].map(|name| get_u64(search, name).unwrap())
             };
-            let searches: Vec<_> = rows(control, "stays").iter().map(judged).collect();
+            let judged: Vec<_> =
+                rows(control, "stays").iter().chain([control]).map(judged).collect();
             assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard} {budget}");
-            assert_eq!((&searches[..], judged(control)), (stays, last), "{standard} {budget}");
-            let all = stays.iter().chain([&last]).map(|search| search[0]).sum();
+            assert_eq!(judged, searches, "{standard} {budget}");
+            let all = searches.iter().map(|search: &[u64; 2]| search[0]).sum();
             assert_eq!(get_u64(&summary, "judge_rounds"), Some(all), "{standard} {budget}");
         }
     }
