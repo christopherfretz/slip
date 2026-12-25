@@ -1,0 +1,64 @@
+diff --git a/crates/kiln_sema/src/templ/subst/stmts.rs b/crates/kiln_sema/src/templ/subst/stmts.rs
+index 9e82ad0f25..1b80202cae 100644
+--- a/crates/kiln_sema/src/templ/subst/stmts.rs
++++ b/crates/kiln_sema/src/templ/subst/stmts.rs
+@@ -1071,6 +1071,9 @@ impl Substituter<'_, '_, '_> {
+         let if_exists = self.sema.kind_of(d) == DeclKind::Using
+             && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
+         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
++        if let Some(x) = self.sema.repeat_block_using(d, q, dname, loc) {
++            return Ok(Some(x));
++        }
+         let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, if_exists, None);
+         r.map(Some).ok_or(SubstFail)
+     }
+diff --git a/crates/kiln_sema/src/using.rs b/crates/kiln_sema/src/using.rs
+index e0c70f035f..0acef9b8f3 100644
+--- a/crates/kiln_sema/src/using.rs
++++ b/crates/kiln_sema/src/using.rs
+@@ -266,6 +266,45 @@ impl Sema<'_, '_> {
+         Some(using)
+     }
+ 
++    /// The block-scope using-declaration `pattern` of a template, whose
++    /// qualifier names a namespace, in an instantiation: it introduces what
++    /// the pattern's own lookup found ([temp.nondep]/1; clang's
++    /// `VisitBaseUsingDecls` goes through the pattern's shadows). What was
++    /// declared after the template is not among them. `None` if the pattern
++    /// has no such declaration to repeat.
++    pub(crate) fn repeat_block_using(
++        &mut self,
++        pattern: DeclId,
++        q: Qualifier,
++        name: DeclName,
++        name_loc: Loc,
++    ) -> Option<DeclId> {
++        if !matches!(self.kind_of(q.ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
++            || self.kind_of(pattern) != DeclKind::Using
++            || self.ast.using_qualifier(pattern) != Some(q.nns)
++        {
++            return None;
++        }
++        let shadows: Vec<DeclId> = self.ast.using_shadows(pattern).collect();
++        let targets: Vec<(DeclId, Option<DeclId>)> =
++            shadows.iter().map(|&s| (self.ast.strip_shadow(s), self.ast.shadow_named(s))).collect();
++        if targets.is_empty()
++            || targets.iter().any(|&(t, _)| self.kind_of(t) == DeclKind::UnresolvedUsingIfExists)
++        {
++            return None;
++        }
++        let using = self.new_using_decl(name, name_loc, q.nns);
++        if q.loc.is_valid() {
++            let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
++        }
++        let shadows: Vec<DeclId> = targets
++            .into_iter()
++            .filter_map(|(target, named)| self.introduce_shadow(name, name_loc, target, named))
++            .collect();
++        self.link_using_shadows(using, &shadows);
++        Some(using)
++    }
++
+     /// True if qualifier `q` is dependent (or instantiation-dependent).
+     fn dependent_qualifier(&self, q: Qualifier) -> bool {
+         self.is_dependent_ctx(q.ctx)
