@@ -83,11 +83,12 @@ impl Case {
                 let mut raw = raw.trim_end().strip_suffix(']').unwrap().to_owned();
                 for words in more {
                     let (src, file) = (root.join("src"), words.last().unwrap());
-                    raw += &format!(
+                    let command = format!(
                         ",{{\"directory\":\"{}\",\"file\":\"{file}\",\"arguments\":[\"{}\"]}}",
                         src.display(),
                         words.join("\",\"")
                     );
+                    raw += &command;
                 }
                 fs::write(db, raw + "]\n").unwrap();
             });
@@ -642,9 +643,9 @@ inline int f(const std::string &s) {{ return (int)s.size(); }} }}
 int main() {{ std::vector<legacy::W> w(1); auto p = std::make_unique<legacy::W>(w[0]); return p->v + legacy::f(\"\") + acme::g({{}}) - 2; }}
 "
     );
-    let options: String = options.iter().map(|option| format!("\"{option}\", ")).collect();
+    let level = [options, &["-c"]].concat().join("\", \"");
     let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
-    case.run_with(compiler, standard, &[mode, "--closed-world"], &format!("{options}\"-c\""))
+    case.run_with(compiler, standard, &[mode, "--closed-world"], &format!("\"{level}\""))
 }
 
 /// The word that gives GCC 13 its own library. The front end reads that of the
