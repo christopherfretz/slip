@@ -39,7 +39,8 @@ use crate::corpus::build_env::Jobserver;
 use crate::corpus::candidate::{self, Judged, Ran};
 use crate::corpus::migrate::{self, Env, Failure};
 use crate::corpus::support_tests::{
-    self, Lines, Reaper, Run, Side, TestOutcome, Tools, baseline_clean, compare, obj, secs, u64_val,
+    self, Lines, Reaper, Run, Side, TestOutcome, Tools, Usage, baseline_clean, compare, obj, secs,
+    u64_val,
 };
 use crate::corpus::target_tests::{
     self, BaselineBin, BaselineExtra, cache_lookup_with_extras, closures, extra_closures,
@@ -52,7 +53,8 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus script <target> --transform <file.cpp> [--transform-arg <option>]...
                [--build] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
                [--test-timeout <seconds>] [--fresh-baseline] [--work <dir>]
-               [--expected-diff <binary>:<Suite.Name>]...";
+               [--expected-diff <binary>:<Suite.Name>]...
+               [--round-trip <option of the inverse run>]...";
 
 /// The environment variable the workers write their times under
 /// (`slip_cli`'s `worker::transform::TIMES_ENV`).
@@ -82,6 +84,11 @@ pub struct Options {
     /// transform's declared change of behaviour changes. Its difference
     /// from the baseline is `declared`, never a failure of the tests.
     pub expected_diff: BTreeSet<String>,
+    /// `--round-trip <option>`: the author's options of the inverse run.
+    /// Not empty: the candidate is applied to a copy of the sources, the
+    /// same transform runs over the copy with these options, its candidate
+    /// is applied too, and the copy is compared with the sources.
+    pub round_trip: Vec<String>,
 }
 
 /// Parses the arguments after `corpus script`.
@@ -102,6 +109,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         match arg.as_str() {
             "--transform" if transform.is_none() => transform = Some(PathBuf::from(value()?)),
             "--transform-arg" => o.transform_args.push(value()?),
+            "--round-trip" => o.round_trip.push(value()?),
             "--build" if !o.build => o.build = true,
             "--keep" if !o.keep => o.keep = true,
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
@@ -183,11 +191,14 @@ fn elapsed_ns(t: Instant) -> u64 {
 struct Stage {
     stdout: String,
     wall_ns: u64,
+    /// The process's and its workers' CPU time, and the largest resident
+    /// size of one of them.
+    usage: Usage,
 }
 
 impl Stage {
     fn value(&self, key: &str) -> Option<&str> {
-        self.stdout.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+        self.stdout.lines().rev().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
     }
 
     /// The id of the line `<key> <id>` or `<key> <id>: …`.
@@ -197,9 +208,12 @@ impl Stage {
     }
 }
 
-/// Runs `slip <args>` with its output in `<work>/<name>.log` (standard
-/// output, then standard error), echoing standard output to `out`.
+/// Runs `slip <args>` under `time -v` with its output in
+/// `<work>/<name>.log` (standard output, then standard error), echoing
+/// standard output to `out`.
+#[allow(clippy::too_many_arguments, reason = "one stage's command and where it goes")]
 fn slip_stage(
+    time: &Path,
     slip: &Path,
     name: &str,
     args: &[OsString],
@@ -209,8 +223,9 @@ fn slip_stage(
     out: &mut dyn Write,
 ) -> Result<Stage, String> {
     let started = Instant::now();
-    let mut cmd = Command::new(slip);
-    cmd.args(args).stdin(Stdio::null());
+    let usage_file = work.join(format!("{name}.time"));
+    let mut cmd = Command::new(time);
+    cmd.args(["-v", "-o"]).arg(&usage_file).arg(slip).args(args).stdin(Stdio::null());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -234,7 +249,10 @@ fn slip_stage(
             log.display()
         ));
     }
-    Ok(Stage { stdout, wall_ns })
+    // A `time` that wrote no report leaves the figures out (null).
+    let report = fs::read_to_string(&usage_file).unwrap_or_default();
+    let usage = support_tests::parse_time_v(&report);
+    Ok(Stage { stdout, wall_ns, usage })
 }
 
 /// The sums of the workers' time lines (`docs/wp/WP-093.md` rule 2), in
@@ -540,18 +558,23 @@ struct Staged {
     fields: Vec<(&'static str, Value)>,
 }
 
+/// Runs them over the sources in `src`: the corpus's own, or a copy of them
+/// (then `database` names the copy, and every directory of the ownership
+/// under the corpus's sources is the copy's), with their files in `work`.
+#[allow(clippy::too_many_arguments, reason = "the target, the run and where it reads and writes")]
 #[allow(clippy::too_many_lines, reason = "the stages, one after another")]
 fn stages(
     repo: &Path,
     o: &Options,
     t: &Target,
     crun: &Run<'_>,
-    database: &[u8],
+    (src, database): (&Path, &[u8]),
+    work: &Path,
     env: &Env,
     out: &mut dyn Write,
 ) -> Result<Staged, String> {
-    let work = &crun.work;
     let shared = &crun.shared;
+    let time = &crun.tools.time;
     let slip = env.find_slip(repo, o.slip.as_deref())?;
     let transform =
         fs::canonicalize(&o.transform).map_err(|e| format!("{}: {e}", o.transform.display()))?;
@@ -569,10 +592,16 @@ fn stages(
     fs::create_dir_all(&times).map_err(|e| format!("cannot create {}: {e}", times.display()))?;
     let mopts = targets::migrate_options(repo, t, &RunOptions::default());
     let (owned, readonly, rebuilt) = migrate::resolve_ownership(&t.corpus, shared, &mopts)?;
+    let moved = |paths: Vec<PathBuf>| -> Vec<PathBuf> {
+        let one = |p: PathBuf| p.strip_prefix(&shared.src).map(|rest| src.join(rest)).unwrap_or(p);
+        paths.into_iter().map(one).collect()
+    };
+    let (owned, readonly, rebuilt) = (moved(owned), moved(readonly), moved(rebuilt));
     let os = |s: &str| OsString::from(s);
     let arg = |p: &Path| p.as_os_str().to_owned();
 
     let plan = slip_stage(
+        time,
         &slip,
         "plan",
         &[os("plan"), os("--db"), arg(&db_path), os("--store"), arg(&store)],
@@ -605,10 +634,11 @@ fn stages(
     if let Some(j) = o.jobs {
         args.extend([os("-j"), os(&j.to_string())]);
     }
-    let map = slip_stage(&slip, "map", &args, &[(TIMES_ENV, &times)], work, &[0, 1], out)?;
+    let map = slip_stage(time, &slip, "map", &args, &[(TIMES_ENV, &times)], work, &[0, 1], out)?;
     let round = map.value("round").ok_or("slip map printed no `round` line")?.to_owned();
 
     let reduce = slip_stage(
+        time,
         &slip,
         "reduce",
         &[
@@ -649,14 +679,9 @@ fn stages(
         arg(&store),
     ];
     if set.has_edits() {
-        args.extend([
-            os("--candidate-patch"),
-            arg(&candidate_file),
-            os("--relative-to"),
-            arg(&shared.src),
-        ]);
+        args.extend([os("--candidate-patch"), arg(&candidate_file), os("--relative-to"), arg(src)]);
     }
-    let check = slip_stage(&slip, "check", &args, &[], work, &[0, 1], out)?;
+    let check = slip_stage(time, &slip, "check", &args, &[], work, &[0, 1], out)?;
     let state = check.value("state").unwrap_or("?").to_owned();
     let verify = check.value("verify:").unwrap_or("").to_owned();
     let written = candidate::accepted_in(&check.stdout);
@@ -690,9 +715,16 @@ fn stages(
     for r in &set.refusals {
         *causes.entry(r.cause.name()).or_default() += 1;
     }
+    let of_stages = |f: &dyn Fn(&Stage) -> Value| {
+        obj([("plan", &plan), ("map", &map), ("reduce", &reduce), ("check", &check)]
+            .map(|(k, s)| (k, f(s)))
+            .to_vec())
+    };
     let fields = vec![
         ("plan", Value::Str(plan_id)),
+        ("round", Value::Str(round)),
         ("edits", Value::Str(edits)),
+        ("result", Value::Str(result_id.to_owned())),
         ("edit_count", u64_val(set.edits.len() as u64)),
         ("reports", u64_val(set.reports.len() as u64)),
         ("refused", obj(causes.iter().map(|(k, v)| (*k, u64_val(*v))).collect())),
@@ -702,15 +734,9 @@ fn stages(
         ("residue", obj(residue.iter().map(|(k, v)| (*k, u64_val(*v))).collect())),
         ("verify", Value::Str(verify)),
         ("times", t_sum.json()),
-        (
-            "stage_wall_s",
-            obj(vec![
-                ("plan", Value::Float(secs(plan.wall_ns))),
-                ("map", Value::Float(secs(map.wall_ns))),
-                ("reduce", Value::Float(secs(reduce.wall_ns))),
-                ("check", Value::Float(secs(check.wall_ns))),
-            ]),
-        ),
+        ("stage_wall_s", of_stages(&|s| Value::Float(secs(s.wall_ns)))),
+        ("stage_cpu_s", of_stages(&|s| s.usage.cpu_s.map_or(Value::Null, Value::Float))),
+        ("stage_peak_rss_kb", of_stages(&|s| s.usage.max_rss_kb.map_or(Value::Null, u64_val))),
     ];
     Ok(Staged { patch: patch_file, state, accepted, fields })
 }
@@ -852,6 +878,7 @@ fn build_and_compare(
             ("state", Value::Str(state.to_owned())),
             ("built", Value::Bool(built.ok)),
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
+            ("build_cpu_s", built.measured.usage.cpu_s.map_or(Value::Null, Value::Float)),
             ("failed_recipes", u64_val(built.failures.len() as u64)),
         ];
         let mut line = build_line(state, &cl.name, built.ok, built.measured.wall_ns);
@@ -923,15 +950,133 @@ fn build_and_compare(
             ("state", Value::Str(state.to_owned())),
             ("built", Value::Bool(built.ok)),
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
+            ("build_cpu_s", built.measured.usage.cpu_s.map_or(Value::Null, Value::Float)),
         ]));
     }
     let tests = if !built_ok || baseline.bins.is_empty() { Ran::NotRun } else { Ran::of(tests_ok) };
     Ok(Built { build: Ran::of(built_ok), tests, rows: Value::Array(rows), declared: declared_ids })
 }
 
+/// How a round trip ended (`spec/harness.md` §6.7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundTrip {
+    /// The run changed the sources, and the inverse run gave every byte
+    /// back.
+    Identical,
+    /// The run changed nothing: there is nothing to give back, and an
+    /// unchanged tree shows nothing.
+    NothingApplied,
+    /// The inverse run's result is not accepted.
+    InverseNotAccepted,
+    /// The sources that came back differ.
+    Differs,
+}
+
+impl RoundTrip {
+    /// The outcome of a run that changed `applied` paths of the copy, whose
+    /// inverse is `accepted` or not and leaves `differ` paths that are not
+    /// the source's.
+    pub fn of(applied: u64, accepted: bool, differ: u64) -> RoundTrip {
+        match (applied, accepted, differ) {
+            (0, _, _) => RoundTrip::NothingApplied,
+            (_, false, _) => RoundTrip::InverseNotAccepted,
+            (_, true, 0) => RoundTrip::Identical,
+            (_, true, _) => RoundTrip::Differs,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RoundTrip::Identical => "identical",
+            RoundTrip::NothingApplied => "nothing_applied",
+            RoundTrip::InverseNotAccepted => "inverse_not_accepted",
+            RoundTrip::Differs => "differs",
+        }
+    }
+}
+
+/// `database` with every path under `from` moved under `to`. A longer name
+/// that only starts like `from` is another path and stays.
+pub fn moved_database(database: &[u8], from: &Path, to: &Path) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(database).map_err(|e| format!("the database: {e}"))?;
+    let (from, to) = (from.display().to_string(), to.display().to_string());
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&from) {
+        let (before, after) = (&rest[..at], &rest[at + from.len()..]);
+        out.push_str(before);
+        let whole = !after.starts_with(|c: char| c.is_alphanumeric() || "_-.+".contains(c));
+        out.push_str(if whole { &to } else { &from });
+        rest = after;
+    }
+    out.push_str(rest);
+    Ok(out.into_bytes())
+}
+
+/// Runs the round trip of a run whose candidate is `patch`: the outcome and
+/// the result document's `round_trip`.
+#[allow(clippy::too_many_arguments, reason = "the target, the run and the copy")]
+fn round_trip(
+    repo: &Path,
+    o: &Options,
+    t: &Target,
+    crun: &Run<'_>,
+    image: &Side,
+    database: &[u8],
+    patch: Option<&Path>,
+    env: &Env,
+    out: &mut dyn Write,
+) -> Result<(RoundTrip, Value), String> {
+    let (src, copy) = (&crun.shared.src, image.layout().src);
+    let compare = || rename::tree_differences(src, &copy, Some(".git"), 20);
+    let mut inverse = None;
+    let (mut applied, mut differ) = (0, 0);
+    if let Some(patch) = patch {
+        say(out, &format!("round trip: copying and applying {}", patch.display()));
+        crun.copy(image)?;
+        crun.apply(image, patch, 1, "the transform's patch")?;
+        applied = compare()?.0;
+        let work = crun.work.join("inverse");
+        slip_run::remove_tree(&crun.work, &work)?;
+        fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
+        let o = Options { transform_args: o.round_trip.clone(), ..o.clone() };
+        let database = moved_database(database, src, &copy)?;
+        let staged = stages(repo, &o, t, crun, (&copy, &database), &work, env, out)?;
+        if let Some(back) = &staged.patch {
+            crun.apply(image, back, 2, "the inverse's patch")?;
+        }
+        let (n, lines) = compare()?;
+        for l in &lines {
+            say(out, &format!("  {l}"));
+        }
+        differ = n;
+        inverse = Some(staged);
+    }
+    let accepted = inverse.as_ref().is_some_and(|s| s.accepted);
+    let outcome = RoundTrip::of(applied, accepted, differ);
+    say(
+        out,
+        &format!(
+            "round trip: {} path(s) changed, the inverse is {}, {differ} differ: {}",
+            applied,
+            if accepted { "accepted" } else { "NOT accepted" },
+            outcome.name()
+        ),
+    );
+    let doc = obj(vec![
+        ("outcome", Value::Str(outcome.name().to_owned())),
+        ("args", Value::Array(o.round_trip.iter().cloned().map(Value::Str).collect())),
+        ("applied", u64_val(applied)),
+        ("inverse_state", inverse.map_or(Value::Null, |s| Value::Str(s.state))),
+        ("differ", u64_val(differ)),
+    ]);
+    Ok((outcome, doc))
+}
+
 /// Runs `corpus script`; returns whether the result is accepted and, with
 /// `--build`, its candidate built and ran with no test that differs from
 /// the baseline. With `--build` the run is counted ([`candidate::Judged`]).
+/// With `--round-trip` the inverse run must also give the sources back.
 #[allow(clippy::too_many_lines, reason = "the selection, the stages and the build in order")]
 pub fn run(
     repo: &Path,
@@ -993,9 +1138,10 @@ pub fn run(
     };
     let base = Side { dir: work.join("baseline") };
     let after = Side { dir: work.join("transformed") };
+    let image = Side { dir: work.join("image") };
     let mut reaper = Reaper {
         chmod: crun.tools.chmod.clone(),
-        sides: vec![base.clone(), after.clone()],
+        sides: vec![base.clone(), after.clone(), image.clone()],
         kept: None,
         keep: o.keep,
         done: false,
@@ -1005,7 +1151,8 @@ pub fn run(
     let out: &mut dyn Write = &mut lines;
 
     let sel = select(repo, o, t, &crun, &base, env, out).map_err(Failure::Error)?;
-    let staged = stages(repo, o, t, &crun, &sel.database, env, out).map_err(Failure::Error)?;
+    let staged = stages(repo, o, t, &crun, (&crun.shared.src, &sel.database), &work, env, out)
+        .map_err(Failure::Error)?;
     let mut fields = vec![
         ("target", Value::Str(t.name.clone())),
         ("transform", Value::Str(o.transform.display().to_string())),
@@ -1043,6 +1190,14 @@ pub fn run(
             fields.push(("build", built.rows));
         }
     }
+    let mut back = None;
+    if !o.round_trip.is_empty() {
+        let patch = staged.patch.as_deref();
+        let (outcome, doc) = round_trip(repo, o, t, &crun, &image, &sel.database, patch, env, out)
+            .map_err(Failure::Error)?;
+        fields.push(("round_trip", doc));
+        back = Some(outcome);
+    }
     fields.push(("wall_s", Value::Float(secs(elapsed_ns(total)))));
     let doc = obj(fields);
     let result = work.join("script.json");
@@ -1052,7 +1207,7 @@ pub fn run(
         .map_err(|e| Failure::Error(format!("cannot write {}: {e}", result.display())))?;
     say(out, &format!("result {}", result.display()));
     reaper.reap().map_err(Failure::Error)?;
-    Ok(passes(staged.accepted, ran))
+    Ok(passes(staged.accepted, ran) && back.is_none_or(|b| b == RoundTrip::Identical))
 }
 
 /// The exit status of `corpus script` (`spec/landed/edits/WP-092.md` §5):
@@ -1068,6 +1223,31 @@ fn passes(accepted: bool, ran: Option<(Ran, Ran)>) -> bool {
 mod tests {
     use super::*;
 
+    /// `spec/harness.md` §6.7.4: a trip that applied nothing is not a
+    /// round trip, whatever came back; a difference beats nothing.
+    #[test]
+    fn wp592_the_round_trip_outcomes() {
+        assert_eq!(RoundTrip::of(3, true, 0), RoundTrip::Identical);
+        assert_eq!(RoundTrip::of(0, true, 0), RoundTrip::NothingApplied);
+        assert_eq!(RoundTrip::of(0, false, 0), RoundTrip::NothingApplied);
+        assert_eq!(RoundTrip::of(3, false, 0), RoundTrip::InverseNotAccepted);
+        assert_eq!(RoundTrip::of(3, false, 3), RoundTrip::InverseNotAccepted);
+        assert_eq!(RoundTrip::of(3, true, 1), RoundTrip::Differs);
+    }
+
+    /// `spec/harness.md` §6.7.4: the inverse reads the copy; a directory
+    /// beside the sources whose name starts like theirs is not moved.
+    #[test]
+    fn wp592_the_database_of_the_copy() {
+        let db = r#"[{"directory":"/c/build","file":"/c/src/a.cpp","command":"cc -I/c/src -I/c/src-gen -I/c/src/include -DX=\"/c/src\" /c/srcs/b"}]"#;
+        let moved =
+            moved_database(db.as_bytes(), Path::new("/c/src"), Path::new("/w/image/src")).unwrap();
+        assert_eq!(
+            String::from_utf8(moved).unwrap(),
+            r#"[{"directory":"/c/build","file":"/w/image/src/a.cpp","command":"cc -I/w/image/src -I/c/src-gen -I/w/image/src/include -DX=\"/w/image/src\" /c/srcs/b"}]"#
+        );
+    }
+
     #[test]
     fn the_arguments() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
@@ -1076,7 +1256,9 @@ mod tests {
         assert_eq!(o.target, "support");
         assert_eq!(o.transform, PathBuf::from("t.cpp"));
         assert_eq!(o.transform_args, ["-DX=1"]);
-        assert!(o.build && !o.keep);
+        assert!(o.build && !o.keep && o.round_trip.is_empty());
+        let o = a(&["s", "--transform", "t", "--round-trip", "-DA=1", "--round-trip", "-DB=2"]);
+        assert_eq!(o.unwrap().round_trip, ["-DA=1", "-DB=2"]);
         assert!(a(&["support"]).unwrap_err().contains("--transform"));
         assert!(a(&["--transform", "t.cpp"]).unwrap_err().contains("missing target"));
         assert!(a(&["s", "--transform", "a", "--transform", "b"]).unwrap_err().contains("twice"));

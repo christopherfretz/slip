@@ -1,0 +1,6 @@
+{
+  "why": "The call is a macro's whole argument, or the macro's body puts more than one construct around its argument (here a call of a function). The new program is right and the change is declared, but the judge does not align the declared place there and does not accept it: a false refusal, pinned as it is today.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ]
+}

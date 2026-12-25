@@ -4324,7 +4324,7 @@ fn rel_display(path: &str, base: &Path) -> String {
     path.to_owned()
 }
 
-fn git_head(repo: &Path) -> String {
+pub(crate) fn git_head(repo: &Path) -> String {
     Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(repo)

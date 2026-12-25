@@ -25,9 +25,14 @@ commands:
   corpus migrate-plot <corpus>                 render migration convergence history (§6.6)
   corpus script <target> --transform <file.cpp> [--transform-arg <option>]… [--build] [--keep]
          [-j <n>] [--worker-jobs <n>] [--slip <path>] [--test-timeout <seconds>] [--fresh-baseline]
+         [--round-trip <option of the inverse run>]…
                                                a constexpr transform over a target's selection:
                                                map, reduce, check, apply; with --build, the
-                                               clang build and tests (WP-092)
+                                               clang build and tests (WP-092); with
+                                               --round-trip, the inverse run too (§6.7.4)
+  corpus scorecard [--row <name>]… [--build] [--round-trip <inverse option>]… [--list]
+         [-j <n>] [--worker-jobs <n>] [--slip <path>] [--work <dir>]
+                                               the transforms of bench/scorecard.toml, measured (§6.7)
   corpus support-tests llvm --from <ns> --to <ns> [--work <dir>] [--slip <path>] [-j <n>]
          [--max-rounds <n>] [--verify-timeout <seconds>] [--test-timeout <seconds>] [--keep]
                                                build and run SupportTests before and after

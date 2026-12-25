@@ -1,0 +1,7 @@
+{
+  "why": "The class is in a header two units include; the member is defined out of the class in one and called through an object, a reference and a pointer in the other.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ]
+}

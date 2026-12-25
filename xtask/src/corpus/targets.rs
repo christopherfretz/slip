@@ -162,7 +162,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(line: usize, message: impl Into<String>) -> Self {
+    pub(crate) fn new(line: usize, message: impl Into<String>) -> Self {
         Self { line, message: message.into() }
     }
 }
@@ -616,7 +616,7 @@ fn items(
     out
 }
 
-fn string(e: &Entry) -> Result<String, String> {
+pub(crate) fn string(e: &Entry) -> Result<String, String> {
     let v = e.value.trim();
     let quoted = v.len() >= 2
         && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
@@ -635,7 +635,7 @@ fn integer(e: &Entry) -> Result<u64, String> {
         .ok_or_else(|| format!("`{}` must be a non-negative integer", e.key))
 }
 
-fn array(e: &Entry) -> Result<Vec<String>, String> {
+pub(crate) fn array(e: &Entry) -> Result<Vec<String>, String> {
     let v = e.value.trim();
     if !(v.starts_with('[') && v.ends_with(']')) {
         return Err(format!("`{}` must be an array of strings", e.key));

@@ -1,0 +1,8 @@
+{
+  "state": "refused",
+  "candidate": "none",
+  "units": [],
+  "reports": [
+    "src/main.cpp:5:7 error: not renamed: the new name is already declared here"
+  ]
+}

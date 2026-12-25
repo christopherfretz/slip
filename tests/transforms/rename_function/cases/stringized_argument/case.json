@@ -1,0 +1,7 @@
+{
+  "why": "The macro also makes a string of its argument, and the program reads it: the renamed program computes something else. Nothing declares that, so nothing is written.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "why": "Calls written in a macro's argument are edited at the invocation.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ]
+}

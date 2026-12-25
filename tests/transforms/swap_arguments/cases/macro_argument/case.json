@@ -1,0 +1,6 @@
+{
+  "why": "A call inside a macro's argument is rewritten at the invocation. A call one of whose arguments is a macro's name is reported and stays.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ]
+}

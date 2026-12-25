@@ -1,0 +1,7 @@
+{
+  "why": "A declaration and an inline caller in a header that two units include: both units make the claim, and the header is edited once.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

@@ -1,0 +1,31 @@
+# The rows of `cargo xtask corpus scorecard` (spec/harness.md §6.7.2): one
+# transform of the repository, with its options, over one breadth target.
+# One table per row, keyed by its name (the names of bench/targets.toml).
+#
+#   why           what the row is there to show
+#   transform     the transform's file, relative to the repository
+#   args          the author's options (`slip map --transform-arg`), in order
+#   target        a target of bench/targets.toml
+#   expected_diff the tests of the target that the declared change of behaviour
+#                 changes, `<binary>:<Suite.Name>` (default none)
+#
+# A row states what is run, never what comes out: the numbers are in the
+# history file.
+
+[rename-member-get-max-value]
+why = "a member function in a header that most units of the target read"
+transform = "resource/examples/rename_member.cpp"
+args = ['-DRENAME_FROM="llvm::KnownBits::getMaxValue"', '-DRENAME_TO="getLargestValue"']
+target = "support"
+
+[swap-arguments-join-errors]
+why = "a declared change of behaviour: the errors are joined in the other order, and four tests say so"
+transform = "resource/examples/swap_arguments.cpp"
+args = ['-DSWAP_PAIRS={"llvm::joinErrors","llvm::joinErrors"}']
+target = "support"
+expected_diff = [
+    "SupportTests:Error.CheckJoinErrors",
+    "SupportTests:Error.ErrorMessage",
+    "SupportTests:Error.FileErrorTest",
+    "SupportTests:Error.SubtypeStringErrorTest",
+]

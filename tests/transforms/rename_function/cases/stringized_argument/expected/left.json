@@ -1,0 +1,17 @@
+{
+  "state": "not_verified",
+  "candidate": "builds and fails",
+  "units": [
+    {
+      "at": "src/main.cpp:3:5",
+      "cause": "mismatch"
+    },
+    {
+      "at": "src/main.cpp:6:32",
+      "cause": "mismatch"
+    }
+  ],
+  "rows": [
+    "note: stringised qualified name refused: sites 1, observers 1"
+  ]
+}

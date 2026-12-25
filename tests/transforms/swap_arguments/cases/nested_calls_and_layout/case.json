@@ -1,0 +1,6 @@
+{
+  "why": "A call is the argument of another: the inner exchange happens inside the text the outer one moves. Line breaks and comments inside an argument move with it; those between the arguments stay where they are.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::minus\",\"lib::from\"}"
+  ]
+}

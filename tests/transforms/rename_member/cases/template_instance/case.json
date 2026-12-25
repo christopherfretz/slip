@@ -1,0 +1,7 @@
+{
+  "why": "A call in a member of a class template, on an object whose type the definition knows: edited once, for every instance.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ]
+}

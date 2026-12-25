@@ -1,0 +1,6 @@
+{
+  "why": "An argument of the call depends on the template's parameter. The new program is right, but a declared place that depends on a parameter is one the judge does not accept (spec/verify.md section 4.5, `dependent`).",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ]
+}

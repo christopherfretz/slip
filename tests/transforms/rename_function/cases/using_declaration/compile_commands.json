@@ -1,0 +1,3 @@
+[
+  {"directory": "@TREE@", "file": "src/main.cpp", "command": "clang++ -std=c++17 -Iinclude -c src/main.cpp"}
+]

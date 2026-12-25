@@ -1,0 +1,9 @@
+{
+  "why": "A call in a template nothing instantiates is rewritten too, and the judge compares the template alone. No instance shows what it does there; the run does not list the place.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ],
+  "counters": {
+    "unwitnessed": 0
+  }
+}

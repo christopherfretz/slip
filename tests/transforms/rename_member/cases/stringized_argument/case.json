@@ -1,0 +1,8 @@
+{
+  "why": "The macro also makes a string of the call, and the program compares the part of it that changes. A changed string is listed and the result accepted by outcome (spec/verify.md section 7.4), so this one is accepted although the program computes something else: the limit section 8 names (stringised macro arguments read at run time). The build and the tests are what find it.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ],
+  "after": "builds and fails"
+}

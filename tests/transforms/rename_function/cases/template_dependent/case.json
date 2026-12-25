@@ -1,0 +1,7 @@
+{
+  "why": "A reference in a template that only an instance binds, by argument-dependent lookup: the API does not return it (spec/api.md, `__slip_lib_meta_dependent_references`), so the rename misses it, the new program does not compile and nothing is written.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

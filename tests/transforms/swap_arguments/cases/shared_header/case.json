@@ -1,0 +1,16 @@
+{
+  "why": "A call in an inline function of a header two units include, and one in each unit. The declarations stay.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ],
+  "counters": {
+    "proposed": 4,
+    "accepted": 4,
+    "edits": 12,
+    "declared_bytes": 61,
+    "owned_bytes": 420,
+    "unwitnessed": 0,
+    "passes": 1,
+    "judgments": 1
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "why": "The replacement does not compute the same, and the transform declares that the calls change: accepted as declared, and the program does change. The control of wrong_undeclared_change.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::minus\",\"lib::apart\"}"
+  ],
+  "after": "builds and fails"
+}

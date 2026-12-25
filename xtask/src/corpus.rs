@@ -38,6 +38,7 @@ pub mod migrate;
 pub mod migrate_plot;
 pub mod rename;
 pub mod rows;
+pub mod scorecard;
 pub mod script;
 pub mod support_tests;
 pub mod survey;
@@ -74,6 +75,8 @@ usage: cargo xtask corpus list
                [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--keep]
        cargo xtask corpus migrate-plot <name>
+       cargo xtask corpus scorecard [--row <name>]… [--build] [--round-trip <inverse option>]…
+               [-j <n>] [--worker-jobs <n>] [--slip <path>] [--work <dir>] [--list]
        cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
                [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
                [--test-timeout <seconds>] [--keep]
@@ -820,6 +823,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
         Some("migrate") => migrate::main(repo, &args[1..]),
         Some("migrate-plot") => migrate_plot::main(repo, &args[1..]),
         Some("script") => script::main(repo, &args[1..]),
+        Some("scorecard") => scorecard::main(repo, &args[1..]),
         Some("support-tests") => support_tests::main(repo, &args[1..]),
         Some("target") => targets::main(repo, &args[1..]),
         _ => match run(

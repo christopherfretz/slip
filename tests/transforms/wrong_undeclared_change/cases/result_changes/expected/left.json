@@ -1,0 +1,13 @@
+{
+  "state": "not_verified",
+  "candidate": "builds and fails",
+  "units": [
+    {
+      "at": "src/main.cpp:5:26",
+      "cause": "mismatch"
+    }
+  ],
+  "rows": [
+    "finding changed main(): 1 observer(s), first src/main.cpp: src/main.cpp:5:26"
+  ]
+}

@@ -2876,6 +2876,188 @@ migration and compares them test by test (WP-399, generalising WP-364's
   (`spec/verify.md` §4.4) are not in the migration's result, so a
   `declared` entry is not checked against them.
 
+### 6.7 The script transforms: conformance cases and the scorecard
+
+What a script transform (`spec/api.md`) proposes, what of it is accepted
+and what is left is measured in two places: over small programs in the
+gate (§6.7.1), and over a corpus target on demand (§6.7.2 to §6.7.4). One
+reader, `xtask/src/corpus/scorecard/measure.rs`, counts both.
+
+#### 6.7.1 Conformance cases
+
+```
+tests/transforms/<transform>/[transform.cpp]
+tests/transforms/<transform>/cases/<case>/
+    case.json  compile_commands.json  pre/
+    expected/post/  expected/left.json
+```
+
+A case is data: `crates/slip_cli/tests/transform_conformance.rs` runs every
+directory, and a new case changes no Rust. The transform is
+`resource/examples/<transform>.cpp`, or the directory's own
+`transform.cpp`. `case.json` has `why` (what the case is there for),
+`args` (the author's options, `slip map --transform-arg`), and optionally
+`owned` (directories of the tree, default the whole tree), `after` (below)
+and `counters` (numbers of §6.7.3 the case pins). `compile_commands.json`
+names the tree's directory `@TREE@`; its commands are `clang++ <flags> -c
+<unit>` with the same flags.
+
+The case runs `slip plan`, `map`, `reduce`, `check` and `apply --write`,
+and all of this must hold:
+
+- The units of `pre/`, compiled and linked as one program by a compiler
+  that is not Slip, build, and the program exits 0. Its `main` thus states
+  what the program must go on computing.
+- With `expected/post/`, the result is accepted and the tree after `apply`
+  is `expected/post/`, every file of it, byte for byte. Without it, the
+  result is not accepted, `apply` fails and the tree is unchanged.
+- The candidate (the overlay's image, accepted or not) `builds and passes`,
+  `builds and fails`, `does not build`, or there is `none` (a refused edit
+  set). With `expected/post/` it is `builds and passes`, unless
+  `case.json`'s `after` says otherwise: a change the transform declares, or
+  a limit the case pins and its `why` names.
+- `expected/left.json` states what the run left: `state` and `candidate`
+  (both exactly when there is no `expected/post/`), `units` (each unit left,
+  `at` its first place in `pre/` and its `cause`, §6.7.3), `reports` (each
+  of the transform's reports, with place and severity) and `rows` (whole
+  lines `slip check` must print, paths relative to the tree). Units and
+  reports are complete: one more or one fewer fails the case. An absent
+  file states that nothing was left and nothing reported.
+
+Expectations are written from what the C++ means, not from the tool's
+output; there is no blessing mode. An expected image that is wrong is
+caught by the program it builds. A case that is refused although its
+candidate builds and passes pins a false refusal as it is today.
+
+A **wrong twin** is a transform with one mistake that compiles and that the
+judge must not accept. Each has a directory of its own, and its `rows` name
+the finding it is refused for and the place, so a refusal for another
+reason fails the case: `wrong_rename_onto_overload` (a call silently binds
+to another overload; its second case, where nothing rebinds, is accepted),
+`wrong_undeclared_change` (`swap_arguments`'s exchange with its
+`expect_changed` left out; `swap_arguments/declared_change` is the same
+program with it) and `wrong_skipped_reference` (one reference is not
+renamed and binds to a function of an outer scope;
+`rename_function/hides_an_outer_one` is the same program renamed whole and
+is accepted). A twin that is accepted
+is a `wrong` of the judge.
+
+#### 6.7.2 The scorecard and its rows
+
+```
+cargo xtask corpus scorecard [--row <name>]... [--build]
+        [--round-trip <inverse option>]... [-j <n>] [--worker-jobs <n>]
+        [--slip <path>] [--work <dir>] [--list]
+```
+
+runs `corpus script` (`spec/landed/edits/WP-092.md` §5) for each row of
+`bench/scorecard.toml`, or those named, one after another, each in
+`<work>/<row>/` (default `<target dir>/corpus-scorecard/`). `--list` prints
+the rows and runs nothing. A row is a table named by lower case letters,
+digits and `-`:
+
+- `why`: what it shows;
+- `transform`: the transform's file, relative to the repository;
+- `args` (optional): the author's options, in order;
+- `target`: a target of `bench/targets.toml` (§6.6.1);
+- `expected_diff` (optional): the target's tests that the transform's
+  declared change of behaviour changes, `<binary>:<Suite.Name>`.
+
+An unknown key, a key given twice, a missing or empty string and a row
+named twice are errors, each at its line. A row states what is run and
+never a number that should come out.
+
+Each row's run appends one JSON line to
+`bench/results/llvm.script.history.jsonl` (raw results, not tracked). The
+command exits 0 when every row passed, 1 when one did not, and 2 on an
+error, which ends it; lines appended before stay. A row passes when the
+result is accepted, with `--build` its candidate builds and no test
+differs beyond `expected_diff`, and with `--round-trip` the trip is
+`identical`.
+
+#### 6.7.3 The history line
+
+A **unit** is what is accepted or refused together: the edits a transform
+tied into one atomic group (`spec/edits.md` §4.4), or one edit tied to
+nothing; the whole run when the transform is indivisible. A unit proposed
+by many translation units is one unit. The count must equal `slip
+reduce`'s `reduce.groups` and `reduce.groups.rejected` (`spec/edits.md`
+§6.3), or the command ends in an error.
+
+- `when`, `commit`, `kiln_pin`, `arch`; `row`, `target`, `transform`,
+  `args`, `expected_diff`; `passed` (above); `state` and `accepted`
+  (`slip check`'s verdict, `spec/edits.md` §8.5; accepted is `verified`,
+  `verified_with_residue` or `verified_by_outcome`).
+- `units.proposed`; `units.accepted`: units of an accepted result that the
+  reduce step did not refuse; `units.accepted_percent`, to two decimals,
+  null when nothing was proposed; `units.left`: the other units, counted by
+  **cause**, one for each:
+  1. the least cause (`spec/edits.md` §5.5) that refused one of the unit's
+     places or subjects, `with_group` only when it is the only one;
+  2. else, in a refused edit set: `failed_run` (the transform failed in a
+     translation unit), `error_report` (it reported an error), the least
+     refusal cause of the set, `unparsed`;
+  3. else, in a result that is not accepted: `not_parsed` (the candidate
+     does not compile in some translation unit), `spelling` (a written name
+     denotes something else), `stale` (a declared rename left its old
+     name), `mismatch` (the program means something the transform did not
+     declare), `incomplete`, `not_accepted`.
+- `edits` in the edit set; `reports` by severity (`error`, `review`,
+  `note`): places the transform left and said so are reports, not units.
+- `unwitnessed_sites`: places the judge lists as changed with no instance
+  to show what they mean: the result's patterns without a witness and its
+  residue with the reason `not_instantiated`. Only a namespace rule and an
+  edit of a dependent name give one today. An edit of a non-dependent name
+  in a template that nothing instantiates is compared in the template and
+  **not** listed, so for the shipped script transforms the count is 0 and
+  does not say that every site had an instance.
+- `declared_bytes`: the owned bytes under a declared change
+  (`expect_changed`) in force, overlapping ranges counted once;
+  `owned_bytes`: the size of the owned files the translation units read,
+  each once. Their ratio says how much of the code the judge was told not
+  to hold unchanged.
+- `build`, `tests`, `wrong` and `false_refusals`: `corpus script`'s
+  `candidate`, defined as in §6.5 check 5. `wrong` is 1 when the result is
+  accepted and the build or the tests fail (tests in `expected_diff` do
+  not fail them); `false_refusals` is 1 when the result is not accepted
+  and its candidate builds and its tests ran and pass. All four are null
+  without `--build`: not judged, never 0. `expected_unused`: expected
+  differences that did not appear. `builds`: `script.json`'s rows, one per
+  binary built.
+- `passes`: how often the map phase ran, `judgments`: how often the verify
+  phase ran, both counted from the run records of the store.
+- `stages`: `cpu_s` and `wall_s` of `plan`, `map`, `reduce` and `check`,
+  each process with its workers (`time -v`); `worker_cpu_s`: the workers'
+  part of `map` and `verify`, from the run records; `peak_rss` in bytes:
+  `coordinator`, the largest of the commands without workers and of the
+  coordinator's steps on record, and `workers`, the largest single worker;
+  `wall_s` of the whole row, builds included.
+- `round_trip`: §6.7.4, or null.
+
+`script.json` (the row's work directory) holds, for this, also `round`,
+`result`, `stage_cpu_s`, `stage_peak_rss_kb`, `round_trip`, and each
+build's `build_cpu_s`; its `state` is the verdict `slip check` prints last
+(the edit set's state is printed before it).
+
+#### 6.7.4 The round trip
+
+`--round-trip <option>`, repeated for each of the inverse run's options
+and with exactly one `--row` (also an option of `corpus script`), applies
+the candidate to a copy of the target's sources and runs the same transform
+over the copy with these options in place of the row's: the database and
+the ownership name the copy. The inverse's candidate is applied too, and
+the copy is compared with the sources byte for byte (every path but `.git`).
+The outcome is the first that holds:
+
+- `nothing_applied`: the run had no candidate, or it changed no file of
+  the copy. This is a failure: an unchanged tree shows nothing;
+- `inverse_not_accepted`: the inverse run's result is not accepted;
+- `differs`: some path differs from the sources;
+- `identical`: the only outcome that passes.
+
+`round_trip` holds `outcome`, `args`, `applied` (paths the first run
+changed), `inverse_state` and `differ` (paths that differ at the end).
+
 ## 7. Performance records
 
 A parallel phase writes a run record (`spec/model.md` §9) into its store
@@ -4199,6 +4381,14 @@ such tests prints which kind each root is, and fails in the same case.
   refused, `record` then `check`, every kind of check difference, malformed
   baselines, and the executable's usage, unknown-corpus and
   unreadable-record errors.
+- `crates/slip_cli/tests/transform_conformance.rs` — §6.7.1: every case
+  through the real `slip`, each shipped example with at least six, each
+  wrong twin; `an_unwitnessed_site_is_counted` for the counter no script
+  transform reaches (§6.7.3).
+- `xtask/tests/corpus_scorecard.rs` and the unit tests of
+  `xtask/src/corpus/scorecard.rs` — §6.7.2 to §6.7.4 over a corpus of one
+  file with a stand-in `slip`: the registry's errors, `wrong` and false
+  refusals, declared differences, a line per run, each round-trip outcome.
 - `xtask/tests/transform.rs` — §6.2 to §6.4 with a fake `slip`: every
   directive and its default, each malformed-test error, each outcome, the
   normalisation of ids and paths, `--bless` and its refusals, the

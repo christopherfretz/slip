@@ -1,0 +1,7 @@
+{
+  "why": "A redeclaration, a friend declaration, an unqualified call inside the namespace and one through a using-directive, a pointer, an unevaluated operand. The word in a comment and in a string, a member and a function of another namespace with the same name stay.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "why": "lib::measure(3) calls the overload for long. Once lib::area(int) has the name too, the same text calls that one: the program compiles and returns something else.",
+  "args": [
+    "-DRENAME_FROM=\"lib::area\"",
+    "-DRENAME_TO=\"measure\""
+  ]
+}

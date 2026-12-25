@@ -1,0 +1,10 @@
+{
+  "state": "not_verified",
+  "candidate": "builds and fails",
+  "units": [
+    {
+      "at": "src/main.cpp:8:37",
+      "cause": "mismatch"
+    }
+  ]
+}
