@@ -118,13 +118,16 @@ impl Driver {
         let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
-        let refused = (checked, &refused, verdict);
+        let refused = (checked, &refused, &mut *verdict);
         let barred = if std::env::var_os("SLIP_TRIAL_PATTERNS").is_some() {
-            BTreeSet::new()
+            BTreeMap::new()
         } else {
             report.pattern_barred()
         };
-        second.compare(&mut self.images, basis, image, inputs, round, refused, &barred)
+        let marked: BTreeSet<_> = refused.2.undecided.keys().copied().collect();
+        second.compare(&mut self.images, basis, image, inputs, round, refused, &barred)?;
+        trial_split(basis, (image.0, round), report, &marked, verdict);
+        Ok(())
     }
 
     /// Whether the compiler of `reader` emits the same for `image` as for
@@ -1472,4 +1475,45 @@ pub(super) mod tests {
         assert!(!driver.rechecked(&partial_report, &tracks));
         assert!(driver.rechecked(&report_both, &tracks));
     }
+}
+
+/// TRIAL: says of a judged image how many readers the records alone accept,
+/// how many the comparison accepts, and how many are refused.
+#[expect(clippy::print_stderr, reason = "a trial")]
+fn trial_split(
+    basis: &Basis<'_>,
+    (image, round): (Digest, u64),
+    report: &slip_verify::run::Report,
+    marked: &BTreeSet<Digest>,
+    verdict: &publication::Verdict,
+) {
+    let readers = basis.selected.len() - verdict.no_pre_image.len();
+    let refused = verdict.unaccepted.len();
+    let compared = marked.difference(&verdict.unaccepted).count();
+    // Verify accepts these with an undecided row, and nobody compared them.
+    let found = report.migration_reader_findings();
+    let open = found.iter().filter(|(reader, found)| {
+        let undecided = ["indeterminate", "derived_indeterminate"];
+        undecided.iter().any(|kind| found.kinds.iter().any(|(k, _)| k == kind))
+            && !verdict.unaccepted.contains(*reader)
+            && !marked.contains(*reader)
+    });
+    let open = open.count();
+    let records = readers.saturating_sub(refused + compared + open);
+    eprintln!(
+        "trial: image {image} round {round}: {readers} readers: {records} by the records alone, \
+         {compared} by the comparison, {open} by the records with an undecided row, \
+         {refused} refused"
+    );
+    let count = |n: usize| super::json_u64(n as u64);
+    super::second::trial_line(&super::json_obj(vec![
+        ("image", super::Value::Str(image.to_string())),
+        ("round", super::json_u64(round)),
+        ("split", super::Value::Str("trial".to_owned())),
+        ("readers", count(readers)),
+        ("records_alone", count(records)),
+        ("comparison", count(compared)),
+        ("records_with_undecided", count(open)),
+        ("refused", count(refused)),
+    ]));
 }

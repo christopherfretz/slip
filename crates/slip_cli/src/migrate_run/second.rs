@@ -298,7 +298,7 @@ pub(super) fn judge(
 }
 
 /// TRIAL: adds one line to the file that `SLIP_TRIAL_ROWS` names.
-fn trial_line(row: &Value) {
+pub(super) fn trial_line(row: &Value) {
     let Some(file) = std::env::var_os("SLIP_TRIAL_ROWS") else { return };
     let file = std::fs::OpenOptions::new().create(true).append(true).open(file);
     let _ = file.map(|mut file| {
@@ -386,7 +386,7 @@ impl Second {
         inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
         round: u64,
         (checked, refused, verdict): (&MigrationReport, &BTreeSet<Digest>, &mut Verdict),
-        barred: &BTreeSet<Digest>,
+        barred: &BTreeMap<Digest, BTreeSet<String>>,
     ) -> Result<()> {
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(());
@@ -476,11 +476,15 @@ impl Second {
                      command here emits"
                         .to_owned(),
                 ),
-                Some(Ok(_)) if barred.contains(&reader) => Some(
-                    "TRIAL: the compiler emits the same, but it has a site in a template of a \
-                     file that is not owned, which nothing instantiates"
-                        .to_owned(),
-                ),
+                Some(Ok(_)) if barred.contains_key(&reader) => {
+                    let places: Vec<_> = barred[&reader].iter().cloned().collect();
+                    Some(format!(
+                        "TRIAL: the compiler emits the same, but {} site(s) are in a template of \
+                         a file that is not owned, which nothing instantiates: {}",
+                        places.len(),
+                        places.join("; ")
+                    ))
+                }
                 Some(Ok(covered)) => {
                     verdict.accept(&covered);
                     if let Some(Answer::Same(same)) = answers.get(&reader) {

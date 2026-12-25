@@ -527,10 +527,17 @@ impl Report {
     /// TRIAL: the readers with a site in a template that nothing instantiates
     /// and that the closed world waives for no reader: it is in a file that is
     /// not owned.
-    pub fn pattern_barred(&self) -> BTreeSet<Digest> {
-        let residue = self.pattern_residue().iter();
-        let barred = residue.filter(|(_, r)| r.cannot_waive);
-        barred.filter_map(|(at, _)| self.not_verified.get(at)).map(|e| e.observer).collect()
+    /// Each with the places of these sites.
+    pub fn pattern_barred(&self) -> BTreeMap<Digest, BTreeSet<String>> {
+        let mut barred = BTreeMap::<Digest, BTreeSet<String>>::new();
+        for site in self.patterns.by_site.values().filter(|s| !s.witnessed && !s.all_owned) {
+            let file = String::from_utf8_lossy(&site.file);
+            let place = format!("{file}: site {} of `{}`", site.index, site.name);
+            for entry in site.participants.iter().filter_map(|at| self.not_verified.get(at)) {
+                barred.entry(entry.observer).or_default().insert(place.clone());
+            }
+        }
+        barred
     }
 
     /// Definite rejections, outside the outcome tier (WP-250).
