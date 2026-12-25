@@ -10,6 +10,7 @@
 //! five with a guide are written here again: only here does a test show that
 //! the engine does not publish them.
 
+use super::super::wp636_stays::{causes, first_rejection};
 use super::*;
 
 const MODES: [(&str, &[&str]); 2] =
@@ -107,8 +108,21 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                     continue;
                 }
                 if mode == "engine" {
-                    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{}", p.name);
-                    assert_eq!(kinds(&summary), ["SideEffectUnplaced"], "{} {std}", p.name);
+                    // The class stays for it, and nothing is left to move (WP-636).
+                    let stop = get_str(&summary, "stop_reason");
+                    assert_eq!(stop, Some("base_verified"), "{}", p.name);
+                    // Where the built-in asks, the image after the move alone
+                    // has the friend, which is a row too (WP-609).
+                    let kinds: &[&str] = if p.name.ends_with("_builtin") {
+                        &["DerivedOnlyPost", "SideEffectUnplaced"]
+                    } else {
+                        &["SideEffectUnplaced"]
+                    };
+                    let stay = STAY.replace("SideEffectUnplaced", kinds[0]);
+                    assert_eq!(causes(&root, &summary), [stay], "{} {std}", p.name);
+                    let found: Vec<_> =
+                        kinds.iter().map(|k| format!("m.cpp: finding: {k}")).collect();
+                    assert_eq!(first_rejection(&summary), found, "{} {std}", p.name);
                 }
                 if refused(&summary, mode) == 1 {
                     refused_for_it.push(p.name);
@@ -121,13 +135,20 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
     }
 }
 
-/// The engine holds back no single file. It publishes the edits when the
-/// reader of the friend reads none of them. It publishes nothing when that
-/// reader is refused at the end. In `step` the first spelling, `acme::f`,
+/// Why the class whose move brings the friend stays.
+const STAY: &str = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
+
+/// The engine publishes the edits when the reader of the friend reads none of
+/// them. If that reader is refused, its own class stays, and the file that is
+/// independent of it moves (WP-636). In `step` the first spelling, `acme::f`,
 /// finds a template that asks for the class, so only that image has the
 /// friend. The next spelling, `::acme::f`, does not, and is published.
 #[test]
 fn wp631_the_engine_and_a_reader_with_a_friend() {
+    let gcc = oracle::find_subject(&["g++", "g++-14"]);
+    if gcc.is_none() {
+        eprintln!("SKIP the g++ half: no g++ on PATH");
+    }
     let dep = &DEP[..DEP.find("namespace legacy").unwrap()];
     let two = "int a(); int b(); int main() { return a() + b() - 1; }\n";
     let reader = SOURCE.replace("int main()", "int a()");
@@ -146,7 +167,7 @@ int main() { return sub::g(); }
     for std in ["c++17", "c++20", "c++23"] {
         for (name, main, files, units, edited, friend) in [
             ("unchanged", two, &unchanged[..], &["a.cpp", "b.cpp", "m.cpp"][..], "b.cpp", false),
-            ("reached", two, &reached, &["a.cpp", "b.cpp", "m.cpp"], "", true),
+            ("reached", two, &reached, &["a.cpp", "b.cpp", "m.cpp"], "b.cpp", true),
             ("step", step, &stepped, &["m.cpp"], "m.cpp", true),
         ] {
             let root = test_root(&format!("wp631-engine-{name}-{}", &std[3..]));
@@ -154,38 +175,28 @@ int main() { return sub::g(); }
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
             let files: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
             assert_eq!(files.join(" "), edited, "{name} {std}\n{patch}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name} {std}");
             let named = format!("{summary:?}").contains("effects/injected-friend");
             assert_eq!(named, friend, "{name} {std}: {summary:?}");
-            if edited.is_empty() {
-                assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{name} {std}");
-                assert_eq!(kinds(&summary), ["SideEffectUnplaced"], "{name} {std}");
-                continue;
+            let stay = STAY.replace("m.cpp", "a.cpp");
+            let stays = if name == "reached" { vec![stay] } else { Vec::new() };
+            assert_eq!(causes(&root, &summary), stays, "{name} {std}");
+            if name == "reached" {
+                let first = first_rejection(&summary);
+                assert_eq!(first, ["a.cpp: finding: SideEffectUnplaced"], "{name} {std}");
             }
             assert_eq!(patch.contains("return ::acme::f(1);"), name == "step", "{patch}");
-            let value = || exit(&root, "src", units, oracle::oracle().link(), std);
+            let value = || {
+                let clang = exit(&root, "src", units, oracle::oracle().link(), std);
+                (clang, gcc.as_ref().map(|gcc| exit(&root, "src", units, gcc.command(), std)))
+            };
             let before = value();
             let mut apply = proc::tool("patch");
             apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
             let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
             assert!(status.success(), "{name} {std}\n{patch}");
-            assert_eq!((before, value()), (7, 7), "{name} {std}\n{patch}");
+            let seven = (7, gcc.as_ref().map(|_| 7));
+            assert_eq!((before, value()), (seven, seven), "{name} {std}\n{patch}");
         }
     }
-}
-
-/// The kind of every finding for which the engine holds a reader.
-fn kinds(summary: &Value) -> Vec<String> {
-    let control = rounds_of(summary)
-        .last()
-        .and_then(|r| get_field(r, "site_ladders"))
-        .and_then(|s| get_field(s, "judged_control"))
-        .unwrap();
-    let readers = get_field(control, "unpublished").and_then(|u| get_field(u, "readers"));
-    readers
-        .and_then(Value::as_array)
-        .unwrap()
-        .iter()
-        .flat_map(|reader| get_field(reader, "rows").and_then(Value::as_array).unwrap())
-        .map(|row| get_str(get_field(row, "evidence").unwrap(), "kind").unwrap().to_owned())
-        .collect()
 }

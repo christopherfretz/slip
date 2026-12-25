@@ -180,6 +180,7 @@
         "nomination_only": 0,
         "pins_added": 0,
         "pins_withdrawn": [],
+        "published_not_verified": [],
         "rejected": [],
         "unverified": 0,
         "verify_round": 9223372036854775808

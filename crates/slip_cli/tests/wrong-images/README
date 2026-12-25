@@ -141,3 +141,6 @@ rule without `created acme` rejected the right image too, with the same finding)
   function, which the call now selects) and `type-and-function-type-lost` (a class
   and a function of one name, the class stays) are rejected; `set-whole-right` and
   `type-and-function-right` move the whole set and are accepted.
+- wp609: a changed row that the publication gate let pass before WP-609
+  (`spec/migrate.md` §8). `c-linkage-default-argument` is the program WP-567 found
+  published: a `requires` expression holds in the image only.

@@ -136,17 +136,18 @@ fn nested_lambdas_reach_the_depth_limit() {
     let (deep, _, _) = digest(&nested(150));
     // The unit and its operand unit: the names past the limit are walked
     // by no stream, so they are site-9 entries (WP-156 fix round 3, L5),
-    // and the operand unit inherits the unit's cause.
-    assert_eq!(hard(&deep), vec![Cause::Unaccounted("walk/depth"); 2]);
+    // and the operand unit inherits the unit's cause. The bodies past the
+    // limit are in no unit (WP-611), which `<order>` says.
+    let (depth, unheld) =
+        (Cause::Unaccounted("walk/depth"), Cause::Unaccounted("digest/body-unheld"));
+    assert_eq!(hard(&deep), [depth, unheld, depth]);
     // The lambda in the deepest place a numbering can be asked for: the
     // nested closures named from another unit.
     let src = format!("{}auto g() {{ return f(); }}\n", nested(150));
     let (other, _, _) = digest(&src);
-    assert!(
-        hard(&other).iter().all(|c| *c == Cause::Unaccounted("walk/depth")),
-        "{:?}",
-        hard(&other)
-    );
+    let other = hard(&other);
+    assert_eq!(other.iter().filter(|c| **c == unheld).count(), 1, "{other:?}");
+    assert!(other.iter().all(|c| [depth, unheld].contains(c)), "{other:?}");
 }
 
 /// `auto f() { return [] { return [] { … return [] {}; }(); }(); }`: `f`
@@ -162,7 +163,11 @@ fn the_innermost_closure_named_from_another_unit() {
         "; }()".repeat(n)
     );
     let (out, _, _) = digest(&src);
-    let hard = hard(&out);
+    let mut hard = hard(&out);
+    // The bodies past the limit are in no unit (WP-611).
+    let all = hard.len();
+    hard.retain(|c| *c != Cause::Unaccounted("digest/body-unheld"));
+    assert_eq!(hard.len() + 1, all);
     assert!(
         !hard.is_empty() && hard.iter().all(|c| *c == Cause::Unaccounted("walk/depth")),
         "{hard:?}"
