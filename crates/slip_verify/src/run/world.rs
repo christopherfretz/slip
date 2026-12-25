@@ -48,7 +48,7 @@ impl OtherLanguage {
         Some(OtherLanguage { count, first, preprocessed })
     }
 
-    /// `133 Fortran command(s) not read, the first x.f90`, and a second line
+    /// `12 Fortran command(s) not read, the first x.f90`, and a second line
     /// when some are preprocessed.
     pub fn lines(&self) -> String {
         let first = path(&self.first);

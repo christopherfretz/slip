@@ -246,7 +246,6 @@ pub mod map;
 mod names;
 mod nominee;
 mod ns_refs;
-mod openers;
 mod operands;
 mod order;
 mod other;
@@ -289,13 +288,8 @@ pub use gpat::RelaxScope;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
-pub use openers::{
-    BeforeImage, DirectiveEdits, Edits, Opener, Untouched, directive_edits, same_outcomes,
-};
 pub use own_lists::{Fixed, FixedAs, Made};
-pub use owned::{
-    Class, ReadOnly, ReadOnlyFiles, SKIPPED_GROUP_READS_OWNED_MACRO, SkippedIncludePolicy,
-};
+pub use owned::{Class, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
     RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
@@ -579,8 +573,7 @@ pub struct Output {
     pub ownership_pending: Option<OwnershipPending>,
     /// The same site evidence when the walk applied all pending causes
     /// to the order unit. Mutually exclusive with `ownership_pending`.
-    /// The latter supplies the section 44 finding; this one only by
-    /// [`OwnershipPending::turned_alone`].
+    /// Only the latter supplies the section 44 finding.
     pub applied_pending: Option<OwnershipPending>,
     /// Read-only skipped conditional groups whose condition (or an earlier
     /// branch) read a command-line `-D` definition or `-U` undefine, and
@@ -663,10 +656,6 @@ pub struct OwnershipPending {
     pub opener: Option<(Vec<u8>, u64, u64)>,
     /// Each pending opener, with the causes and macro definitions at that site.
     pub groups: Vec<PendingGroup>,
-    /// The causes were applied for a directive that the change turned, and no
-    /// rule matched. Where verify then compares nothing (`unverifiable`), its
-    /// shard keeps them in section 44.
-    pub turned_alone: bool,
 }
 
 /// One skipped conditional or inclusion that contributed a pending cause.

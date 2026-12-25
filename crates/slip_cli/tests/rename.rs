@@ -2492,24 +2492,22 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause_open_world() {
     assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint renamed(int x) { return x + 1; }\n");
 }
 
-/// The same tree in the closed world (WP-710, `spec/verify.md` §2.1 rule (2)):
-/// the group and the include in it are listed, and neither is a limit.
+/// The same tree in the closed world (WP-710): the include is listed, and the
+/// group that the owned macro skips is a limit there too (`spec/verify.md` §2.1
+/// rule (2)).
 #[test]
-fn wp710_a_group_that_an_owned_macro_skips_is_no_limit_in_the_closed_world() {
+fn wp710_a_group_that_an_owned_macro_skips_is_a_limit_in_the_closed_world_too() {
     let t = wp180_rename_f_tree("wp710-skipped-group", "", true);
     let plan = t.plan_with("store", &[]);
     let out = rename(&t, &plan, &["--readonly", "src/dep"]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l == "world: closed"), "{}", out.stdout);
     let tier = out.stdout.lines().find(|l| l.starts_with("tier ")).unwrap();
-    assert!(!tier.contains("limits"), "{tier}");
-    assert!(!out.stdout.contains("ownership/"), "{}", out.stdout);
-    let group = "src/dep/dep.h:1:1 turns on an owned macro in 1 observer(s) (first ";
-    let include = "skipped include \"../h.h\" at ";
-    for (said, answer) in [(group, "src/b.cpp): closed world"), (include, ": closed world")] {
-        let line = out.stdout.lines().find(|l| l.contains(said));
-        assert!(line.is_some_and(|l| l.ends_with(answer)), "{said}: {}", out.stdout);
-    }
+    assert!(tier.ends_with("; limits open_configuration 1"), "{tier}");
+    wp290_limit_line(&out.stdout, "ownership/skipped-group-reads-owned-macro", "src/b.cpp");
+    let include = out.stdout.lines().find(|l| l.contains("skipped include \"../h.h\" at "));
+    assert!(include.is_some_and(|l| l.ends_with(": closed world")), "{}", out.stdout);
 }
 
 /// WP-290 (`spec/verify.md` §9.3): the dependency header of the stated
@@ -2645,6 +2643,27 @@ fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
         let said = out.stdout.lines().find(|l| l.starts_with("skipped include "));
         let said = said.unwrap_or_else(|| panic!("{}", out.stdout));
         assert!(said.ends_with(&format!(": {answer}")), "{said}");
+        // `slip apply` says the same of the stored result, before it says
+        // whether it writes it. Without the plan, or without the record of what
+        // the run selected, it does not know (WP-710).
+        let apply = |world: &str| {
+            let result = out.id("result");
+            let args = ["apply", "--result", &result, "--patch", "p.patch", "--store", "store"];
+            let out = t.slip(&args);
+            let said: Vec<_> = out.stdout.lines().filter(|l| l.starts_with("world: ")).collect();
+            assert_eq!(said, [world], "{name}: {out:?}");
+        };
+        apply(&world);
+        let gone = "world: not known; the store no longer has the run's plan or its selection";
+        for dir in ["store/plans", "store/runs"] {
+            let away = t.path("away");
+            std::fs::rename(t.path(dir), &away).unwrap();
+            std::fs::create_dir(t.path(dir)).unwrap();
+            apply(gone);
+            std::fs::remove_dir(t.path(dir)).unwrap();
+            std::fs::rename(&away, t.path(dir)).unwrap();
+        }
+        apply(&world);
     }
 }
 
@@ -2788,8 +2807,7 @@ fn name_the_skipped_include(name: &str, options: &[&str]) {
             at("src/b.cpp"),
         );
         assert!(out.lines().any(|l| l == want), "{want}\n{out}");
-        let count = "closed world: 1 place(s) rest on the declaration (0 skipped group(s), \
-                     1 skipped include(s))";
+        let count = "closed world: 1 place(s) rest on the declaration";
         assert_eq!(out.lines().any(|l| l == count), !open, "{out}");
     };
     let plan = t.plan_with("store", options);

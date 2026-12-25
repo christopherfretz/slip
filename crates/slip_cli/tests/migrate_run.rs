@@ -1973,22 +1973,6 @@ fn rounds_of(summary: &Value) -> &[Value] {
     rounds
 }
 
-/// The one skipped group of a closed-world run (`spec/verify.md` §2.1 rule
-/// (2)): listed at line `line` of `file` for `observers` readers and
-/// carried by none.
-fn group_let_through(summary: &Value, file: &str, line: u64, observers: u64) {
-    assert_eq!(get_str(summary, "world"), Some("closed"));
-    let said = summary.get("skipped_includes").and_then(|s| s.get("groups"));
-    let [group] = said.and_then(Value::as_array).unwrap() else { panic!("{said:?}") };
-    assert!(get_str(group, "file").unwrap().ends_with(file), "{group:?}");
-    assert_eq!(get_str(group, "answer"), Some("closed world"));
-    let numbers = ["line", "observers"].map(|name| get_u64(group, name).unwrap());
-    assert_eq!(numbers, [line, observers], "{group:?}");
-    let places = summary.get("skipped_includes").and_then(|s| get_u64(s, "closed_world_places"));
-    assert_eq!(places, Some(1));
-    assert_eq!(get_u64(summary, "carried_pending_count"), Some(0));
-}
-
 /// R-loop (WP-295): a round whose refusals include a `pin none` site and that
 /// still offers a new pin joins it and plans again (the loop stopped at round 1
 /// before). Round 2 has no new pin and holds its reader for the final check.
@@ -3516,6 +3500,8 @@ mod lost_calls;
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
+#[path = "migrate_run/wp780_class_allocation.rs"]
+mod wp780_class_allocation;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
@@ -3731,6 +3717,8 @@ mod trait_builtin_constrained;
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+#[path = "migrate_run/wp783_using_from_macro.rs"]
+mod wp783_using_from_macro;
 
 #[path = "migrate_run/failed_lookup.rs"]
 mod failed_lookup;

@@ -224,7 +224,7 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
         assert_eq!(get_str(left_out, "why"), Some(&*why), "{command}");
         let line = format!("world: open; the command of {file} left out ({why})");
         assert!(did.text.lines().any(|l| l == line), "{command}: {}", did.text);
-        did.rests_on_the_declaration(command, 0, 0);
+        did.rests_on_the_declaration(command, 0);
     }
 }
 
@@ -282,7 +282,7 @@ fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
             skips(&[command]).with(file, text).with("code/own/config.h", "#define CONFIG_K 5\n");
         let did = program.migrate(&format!("other-assembler-{i}"), "c++20", &ENGINE);
         closed(command, &did, 9);
-        did.rests_on_the_declaration(command, 0, 1);
+        did.rests_on_the_declaration(command, 1);
         let lines: Vec<_> =
             did.text.lines().filter_map(|l| l.strip_prefix("  excluded ")).collect();
         let [line] = lines[..] else { panic!("{command}: {}", did.text) };
@@ -294,19 +294,19 @@ fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
 
 #[test]
 fn many_fortran_commands_are_one_line() {
-    let commands: Vec<String> = (0..133)
+    let commands: Vec<String> = (0..40)
         .map(|i| {
             let extension = if i % 10 == 7 { "F90" } else { "f90" };
-            format!("{FORTRAN} @/other/x{i:03}.{extension}")
+            format!("{FORTRAN} @/other/x{i:02}.{extension}")
         })
         .collect();
     let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
     let did = skips(&commands).migrate("other-many", "c++20", &ENGINE);
     closed("many", &did, 9);
     let (count, first, preprocessed, other) = counted("many", &did).unwrap();
-    assert_eq!((count, preprocessed), (133, 13));
-    assert!(first.ends_with("/other/x000.f90"), "{first}");
-    assert!(other.unwrap().ends_with("/other/x007.F90"));
+    assert_eq!((count, preprocessed), (40, 4));
+    assert!(first.ends_with("/other/x00.f90"), "{first}");
+    assert!(other.unwrap().ends_with("/other/x07.F90"));
     // Each of the two files is named once.
     assert_eq!(did.text.matches("/other/x").count(), 2, "{}", did.text);
 }

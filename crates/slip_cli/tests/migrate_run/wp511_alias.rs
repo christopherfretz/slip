@@ -20,7 +20,7 @@ pub(super) fn run(
     files: &[(&str, &str)],
     off: bool,
 ) -> Value {
-    let result = run_until(root, definitions, generated, policy, files, off, (&[], "refusal_free"));
+    let result = run_until(root, definitions, generated, policy, files, off, "refusal_free");
     let last = rows(report(&result), "blame").last().unwrap();
     assert_eq!(result.get("overlay"), last.get("overlay"));
     result
@@ -33,7 +33,7 @@ fn run_until(
     policy: &str,
     files: &[(&str, &str)],
     off: bool,
-    (more, stop): (&[&str], &str),
+    stop: &str,
 ) -> Value {
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
@@ -50,7 +50,6 @@ fn run_until(
     if off {
         options.push("--no-old-spelling-aliases");
     }
-    options.extend_from_slice(more);
     let result = run_with_options(
         root,
         "10",
@@ -319,28 +318,6 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
     stayed(&root, &result);
 }
 
-/// The program of the two tests below, with `c.cpp` when `changed`.
-fn deferred(tag: &str, changed: bool, more: &[&str], stop: &str) -> (case_scratch::Scratch, Value) {
-    let root = test_root(tag);
-    let definitions = format!("{FN}namespace legacy {{ inline int target(){{return 1;}} }}\n");
-    let mut files = vec![
-        (
-            "a.cpp",
-            "#include \"def.h\"\n#define OWN_FLAG 1\n#include \"dep/observe.h\"\nint observe();\n",
-        ),
-        ("dep/observe.h", "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n"),
-    ];
-    if changed {
-        files.push(("hook.h", "#define OWN_FLAG legacy::target()\n"));
-        files.push((
-            "c.cpp",
-            "#include \"def.h\"\n#include \"hook.h\"\n#include \"dep/observe.h\"\nint use(){return OWN_FLAG;}\n",
-        ));
-    }
-    let result = run_until(&root, &definitions, CALL, "", &files, false, (more, stop));
-    (root, result)
-}
-
 /// WP-553 beside an import. a.cpp reads the import and defers a skipped
 /// include whose macro stays as it was. c.cpp defers the same include on
 /// a macro whose definition names a moving function. The rewrite of that
@@ -352,10 +329,25 @@ fn deferred(tag: &str, changed: bool, more: &[&str], stop: &str) -> (case_scratc
 /// header), verify does not accept a reader with one, and with ladders every
 /// reader has to be accepted (WP-571).
 #[test]
-fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers_open_world() {
+fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
     for changed in [false, true] {
-        let tag = format!("wp511-pending-{changed}");
-        let (root, result) = deferred(&tag, changed, &["--open-world"], "reader_not_accepted");
+        let root = test_root(&format!("wp511-pending-{changed}"));
+        let definitions = format!("{FN}namespace legacy {{ inline int target(){{return 1;}} }}\n");
+        let mut files = vec![
+            (
+                "a.cpp",
+                "#include \"def.h\"\n#define OWN_FLAG 1\n#include \"dep/observe.h\"\nint observe();\n",
+            ),
+            ("dep/observe.h", "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n"),
+        ];
+        if changed {
+            files.push(("hook.h", "#define OWN_FLAG legacy::target()\n"));
+            files.push((
+                "c.cpp",
+                "#include \"def.h\"\n#include \"hook.h\"\n#include \"dep/observe.h\"\nint use(){return OWN_FLAG;}\n",
+            ));
+        }
+        let result = run_until(&root, &definitions, CALL, "", &files, false, "reader_not_accepted");
         let ladder = report(&result);
         let readers: &[&str] = if changed { &["/a.cpp", "/c.cpp"] } else { &["/a.cpp"] };
         let carried = rows(&result, "carried_pending");
@@ -384,21 +376,6 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers_open_
             assert_eq!(repair.get("lo"), site.get("lo"));
         }
         assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
-    }
-}
-
-/// In the closed world the deferred include is listed and stops no reader:
-/// both variants are published, the rewritten definition with them.
-#[test]
-fn wp710_the_deferred_groups_of_alias_readers_stop_none_in_the_closed_world() {
-    for changed in [false, true] {
-        let tag = format!("wp710-deferred-{changed}");
-        let (root, result) = deferred(&tag, changed, &[], "refusal_free");
-        group_let_through(&result, "/dep/observe.h", 1, 1 + u64::from(changed));
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-        assert!(patch.contains("+namespace acme { inline int other()"), "{patch}");
-        assert_eq!(patch.contains("+++ hook.h"), changed, "{patch}");
-        assert!(patch.contains("+namespace acme { inline int target()"), "{patch}");
     }
 }
 

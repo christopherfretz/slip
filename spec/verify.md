@@ -451,7 +451,14 @@ is a **dependency entity** if
   an implicit declaration and one with no name have none) is spelled in
   a read-only file: a dependency macro's body that spells the name. A
   name token spelled in no file (made by `##`, in scratch space) is
-  decided by the expansion location alone. A declaration with
+  decided by the expansion location alone. So is a **using-declaration
+  at namespace scope**, whoever spells its name (WP-783; the shadows it
+  introduces are implicit): it declares no entity and has no linkage, so no
+  binary holds that name, and the namespace it is written in is the
+  only one that has it. Linkage specifications and `export` are no
+  scopes here. Every other declaration keeps the rule, one that also
+  declares no entity (a namespace alias, a using-enum-declaration, a
+  using-declaration of a class) included. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -651,7 +658,6 @@ is a **dependency entity** if
   matched a key of the translation unit, an unmapped dependency key
   included (`spec/landed/verify/WP-180.md` §9, "Deferral";
   `skipped-v17`, `ownership_observers.rs::wp180_fr3_shared_header_refuses_only_the_matching_tu`).
-  A directive that the change turned (below) is not deferred.
   A first match after the walk decided (a route that keys after it)
   stops the walk (`walk/late-first-match`), in every build. The
   deferral is of a class to keep in view, **a per-translation-unit
@@ -667,81 +673,21 @@ is a **dependency entity** if
   locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
   The digests are unchanged (the empty table's, `tests/inert`); only
   the run's verdict reads the section.
-  **A directive that the change turns** (WP-710). At every conditional
-  directive or computed include, owned or read-only, that reads a `#define`
-  the run edited, the directive's outcome (branch taken, file included) is
-  compared between the reader's two images. Another outcome refuses that
-  reader with cause `ownership/skipped-group-reads-owned-macro` at the
-  directive, whatever the group holds, a comment alone included. "Reads"
-  includes a definition reached through other macros' bodies, and `defined`,
-  `#ifdef` and `#ifndef`. The outcome is compared after the edit; nothing is
-  concluded about what the group could mean. Both images are the run's own, so
-  the rule is the same in both worlds.
-  - *Why these directives are enough.* Two preprocessings of one text part
-    first at a directive that both reach and that reads something the change
-    edited. Where the edit leaves the directives of its files as they were, any
-    other directive turns only after one of these did, so the reader is
-    already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
-    `__INCLUDE_LEVEL__` where a file of the reader was edited. `pop_macro`
-    gives back the definition that was pushed, so an edit of that one counts.
-  - *What an edit takes away.* A `#define` that an edit removes, comments out
-    or undefines leaves nothing to read in the after image. So the directives
-    of each edited file are listed for its text before and after, by the front
-    end's raw lexer, once with trigraphs off and once with them on. It says
-    where a directive begins and ends; the bytes of the file are not looked at
-    otherwise, and only the text of a directive that it bounds is compared.
-    Where the two lists differ, or there is no list, every directive of owned
-    text is compared, and every one that reads a name which owned text defines
-    or undefines in either image. An edit between directives (a name, a
-    qualifier, a namespace block, a comment) changes no list and asks nothing.
-    Two differences of the lists ask nothing by themselves:
-    - the text after the name of a `#define`, because the rule for edited
-      definitions compares every directive that reads it;
-    - a literal `#include` that the edit wrote, because it decides no directive
-      itself: what it brings in does, by the names that it defines or
-      undefines. The directives that read a name which owned text brought in
-      this way defines or undefines are compared.
-
-    A directive found by the lists whose place the before image never reached
-    is not refused for that: an earlier one decides, and is compared itself.
-  - *Limits.* An image that adds, removes or reorders `#include` lines is
-    compared only as far as the directive lists and the readers' records show;
-    a header read earlier than before can change a value unseen. A removed use
-    of a macro whose replacement holds `_Pragma("pop_macro(...)")` is not seen
-    as a directive. A condition whose `#` the edit itself wrote has no place in
-    the before image, so nothing compares it; one that keeps its `#` is
-    compared, and so is an `#else` behind it. No edit of `slip migrate` writes a
-    condition (`edits.md` §2.3, `directive`). All are pinned with their values:
-    `wp710_an_image_with_another_order_of_includes_is_accepted_known_limit`.
-  - *How it is matched.* A directive is the same one in both images by its
-    file, its place in the unedited text and the number of times the
-    translation unit reached that place. A file included twice has two
-    outcomes and both count; an entry that the before image did not have is
-    another outcome. A hand-made tree (`--post`) says no places, so there the
-    lines that differ count as edited.
-  - *The before image.* The map shard does not record outcomes, so the before
-    image is preprocessed once more, for a reader that has such a directive and
-    once however many it has. A reader without one costs nothing.
-  - *Not comparable is refused.* So is every directive asked about where that
-    parse fails, reads other inputs than the map shard, or has no such
-    directive.
-  - *A reader that is not compared.* Where no rule matched and verify then ends
-    `unverifiable`, its verdict does not show the cause, so its shard keeps it
-    in section 44. A reader without an `ok` map shard has no before image: no
-    directive of it counts as turned, and its causes are the pending ones above
-    (`a_reader_that_is_not_compared_keeps_the_cause_in_section_44`).
-  - The refutation names the edit of the macro, so the ladders can withdraw
-    that one edit and publish the rest.
-  - The cause holds for such a reader whether or not a rule matched one of its
-    keys. Without a relocation rule nothing is declared that the cause could
-    speak of, and `slip verify` does not ask.
-  **Where the closed world holds** (`migrate.md` §1.1), rule (2)
-  makes nothing indeterminate for the builds that are not shown, and section 44
-  does not name it (WP-710): every build is an observer of the run, so what
-  such a build reads is in that observer's own digests, before the change and
-  after it. A skipped group whose opener keeps its outcome is listed (§9.4). A
-  directive that the change turns refuses as above. Rule (1) and every other
-  cause stay as they are, also at the same opener.
+  **The closed world does not lift this cause** (`migrate.md` §1.1): it
+  refuses in both worlds. The macro is owned, so the run's own edit can turn
+  the group, and then a reader of the run changes although every build is
+  shown (`skipped_includes/flipped.rs`, WP-710).
+  *Owned text* is not asked, in either world, and was not before WP-710: a
+  conditional or a computed `#include` in an owned file that the run's own edit
+  of a macro turns, with `__has_include` over the macro's text for example,
+  stops no reader. The value can change where the two branches give code whose
+  digests are equal: a `#line`, or the same function on other lines, behind
+  `__builtin_LINE()` in a default argument. 5 becomes 94
+  (`known_wrong_an_edit_that_turns_an_owned_group_over_owned_text_is_published`
+  has both, the tests beside it the other ways to turn a group). The value is a
+  constant in the compiled unit, at `-O0` and at `-O2`, so a comparison of the
+  code that a compiler makes of both images shows the difference; no check of
+  this section makes one.
   At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
   narrows both checks: for a read-only file (`is_ro_file`), rule (2)
   (`ownership/skipped-group-reads-owned-macro`) refuses only skipped
@@ -1102,6 +1048,25 @@ came from, and nothing about the rest:
   dependency's body and passed on through an owned macro's argument
   (`dependency-macro-name-through-owned-macro`): the token is still the
   dependency's text.
+- A using-declaration that a dependency macro writes in an owned
+  namespace (`#define ENABLE_BITS() using ::lib::operator|;`, and
+  `namespace legacy { ENABLE_BITS(); }` in an owned file) is owned
+  (WP-783, `dependency-macro-using`, `-using-repeated`,
+  `-using-nested`, `-using-in-linkage-block`): after the move it is a
+  member of `acme` as it was one of `legacy`. This says where it
+  belongs, not that the image is right: what the name stands for and
+  each use of it are compared as before. If the body names something
+  relative to where it stands (`using bits::q;`) and `acme::bits` is
+  another namespace, the declaration differs
+  (`dependency-macro-using-relative`), and if `acme` has an overload
+  that a call then selects, the caller differs
+  (`dependency-macro-using-other-overload`). With `#define ALIAS_L()
+  namespace l = ::lib;` in the place of the macro the declaration stays
+  the dependency's (`dependency-macro-namespace-alias`, and
+  `dependency-macro-using-enum` for `using enum`). In a class or a
+  block a using-declaration is part of the class or of the function,
+  which decide as before (`dependency-macro-using-class-scope`,
+  `dependency-macro-using-block-scope`).
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and
@@ -5370,7 +5335,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files`, `.skipped_groups` | the skipped inclusions of read-only files that name an owned or rebuilt file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`); and the openers of rule (2) that the closed world lets through, summed over the observers (§2.1, WP-710). Counters of the report, not of a shard; each only when not 0 |
+| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files` | the skipped inclusions of read-only files that name an owned or rebuilt file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`). Counters of the report, not of a shard; each only when not 0 |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
@@ -6687,9 +6652,7 @@ determinate, the walk applies two fail-closed checks (including
    group has a condition — or an earlier branch of the same conditional
    — that read an owned or influenced macro, `<order>` is marked
    indeterminate with cause `ownership/skipped-group-reads-owned-macro`
-   and the opener's `file:line`. Where the closed world holds, only a
-   directive that the change turns has the cause (§2.1, WP-710); that one has
-   it in both worlds, in owned text too. Owned, influenced, `cleared_by_owned`
+   and the opener's `file:line`. Owned, influenced, `cleared_by_owned`
    and a faithful `pop_macro` are §2.1 rule (2) (a)–(e): one walk of the
    translation unit in preprocessing order with one conditional stack,
    in which a read-only `#define`, `#undef`, `push_macro`, `pop_macro` or
@@ -6967,10 +6930,7 @@ shard passes the checks of "This run's shard". Section 44 is critical
 (`spec/model.md` §5): a reader that predates it refuses the shard
 ("unknown critical section"), so no older reader takes it as a shard
 without the finding; a shard without the finding is byte for byte what
-it was before the section existed. The section also holds the causes that
-were applied to `<order>` for a directive that the change turned (§2.1
-rule (2), WP-710), where no rule matched and the verdict is
-`unverifiable`. A consumer that turns the
+it was before the section existed. A consumer that turns the
 observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.
@@ -7518,7 +7478,6 @@ follows `"agreement"` when a fold result is attached:
     "verify.ownership.peak.part_bytes": <bytes>,
     "verify.ownership.peak.parts_used": <n>,
     "verify.ownership.peak.spill_bytes": <bytes>,
-    "verify.ownership.skipped_groups": <n>,    /* omitted when 0; WP-710, rule (2) in the closed world */
     "verify.ownership.skipped_include_macros": <n>,    /* omitted when 0, as the next three; WP-242, limit (iii) */
     "verify.ownership.skipped_include_refused_observers": <n>,
     "verify.ownership.skipped_include_unread_files": <n>,

@@ -988,57 +988,11 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
     let fixture = include_str!("derived_rows/order_unit.txt");
-    let named = |p: &Program<'_>| p.name.starts_with("pragma_lib_");
-    check_some("order", fixture, named, passed);
+    check("order", fixture, passed);
     let root = test_root("wp609-order-causes");
-    for p in programs(fixture).iter().filter(|p| named(p)) {
+    for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
         assert_eq!(causes(&root, p), p.causes, "{}", p.name);
     }
-}
-
-/// The programs whose order unit is `indeterminate` in the new image alone.
-fn skipped_groups() -> Vec<Program<'static>> {
-    let mut all = programs(include_str!("derived_rows/order_unit.txt"));
-    all.retain(|p| p.name.starts_with("skipped_group_"));
-    assert_eq!(all.len(), 3);
-    all
-}
-
-/// The one finding of each reader is the order unit, with a recorded part of
-/// the new image and none of the old.
-#[test]
-fn an_order_unit_that_is_not_complete_in_one_image_does_not_reject_open_world() {
-    const OPEN: &[&str] = &["--open-world"];
-    let all = skipped_groups();
-    let root = test_root("wp609-order-state");
-    let run = Run::new(root.join("ordinary"), &all.iter().collect::<Vec<_>>(), OPEN);
-    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
-    let plan = Digest::from_hex(get_str(&run.summary, "plan").unwrap()).unwrap();
-    let readers = get_field(&run.summary, "units").unwrap().as_array().unwrap();
-    assert_eq!(readers.len(), all.len());
-    for reader in readers {
-        let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-        let bytes = store.read_shard(&plan, Phase::Verify, 1 << 63, &observer).unwrap().unwrap();
-        let shard = Shard::from_bytes(&bytes).unwrap();
-        let findings = shard.verdict.unwrap().findings;
-        let [order] = &findings[..] else { panic!("{findings:?}") };
-        assert_eq!((order.kind, &*order.name), (FindingKind::Indeterminate, "<order>"));
-        assert!(order.pre.is_none() && order.post.is_some(), "{order:?}");
-        let cause = "unsupported ownership/skipped-group-reads-owned-macro";
-        assert_eq!(shard.causes.unwrap().names, [cause]);
-    }
-    check_with("order-open", &all, &at_one_standard(&all), OPEN, held);
-}
-
-/// In the closed world the skipped group is no reason not to accept the reader:
-/// the same programs move in every mode.
-#[test]
-fn a_program_that_skips_a_group_because_of_its_own_macro_moves() {
-    let mut all = skipped_groups();
-    for p in &mut all {
-        p.after = [After::Published(p.before); 3];
-    }
-    check_with("order-closed", &all, &at_one_standard(&all), &[], moved);
 }
 
 /// Known lost (WP-681): the `_same_` programs would mean the same after the

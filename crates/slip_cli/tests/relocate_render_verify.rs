@@ -835,13 +835,12 @@ fn signature_refuses_an_unknown_report_member() {
 }
 
 /// The `agreement.skipped_includes` member (WP-242): a listing alone adds no line, a
-/// refused reader does, and an unknown member inside it is refused as elsewhere. An
-/// opener that the closed world lets through adds none.
+/// refused reader does, and an unknown member inside it is refused as elsewhere.
 #[test]
 fn signature_reads_the_skipped_includes() {
     let with = |refused: u32, extra: &str| {
         let member = format!(
-            r#""unused":[],"skipped_includes":{{"named":[{{"file":"/r/d.h","line":2,"column":1,"directive":"include","written":"X","target":null,"found":false,"answer":"macro","observers":1,"first":"/r/a.cpp"{extra}}}],"groups":[{{"file":"/r/d.h","line":4,"column":1,"answer":"closed world","observers":1,"first":"/r/a.cpp"}}],"closed_world_places":1,"refused_observers":{refused},"unread_files":[]}}"#
+            r#""unused":[],"skipped_includes":{{"named":[{{"file":"/r/d.h","line":2,"column":1,"directive":"include","written":"X","target":null,"found":false,"answer":"macro","observers":1,"first":"/r/a.cpp"{extra}}}],"closed_world_places":1,"refused_observers":{refused},"unread_files":[]}}"#
         );
         report("", FINDINGS, &AGREEMENT.replace(r#""unused":[]"#, &member))
     };

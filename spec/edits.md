@@ -4144,7 +4144,7 @@ declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]   verify.md §7.4 (WP-284; limits WP-290)
-world: <closed | open>[; <what is missing>]    migrate.md §1.1; `apply` prints it after `state`, for the plan and the selection of the stored result, and `open` when the store no longer has them
+world: <closed | open>[; <what is missing>]    migrate.md §1.1; `apply` prints it after `state`, for the plan and the selection of the stored result, and `world: not known; the store no longer has the run's plan or its selection` when one of them is gone
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
