@@ -396,8 +396,18 @@ int main() {
                 let stop = if mode == LADDERS[1] { "base_verified" } else { "reader_not_accepted" };
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
                 assert_eq!(ran.patch, "", "{}", ran.at);
-                // Verify refuses it. It does not get as far as the compiler.
-                assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}", ran.said);
+                // Verify cannot decide it, and the compiler does not release
+                // it (WP-794). Clang emits no name that moves.
+                let (reason, end) = if compiler.name == "clang" {
+                    ("the compiler emits nothing that is written with a moved name", "undecided")
+                } else {
+                    ("the compiler emits something else: the operand 7 became 50", "refused")
+                };
+                let end = if mode == LADDERS[1] { "unchanged" } else { end };
+                let [row] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let said = ["verify", "reason", "now"].map(|name| get_str(row, name));
+                assert_eq!(said, [Some("unverified"), Some(reason), Some(end)], "{}", ran.at);
+                assert_eq!(get_field(row, "release"), Some(&Value::Null), "{}", ran.at);
             }
         }
         let tag = format!("equal-rows-{standard}");

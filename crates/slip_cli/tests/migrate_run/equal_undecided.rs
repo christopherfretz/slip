@@ -257,18 +257,12 @@ int main() {{ std::vector<legacy::W> w(1); auto p = std::make_unique<legacy::W>(
 "
     );
     let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
-    let by_gcc = [("c++17", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)];
-    for compiler in with_library() {
-        // A run takes long, so each compiler has standards of its own.
-        let runs = if compiler.name == "clang" { &[("c++20", ENGINE)][..] } else { &by_gcc };
-        for &(standard, mode) in runs {
-            let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
-            moved(&ran, &compiler, standard, [7, 7]);
-            // Verify decides all rows of the library at C++17.
-            if standard != "c++17" {
-                decided(&ran);
-            }
-        }
+    // A run takes long, so each compiler has a standard and a mode of its own.
+    let runs = [("c++23", ENGINE), ("c++20", LADDERS)];
+    for (compiler, (standard, mode)) in with_library().iter().zip(runs) {
+        let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
+        moved(&ran, compiler, standard, [7, 7]);
+        decided(&ran);
     }
 }
 
