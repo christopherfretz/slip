@@ -152,21 +152,43 @@ fn wp713_names_are_asked_for_only_where_places_on_the_stack_differ() {
 }
 
 /// §3: the slots are read of the versions of g++ that tests hold, and the
-/// reason names any other one as its user knows it.
+/// reason names any other one. A number of the distributor is not the version.
 #[test]
 fn wp713_the_slots_of_two_versions_are_read() {
     let known = |version: &str| {
         let version = version.to_owned();
         known(&Compiler { program: "c++".into(), version, content: Digest([0; 32]) })
     };
-    for version in ["g++-13 (Debian 13.3.0-16) 13.3.0", "g++ (GCC) 14.2.0"] {
+    for version in [
+        "g++-13 (Debian 13.3.0-16) 13.3.0",
+        "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0",
+        "g++ (Debian 14.2.0-19) 14.2.0",
+        "g++ (GCC) 14.2.0",
+        "g++ (GCC) 13.3.1 20240611 (Red Hat 13.3.1-2)",
+        "g++ (crosstool-NG 1.26.0) 14.2.0",
+        "g++ (Buildroot 2024.02.1) 13.3.0",
+    ] {
         assert_eq!(known(version), Ok(()), "{version}");
     }
     for (version, name) in [
-        ("g++ (GCC) 12.4.0", "g++ 12"),
-        ("g++ (GCC) 16.1.0", "g++ 16"),
-        ("Debian clang version 14.0.6", "clang 14"),
+        ("g++ (Acme SDK 14.1) 15.1.0", "g++ 15.1.0"),
+        ("g++ (Acme SDK 13.0) 12.4.0", "g++ 12.4.0"),
+        ("g++ (Acme SDK 14.2.0) 15.1.0", "g++ 15.1.0"),
+        ("g++ (Acme (14.2.0) 13.3.0) 16.1.0", "g++ 16.1.0"),
+        ("icpc (ICC) 13.0.1 20121010", "g++ 13.0.1"),
+        ("g++ (GCC) 12.4.0", "g++ 12.4.0"),
+        ("g++ (GCC) 13.1.0", "g++ 13.1.0"),
+        ("g++ (GCC) 13.4.0", "g++ 13.4.0"),
+        ("g++ (GCC) 14.0.1 20240411 (Red Hat 14.0.1-0)", "g++ 14.0.1"),
+        ("g++ (GCC) 14.3.0", "g++ 14.3.0"),
+        ("g++ (GCC) 15.1.0", "g++ 15.1.0"),
+        ("g++ (GCC) 16.1.0", "g++ 16.1.0"),
+        ("g++ (GCC) 13.3", "g++ 13.3"),
+        ("g++ (GCC) 14.2.x", "g++ 14.2.x"),
+        ("Debian clang version 14.2.0", "clang 14.2.0"),
+        ("Debian clang version 19.1.7 (3+b1)", "clang 19.1.7"),
         ("cc", "g++ of an unknown version"),
+        ("cc (GCC 14.2.0", "g++ of an unknown version"),
     ] {
         assert_eq!(known(version), Err(format!("the stack slots of {name} are not read")));
     }

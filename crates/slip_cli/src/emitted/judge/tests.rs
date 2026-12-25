@@ -425,7 +425,7 @@ void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
             assert!(known.again().compiles <= 5, "{at}: {:?}", known.again());
 
             for (run, version, named, unread, compiles) in [
-                ("version", "16.1.0", "", "the stack slots of g++ 16 are not read", 0),
+                ("version", "16.1.0", "", "the stack slots of g++ 16.1.0 are not read", 0),
                 ("fails", "13.3.0", "exit 1", "are not read: the second compile: ", 1),
                 ("other", "13.3.0", "set -- \"$@\" -O1", "with their names the text is another", 1),
             ] {

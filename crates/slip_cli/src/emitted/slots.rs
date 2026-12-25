@@ -18,24 +18,44 @@ use super::names::Moved;
 
 /// The name g++ gives a slot.
 const SPILLED: &str = "%sfp";
-/// The major versions of g++ that are known to write it so. Tests hold them to
-/// it, and of any other a slot is not read.
-const KNOWN: [&str; 2] = ["13", "14"];
+/// The versions of g++ that are known to write it so, whatever their last number
+/// is. Tests hold them to it, and of any other a slot is not read.
+const KNOWN: [&str; 2] = ["13.3", "14.2"];
 /// What an access may reach whose width is not known.
 const WIDEST: i64 = 64;
 /// Why the names of a text are not read.
 const OTHER_TEXT: &str = "the stack slots are not read: with their names the text is another";
 
+/// The version that `line` of a g++ names. In the parentheses before it is
+/// what a distributor says, which can have numbers of its own.
+fn release(line: &str) -> Option<&str> {
+    let from = line.find('(')?;
+    let mut depth = 0;
+    let (end, _) = line[from..].char_indices().find(|(_, c)| {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        depth == 0
+    })?;
+    line[from + end + 1..].split_whitespace().next()
+}
+
 /// An error is the reason why no slot of `compiler` is read.
 pub(super) fn known(compiler: &Compiler) -> Result<(), String> {
-    let name = if compiler.version.contains("clang") { "clang" } else { "g++" };
-    match compiler.major() {
-        Some(major) if name == "g++" && KNOWN.contains(&major) => Ok(()),
-        major => {
-            let major = major.unwrap_or("of an unknown version");
-            Err(format!("the stack slots of {name} {major} are not read"))
-        }
+    let line = &compiler.version;
+    let (name, version) = match line.split_once("clang version ") {
+        Some((_, version)) => ("clang", version.split_whitespace().next()),
+        None => ("g++", release(line)),
+    };
+    let patch = |patch: &str| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit());
+    let is = |(minor, last): (&str, &str)| KNOWN.contains(&minor) && patch(last);
+    if name == "g++" && version.and_then(|v| v.rsplit_once('.')).is_some_and(is) {
+        return Ok(());
     }
+    let version = version.unwrap_or("of an unknown version");
+    Err(format!("the stack slots of {name} {version} are not read"))
 }
 
 /// The lines of `plain`, each with the names that `verbose` gives its

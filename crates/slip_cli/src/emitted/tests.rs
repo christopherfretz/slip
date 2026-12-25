@@ -82,16 +82,19 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
     emitted_with(name, compiler, flags, &[], texts)
 }
 
-/// Each g++ of this machine whose names of stack slots are read.
+/// Each g++ of this machine whose names of stack slots are to be read. The
+/// versions stand here a second time, so that these tests do not follow a change
+/// of the ones in `slots`.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn known_gccs() -> Vec<&'static str> {
     let known = |name: &&str| {
         let program = find_program(name.as_ref(), Path::new("/"));
         let compiler = program.and_then(|program| Compiler::ask(program).ok());
-        compiler.is_some_and(|c| super::slots::known(&c).is_ok())
+        let held = |word: &str| word.starts_with("13.3.") || word.starts_with("14.2.");
+        compiler.is_some_and(|c| c.version.split_whitespace().any(held))
     };
     let found: Vec<_> = ["g++-13", "g++-14", "g++"].into_iter().filter(known).collect();
-    assert!(!found.is_empty(), "this test needs g++ 13 or 14");
+    assert!(!found.is_empty(), "this test needs g++ 13.3 or 14.2");
     found
 }
 
