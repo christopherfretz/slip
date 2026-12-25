@@ -1,12 +1,12 @@
 # Joint Stand-In Judged Image 8 (`wip/joint-f7c-state` @ `a95ad0a5f85d`, `kiln` `98e0a8b98a8b`)
 
-- **Label (verbatim):** "the joint tool's judged image 8, NOT published by the tool; what the owner's rule of 22:54 accepts, proven by hand (the proof is F7b's, on identical bytes)"
+- **Label (verbatim):** "the joint tool's judged image 8, NOT published by the tool; what the rule for could-find rows accepts, proven by hand (the proof is F7b's, on identical bytes)"
 - **Run label (verbatim):** "F7 + the front end's 98e0a8b98a8b + blame commit + WP-702 part B (304478507449) + kept-name cure (unreviewed); refuses changed derived rows; accepts equal undecided rows without the code comparison, known to let wrong images through when the destination has code; `SLIP_MUT_ADL=none`"
 - **Target:** `clang` -> `llvm`, `BasicTests` closure (`104` units), destination FULL, x86_64, C++17, clang level 19, libstdc++ 14, `--closed-world --placement-assumptions --judged-control --judge-rounds 40 --max-rounds 12`, policy `moves clang::PreprocessedEntity`.
 
-## 1. Per-Judgment Progression to Image 8 (Positive Verdict Counts & Owner 22:54 Conditions)
+## 1. Per-Judgment Progression to Image 8 (Positive Verdict Counts & Could-Find Rule Conditions)
 
-Owner 22:54 rule conditions: (c1) all 104 readers parse (`not_parsed = 0`), (c2) no site refuted or unobserved (`refuted = 0`, `unobserved = 0`, `blinded = 0`), (c3) every rejected reader has ONLY `(i) changed DERIVED rows` and/or `(ii) UNDECIDED rows that differ or stand on one side` among its refusing rows.
+Conditions under the rule for could-find rows: (c1) all 104 readers parse (`not_parsed = 0`), (c2) no site refuted or unobserved (`refuted = 0`, `unobserved = 0`, `blinded = 0`), (c3) every rejected reader has ONLY `(i) changed DERIVED rows` and/or `(ii) UNDECIDED rows that differ or stand on one side` among its refusing rows.
 
 | Judgment | Plan | Movers / 772 | Accepted (pos.) | Rejected | Not parsed | `Hashing.h:366` rej | Sites (`confirmed / reader / blinded / refuted / unobserved`) | Non-owner rej (c3) |
 |---|---|---:|---:|---:|---:|---:|---|---:|
@@ -31,6 +31,26 @@ Owner 22:54 rule conditions: (c1) all 104 readers parse (`not_parsed = 0`), (c2)
 
 - **One-line split:** **93 readers accepted by the records alone** (F7b Pass 2: **90 equal, 2 explained text-only, 1 flagged by `--had`** [`Module.cpp`]), **11 readers accepted by the compiled comparison** (F7b Pass 2: **8 equal, 2 explained text-only, 1 flagged by `--had`** [`ModuleMap.cpp`]).
 - **`Module.cpp` / `ModuleMap.cpp` check:** **`ModuleMap.cpp` IS among the 11** rejected readers (flagged by `--had` on `clang::Module` -> `llvm::Module`); **`Module.cpp` is among the 93** record-accepted readers (also flagged by `--had` on `_ZN5clang6ModuleD1Ev | _ZN4llvm6ModuleD1Ev`). Both are the ONLY `--had` collisions across all 104 readers (`clang::Module` -> `llvm::Module`).
+
+
+## 2b. Breakdown of the 93 Accepted Readers at `jr=8` (Records Alone vs `equal_rows`)
+
+Counted directly from all 104 `verify.9223372036854775815/*.shard` dumps (`sections.verdict.kind`, `sections.causes.not_waived`, `sections.verdict.findings`):
+
+- **Group 1 — decided by the records alone (`verdict.kind == "verified"`, `0` findings, `0` undecided rows, `0` waived rows):** **`5` of `93` readers** (and `0` readers with `verdict.kind == "mismatch"`, `causes.not_waived == []`, and `0` undecided rows):
+  - `SRC/src/clang/lib/Basic/CLWarnings.cpp` (F7b Pass 2: `equal`)
+  - `SRC/src/clang/lib/Basic/ExpressionTraits.cpp` (F7b Pass 2: `equal`)
+  - `SRC/src/clang/lib/Basic/OperatorPrecedence.cpp` (F7b Pass 2: `equal`)
+  - `SRC/src/clang/lib/Basic/TokenKinds.cpp` (F7b Pass 2: `equal`)
+  - `SRC/src/clang/lib/Basic/TypeTraits.cpp` (F7b Pass 2: `equal`)
+- **Group 2 — accepted via `equal_rows` (`verdict.kind == "mismatch"`, `causes.not_waived == []`, `>=1` equal undecided row):** **`88` of `93` readers**:
+  - **Total equal undecided rows across Group 2:** **`46,520`** rows (all `46,520` are `derived_indeterminate`; `0` direct `indeterminate`; `causes.names` present across readers: `unaccounted substitution/unaccounted` in `88`, `unaccounted substitution/unkeyed` in `37`, `unaccounted substitution/diverged` in `2`).
+  - **Three largest places (`file:line`, kind):**
+    1. `/usr/include/c++/14/type_traits:198` (`derived_indeterminate`, **`4,130`** rows)
+    2. `/usr/include/c++/14/tuple:2032` (`derived_indeterminate`, **`2,569`** rows)
+    3. `/usr/include/c++/14/tuple:2038` (`derived_indeterminate`, **`2,423`** rows)
+  - **Group 2 in F7b Pass 2 (`g++-13 -O2 --had`):** **`85` equal**, **`2` explained text-only** (`SRC/src/clang/unittests/Basic/CharInfoTest.cpp`, `SRC/src/clang/unittests/Basic/DarwinSDKInfoTest.cpp`), **`1` flagged by `--had`** (`SRC/src/clang/lib/Basic/Module.cpp`, `clang::Module` -> `llvm::Module`).
+- **Full 104-reader three-way split:** **`5`** decided by records alone (all `equal`), **`88`** accepted via `equal_rows` (`85` equal, `2` explained text-only, `1` flagged by `--had`), **`11`** refused by records and accepted by compiled comparison (`8` equal, `2` explained text-only, `1` flagged by `--had`).
 
 ## 3. The 11 Rejected Readers of `jr=8` (F7b Pass-2 Class + Refusing Rows by Class & Place)
 
