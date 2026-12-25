@@ -26,6 +26,14 @@ const WIDEST: i64 = 64;
 /// Why the names of a text are not read.
 const OTHER_TEXT: &str = "the stack slots are not read: with their names the text is another";
 
+/// The reason where a function without `.cfi_startproc` uses the stack. It can
+/// be a part of one that is read, which would be compared without it.
+const OUTSIDE: &str =
+    "the stack slots are not read: a line outside of all functions names the stack pointer";
+
+/// The names of the stack pointer.
+const POINTER: [&str; 3] = ["%rsp", "%esp", "%sp"];
+
 /// The version that `line` of a g++ names. In the parentheses before it is
 /// what a distributor says, which can have numbers of its own.
 fn release(line: &str) -> Option<&str> {
@@ -170,7 +178,7 @@ enum Use {
 }
 
 fn stack_pointer(line: &str, name: &str, of: &[&str]) -> Option<Use> {
-    let mentions = ["%rsp", "%esp", "%sp"].iter().map(|r| line.matches(r).count()).sum::<usize>();
+    let mentions = POINTER.iter().map(|r| line.matches(r).count()).sum::<usize>();
     let memory = |operand: &str| {
         let (number, rest) = operand.trim_start_matches('*').split_once("(%rsp")?;
         let number = if number.is_empty() { 0 } else { number.parse::<i64>().ok()? };
@@ -337,6 +345,8 @@ fn marked(plain: &str, verbose: &str) -> Result<Option<String>, String> {
                     function.accesses.push(Access { line: n, end, ..access });
                 }
             }
+        } else if !text.starts_with('.') && POINTER.iter().any(|name| text.contains(name)) {
+            return Err(OUTSIDE.to_owned());
         }
     }
     let mut marks: BTreeMap<usize, (usize, String)> = BTreeMap::new();

@@ -483,6 +483,54 @@ fn wp713_each_condition_of_an_exchange_is_needed() {
     assert!(differs(&both([8, 16], [8, 24]), &both([8, 24], [8, 16])));
 }
 
+/// §3: two slots are not exchanged in a function that takes the address of the
+/// stack by a shorter name, or that has a frame pointer to give back.
+#[test]
+fn wp713_a_function_with_another_way_to_the_stack_is_not_read() {
+    let text = |line: &str, [a, b]: [&str; 2]| {
+        framed(&[
+            &format!("\tmovq\t%rax, {a}(%rsp)\t# t, %sfp"),
+            &format!("\tmovq\t%rdx, {b}(%rsp)\t# u, %sfp"),
+            line,
+            "\tcall\t_Z1gv\t#",
+            &format!("\tmovq\t{a}(%rsp), %rdi\t# %sfp,"),
+            &format!("\tmovq\t{b}(%rsp), %rsi\t# %sfp,"),
+        ])
+    };
+    let exchanged = |line: &str| verdict(&text(line, ["0", "8"]), &text(line, ["8", "0"]));
+    assert_eq!(exchanged("\tmovl\t%eax, %edi\t#,"), Verdict::Equal);
+    for line in ["\tmovl\t%esp, %edi\t#,", "\tmovw\t%sp, %di\t#,", "\tleave"] {
+        assert!(matches!(exchanged(line), Verdict::Differs { .. }), "{line}");
+    }
+}
+
+/// §3: a cold part that does not say `.cfi_startproc` is not known for a part
+/// of its function. It uses another slot than the hot part of the image does,
+/// so no slot of the text is read, and the reason says why.
+#[test]
+fn wp713_a_stack_pointer_outside_of_all_functions_is_seen() {
+    let text = |[a, b]: [&str; 2], cold: &str| {
+        let mut out = framed(&[
+            &format!("\tmovq\t%rax, {a}(%rsp)\t# t, %sfp"),
+            &format!("\tmovq\t%rdx, {b}(%rsp)\t# u, %sfp"),
+            &format!("\tmovq\t{a}(%rsp), %rdi\t# %sfp,"),
+            &format!("\tmovq\t{b}(%rsp), %rsi\t# %sfp,"),
+            "\tjmp\t_Z1fv.cold\t#",
+        ]);
+        let plain = cold.split("\t#").next().unwrap();
+        for (out, line) in out.iter_mut().zip([plain, cold]) {
+            out.extend(["_Z1fv.cold:\n", line, "\n"]);
+        }
+        out
+    };
+    let exchanged = |cold| verdict(&text(["0", "8"], cold), &text(["8", "0"], cold));
+    assert_eq!(exchanged("\tmovq\t%rax, %rdi\t#,"), Verdict::Equal);
+    for cold in ["\tmovq\t0(%rsp), %rdi\t# %sfp,", "\tmovl\t%esp, %edi\t#,"] {
+        let Verdict::Differs { why, .. } = exchanged(cold) else { panic!("{cold}") };
+        assert!(why.ends_with(OUTSIDE), "{why}");
+    }
+}
+
 /// §3: the marks of a slot are read only in a text that got them here. In any
 /// other one they are characters like all others and hide nothing.
 #[test]
