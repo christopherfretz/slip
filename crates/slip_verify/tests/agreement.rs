@@ -2184,6 +2184,7 @@ fn rule_u_strict_strings_note_is_information_only() {
         strings: 1,
         file: b"/s/x.cpp".to_vec(),
         name: "n::g()".to_owned(),
+        uninstantiated: Vec::new(),
     }]);
     for strict in [false, true] {
         let mut r = report_with(&run, Some(ids(&[])));

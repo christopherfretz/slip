@@ -2618,6 +2618,8 @@ mod wp603_proposals;
 
 #[path = "migrate_run/skipped_includes.rs"]
 mod skipped_includes;
+#[path = "migrate_run/template_lookups.rs"]
+mod template_lookups;
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 #[path = "migrate_run/wp477_ownership.rs"]

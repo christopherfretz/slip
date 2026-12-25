@@ -164,7 +164,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         (&plan, plan_id),
         (&declared, declared_id),
         &image,
-        &selected,
+        (&selected, World::of(&plan, selected.iter().map(|o| o.id))),
         0,
         of_migration,
         None,
@@ -255,7 +255,8 @@ pub(crate) struct Migration<'a> {
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
-/// shards.
+/// shards. `world` is that of the caller's run, which may select more
+/// observers than this pass does.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
@@ -264,14 +265,13 @@ pub(crate) fn verify_pass(
     (plan, plan_id): (&slip_model::Plan, Digest),
     (declared, declared_id): (&Declared, Digest),
     image: &Image,
-    selected: &[Observer],
+    (selected, world): (&[Observer], World),
     pre_round: u64,
     migration: Option<Migration<'_>>,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
-    let world = World::of(plan, selected.iter().map(|o| o.id));
     let closed_world = !a.strict_patterns && world.holds();
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);

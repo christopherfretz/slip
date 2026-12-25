@@ -1724,9 +1724,12 @@ impl VerifyTask {
         }
     }
 
-    /// Use the worker's diagnostic transport, including post-image
-    /// placement evidence for ladder jobs, in a worker serving this task.
-    pub fn configure_diagnostics(&mut self, args: &WorkerArgs) {
+    /// Take what the worker's arguments say of its verify jobs: the closed
+    /// world, and the diagnostic transport, including post-image placement
+    /// evidence for ladder jobs.
+    pub fn configure(&mut self, args: &WorkerArgs) {
+        self.closed_world = args.closed_world;
+        self.declared_world = args.closed_world_declared;
         self.ladders = args.verify_ladders;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     }
@@ -1973,9 +1976,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.map.start_up_census.clone_from(&args.start_up_census);
-    task.verify.closed_world = args.closed_world;
-    task.verify.declared_world = args.closed_world_declared;
-    task.verify.configure_diagnostics(args);
+    task.verify.configure(args);
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
     }

@@ -318,6 +318,7 @@ mod tests {
                         },
                         comparison,
                         None,
+                        Vec::new(),
                     )))
                 },
             )

@@ -16,7 +16,10 @@ use slip_exec::worker::{Job, ServeOptions, Task, serve};
 use slip_model::json::{self, Value};
 use slip_model::{Phase, Shard};
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::Path;
 use std::process::ExitCode;
 
 const OWNED_MACRO: &str = "unsupported ownership/skipped-group-reads-owned-macro";
@@ -29,12 +32,17 @@ impl Task for LosingWorker {
         let witness = job.observer.main.path.ends_with(b"/c.cpp");
         let lose = match self.1.as_str() {
             "all" => true,
-            "witness" => witness,
+            "witness" | "premise" => witness,
             "retry" => witness && job.round == (1_u64 << 63) + 1,
             _ => false,
         };
         if job.phase == Phase::Verify && lose {
             std::process::exit(1);
+        }
+        if job.phase == Phase::Verify && witness && self.1 == "premise_unverifiable" {
+            // Its text is no longer the one that the run read.
+            let main = OsStr::from_bytes(&job.observer.main.path);
+            fs::write(main, "#include \"dep/d.h\"\n\n").unwrap();
         }
         let mut shard = self.0.run(job)?;
         if job.phase == Phase::Verify && witness && self.1.starts_with("pending_") {
@@ -65,7 +73,9 @@ fn main() -> ExitCode {
                 stack_bytes: usize::try_from(a.worker_stack).unwrap_or(usize::MAX),
                 max_jobs: a.worker_jobs,
             };
-            let worker = LosingWorker(VerifyTask::new(a.findings, a.locate), mode);
+            let mut verify = VerifyTask::new(a.findings, a.locate);
+            verify.configure(&a);
+            let worker = LosingWorker(verify, mode);
             serve(worker, &options, std::io::stdin(), std::io::stdout()).unwrap();
             return ExitCode::SUCCESS;
         }
@@ -80,6 +90,12 @@ fn main() -> ExitCode {
         ("judge", "witness", &["--judge-rounds", "4"]),
         ("ladder", "witness", &["--site-ladders", "--judge-rounds", "1"]),
         ("ladder_terminal", "retry", &["--site-ladders", "--judge-rounds", "1"]),
+        ("premise", "premise", &[]),
+        ("premise_ladder", "premise", &["--site-ladders"]),
+        ("premise_judged", "premise", &["--judged-control", "--judge-rounds", "4"]),
+        ("premise_unverifiable", "premise_unverifiable", &[]),
+        ("premise_unverifiable_ladder", "premise_unverifiable", &["--site-ladders"]),
+        ("premise_unverifiable_judged", "premise_unverifiable", &["--judged-control"]),
         ("pending_control", "pending_control", &[]),
         ("pending_no_sites", "pending_no_sites", &[]),
         ("pending_causes_differ", "pending_causes_differ", &[]),
@@ -112,6 +128,65 @@ namespace legacy { int f() { return 0; } }
 int main() { return XX(legacy::f()); }
 ";
 
+/// WP-730. m.cpp is accepted in the closed world alone: its template no longer
+/// finds the read-only operator by itself, and every call still does.
+const PREMISE: [(&str, &str); 3] = [
+    (
+        "m.cpp",
+        "#include \"own.h\"
+int main() { legacy::os o; return legacy::P::put(o); }
+",
+    ),
+    (
+        "own.h",
+        "#include \"dep/os.h\"
+namespace legacy {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+}
+",
+    ),
+    (
+        "dep/os.h",
+        "namespace legacy {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+}
+",
+    ),
+];
+
+/// The lost reader holds the image back by itself. The run names it, and the
+/// one that waits for it, in the summary and on the console.
+/// The ordinary plan leaves the template in place, so nothing there needs the
+/// closed world.
+fn check_premise(gate: &Value, (state, ordinary): (&str, bool), stdout: &str) {
+    if ordinary {
+        assert!(gate.get("provisional").is_none(), "{gate:?}");
+        assert!(!stdout.contains("provisional: "), "{stdout}");
+        return;
+    }
+    let provisional = gate.get("provisional").unwrap();
+    let count = |key: &str| provisional.get(key).unwrap().as_u64();
+    assert_eq!((count("count"), count("tier_not_accepted")), (Some(1), Some(1)));
+    for (key, file) in [("readers", "/m.cpp"), ("not_compared", "/c.cpp")] {
+        let [reader] = provisional.get(key).unwrap().as_array().unwrap() else { panic!("{key}") };
+        assert!(reader.get("main").unwrap().as_str().unwrap().ends_with(file), "{reader:?}");
+    }
+    let line = stdout.lines().find(|l| l.starts_with("provisional: 1 reader(s)")).unwrap();
+    assert!(line.contains("; 1 reader(s) not accepted; not compared: "), "{line}");
+    assert!(line.ends_with(&format!("/c.cpp ({state})")), "{line}");
+}
+
+fn write_database(src: &Path, units: [&str; 3]) {
+    let cc = oracle::oracle().as_command_word().display();
+    let db = units.map(|file| {
+        let dir = src.display();
+        format!(r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#)
+    });
+    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+}
+
 fn check(mode: &str, flags: &[&str]) {
     let root =
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
@@ -132,13 +207,13 @@ fn check(mode: &str, flags: &[&str]) {
     };
     fs::write(src.join("c.cpp"), reader).unwrap();
     fs::write(src.join("dep/d.h"), dependency).unwrap();
-    let cc = oracle::oracle().as_command_word().display();
+    if mode.starts_with("premise") {
+        for (file, text) in PREMISE {
+            fs::write(src.join(file), text).unwrap();
+        }
+    }
     let units = ["m.cpp", "b.cpp", "c.cpp"];
-    let db = units.map(|file| {
-        let dir = src.display();
-        format!(r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#)
-    });
-    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+    write_database(&src, units);
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
         .env("WP477_LOSS", mode)
@@ -181,11 +256,9 @@ fn check(mode: &str, flags: &[&str]) {
         assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
         return;
     }
-    assert_eq!(
-        result.get("stop_reason").unwrap().as_str(),
-        Some("incomplete_verification"),
-        "{gate:?}"
-    );
+    let judged = flags.contains(&"--judged-control");
+    let stop = if judged { "rejected" } else { "incomplete_verification" };
+    assert_eq!(result.get("stop_reason").unwrap().as_str(), Some(stop), "{gate:?}");
     assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
     assert!(patch.is_empty(), "{patch}");
     assert_eq!(result.get("overlay"), Some(&Value::Null));
@@ -198,7 +271,10 @@ fn check(mode: &str, flags: &[&str]) {
                 && row.get("observer").unwrap().as_str().unwrap().len() == 64)
         );
     }
-    if ladder {
+    if mode.starts_with("premise") {
+        let state = if mode == "premise" { "failed" } else { "unverifiable" };
+        check_premise(gate, (state, flags.is_empty()), &String::from_utf8(output.stdout).unwrap());
+    } else if ladder {
         let [round] = rounds else { panic!("a ladder has one plan round") };
         assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
         check_ladder(round.get("site_ladders").unwrap(), mode, gate);

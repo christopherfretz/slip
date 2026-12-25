@@ -7,7 +7,8 @@ use slip_model::agreement::{How, Named, Use};
 use slip_model::digests::GroupClass;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
 use slip_model::ownership::Pending;
-use slip_model::relaxed::{Accepted, ChangedSite};
+use slip_model::relaxed::{Accepted, CHANGED_PREMISE, ChangedSite};
+use slip_model::result::RunReason;
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::verdict::{Finding, VerdictKind};
 use slip_verify::ownership::OwnershipFoldResult;
@@ -439,7 +440,7 @@ fn every_reader_is_vetoed_when_a_shared_site_is_blinded_or_refuted() {
 }
 
 #[test]
-fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
+fn an_incomplete_closed_world_is_the_open_world_for_a_reader_without_its_premise() {
     for clean in [verified(2), tier_shard(2, 1, true)] {
         let sites = [site(&[(2, SiteAnswer::Confirmed)])];
         let mut closed = report(true, false);
@@ -447,9 +448,15 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         add_parse(&mut closed, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
         let judged = closed.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
-        assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
-        assert!(judged.observers[0].reasons.contains(&MigrationReason::OpenWorldEvidenceMissing));
-        assert!(judged.run_wide_failure);
+        let (first, failure) = (judged.observers[0].clone(), judged.run_wide_failure);
+        // No label of the closed world, and the run names the reader that
+        // does not parse.
+        let acceptance = closed.acceptance();
+        assert!(acceptance.observers[0].tier.accepted());
+        let changed = clean.relaxed.iter().flatten().flat_map(|a| &a.changed);
+        assert!(changed.into_iter().all(|site| site.flags & CHANGED_PREMISE == 0));
+        assert!(acceptance.reasons.contains(&RunReason::PatternPremiseIncomplete));
+        assert!(closed.migration_definite_rejections().rejected.iter().eq([&d(1)]));
 
         let expected = if clean.by_outcome.is_some() {
             MigrationTier::VerifiedByOutcome
@@ -461,6 +468,12 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         add_parse(&mut open, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
         let judged = open.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.observers[0].tier, expected);
+        assert_eq!(first.tier, expected);
+        assert_eq!(
+            (first.reasons, failure),
+            (judged.observers[0].reasons.clone(), judged.run_wide_failure)
+        );
+        assert_eq!(acceptance.observers[0], open.acceptance().observers[0]);
     }
 }
 
@@ -993,6 +1006,7 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
         strings: 0,
         file: FILE.to_vec(),
         name: "pattern".into(),
+        uninstantiated: Vec::new(),
     }]);
     add_parse(&mut report, 0, first);
     add_parse(&mut report, 1, rule_shard(2, &declared));

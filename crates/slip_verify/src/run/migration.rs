@@ -487,7 +487,7 @@ impl Report {
         let outcome = self.outcome_observers();
         let mut out = DefiniteRejections::default();
         for (position, entry) in &self.not_verified {
-            if outcome.contains_key(position) {
+            if outcome.contains_key(position) || self.provisional(*position) {
                 continue;
             }
             match entry.independent.as_ref().map_or(entry.state, |(state, _)| *state) {
@@ -758,8 +758,8 @@ impl Report {
                 global.insert(MigrationReason::Spelling);
                 BTreeSet::new()
             });
-        let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
-        let run_wide_failure = closed_world_lost
+        let provisional = entries.keys().any(|&pos| self.provisional(pos));
+        let run_wide_failure = provisional
             || !global.is_empty()
             || !spelling_files.is_empty()
             || sites.answers.iter().any(|a| *a != SiteAnswer::Confirmed);
@@ -801,19 +801,19 @@ impl Report {
                     });
                     rejected_sites.insert(site.clone());
                 }
-                if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
-                    reasons.insert(MigrationReason::OpenWorldEvidenceMissing);
-                }
-                let accepted = tiers.get(&position);
-                let tier = if accepted.is_some_and(|a| a.tier == Tier::ByOutcome) {
-                    MigrationTier::VerifiedByOutcome
-                } else {
-                    if accepted.is_some_and(|a| {
-                        a.reasons.iter().any(|r| matches!(r, Reason::PatternResidue { .. }))
-                    }) {
-                        reasons.insert(MigrationReason::PatternResidue);
+                let tier = match tiers.get(&position) {
+                    Some(a) if a.tier == Tier::ByOutcome => MigrationTier::VerifiedByOutcome,
+                    Some(a) if a.tier == Tier::Provisional => {
+                        reasons.insert(MigrationReason::OpenWorldEvidenceMissing);
+                        MigrationTier::Unverified
                     }
-                    provisional_tier(state, &mut reasons)
+                    accepted => {
+                        let rows = accepted.into_iter().flat_map(|a| &a.reasons);
+                        if rows.into_iter().any(|r| matches!(r, Reason::PatternResidue { .. })) {
+                            reasons.insert(MigrationReason::PatternResidue);
+                        }
+                        provisional_tier(state, &mut reasons)
+                    }
                 };
                 let tier = if reasons.is_empty() { tier } else { MigrationTier::Unverified };
                 MigrationVerdict { observer, tier, reasons, sites: rejected_sites }

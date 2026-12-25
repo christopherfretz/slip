@@ -10,8 +10,9 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_PREMISE, CHANGED_STRING, ChangedSite,
+    DECLARATIONS, Declarations, Uninstantiated, frame_digest, pattern_digest, payload_digest,
+    relaxed_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -74,6 +75,7 @@ fn sample_entry(class: GroupClass, key: u8) -> Accepted {
         strings: 0,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
+        uninstantiated: Vec::new(),
     }
 }
 
@@ -130,6 +132,22 @@ fn encode_relaxed_payload(entries: &[Accepted]) -> Vec<u8> {
         }
         e.uv(a.strings).bytes(&a.file).str(&a.name);
     }
+    let rows: Vec<_> = (entries.iter().enumerate())
+        .flat_map(|(i, a)| a.uninstantiated.iter().map(move |u| (i, u)))
+        .collect();
+    if !rows.is_empty() {
+        e.count(rows.len());
+        for (i, u) in rows {
+            e.count(i).uv(u.index).uv(u.line);
+            for d in [&u.lost, &u.gained] {
+                e.count(d.names.len());
+                for name in &d.names {
+                    e.str(name);
+                }
+                e.uv(d.more);
+            }
+        }
+    }
     e.into_bytes()
 }
 
@@ -173,7 +191,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
                         ])
                     })
                     .collect();
-                Value::Object(vec![
+                let mut members = vec![
                     ("class".to_owned(), Value::Str(class_str(a.class).to_owned())),
                     ("key".to_owned(), hex(&a.key)),
                     ("relaxed".to_owned(), hex(&a.relaxed)),
@@ -182,10 +200,32 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
                     ("strings".to_owned(), Value::Int(i128::from(a.strings))),
                     ("file".to_owned(), b64_or_bytes(&a.file)),
                     ("name".to_owned(), Value::Str(a.name.clone())),
-                ])
+                ];
+                if !a.uninstantiated.is_empty() {
+                    let rows = a.uninstantiated.iter().map(json_uninstantiated).collect();
+                    members.push(("uninstantiated".to_owned(), Value::Array(rows)));
+                }
+                Value::Object(members)
             })
             .collect(),
     )
+}
+
+fn json_uninstantiated(u: &Uninstantiated) -> Value {
+    let int = |v: u64| Value::Int(i128::from(v));
+    let found = |d: &Declarations| {
+        let names = d.names.iter().map(|n| Value::Str(n.clone())).collect();
+        Value::Object(vec![
+            ("names".to_owned(), Value::Array(names)),
+            ("more".to_owned(), int(d.more)),
+        ])
+    };
+    Value::Object(vec![
+        ("index".to_owned(), int(u.index)),
+        ("line".to_owned(), int(u.line)),
+        ("lost".to_owned(), found(&u.lost)),
+        ("gained".to_owned(), found(&u.gained)),
+    ])
 }
 
 /// Builds binary and JSON forms of a shard whose only invalidity is in `relaxed`
@@ -352,7 +392,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     let mut bad_flags = sample_entry(GroupClass::Declared, 0x10);
     bad_flags.changed = vec![
         ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED | CHANGED_MAIN_FILE },
-        ChangedSite { index: 1, rows: 1, flags: 16 },
+        ChangedSite { index: 1, rows: 1, flags: 32 },
     ];
     let s_flags = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_flags]));
     assert_invalid(&s_flags, "sections.relaxed[0].changed[1]", "unknown flag");
@@ -361,6 +401,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     for (flag, strings, at, what) in [
         (CHANGED_EXPOSED, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
         (CHANGED_MAIN_FILE, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
+        (CHANGED_PREMISE, 1, "sections.relaxed[0].changed[0]", "a flag of a set site"),
         (0, 0, "sections.relaxed[0]", "more string sites than strings"),
     ] {
         let mut string = sample_entry(GroupClass::Declared, 0x10);
@@ -454,4 +495,121 @@ fn sections_44_and_45_round_trip_in_one_shard() {
     assert!(at44 < at45 && !ids.contains(&42), "{ids:?}");
     let text = dump(&bytes).expect("dump");
     assert!(text.contains("\"ownership_pending\"") && text.contains("\"relaxed\""), "{text}");
+}
+
+/// An entry whose sites 0, 4 and 6 have no instantiation, and 5 has one.
+fn uninstantiated_entry(key: u8, indices: &[u64]) -> Accepted {
+    let mut e = sample_entry(GroupClass::Declared, key);
+    let site = |index, rows| ChangedSite { index, rows, flags: CHANGED_EXPOSED };
+    e.changed = vec![site(0, 0), site(4, 0), site(5, 1), site(6, 0)];
+    e.uninstantiated = (indices.iter())
+        .map(|&index| Uninstantiated {
+            index,
+            line: 7 + index,
+            lost: Declarations::new(vec!["n::f at a.h:3".to_owned()]),
+            gained: Declarations::default(),
+        })
+        .collect();
+    e
+}
+
+#[test]
+fn wp730_what_an_uninstantiated_site_found_round_trips() {
+    let plain = sample_entry(GroupClass::Declared, 0x10);
+    let mut full = uninstantiated_entry(0x11, &[0, 6]);
+    let names = (0..DECLARATIONS + 2).rev().map(|i| format!("n::f{i}"));
+    full.uninstantiated[1].gained = Declarations::new(names.collect());
+    assert_eq!(full.uninstantiated[1].gained.more, 2);
+    assert_eq!(full.uninstantiated[1].gained.names[0], "n::f0");
+    let entries = vec![plain, full, uninstantiated_entry(0x12, &[4])];
+    let s = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(entries));
+    round_trip(&s);
+    let (bin, json) = splice_relaxed(&s);
+    assert_eq!(Shard::from_bytes(&bin).unwrap(), s);
+    assert_eq!(Shard::from_json(&json).unwrap(), s);
+}
+
+#[test]
+fn wp730_rejects_a_malformed_uninstantiated_site() {
+    let shard = |entry| verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry]));
+    let bad = |entry: Accepted, at: usize, message| {
+        assert_invalid(
+            &shard(entry),
+            &format!("sections.relaxed[0].uninstantiated[{at}]"),
+            message,
+        );
+    };
+    bad(uninstantiated_entry(1, &[4, 4]), 1, "strictly ascending by index");
+    bad(uninstantiated_entry(1, &[4, 0]), 1, "strictly ascending by index");
+    // It has an instantiation; it is no changed site; it is a string.
+    bad(uninstantiated_entry(1, &[5]), 0, "no changed set site without a row");
+    bad(uninstantiated_entry(1, &[3]), 0, "no changed set site without a row");
+    let mut string = uninstantiated_entry(1, &[4]);
+    string.changed[1].flags = CHANGED_STRING;
+    string.strings = 1;
+    bad(string, 0, "no changed set site without a row");
+    let names = |n: usize| (0..n).map(|i| format!("f{i}")).collect::<Vec<_>>();
+    for wrong in [
+        Declarations { names: names(DECLARATIONS + 1), more: 0 },
+        Declarations { names: names(DECLARATIONS - 1), more: 1 },
+        Declarations { names: vec!["g".to_owned(), "f".to_owned()], more: 0 },
+        Declarations { names: vec![String::new()], more: 0 },
+        Declarations { names: vec!["f".repeat(4097)], more: 0 },
+    ] {
+        let mut entry = uninstantiated_entry(1, &[4]);
+        entry.uninstantiated[0].lost = wrong.clone();
+        bad(entry, 0, "malformed");
+        let mut entry = uninstantiated_entry(1, &[0, 4]);
+        entry.uninstantiated[1].gained = wrong;
+        bad(entry, 1, "malformed");
+    }
+}
+
+/// One form for each content: the binary list is left out when it is empty,
+/// and its rows follow the entries.
+#[test]
+fn wp730_the_list_of_uninstantiated_sites_has_one_form() {
+    let s = verify_shard(
+        Some(ok_verdict(VerdictKind::Verified)),
+        Some(vec![uninstantiated_entry(1, &[4]), uninstantiated_entry(2, &[4])]),
+    );
+    let bytes = |entries: &[Accepted], tail: &[u8]| {
+        let mut base = s.clone();
+        base.relaxed = None;
+        let base = base.to_bytes();
+        let reader = Reader::open(&base, Shard::KIND, Shard::VERSION).unwrap();
+        let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+        for id in 1u64..=35 {
+            if let Some(payload) = reader.section(id) {
+                w.section(id, payload);
+            }
+        }
+        let mut payload = encode_relaxed_payload(entries);
+        payload.extend(tail);
+        w.section(45, &payload);
+        Shard::from_bytes(&w.finish())
+    };
+    let mut entries = s.relaxed.clone().unwrap();
+    for e in &mut entries {
+        e.uninstantiated.clear();
+    }
+    let row = |entry| [entry, 4, 0, 0, 0, 0, 0];
+    let tail = |rows: &[u8]| {
+        let mut tail = vec![rows.len() as u8];
+        for &r in rows {
+            tail.extend(row(r));
+        }
+        tail
+    };
+    assert!(bytes(&entries, &[]).is_ok());
+    assert!(bytes(&entries, &tail(&[0, 1])).is_ok());
+    for (rows, message) in [
+        (&[][..], "empty list of uninstantiated sites"),
+        (&[1, 0], "names no entry, or is late"),
+        (&[2], "names no entry, or is late"),
+    ] {
+        let error = bytes(&entries, &tail(rows)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed);
+        assert!(error.what.contains(message), "{error:?}");
+    }
 }

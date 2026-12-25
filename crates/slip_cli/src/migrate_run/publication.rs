@@ -25,11 +25,12 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
-use slip_verify::run::acceptance::Tier;
+use slip_verify::run::acceptance::{Acceptance, NotCompared, Tier};
 use slip_verify::run::migration::{
     JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Unplaced,
 };
 use slip_verify::run::skipped_includes::Fold;
+use slip_verify::run::template_lookups;
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
@@ -107,6 +108,8 @@ pub(super) struct Verdict {
     /// What the verify walks said of the skipped `#include`s of read-only
     /// files (WP-242).
     pub skipped_includes: Fold,
+    /// The accepted templates whose unqualified lookups changed (WP-730).
+    pub template_lookups: template_lookups::Fold,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
@@ -121,12 +124,17 @@ pub(super) struct Verdict {
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
     /// The readers that verify accepts neither strictly nor by outcome
-    /// (`spec/verify.md` §7.4), the rejected ones among them. A reader of
+    /// (`spec/verify.md` §7.4), the rejected ones among them and the
+    /// `provisional` ones not: ask [`Verdict::accepts_all`]. A reader of
     /// tier `unchanged` is never one, and no other tier is exempt: verify
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
-    /// The same readers, for the report of a run they hold back.
+    /// The readers verify accepts once every reader is compared, which was
+    /// not so for this image. They bar it from being published and are not
+    /// charged with anything: the reader that was not compared is.
+    pub provisional: Provisional,
+    /// Both of these sets, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
     /// Why each rejected or unverified reader is not verified.
     pub why: BTreeMap<Digest, Why>,
@@ -137,6 +145,72 @@ pub(super) struct Verdict {
 pub(super) struct Why {
     pub reasons: BTreeSet<&'static str>,
     pub findings: ReaderFindings,
+}
+
+/// The readers of tier `provisional` (`spec/verify.md` §7.4) with their main
+/// files, and what they wait for. Each reader that was not compared is itself
+/// not accepted, so the run stops for that one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Provisional {
+    pub readers: BTreeMap<Digest, Vec<u8>>,
+    /// How many readers of the image are of tier `not_accepted`. These are
+    /// more than the definite rejections of [`Verdict::rejected`].
+    not_accepted: usize,
+    not_compared: Vec<NotCompared>,
+}
+
+impl Provisional {
+    fn of(acceptance: &Acceptance, report: &Report) -> Self {
+        let not_accepted = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+        let mut out = Self {
+            readers: BTreeMap::new(),
+            not_accepted: not_accepted.count(),
+            not_compared: report.not_compared().collect(),
+        };
+        for o in acceptance.observers.iter().filter(|o| o.tier == Tier::Provisional) {
+            out.readers.insert(o.observer, o.main.clone());
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.readers.is_empty()
+    }
+
+    pub fn json(&self) -> super::Value {
+        use super::{Value, json_obj, json_u64};
+        let text = |s: &str| Value::Str(s.to_owned());
+        let not_compared = self.not_compared.iter().map(|r| {
+            json_obj(vec![
+                ("observer", Value::Str(r.observer.to_string())),
+                ("main", text(&String::from_utf8_lossy(&r.main))),
+                ("state", text(r.state.name())),
+            ])
+        });
+        json_obj(vec![
+            ("count", json_u64(self.readers.len() as u64)),
+            ("tier_not_accepted", json_u64(self.not_accepted as u64)),
+            ("readers", super::main_rows(&self.readers)),
+            ("not_compared", Value::Array(not_compared.collect())),
+        ])
+    }
+
+    /// The line printed for a run whose last image has such readers.
+    pub fn line(&self) -> String {
+        let text = String::from_utf8_lossy;
+        let first = self.readers.values().min().map(|main| text(main));
+        let not_compared = self.not_compared.iter();
+        let not_compared: Vec<_> =
+            not_compared.map(|r| format!("{} ({})", text(&r.main), r.state.name())).collect();
+        format!(
+            "provisional: {} reader(s), the first {}, accepted only once every command is \
+             compared; {} reader(s) not accepted; not compared: {}",
+            self.readers.len(),
+            first.unwrap_or_default(),
+            self.not_accepted,
+            not_compared.join(", ")
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -177,12 +251,19 @@ pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
 
 impl Verdict {
     /// Nothing is certainly wrong. `unaccepted` is not asked: the ordinary
-    /// gate reports readers that verify cannot decide, and publishes.
+    /// gate reports readers that verify cannot decide, and publishes. A
+    /// provisional reader bars every gate.
     pub fn accepts(&self) -> bool {
         self.checked
             && self.missing.is_empty()
             && self.rejected.is_empty()
             && self.issues.is_empty()
+            && self.provisional.is_empty()
+    }
+
+    /// Verify accepts every reader, strictly or by outcome.
+    pub fn accepts_all(&self) -> bool {
+        self.unaccepted.is_empty() && self.provisional.is_empty()
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -249,6 +330,9 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
+            // The ordinary mode publishes beside readers that verify cannot
+            // decide. A template that rests on its instantiations needs each
+            // of them decided, so nothing rests on them here.
             strict_patterns: true,
             harness_selection: None,
             run: self.args.run.clone(),
@@ -259,7 +343,7 @@ impl Basis<'_> {
             (self.plan, self.plan_id),
             (&declared, declared_id),
             &Image::overlay(overlay_id, Arc::clone(&overlay)),
-            self.selected,
+            (self.selected, self.world.clone()),
             FIRST_JUDGE_ROUND,
             // The rule of the unedited reader is off here. A judged run does not
             // come here: its own control decides.
@@ -284,7 +368,7 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
-        driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
+        driver.record(overlay_id, verdict.accepts_all(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
 }
@@ -324,12 +408,18 @@ pub(super) fn verdict_of(
             (observer, Rejection { points, files, units, unplaced })
         })
         .collect();
+    let (missing, complete) = report.migration_coverage();
+    let acceptance = report.acceptance();
+    let provisional = Provisional::of(&acceptance, report);
+    let unaccepted = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+    let unaccepted = unaccepted.map(|o| o.observer).collect();
     let unverified: BTreeSet<Digest> = checked
         .observers
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
+        .filter(|row| !provisional.readers.contains_key(&row.observer))
         .map(|row| row.observer)
         .collect();
     let mut found = report.migration_reader_findings();
@@ -343,8 +433,6 @@ pub(super) fn verdict_of(
             (row.observer, Why { reasons, findings })
         })
         .collect();
-    let (missing, complete) = report.migration_coverage();
-    let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
@@ -352,17 +440,14 @@ pub(super) fn verdict_of(
         carried: Vec::new(),
         issues,
         skipped_includes: report.skipped_includes().clone(),
+        template_lookups: report.template_lookups().clone(),
         verify_round: round,
         no_pre_image,
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
-        unaccepted: acceptance
-            .observers
-            .iter()
-            .filter(|o| o.tier == Tier::NotAccepted)
-            .map(|o| o.observer)
-            .collect(),
+        unaccepted,
+        provisional,
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
         why,
     }

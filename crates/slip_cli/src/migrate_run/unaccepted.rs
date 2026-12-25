@@ -2,7 +2,7 @@
 //! back (`spec/landed/migrate/WP-477.md`, "Reporting and stops"). A report:
 //! no gate reads it.
 use super::{Value, json_obj, json_u64};
-use slip_verify::run::acceptance::{Acceptance, ObserverAcceptance, Reason, Tier};
+use slip_verify::run::acceptance::{Acceptance, ObserverAcceptance, Reason};
 
 /// How many readers the list names.
 const LISTED: usize = 64;
@@ -17,7 +17,7 @@ pub(super) struct Unaccepted {
 impl Unaccepted {
     pub fn of(acceptance: Acceptance) -> Self {
         let mut listed = acceptance.observers;
-        listed.retain(|o| o.tier == Tier::NotAccepted);
+        listed.retain(|o| !o.tier.accepted());
         let count = listed.len();
         listed.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
         listed.truncate(LISTED);
@@ -54,6 +54,7 @@ mod tests {
     use super::*;
     use slip_model::Digest;
     use slip_verify::run::State;
+    use slip_verify::run::acceptance::Tier;
 
     fn reader(position: u64, main: &str, id: u8, tier: Tier) -> ObserverAcceptance {
         ObserverAcceptance {
@@ -77,7 +78,7 @@ mod tests {
         let mut observers: Vec<_> = (0..70)
             .map(|n| reader(n, &format!("/{:02}.cpp", 99 - n), 9, Tier::NotAccepted))
             .collect();
-        observers.push(reader(70, "/30.cpp", 8, Tier::NotAccepted));
+        observers.push(reader(70, "/30.cpp", 8, Tier::Provisional));
         observers.push(reader(71, "/00.cpp", 1, Tier::Strict));
         observers.push(reader(72, "/01.cpp", 1, Tier::ByOutcome));
         let long = list(observers);

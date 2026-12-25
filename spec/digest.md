@@ -2687,9 +2687,11 @@ fixed by node kind alone:
   2. `TemplateTables.oper_lookups` (`by_expr` `ref*sorted` payload immediately
      after its `opt` presence byte);
   3. `Fact::Found` and `Fact::Oper` entries in the unit's own fact list
-     (`digest-kinds.md` §4.4 rule 6).
+     (`digest-kinds.md` §4.4 rule 6);
+  4. the operator set of a dependent range-for (`by_stmt` `ref*sorted`
+     payload immediately after its `opt` presence byte; WP-730).
 - **(L) String candidates**:
-  4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
+  5. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
      and `string` value; §9).
 
 A candidate counts **only** when its bytes go directly into the unit's own
@@ -2705,7 +2707,8 @@ stream before the fact list, and `list'` is the unit's fact list, with **one
 site byte immediately before every candidate's payload**:
 
 - `0`: not a site; the strict payload follows unchanged;
-- `1`: a set site (valid only at `(S)` candidates); nothing follows;
+- `1`: a set site, or the four of a range-for (valid only at `(S)`
+  candidates); nothing follows;
 - `2`: a string site (valid only at `(L)` candidates); the marked content
   follows (`tag StringKind`, element `type` digest without array bound,
   `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
@@ -2748,11 +2751,35 @@ no `RelaxedUnit` is emitted.
     set (`ast.first(ast.strip_shadow(d))`) equals the walk's set. A candidate
     failing the join or entry-set check stays strict (byte `0`) and increments
     `digest.relax.sites.not_admitted`.
+- **A range-for (WP-730).** Kiln keeps one set for the operators that a
+  dependent range-for looks up at its definition, and no written reference
+  names them. The set is **four sites**, in the order `!=`, `==`, `++`, `*`,
+  each with the elements of that name. The rows of a site are Kiln's
+  token-less rows of the statement (`token_less_for`, asked with the
+  statement of the pattern) that are not dependent: those of `RangeNe` for
+  `!=` and for `==`, which a rewritten `!=` calls, of `RangeInc` for `++`
+  and of `RangeDeref` for `*`. A row is encoded as a row of a written
+  reference is, its slot the role; one with no entity selected a built-in
+  operation. The site's place is that of the pattern's own row. The set
+  stays strict (byte `0`, `digest.relax.sites.not_admitted`) when Kiln does
+  not call the rows complete (`stmt_oper_routes_complete`), when the pattern
+  has no row, when a row has no specialisation or cannot be written, and
+  when an element has none of the four names. `begin` and `end` are not in
+  the set: only argument-dependent lookup finds them, and what each
+  specialisation calls is in its digest.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's
   `requires`-clause (template head or trailing) or inside an unevaluated
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
   `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
   Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
+- **A template name before C++20 (WP-730).** `f<5>(t)` is a call when lookup
+  finds a template `f`, and since C++20 also when it finds no `f` or
+  functions alone (`[temp.names]/2`). A set site with template arguments
+  whose set has no function template has `keep` true unless the unit's
+  standard is C++20 or later (`Relax::with_assumed_templates`; off when
+  nobody says). Then no difference of its set passes
+  (`spec/verify.md` §4 step 2r): the front end accepts the older image as an
+  extension and selects the same function, and another compiler rejects it.
 - **No set where no operator can be selected (Kiln pin `fba458ceb`).** Kiln
   records no `oper_lookups` entry for an operator expression none of whose
   operands can select a user-defined operator (`[over.match.oper]/1`: every
@@ -2886,7 +2913,8 @@ no `RelaxedUnit` is emitted.
       image, `clear` in the image that has it (WP-189 FR5), and none of the
       lacking image's `hider_refs` in the set of the image that has it
       (WP-189 FR6); `3` only when lost, under the main-file exemption; never `0` or
-      `4`.
+      `4`. The closed-world premise adds `2`, `3` and `4`, lost or gained
+      (WP-730).
   - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
     invalid, and the buffer is the parse's main file), so not in an inclusion

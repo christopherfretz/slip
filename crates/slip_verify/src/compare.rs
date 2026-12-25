@@ -17,11 +17,11 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE,
+    CHANGED_STRING, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
-use slip_model::transform::Ownership;
 use slip_model::verdict::{
     Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
 };
@@ -339,8 +339,10 @@ pub struct RelaxedContext<'a> {
     pub has_namespace_rule: bool,
     /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
     pub namespace_rule_used: bool,
-    /// Owned files, supplied only when the closed-world premise can apply.
-    pub closed_world: Option<&'a Ownership>,
+    /// The run declares that it reads every instantiation, and asks for the
+    /// closed-world comparison (`spec/verify.md` §1.1). It covers a template
+    /// wherever its text is (WP-730).
+    pub closed_world: bool,
     /// Whether a string site's claim index holds in both parses of this observer (§4.3).
     pub claim_holds: &'a dyn Fn(u64) -> bool,
     /// What the pre-image's failed attempts' selection places prove,
@@ -1041,8 +1043,10 @@ fn find_relaxed(
 /// path, such as a using in the global namespace; so the hider alone made the
 /// difference, and the hider's own declarations differ and are judged by
 /// their own class); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
-/// hider. When the closed-world premise applies to the owned template,
-/// the same differences pass, as does a lost `SCOPED_STAYER` element.
+/// hider. Under the closed-world premise (`closed`) all three classes of a
+/// rule's namespaces (`SCOPED_RULE`, `SCOPED_NON_MOVING`, `SCOPED_STAYER`)
+/// pass at any site, lost or gained: whichever candidate came or went, the
+/// selection of every instantiation is compared (WP-730).
 /// `SCOPED_UNRELATED` never passes. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
@@ -1050,7 +1054,7 @@ fn differing_elems_pass(
     has: &RelaxedSite,
     lacks: &RelaxedSite,
     lost: bool,
-    owned: bool,
+    closed: bool,
     created: &[Digest],
 ) -> Option<bool> {
     let mut by_main = false;
@@ -1079,8 +1083,7 @@ fn differing_elems_pass(
                 by_main = true;
                 true
             }
-            SCOPED_RULE if owned => true,
-            SCOPED_NON_MOVING | SCOPED_STAYER if owned && lost => true,
+            SCOPED_RULE | SCOPED_STAYER | SCOPED_NON_MOVING if closed => true,
             SCOPED_ENCLOSING => hider_alone,
             _ => false,
         };
@@ -1128,7 +1131,6 @@ fn site_passes(
     post_s: &RelaxedSite,
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
-    owned: bool,
 ) -> Option<SitePass> {
     if pre_s.kind != post_s.kind {
         return None;
@@ -1152,11 +1154,15 @@ fn site_passes(
             }
             // Lost elements (pre-only) of classes 2 and 3, and gained movers
             // (post-only class 2), require the main-file or closed-world exemption.
-            let lost_by_main =
-                differing_elems_pass(pre_s, post_s, true, owned, exemptions.created())?;
-            let gained_by_main =
-                differing_elems_pass(post_s, pre_s, false, owned, exemptions.created())?;
-            let by_main = lost_by_main || gained_by_main;
+            let by_main = |closed| {
+                let lost = differing_elems_pass(pre_s, post_s, true, closed, exemptions.created())?;
+                let gained =
+                    differing_elems_pass(post_s, pre_s, false, closed, exemptions.created())?;
+                Some(lost || gained)
+            };
+            // The premise counts only where the open-world rules refuse.
+            let open = by_main(false);
+            let by_main = if open.is_none() && cx.closed_world { by_main(true)? } else { open? };
             // N-d: every changed set site can select a user-defined
             // function (WP-189's unexposed interims were retired at Kiln pin
             // `fba458ceb`: Kiln records no set where none can be selected).
@@ -1164,8 +1170,11 @@ fn site_passes(
             if by_main {
                 flags |= CHANGED_MAIN_FILE;
             }
-            if owned {
+            if cx.closed_world {
                 flags |= CHANGED_OWNED;
+            }
+            if open.is_none() {
+                flags |= CHANGED_PREMISE;
             }
             Some(SitePass::Changed(flags))
         }
@@ -1182,7 +1191,9 @@ fn site_passes(
             if pre_s.kind == SiteKind::String {
                 return Some(SitePass::Changed(0));
             }
-            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
+            Some(SitePass::Changed(
+                CHANGED_STRING | if cx.closed_world { CHANGED_OWNED } else { 0 },
+            ))
         }
     }
 }
@@ -1229,11 +1240,8 @@ fn try_step_2r(
     let mut deferred = 0;
     let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
-    let owned = cx
-        .closed_world
-        .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
-        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
+        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions) else {
             stats.refused += 1;
             return Ok(None);
         };
@@ -1284,6 +1292,7 @@ fn try_step_2r(
         strings,
         file,
         name,
+        uninstantiated: Vec::new(),
     }))
 }
 

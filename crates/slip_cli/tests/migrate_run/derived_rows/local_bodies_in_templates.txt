@@ -277,35 +277,35 @@ int main() { return g<int>(); }
 namespace llvm { namespace msys { namespace gain_adl_local_dependent_same_23 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_dependent_same_23 { inline bool eq(const msys::gain_adl_local_dependent_same_23::E&, const msys::gain_adl_local_dependent_same_23::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_dependent_same_23::E e; T t{}; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_local_20 c++20 7 - changed template <class> int g()
+//== gain_local_20 c++20 7 - changed template <class> int g() || derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 struct E { int v; };
 namespace llvm { namespace msys { namespace gain_local_20 { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_local_20 { inline bool operator==(const E&, const E&) { return false; } } } }
 template<class T> int g() { using namespace llvm::msys::gain_local_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_local_23 c++23 7 - changed template <class> int g()
+//== gain_local_23 c++23 7 - changed template <class> int g() || derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 struct E { int v; };
 namespace llvm { namespace msys { namespace gain_local_23 { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_local_23 { inline bool operator==(const E&, const E&) { return false; } } } }
 template<class T> int g() { using namespace llvm::msys::gain_local_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_lex_local_20 c++20 7 - changed template <class> int llvm::msys::gain_lex_local_20::k()
+//== gain_lex_local_20 c++20 7 - changed template <class> int llvm::msys::gain_lex_local_20::k() || derived_changed llvm::msys::gain_lex_local_20::k<int>()::local(0)::operator==(const L &) const::<definition>
 struct E { int v; };
 namespace llvm { namespace sys { namespace gain_lex_local_20 { inline bool operator==(const E&, const E&) { return false; } } }
 namespace msys { namespace gain_lex_local_20 { template<class T> inline bool operator==(const T&, const T&) { return true; } inline template<class T> int k() { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; } } } }
 int g() { return llvm::msys::gain_lex_local_20::k<int>(); }
 int main() { return g(); }
-//== gain_lex_local_23 c++23 7 - changed template <class> int llvm::msys::gain_lex_local_23::k()
+//== gain_lex_local_23 c++23 7 - changed template <class> int llvm::msys::gain_lex_local_23::k() || derived_changed llvm::msys::gain_lex_local_23::k<int>()::local(0)::operator==(const L &) const::<definition>
 struct E { int v; };
 namespace llvm { namespace sys { namespace gain_lex_local_23 { inline bool operator==(const E&, const E&) { return false; } } }
 namespace msys { namespace gain_lex_local_23 { template<class T> inline bool operator==(const T&, const T&) { return true; } inline template<class T> int k() { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; } } } }
 int g() { return llvm::msys::gain_lex_local_23::k<int>(); }
 int main() { return g(); }
-//== gain3_local_20 c++20 7 - changed template <class> int g()
+//== gain3_local_20 c++20 7 - changed template <class> int g() || derived_changed g<int>()::local(0)::operator<=>(const L &) const::<definition>
 namespace std { struct strong_ordering { int v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering x, decltype(nullptr)) { return x.v == 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
 struct E { int v; bool operator==(const E&) const = default; };
 namespace llvm { namespace msys { namespace gain3_local_20 { template<class T> inline std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } } namespace sys { namespace gain3_local_20 { inline std::strong_ordering operator<=>(const E&, const E&) { return std::strong_ordering::less; } } } }
 template<class T> int g() { using namespace llvm::msys::gain3_local_20; struct L { E e; std::strong_ordering operator<=>(const L&) const = default; }; return (L{} <=> L{}) == nullptr ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain3_local_23 c++23 7 - changed template <class> int g()
+//== gain3_local_23 c++23 7 - changed template <class> int g() || derived_changed g<int>()::local(0)::operator<=>(const L &) const::<definition>
 namespace std { struct strong_ordering { int v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering x, decltype(nullptr)) { return x.v == 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
 struct E { int v; bool operator==(const E&) const = default; };
 namespace llvm { namespace msys { namespace gain3_local_23 { template<class T> inline std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } } namespace sys { namespace gain3_local_23 { inline std::strong_ordering operator<=>(const E&, const E&) { return std::strong_ordering::less; } } } }

@@ -69,6 +69,17 @@ world: open; the command of <file> left out (<reason>)
 
 The third and the fourth can stand in one line, in that order.
 
+An owned file that no command compiles and that `--unobserved` names (§9) does
+not open the world: the user says that it is outside the run. The answer does
+not cover it, and a template that it instantiates can change there with no
+other sign. `migrate run` says so at the end of the line, in either world, and
+in the summary as `world_not_covered` (`count`, `first`). `unobserved_files`
+has all of them:
+
+```
+world: closed; <n> owned file(s) named by --unobserved not covered, can change, the first <file>
+```
+
 A run that selects part of the database judges nothing in the judged modes
 (`--site-ladders`, `--judged-control`), in either world: it publishes nothing
 and stops with `verify_rejected` or `incomplete_verification`
@@ -108,6 +119,53 @@ is a `closure_gap`, unless it has no extension. An input named `.s` or `.S` is
 world and is no gap. An `.S` file can include a C header that the change edits,
 so `migrate run` names it with the owned files and macros that it reads
 (`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
+
+**The judges of a migration** (WP-730). In the judged modes
+(`--judged-control`, `--site-ladders`) `migrate run` compares its images
+under the premise when it holds for the run and every selected reader has a
+pre-image to be compared with. In any other run the comparison is that of
+the open world. So is that of the ordinary mode, always: it publishes beside
+a reader that verify could not decide, and the premise needs each
+instantiation decided. It therefore refuses right programs that the judged
+modes publish. That one of the readers does not parse *after* the change is
+known only once the image has been compared. The premise then does not hold
+for that image, and a reader that is accepted only by it is **provisional**
+(`spec/verify.md` §7.4): not accepted, and not rejected either. A template of
+it changed what it finds, all its own instantiations agree, and the reader
+that does not parse may hold another. The search repairs the reader that does
+not parse and compares again.
+
+- An image with a provisional reader is published in no mode.
+- The run has no stop reason of its own for it: a provisional reader exists
+  only beside a reader that was not compared, and that one holds the image
+  back by itself (`rejected`, `incomplete_verification`).
+- `publication.provisional` of the round has the `count` and the `readers`,
+  the number `tier_not_accepted` of readers of tier `not_accepted` (more than
+  the definite rejections in `publication.rejected`), and `not_compared`: the
+  `observer`, `main` and `state` of each reader that was not compared. The run
+  prints them:
+
+```
+provisional: <n> reader(s), the first <main file>, accepted only once every command is compared; <n> reader(s) not accepted; not compared: <main file> (<state>)[, ...]
+```
+
+**What rests on the premise** (WP-730). The run says how many definitions of
+accepted templates changed what an unqualified name or an operator finds and
+are covered by the comparison of their instantiations, and how many have such
+a lookup that no instantiation of the run uses. It names each of the last
+(the first 16; the report has all):
+
+```
+template lookups: <n> accepted by compared instantiations, <m> with a lookup that no instantiation uses (they rest on the closed world)
+  <file>:<line>: <template>; no longer finds <declaration> at <file>:<line>, … and <k> more; now finds …
+  <n> more (see the report)
+```
+
+The summary's `template_lookups` is of the last round. It has `compared` and
+`declared_only`: `entity`, `file`, `line` (0 when the lookup is spelled in
+another file), and `lost` and `gained`, each with at most 4 `names` and the
+number of `more`. No verdict reads any of it. A build outside the run that
+instantiates such a template can select another declaration in the image.
 
 An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure

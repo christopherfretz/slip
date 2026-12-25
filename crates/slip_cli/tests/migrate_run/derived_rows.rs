@@ -283,25 +283,50 @@ impl Run {
         })
     }
 
+    /// The readers of a program that the run gave up.
+    fn frozen(&self, p: &Program<'_>) -> Vec<&Value> {
+        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
+        frozen.iter().filter(|reader| p.has(reader, "main_path")).collect()
+    }
+
+    /// What verify said of a reader, image by image.
+    fn verdicts(&self, reader: &Value) -> Vec<Shard> {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
+        let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
+        let shards = (0..100u64).filter_map(|n| {
+            let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
+            Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
+        });
+        shards.collect()
+    }
+
+    /// Every row that says that something changed, of the first image of a
+    /// program that verify rejected. The program has one `.cpp` file.
+    fn changes(&self, p: &Program<'_>) -> Vec<String> {
+        let frozen = self.frozen(p);
+        let verdicts = frozen.iter().flat_map(|reader| self.verdicts(reader));
+        let rejected = verdicts.filter(|shard| rejecting(shard).is_some()).take(1);
+        let findings = rejected.flat_map(|shard| shard.verdict.unwrap().findings);
+        let mut rows: Vec<_> = findings
+            .filter(|f| row_kind(f.kind) != RECORDED_PART)
+            .map(|f| format!("{} {}", row_kind(f.kind), f.name))
+            .collect();
+        rows.sort();
+        rows
+    }
+
     /// What refused a program: of each of its readers that the run gave up,
     /// the first row of the first image that verify rejected, by kind and
     /// unit. A recorded part that differs is no row; the unit is then the
     /// first that is not recorded completely. A reader of a program with
     /// several is named before its row.
     fn why(&self, p: &Program<'_>) -> String {
-        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
-        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
-        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
         let mut all = Vec::new();
-        for reader in frozen.iter().filter(|reader| p.has(reader, "main_path")) {
+        for reader in self.frozen(p) {
             let cause = get_str(reader, "cause").unwrap();
-            let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-            let mut shards = (0..100u64).filter_map(|n| {
-                let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
-                Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
-            });
             let row = match cause {
-                "verify_rejected" => shards.find_map(|shard| rejecting(&shard)),
+                "verify_rejected" => self.verdicts(reader).iter().find_map(rejecting),
                 _ => None,
             };
             let row = row.unwrap_or_else(|| format!("({cause})"));
@@ -411,6 +436,21 @@ impl Run {
     }
 }
 
+const RECORDED_PART: &str = "recorded_part_differs";
+
+fn row_kind(kind: FindingKind) -> &'static str {
+    match kind {
+        FindingKind::Changed => "changed",
+        FindingKind::Removed => "removed",
+        FindingKind::Added => "added",
+        FindingKind::DerivedChanged => "derived_changed",
+        FindingKind::DerivedOnlyPre => "derived_only_pre",
+        FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
+        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => RECORDED_PART,
+    }
+}
+
 /// The first row of a verdict that says that something changed.
 pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let verdict = shard.verdict.as_ref()?;
@@ -425,22 +465,12 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     if shard.by_outcome.is_some() {
         return None;
     }
-    let kind = |kind| match kind {
-        FindingKind::Changed => "changed",
-        FindingKind::Removed => "removed",
-        FindingKind::Added => "added",
-        FindingKind::DerivedChanged => "derived_changed",
-        FindingKind::DerivedOnlyPre => "derived_only_pre",
-        FindingKind::DerivedOnlyPost => "derived_only_post",
-        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
-        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => "recorded_part_differs",
-    };
     let definite = first(|kind| {
         !matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
     });
     let differs = shard.counters.iter().any(|c| c.name == RECORDED_PART_COUNTER && c.value > 0);
     let row = definite.or_else(|| differs.then(|| first(incomplete)).flatten());
-    row.map(|(_, k, name)| format!("{} {name}", kind(k)))
+    row.map(|(_, k, name)| format!("{} {name}", row_kind(k)))
 }
 
 /// What the judged engine does with all programs of a database at once: how many
@@ -485,7 +515,7 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
-    check_with(tag, &programs, &at_one_standard(&programs), right);
+    check_with(tag, &programs, &at_one_standard(&programs), &[], right);
 }
 
 /// As [`check`], of the programs that are `wanted` and the controls.
@@ -497,15 +527,16 @@ fn check_some(
 ) {
     let mut programs = programs(fixture);
     programs.retain(|p| p.name.starts_with("control_") || wanted(p));
-    check_with(tag, &programs, &at_one_standard(&programs), right);
+    check_with(tag, &programs, &at_one_standard(&programs), &[], right);
 }
 
 /// As [`check`], with the programs of the runs with site ladders and with the
-/// engine.
+/// engine, and with more options for every run.
 fn check_with(
     tag: &str,
     programs: &[Program<'_>],
     judged: &[Program<'_>],
+    options: &[&str],
     right: impl Fn(&Program<'_>) -> bool,
 ) {
     let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
@@ -526,7 +557,7 @@ fn check_with(
     };
 
     let all: Vec<_> = programs.iter().collect();
-    let run = Run::new(root.join("ordinary"), &all, &[]);
+    let run = Run::new(root.join("ordinary"), &all, options);
     for (p, exit) in programs.iter().zip(exits(&run.root, &all, None, |_| true)) {
         assert_eq!(exit, Some(p.before), "{tag}: {} before the move", p.name);
     }
@@ -534,7 +565,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let flags = ["--site-ladders", "--judge-rounds", "20"];
+        let flags = [&["--site-ladders", "--judge-rounds", "20"][..], options].concat();
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
         if again == 0 {
             for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
@@ -558,7 +589,8 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
+        let flags = [&["--judged-control"][..], options].concat();
+        let run = Run::new(root.join(format!("engine-{again}")), &left, &flags);
         let rejected = run.rejected_by_the_engine();
         if again == 0 {
             let first = (rejected.len(), run.published_files());
@@ -573,7 +605,7 @@ fn check_with(
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
         let again = root.join(format!("engine-{again}-beside"));
-        let kept = kept_by_the_engine(&again, &run, &stopped);
+        let kept = kept_by_the_engine(&again, &run, &stopped, options);
         let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
         assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
@@ -589,7 +621,12 @@ fn check_with(
 /// Which of the programs that the engine rejected at first it publishes a rest
 /// of. It publishes nothing at all beside a reader that it still rejects at the
 /// end, so the others are then run again without that one's program.
-fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> Vec<&'a str> {
+fn kept_by_the_engine<'a>(
+    again: &Path,
+    run: &Run,
+    stopped: &[&Program<'a>],
+    options: &[&str],
+) -> Vec<&'a str> {
     let stop = get_str(&run.summary, "stop_reason").unwrap();
     if stop != "rejected" {
         assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
@@ -603,8 +640,9 @@ fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> 
     if rest.is_empty() {
         return Vec::new();
     }
-    let run = Run::new(again.to_owned(), &rest, &["--judged-control"]);
-    kept_by_the_engine(&again.join("again"), &run, &rest)
+    let flags = [&["--judged-control"][..], options].concat();
+    let run = Run::new(again.to_owned(), &rest, &flags);
+    kept_by_the_engine(&again.join("again"), &run, &rest, options)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when
@@ -990,10 +1028,61 @@ fn known_lost_moves() {
 }
 
 /// A template that stays, and whose call finds a function that the destination
-/// already had: refused whether an instantiation chooses that function or not.
+/// already had. In the judged modes its instantiations decide: where none
+/// chooses that function, and every unit is recorded completely, it moves. The
+/// ordinary mode refuses it for the lookup.
 #[test]
-fn a_template_outside_that_finds_more_is_refused() {
-    check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
+fn a_template_outside_that_finds_more_is_judged_by_its_instantiations() {
+    check("outside", include_str!("derived_rows/outside_same_name.txt"), outside);
+}
+
+/// `complete_outside_` moves in the judged modes, and nothing else in any.
+fn outside(p: &Program<'_>) -> bool {
+    let same = After::Published(p.before);
+    let right = p.name.starts_with("complete_outside_");
+    if right { p.after == [After::Kept, same, same] } else { kept(p) }
+}
+
+/// The programs of that file that are recorded completely, each at its own
+/// standard (C++17, C++20 and C++23) in every mode. In the open world an
+/// instantiation outside the run could choose the function: the changed row of
+/// the template refuses them all, as it does in the ordinary mode in either
+/// world. Where the instantiation chooses it, its own row says so too.
+#[test]
+fn a_template_outside_that_finds_more_is_refused_in_the_open_world() {
+    const OPEN: &[&str] = &["--open-world"];
+    let mut all = programs(include_str!("derived_rows/outside_same_name.txt"));
+    all.retain(|p| p.name.contains("complete_") || p.name.starts_with("control_"));
+    assert_eq!(all.len(), 7);
+    let right = |p: &Program<'_>| p.name.starts_with("complete_outside_");
+    check_with("outside-own", &all, &all, &[], outside);
+
+    let rows = |name: &str, chosen: bool| {
+        let mut rows =
+            vec![format!("changed template <class> int app_{name}::h(type-parameter-0-0)")];
+        if chosen {
+            rows.push(format!("derived_changed app_{name}::h<int>(int)::<definition>"));
+        }
+        rows
+    };
+    let changed: Vec<_> = all.iter().map(|p| rows(p.name, false).remove(0)).collect();
+    let mut open = all.clone();
+    for (p, changed) in open.iter_mut().zip(&changed).filter(|(p, _)| right(p)) {
+        (p.after, p.why) = ([After::Kept; 3], [changed.as_str(); 2]);
+    }
+    check_with("outside-own-open", &open, &open, OPEN, kept);
+
+    let of: Vec<_> = all.iter().collect();
+    for (world, options) in [("closed", &[][..]), ("open", OPEN)] {
+        let root = test_root(&format!("wp730-outside-rows-{world}"));
+        let run = Run::new(root.join("ordinary"), &of, options);
+        for p in &all {
+            let chosen = p.name.starts_with("chosen_");
+            let refused = chosen || right(p);
+            let want = if refused { rows(p.name, chosen) } else { Vec::new() };
+            assert_eq!(run.changes(p), want, "{}, {world} world", p.name);
+        }
+    }
 }
 
 /// The row of the lambda's directive rejects, which names a namespace that a
@@ -1012,9 +1101,9 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
 fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 10);
-    check_with("documented", &strings, &strings, changed);
+    check_with("documented", &strings, &strings, &[], changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
-    check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
+    check_with("c-linkage", &fixture, &fixture, &[], changed_without_ladders);
 }
 
 /// The defaulted comparison of a class template would take another operator, and
@@ -1024,7 +1113,7 @@ fn known_wrong_publications() {
 fn a_defaulted_comparison_of_a_class_template_rejects() {
     let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
     let fixture = programs(text);
-    check_with("class-template", &fixture, &fixture, kept);
+    check_with("class-template", &fixture, &fixture, &[], kept);
 }
 
 /// Argument-dependent lookup alone finds the other function, so that no row but

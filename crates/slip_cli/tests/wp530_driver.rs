@@ -29,7 +29,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 14] = [
+const CASES: [(&str, &str); 15] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -44,6 +44,7 @@ const CASES: [(&str, &str); 14] = [
     ("wp584_the_accepted_steps_are_those_of_the_control", "audit"),
     ("wp584_a_reader_that_answers_twice_in_two_ways_ends_the_run", "disagree"),
     ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
+    ("wp730_the_repeat_of_one_reader_has_the_premise_of_the_run", "premise"),
 ];
 
 fn main() -> ExitCode {
@@ -72,8 +73,9 @@ fn main() -> ExitCode {
                 "unedited" => check_unedited(),
                 "key" => check_key(),
                 "audit" => check_audit(),
-                "disagree" => check_fault("1", "reader_retry_disagreed"),
-                "no_difference" => check_fault("2", "regression_without_difference"),
+                "disagree" => check_fault("1", "reader_retry_disagreed", ONE),
+                "no_difference" => check_fault("2", "regression_without_difference", ONE),
+                "premise" => check_fault("1", "reader_retry_disagreed", PREMISE),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -436,18 +438,51 @@ fn judged(summary: &Value) -> &Value {
     rows(summary, "rounds")[0].get("site_ladders").unwrap().get("judged_control").unwrap()
 }
 
+type Files = [(&'static str, &'static str)];
+
+const ONE: &Files = &[("b.cpp", "int main() {}\n")];
+/// b.cpp is accepted by the closed world alone: the found set of `<<` in the
+/// owned template loses the read-only operator, which `os` still finds. The
+/// repeat reads one command of the two, and is no open world for that.
+const PREMISE: &Files = &[
+    (
+        "dep/os.h",
+        "namespace legacy {
+struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+}
+",
+    ),
+    (
+        "b.cpp",
+        "#include \"dep/os.h\"
+#include \"own.h\"
+int main() { legacy::os o; return legacy::P::put(o); }
+",
+    ),
+    (
+        "own.h",
+        "namespace legacy {
+template <class T> struct Mixin { static int put(os &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+}
+",
+    ),
+];
+
 /// b.cpp has nothing of the step in m.cpp, and still rejects the image with
 /// that step. It is asked once more, alone. Whatever it says then, one of
 /// its answers is wrong. The run ends there and publishes nothing.
-fn check_fault(times: &str, stop: &str) {
+fn check_fault(times: &str, stop: &str, others: &Files) {
     let main = "namespace legacy { int k(){return 7;} }
 namespace other { namespace acme { int k(); } }
 using namespace other;
 int g(){return legacy::k();}
 ";
-    let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
+    let files = [&[("m.cpp", main)], others].concat();
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
-    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
+    let case = format!("{stop}-{}", others.len());
+    let (root, _) = run_files(&case, &faults, &files, "", "c++20", &["--judged-control"]);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));
@@ -482,8 +517,12 @@ fn run_files(
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
     for (name, text) in files {
-        fs::write(src.join(name), text).unwrap();
+        let file = src.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
     }
+    let dep = src.join("dep");
+    let readonly = dep.is_dir().then_some(["--readonly".as_ref(), dep.as_os_str()]);
     fs::write(root.join("policy"), policy).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
@@ -504,6 +543,7 @@ fn run_files(
         .arg(root.join("policy"))
         .arg("--owned")
         .arg(&src)
+        .args(readonly.into_iter().flatten())
         .arg("--store")
         .arg(root.join("store"))
         .arg("--summary")

@@ -35,7 +35,7 @@ use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
-use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
+use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, CHANGED_PREMISE, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
     AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
@@ -50,6 +50,7 @@ pub mod acceptance;
 mod created;
 pub mod migration;
 pub mod skipped_includes;
+pub mod template_lookups;
 pub mod world;
 
 /// The report's format name (§7.1).
@@ -1262,7 +1263,7 @@ struct PatternSite {
     name: String,
     index: u64,
     witnessed: bool,
-    all_owned: bool,
+    all_closed_world: bool,
     participants: BTreeSet<u64>,
     first_at: u64,
 }
@@ -1310,7 +1311,10 @@ struct PatternsFold {
     /// Some folded changed site, a set site or a deferred string site, has
     /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
     /// §7.4; WP-284).
-    any_owned: bool,
+    any_closed_world: bool,
+    /// The observers with a site that passes only under the closed world
+    /// (`CHANGED_PREMISE`), when the comparison requested it.
+    on_premise: BTreeSet<u64>,
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
@@ -1584,6 +1588,7 @@ pub struct Report {
     /// The skipped includes of read-only files, folded across accepted `ok`
     /// shards (WP-242).
     skipped_includes: Box<skipped_includes::Fold>,
+    template_lookups: template_lookups::Fold,
     /// Which builds this run's answers are for.
     world: Box<world::World>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
@@ -1714,6 +1719,7 @@ impl Report {
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
             skipped_includes: Box::default(),
+            template_lookups: template_lookups::Fold::default(),
             world: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
@@ -1741,11 +1747,35 @@ impl Report {
         self.pattern_premise = PatternPremise { declared, requested, strict };
     }
 
+    /// Whether the comparison had the closed world: every observer of the
+    /// plan was selected and compared. A `provisional` observer thus exists
+    /// only beside one that was not, and that one is never accepted: where all
+    /// are selected it holds the run back by itself. `spec/verify.md` §7.4
+    /// says so, and `migrate run` has no stop reason for provisional readers
+    /// because of it. A run that selects fewer than the plan has does not
+    /// request the closed world; only the repeated comparison of one reader
+    /// does, inside a run that selects all, and nothing is published from it.
     fn closed_world_complete(&self) -> bool {
         self.pattern_premise.requested
             && self.selected > 0
             && self.selected == self.header.plan_observers
             && self.selected == self.compared
+    }
+
+    /// The comparison requested the closed world and did not complete it.
+    /// Its observers are read as the open-world comparison reads them, but
+    /// for those with a site that only the premise lets pass.
+    fn closed_world_lost(&self) -> bool {
+        self.pattern_premise.requested && !self.closed_world_complete()
+    }
+
+    /// The observer at `pos` is accepted once every observer of the plan is
+    /// compared, and not before (`spec/verify.md` §7.4 `provisional`). One
+    /// with a finding outside the tier is not: that finding is its own.
+    fn provisional(&self, pos: u64) -> bool {
+        self.closed_world_lost()
+            && self.patterns.on_premise.contains(&pos)
+            && (self.accepted.contains_key(&pos) || self.by_outcome.contains_key(&pos))
     }
 
     fn pattern_residue(&self) -> &BTreeMap<u64, PatternResidue> {
@@ -1755,7 +1785,7 @@ impl Report {
                 for &observer in &site.participants {
                     let row = residue.entry(observer).or_default();
                     row.sites += 1;
-                    row.cannot_waive |= !site.all_owned;
+                    row.cannot_waive |= !site.all_closed_world;
                 }
             }
             residue
@@ -2216,6 +2246,11 @@ impl Report {
     /// WP-242), over the accepted `ok` observers of this run.
     pub fn skipped_includes(&self) -> &skipped_includes::Fold {
         &self.skipped_includes
+    }
+
+    /// The accepted templates whose unqualified lookups changed (WP-730).
+    pub fn template_lookups(&self) -> &template_lookups::Fold {
+        &self.template_lookups
     }
 
     /// Which builds this run's answers are for (`spec/migrate.md` §1.1).
@@ -3437,6 +3472,7 @@ impl Report {
                 continue;
             }
             observer_had_patterns = true;
+            self.template_lookups.add(index, a);
             let site_count = a.changed.len() as u64;
             let exposed = a.changed.iter().any(|c| c.flags & CHANGED_EXPOSED != 0);
             let first_in_observer = seen_keys.insert(a.key);
@@ -3473,13 +3509,16 @@ impl Report {
             self.patterns.sites = self.patterns.sites.saturating_add(site_count);
             for cs in &a.changed {
                 let witnessed = cs.rows > 0;
-                let owned = cs.flags & CHANGED_OWNED != 0;
-                self.patterns.any_owned |= owned;
+                let closed_world = cs.flags & CHANGED_OWNED != 0;
+                self.patterns.any_closed_world |= closed_world;
                 let track = self.pattern_premise.requested;
+                if track && cs.flags & CHANGED_PREMISE != 0 {
+                    self.patterns.on_premise.insert(index);
+                }
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
                         entry.witnessed |= witnessed;
-                        entry.all_owned &= owned;
+                        entry.all_closed_world &= closed_world;
                         if track {
                             entry.participants.insert(index);
                         }
@@ -3499,7 +3538,7 @@ impl Report {
                                 name: a.name.clone(),
                                 index: cs.index,
                                 witnessed,
-                                all_owned: owned,
+                                all_closed_world: closed_world,
                                 participants: track.then_some(index).into_iter().collect(),
                                 first_at: index,
                             },
@@ -3708,7 +3747,7 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        (self.pattern_premise.requested && !self.closed_world_complete())
+        self.closed_world_lost()
             || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
@@ -3811,11 +3850,12 @@ impl Report {
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
-            return BTreeMap::new();
-        }
         let mut rows: BTreeMap<_, _> =
             self.by_outcome.iter().map(|(&pos, row)| (pos, (Some(row), 0))).collect();
+        if self.closed_world_lost() {
+            rows.retain(|pos, _| !self.patterns.on_premise.contains(pos));
+            return rows;
+        }
         for (&pos, &residue) in self.pattern_residue() {
             if self.pattern_outcome(pos, residue) {
                 rows.entry(pos).or_default().1 = residue.sites;
@@ -3832,7 +3872,7 @@ impl Report {
         match self.acceptance().run {
             acceptance::Tier::Strict => "verified",
             acceptance::Tier::ByOutcome => "verified_by_outcome",
-            acceptance::Tier::NotAccepted => "not_verified",
+            acceptance::Tier::NotAccepted | acceptance::Tier::Provisional => "not_verified",
         }
     }
 

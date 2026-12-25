@@ -435,6 +435,9 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
     if let Some(skipped) = gate.and_then(|g| g.skipped_includes.to_json()) {
         out.push(("skipped_includes", skipped));
     }
+    if let Some(lookups) = gate.and_then(|g| g.template_lookups.to_json()) {
+        out.push(("template_lookups", lookups));
+    }
     out
 }
 

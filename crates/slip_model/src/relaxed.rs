@@ -69,15 +69,18 @@ pub const SCOPED_ENCLOSING: u64 = 1;
 /// source-namespace member that moved; post-image: a destination member whose
 /// key is a moved key). The edit made the difference (it moved the mover, or
 /// reordered or added its declaration), so a differing element, lost (WP-189
-/// FR3) or gained (FR4), passes only at a site in the observer's main file.
+/// FR3) or gained (FR4), passes only at a site in the observer's main file or
+/// under the closed-world premise (`spec/verify.md` §1.1, WP-730).
 pub const SCOPED_RULE: u64 = 2;
 /// `scoped` 3: a member of a used rule's namespace that does not move (a
 /// read-only or pinned source-namespace member; in the pre-image, an existing
 /// destination member). A differing element passes only when the pre-image
-/// has it at a site in the observer's main file (WP-189 FR2 MF1, MF3).
+/// has it at a site in the observer's main file (WP-189 FR2 MF1, MF3), or,
+/// lost or gained, under the closed-world premise (WP-730).
 pub const SCOPED_NON_MOVING: u64 = 3;
 /// `scoped` 4: a mover or destination member at a site whose context did not
-/// move (WP-189 FR2 MF2). A differing element never passes.
+/// move (WP-189 FR2 MF2). A differing element, lost or gained, passes only
+/// under the closed-world premise (WP-730).
 pub const SCOPED_STAYER: u64 = 4;
 /// `scoped` 5: in the post-image, at a site whose context moved, a member of a
 /// destination namespace that is not a mover (an existing destination member:
@@ -95,8 +98,9 @@ pub struct RelaxedSite {
     pub kind: SiteKind,
     /// `H("slip.relaxed.payload.v1", strict_payload_bytes)`.
     pub payload: Digest,
-    /// Kind 1 (set): `true` for a G-dep admitted node (§2.2); never accepted with
-    /// differing payloads.
+    /// Kind 1 (set): `true` for a G-dep admitted node (§2.2), and for a name
+    /// with template arguments whose set has no template before C++20
+    /// (WP-730): never accepted with differing payloads.
     pub keep: bool,
     /// Kind 1 (set): count of selection rows of kind 1 or 2 (§3.2).
     pub rows: u64,
@@ -132,6 +136,17 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 1 (set): where a report finds the site and its elements in the
+    /// parse. No comparison reads it, and it is part of no shard section.
+    pub source: SiteSource,
+}
+
+/// The place of a set site and the declaration of each of its `elems`, as
+/// the raw numbers of the parse that made them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiteSource {
+    pub loc: u32,
+    pub decls: Vec<u32>,
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run
@@ -181,8 +196,9 @@ pub struct ChangedSite {
     /// At a string site: 1 if an instantiation in this command decays the
     /// literal, else 0.
     pub rows: u64,
-    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`], [`CHANGED_OWNED`] and
-    /// [`CHANGED_STRING`]; no other bit (`spec/model.md` §8.11; WP-189 FR2).
+    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`], [`CHANGED_OWNED`],
+    /// [`CHANGED_STRING`] and [`CHANGED_PREMISE`]; no other bit
+    /// (`spec/model.md` §8.11; WP-189 FR2).
     pub flags: u64,
 }
 
@@ -205,9 +221,11 @@ pub const CHANGED_EXPOSED: u64 = 1;
 /// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
 pub const CHANGED_MAIN_FILE: u64 = 2;
 /// Every bit `ChangedSite::flags` may have.
-pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING;
+pub const CHANGED_FLAGS: u64 =
+    CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING | CHANGED_PREMISE;
 
-/// Bit 2: both pattern groups are in owned files under the closed-world premise.
+/// Bit 2: the comparison has the closed-world premise (until WP-730, only for
+/// a template in owned files, hence the name).
 pub const CHANGED_OWNED: u64 = 4;
 
 /// Bit 3: a string site of a template pattern whose use the front end defers
@@ -215,6 +233,11 @@ pub const CHANGED_OWNED: u64 = 4;
 /// residue, like a set site without a selection row (`spec/verify.md` §9.3).
 /// Never with [`CHANGED_EXPOSED`] or [`CHANGED_MAIN_FILE`].
 pub const CHANGED_STRING: u64 = 8;
+
+/// Bit 4: a set site that passes only under the closed-world premise; the
+/// open-world rules refuse it. An observer with such a site rests on every
+/// observer of the plan being compared (`spec/verify.md` §7.4; WP-730).
+pub const CHANGED_PREMISE: u64 = 16;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).
@@ -242,6 +265,45 @@ pub struct Accepted {
     pub file: Vec<u8>,
     /// Display name of the unit, at most 4096 bytes (`spec/verify.md` §6.1).
     pub name: String,
+    /// What the changed set sites with `rows == 0` found, for the report
+    /// (WP-730), strictly ascending by `index`.
+    pub uninstantiated: Vec<Uninstantiated>,
+}
+
+/// A changed set site that no instantiation of this command uses: nothing
+/// compared what it selects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uninstantiated {
+    /// `ChangedSite::index` of the site.
+    pub index: u64,
+    /// Its line in the pre-image; 0 when it has none in [`Accepted::file`].
+    pub line: u64,
+    /// The declarations that only the pre-image's lookup finds.
+    pub lost: Declarations,
+    /// Those that only the post-image's finds.
+    pub gained: Declarations,
+}
+
+/// The first [`DECLARATIONS`] of some declarations by name, and how many more
+/// there are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declarations {
+    /// Display names, ascending, each 1 to 4096 bytes.
+    pub names: Vec<String>,
+    /// 0 unless `names` is full.
+    pub more: u64,
+}
+
+/// The most names in one [`Declarations`].
+pub const DECLARATIONS: usize = 4;
+
+impl Declarations {
+    pub fn new(mut names: Vec<String>) -> Declarations {
+        names.sort_unstable();
+        let more = names.len().saturating_sub(DECLARATIONS) as u64;
+        names.truncate(DECLARATIONS);
+        Declarations { names, more }
+    }
 }
 
 /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`

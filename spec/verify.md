@@ -73,21 +73,38 @@ world a run in which a selected observer could not be compared is `not
 verified` (status 1); in the open world it is `incomplete` (status 4), if
 nothing else is wrong with it (§7).
 
-The premise extends step 2r to selected changes of found sets in owned
-files. Every instantiated selection still compares in both images. When
-the full run records no instantiation at an eligible owned site, the
+The premise extends step 2r to selected changes of found sets, of an owned
+template and of one in a read-only file (WP-730): who may change the text says
+nothing about who instantiates it. The operators of a range-for are such a set
+too (`digest.md` §8.1). Every instantiated selection still compares in both
+images. Equal selections say what the lookup chose, not what else it
+instantiated: a candidate that arrives and is not selected can, while it is
+considered, define a friend that a later lookup finds. The finding
+`side_effect_unplaced` refuses that (§4 step 1b), not the comparison of
+selections
+(`wp730_a_gained_operator_that_defines_a_friend_without_being_selected_is_refused`).
+When the full run records no instantiation at an eligible site, the
 outcome tier can accept the site while listing the difference (§9.3).
 `--strict-patterns` requests the open-world comparison and outcome rules
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+The judges of `migrate run` use the same premise and the same rules
+(`migrate.md` §1.1), and compare as in the open world when a reader has no
+pre-image. The gate of its ordinary mode always compares so: it publishes
+beside a reader that verify could not decide, and the premise needs each
+instantiation decided. A repeated comparison of one reader has the premise of its run,
+although it selects one observer: it does not decide what is published.
+
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
 what that unit does, with no error from a compiler and no finding here.
 Neither `--open-world` nor the judging engine sees it: the change is
-published with every combination of them. Two forms are known, both tested
-(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
-`known_limit`):
+published with every combination of them, except the third form below, which
+`--open-world` refuses. Three forms are known, all tested (the first two in
+`crates/slip_cli/tests/migrate_run/wp526.rs`, the third in
+`template_lookups/programs.rs` and `template_lookups/local_types.rs` beside
+it, the tests named `known_limit`):
 
 - *A stringized argument whose bound is read* (WP-526). In the outside
   unit the template's type parameter selects an overload that deduces the
@@ -101,12 +118,22 @@ published with every combination of them. Two forms are known, both tested
   an overload to the old namespace. The moved type no longer leads there,
   and the unit goes from 50 to 7. No observer has a record of it, so
   nothing is listed.
+- *A lookup in the definition of a template that gains or loses a
+  candidate* (WP-730). No instantiation in the commands of the database
+  chooses differently, so the edit is published (§4 step 2r). The outside
+  unit instantiates the template with a type that does choose the
+  candidate, and goes from 11 to 5, or from 7 to 50. The lookup is listed,
+  with what it gained and lost, when no observer of the run has an
+  instantiation that uses it (§7.4). When one has, nothing is listed, and
+  the outside unit can change all the same. With `--open-world` the changed lookup is itself a
+  finding, and the edit is refused.
 
-With the outside unit in the run, the first form is a finding of that
-unit and the edit is refused. A unit in an owned directory that the run
-does not read stops `migrate run` (`closure_gap`), unless it has no
-command in the compilation database and `--unobserved` names it. Such a
-unit is outside the run, and can change in the same way.
+With the outside unit in the run, the first form and the third are a
+finding of that unit and the edit is refused. A unit in an owned directory
+that the run does not read stops `migrate run` (`closure_gap`), unless it
+has no command in the compilation database and `--unobserved` names it. Such
+a unit is outside the run, and can change in the same way. The run says so
+beside the world (`migrate.md` §1.1).
 
 ## 2. Declared changes
 
@@ -2621,8 +2648,10 @@ finding is emitted). Each changed set site records `flags` (`model.md`
 `constraint_spine` interims were retired at Kiln pin `fba458ceb` (a reader
 honours a record without it), and `main_file` (bit 1) when some element
 passed by the main-file exemption alone. `owned` (bit 2) records that the
-template is defined in owned text in both images under the effective
-closed-world premise. A site passes when its strict payloads are equal; or it is
+comparison has the closed-world premise (the name is from before WP-730, when
+it covered owned templates alone). `premise` (bit 4, WP-730) records that the
+site passes only by that premise: without it, condition 2 below refuses an
+element. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
@@ -2666,12 +2695,21 @@ imported and keeps it); and not when its path as the command names it, or
 its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
 as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
 extensions and an extensionless file are refused, even with `-x c++`).
-The closed-world premise also admits the same lost and gained
-`scoped == 2` and lost `scoped == 3` elements for a template defined in
-owned text in both images. At such an owned site a lost pre-image
-`scoped == 4` (a mover at a site whose context stayed) also passes.
-A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
-pass. The `scoped == 1` hider conditions apply unchanged. These rules
+The closed-world premise also admits a lost or a gained element of `scoped`
+2, 3 and 4 for every template, wherever its text is (WP-730). Each is a
+member of a rule's namespaces that the edit put into the lookup or took out
+of it: a mover, a member that was there and that the owned text no longer
+hides (3) or now shows (4). Which of them it is does not matter, since the
+selection of every instantiation is compared.
+So a gained candidate passes only while a changed row of an instantiation
+refuses its reader (`derived_changed`; a class template can show the change
+in no other row). No rule may set such rows aside, by name or by cause, while
+this one stands
+(`wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_instantiation`).
+`scoped == 0` never passes. The `scoped == 1` hider conditions apply
+unchanged. A site with `keep` true never passes: beside a G-dep node, a name
+with template arguments whose set has no template before C++20
+(`digest.md` §8.1). These rules
 still require equality of the relaxed digest, including the selection
 rows in both images); or it is a string site with equal non-empty `marks` and
 every claim holding in both parses of this observer, with or without a
@@ -5360,8 +5398,10 @@ Per observer, in plan order, a **tier** with its **reasons**:
 
 - `by_outcome`: the observer is in the outcome set: a `mismatch` in the
   tier of §4 step 5, or an observer whose unwitnessed pattern sites the
-  closed world waives (§9.3), both as `outcome_observers` gives them (none
-  when the comparison requested the closed world and it is not complete).
+  closed world waives (§9.3), both as `outcome_observers` gives them. When
+  the comparison requested the closed world and it is not complete, nothing
+  is waived, and an observer with a `premise` site (§4 step 2r) is not in
+  the set.
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
@@ -5373,6 +5413,17 @@ Per observer, in plan order, a **tier** with its **reasons**:
   unwaived one `not_accepted` with `pattern_residue`), and, without a
   namespace rule, no changed string literal accepted. No whole-entity
   change was used.
+- `provisional` (WP-730): the observer would be in one of the tiers above,
+  some site of it passes only under the closed world (`premise`), and the
+  comparison requested the closed world and is not complete: an observer of
+  the plan was not selected or not compared. That one may hold the
+  instantiation that refutes the site, so the observer is not accepted; and
+  nothing it holds is refused, so it is not `not_accepted` either. It exists
+  only beside an observer that was not compared (`closed_world_complete`), and
+  that one holds the run back by itself. An
+  observer without a `premise` site has the tier that the open-world
+  comparison gives it, and one with a finding outside the tier of §4 step 5
+  is `not_accepted` for that finding.
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
@@ -5391,7 +5442,10 @@ without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
 `finding` as well), `pattern_residue` (sites: unwaived unwitnessed pattern
-sites); then the reasons that bar the run and leave the tier as the
+sites), `closed_world_incomplete` (of a `provisional` observer; n: the
+observers of the plan that were not compared, with the `observer`, `main`
+and `state` of the first selected one in plan order, if there is one); then
+the reasons that bar the run and leave the tier as the
 comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
 first observer in plan order that failed it, §10.3) and
 `ownership_pending` (§9.3: only when the declaration has a namespace
@@ -5417,7 +5471,7 @@ JSON report's `not_verified` entry of such an observer has
 `string_qualified_name` (its sites).
 
 The **run** tier: `strict` when the verdict is `verified`; else
-`by_outcome` when no observer is `not_accepted` and no run reason
+`by_outcome` when no observer is `not_accepted` or `provisional` and no run reason
 applies; else `not_accepted`. The run reasons, a closed list in this
 order (`RunReason` of `edits.md` §8.5):
 
@@ -5431,7 +5485,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
-| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world or did not complete it (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
 strict verdict is `Report::verdict`'s, and the stored result keeps its
@@ -5484,7 +5538,9 @@ for an observer in the outcome set; the observer is `by_outcome`, never
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
 
-and, only when some observer has a `consequence`, three more:
+with `, provisional <n>` after `not_accepted <n>` when it is not zero (the
+JSON `counts` likewise; `rename` and `check` request no closed world and
+have none), and, only when some observer has a `consequence`, three more:
 
 ```
 not accepted: <n> observer(s)
@@ -5768,7 +5824,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   fold slot, and the cross-observer witness fold (§9.3) requires every changed
   set site to have at least one witnessed selection row somewhere in the run
   (otherwise `pattern_unwitnessed` residue). Under the closed-world premise
-  a changed owned pattern with no witnessed site can pass at the outcome
+  a changed pattern with no witnessed site can pass at the outcome
   tier (§9.3). Every distinct accepted G-pat
   pattern key emits a per-key **`pattern_accepted`** note in the verify report
   (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
@@ -5816,8 +5872,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   type, from reaching the lost member outside the run; WP-189 FR2 MF1, WA-H).
   Nor is a template whose own context does not move (a *stayer*: a read-only
   or pinned template of the source namespace) inside it: a mover its set held
-  in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
-  (`changed`), since an instantiation outside the run with an argument that
+  in the pre-image is `scoped = 4` (`digest.md` §8.1), and without the
+  closed-world premise (§1.1) the pair is refused (`changed`), since an instantiation outside the run with an argument that
   converts to the mover's parameter type gets no ADL into the destination and
   loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
   **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3, FR4) accepts a
@@ -6964,9 +7020,9 @@ index, file, name)`). Unwitnessed pattern sites are **residue** of category
 `--allow-residue` to apply.
 
 With an effective closed-world premise, an unwitnessed site is eligible
-for `verified-by-outcome` if every contributing comparison records it as
-owned. The report retains the site in the unwitnessed listing and identifies
-the outcome-tier acceptance. An observer gets that tier only when all its
+for `verified-by-outcome` if every contributing comparison had the premise
+(the `owned` bit of step 2r). The report retains the site in the unwitnessed
+listing and identifies the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
 verdict and residue are retained. With `--strict-patterns`, the usual
 open-world comparison, verdict and residue rules apply. An actual
@@ -6983,6 +7039,13 @@ declared world does not hold, the members say why:
 ```
 "world_not_selected": { "count": <n>, "of": <n observers of the plan>, "first": <main file> }
 "world_left_out": { "file": <path>, "why": <reason> }      the first one, in the order of the plan
+```
+
+The summary of `migrate run` adds the owned files that `--unobserved` names,
+in either world (`migrate.md` §1.1):
+
+```
+"world_not_covered": { "count": <n>, "first": <file> }
 ```
 
 A plan with commands of another language (`migrate.md` §1.1) adds, in either
@@ -7860,7 +7923,9 @@ an independent observer. Once the closed-world premise is ineffective, an
 individual verdict may use evidence valid under the existing open-world
 comparison and acceptance rules. If the available evidence relied on
 closed-world exemptions, compare the same parsed image under the open-world
-rules. An observer without that evidence remains unverified. The whole-run
+rules. The `premise` bit of a changed site (§4 step 2r) is that comparison's
+answer: an observer with such a site is `provisional` (§7.4) and remains
+unverified, and is not a rejected one. The whole-run
 verdict and its failures remain as in §§7 and 9.4. For example, if A fails
 to parse and B
 is a clean reader of an independent, confirmed site, the run remains not

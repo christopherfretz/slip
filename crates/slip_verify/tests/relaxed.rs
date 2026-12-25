@@ -12,9 +12,9 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
     payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -54,6 +54,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         main: false,
         marks: Vec::new(),
+        source: slip_model::relaxed::SiteSource::default(),
     }
 }
 
@@ -69,6 +70,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         main: false,
         marks,
+        source: slip_model::relaxed::SiteSource::default(),
     }
 }
 
@@ -145,7 +147,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -222,7 +224,7 @@ fn step_2r_rejects_multiplicity_two() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -308,7 +310,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -390,7 +392,7 @@ fn step_2r_fr6_hider_in_the_having_set_refuses() {
             has_namespace_rule: true,
             pre_alternates: &[],
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &holds,
             pre_attempts: &[],
             post_attempts: &[],
@@ -448,7 +450,7 @@ fn step_2r_hider_and_created_refusal() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -656,7 +658,7 @@ fn zz_step_2r_with_alternate_for_key() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -735,7 +737,7 @@ fn step_2r_derived_key_named_by_alternate_refused() {
         pre_alternates: &[],
         has_namespace_rule: true,
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -836,7 +838,7 @@ fn step_2r_pre_image_alternate_refused() {
             pre_alternates: &[],
             has_namespace_rule: true,
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &holds,
             pre_attempts: &[],
             post_attempts: &[],
@@ -903,7 +905,7 @@ fn step_2r_mover_passes_only_in_the_main_file() {
             has_namespace_rule: true,
             pre_alternates: &[],
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &holds,
             pre_attempts: &[],
             post_attempts: &[],
@@ -929,24 +931,22 @@ fn step_2r_mover_passes_only_in_the_main_file() {
     }
 }
 
-/// Closed-world pairs preserve the exact direction and ownership guards.
+/// In the closed world a member of a rule's namespaces passes, lost or
+/// gained, in files of any owner (WP-730), and no other element does. The
+/// open world refuses each of them. So does the closed one where an
+/// instantiation selects something else.
 #[test]
 fn wp420_closed_world_scoped_elements() {
     let pre = group(GroupClass::Declared, b"/owned/in.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/owned/in.h", vec![u(1, 0x11)]);
     let foreign = group(GroupClass::Declared, b"/outside/in.h", vec![u(1, 0x11)]);
-    let files = slip_model::transform::Ownership {
-        owned: vec![b"/owned".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
     for (scoped, lost, allowed) in [
         (SCOPED_RULE, true, true),
         (SCOPED_RULE, false, true),
         (SCOPED_NON_MOVING, true, true),
-        (SCOPED_NON_MOVING, false, false),
+        (SCOPED_NON_MOVING, false, true),
         (SCOPED_STAYER, true, true),
-        (SCOPED_STAYER, false, false),
+        (SCOPED_STAYER, false, true),
         (SCOPED_UNRELATED, true, false),
         (SCOPED_UNRELATED, false, false),
         (SCOPED_ENCLOSING, true, false),
@@ -968,12 +968,10 @@ fn wp420_closed_world_scoped_elements() {
             b"same",
             vec![set_site(false, 1, false, qe)],
         )];
-        for (premise, post, want) in
-            [(None, &post, false), (Some(&files), &foreign, false), (Some(&files), &post, allowed)]
-        {
+        let compare = |premise, post, post_r| {
             let context = RelaxedContext {
                 pre: &pre_r,
-                post: &post_r,
+                post: post_r,
                 has_namespace_rule: true,
                 pre_alternates: &[],
                 namespace_rule_used: true,
@@ -982,12 +980,80 @@ fn wp420_closed_world_scoped_elements() {
                 pre_attempts: &[],
                 post_attempts: &[],
             };
-            let cmp = compare_groups_relaxed(&[&pre], &[post], &Exemptions::none(), Some(&context))
-                .unwrap();
-            assert_eq!(cmp.findings.is_empty(), want, "class {scoped}, lost {lost}");
-            if want {
-                assert_eq!(cmp.accepted[0].changed[0].flags, CHANGED_EXPOSED | CHANGED_OWNED);
+            compare_groups_relaxed(&[&pre], &[post], &Exemptions::none(), Some(&context)).unwrap()
+        };
+        let other = relaxed_digest(b"same", b"", b"another selection");
+        let twin = [RelaxedUnit { relaxed: other, ..post_r[0].clone() }];
+        for post in [&post, &foreign] {
+            for (premise, post_r, want) in
+                [(false, &post_r, false), (true, &post_r, allowed), (true, &twin, false)]
+            {
+                let cmp = compare(premise, post, post_r);
+                if want {
+                    assert!(cmp.findings.is_empty(), "class {scoped}, lost {lost}");
+                    let flags = CHANGED_EXPOSED | CHANGED_OWNED | CHANGED_PREMISE;
+                    assert_eq!(cmp.accepted[0].changed[0].flags, flags);
+                } else {
+                    let [finding] = &cmp.findings[..] else {
+                        panic!("class {scoped}, lost {lost}")
+                    };
+                    assert_eq!((finding.kind, finding.key), (FindingKind::Changed, Some(d(1))));
+                }
             }
+        }
+    }
+}
+
+/// WP-730: the bit says that the open-world rules refuse the site, not that
+/// the comparison had the premise. An element that passes without the premise, here at
+/// a site of the main file or as a gained existing member, does not set it.
+#[test]
+fn wp730_a_site_that_passes_in_the_open_world_does_not_rest_on_the_premise() {
+    let pre = group(GroupClass::Declared, b"/owned/in.cpp", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/owned/in.cpp", vec![u(1, 0x11)]);
+    let elem =
+        |scoped, name: &[u8]| SetElem { ref_bytes: name.to_vec(), key: Some(d(0x50)), scoped };
+    // The elements lost and gained, whether the site is in the main file, and
+    // the flags besides `CHANGED_EXPOSED` in the open and the closed world.
+    let owned = CHANGED_OWNED;
+    let premise = CHANGED_OWNED | CHANGED_PREMISE;
+    let by_main = CHANGED_MAIN_FILE;
+    for (lost, gained, main, open, closed) in [
+        (vec![SCOPED_RULE], vec![], true, Some(by_main), by_main | owned),
+        (vec![], vec![SCOPED_EXISTING], false, Some(0), owned),
+        (vec![SCOPED_RULE], vec![], false, None, premise),
+        (vec![SCOPED_RULE], vec![SCOPED_EXISTING], false, None, premise),
+        // One element needs the premise beside one that the main file admits.
+        (vec![SCOPED_RULE, SCOPED_STAYER], vec![], true, None, by_main | premise),
+    ] {
+        let elems = |of: &[u64], name: u8| -> Vec<_> {
+            of.iter().map(|&s| elem(s, &[name, s as u8])).collect()
+        };
+        let unit = |digest, elems| {
+            let site = RelaxedSite { main, ..set_site(false, 1, false, elems) };
+            relaxed_unit(GroupClass::Declared, 1, digest, b"same", vec![site])
+        };
+        let pre_r = [unit(0x10, elems(&lost, b'l'))];
+        let post_r = [unit(0x11, elems(&gained, b'g'))];
+        for (world, want) in [(false, open), (true, Some(closed))] {
+            let context = RelaxedContext {
+                pre: &pre_r,
+                post: &post_r,
+                has_namespace_rule: true,
+                pre_alternates: &[],
+                namespace_rule_used: true,
+                closed_world: world,
+                claim_holds: &|_| false,
+                pre_attempts: &[],
+                post_attempts: &[],
+            };
+            let cmp =
+                compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&context))
+                    .unwrap();
+            let flags = cmp.accepted.first().map(|a| a.changed[0].flags);
+            let what = format!("lost {lost:?} gained {gained:?} main {main}");
+            assert_eq!(flags, want.map(|w| CHANGED_EXPOSED | w), "{what}");
+            assert_eq!(cmp.findings.is_empty(), want.is_some(), "{what}");
         }
     }
 }
@@ -1020,7 +1086,7 @@ fn step_2r_refuses_keyless_differing_element() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1062,7 +1128,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1121,6 +1187,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         main: false,
         marks: Vec::new(),
+        source: slip_model::relaxed::SiteSource::default(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
@@ -1169,7 +1236,7 @@ fn step_2r_kills_m6_class_mismatch() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1203,7 +1270,7 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1251,7 +1318,7 @@ fn wp285_string_marks_are_a_sequence_without_a_namespace_rule() {
             has_namespace_rule: false,
             pre_alternates: &[],
             namespace_rule_used: false,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &holds,
             pre_attempts: &[],
             post_attempts: &[],
@@ -1299,7 +1366,7 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: false,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1368,7 +1435,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
             has_namespace_rule: true,
             pre_alternates: &[],
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &holds,
             pre_attempts: &[],
             post_attempts: &[],
@@ -1386,7 +1453,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1442,7 +1509,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1610,6 +1677,7 @@ fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
         strings,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
+        uninstantiated: Vec::new(),
     }
 }
 
@@ -1759,6 +1827,7 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
         name: "acme::pat".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x21),
         pattern: pat_digest,
         changed: vec![
@@ -1853,6 +1922,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         key: d(0x42),
         file: b"/src/pat.h".to_vec(),
         name: "acme::three_sites".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x98),
         pattern: d(0x99),
         changed: vec![
@@ -1991,6 +2061,7 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
         key: d(0x10),
         file: b"/src/hdr.h".to_vec(),
         name: "acme::pat".to_owned(),
+        uninstantiated: Vec::new(),
         relaxed: d(0x76),
         pattern: d(0x77),
         changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
@@ -2048,6 +2119,7 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
             key: Digest(key_bytes),
             file: format!("/src/hdr_{i:03}.h").into_bytes(),
             name: format!("acme::pat_{i:03}"),
+            uninstantiated: Vec::new(),
             relaxed: Digest(pat_bytes),
             pattern: Digest(pat_bytes),
             changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
@@ -2107,6 +2179,7 @@ fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
             key: Digest(key_bytes),
             file: b"/src/hdr.h".to_vec(),
             name: name.to_owned(),
+            uninstantiated: Vec::new(),
             relaxed: Digest(pat_bytes),
             pattern: Digest(pat_bytes),
             changed: vec![
@@ -2299,7 +2372,7 @@ fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
         assert_eq!(rep.strings_changed(), 1);
         let a = rep.acceptance();
         assert_eq!(a.run, Tier::ByOutcome, "{}", a.tier_line());
-        assert_eq!(a.counts(), [0, 1, 0]);
+        assert_eq!(a.counts(), [0, 1, 0, 0]);
         assert_eq!(a.observers[0].tier, Tier::ByOutcome);
         assert_eq!(a.observers[0].reasons, vec![Reason::StringsChanged { n: 2 }]);
         assert!(a.reasons.is_empty(), "{:?}", a.reasons);
@@ -2473,7 +2546,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             has_namespace_rule: true,
             pre_alternates: &[],
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &|_| false,
             pre_attempts: &feeds,
             post_attempts: &[],
@@ -2514,11 +2587,6 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
             vec![first, string_site(payload, vec![8])],
         )]
     };
-    let files = slip_model::transform::Ownership {
-        owned: vec![b"/a.h".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
     let compare_in = |closed_world, a, b, held| {
         let ru_pre = pair(a, 0x10, b"before");
         let ru_post = pair(b, 0x11, b"after");
@@ -2537,10 +2605,10 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
     };
     let never = SiteKind::UnwitnessedString;
     let witnessed = SiteKind::DeferredString;
-    let compare = |a, b, held| compare_in(None, a, b, held);
+    let compare = |a, b, held| compare_in(false, a, b, held);
     // The deferred site is recorded for the run's witness fold (§9.3), the
     // site beside it, which its own stream decays, only counted.
-    for (premise, owned) in [(None, 0), (Some(&files), CHANGED_OWNED)] {
+    for (premise, owned) in [(false, 0), (true, CHANGED_OWNED)] {
         for (kind, rows) in [(never, 0), (witnessed, 1)] {
             let ok = compare_in(premise, kind, kind, true);
             assert_eq!(ok.accepted[0].strings, 2);

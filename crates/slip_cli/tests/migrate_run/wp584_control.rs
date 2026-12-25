@@ -640,13 +640,16 @@ const CALL: &str = "namespace legacy { template <class T> int call(T x) { return
 const LATER: &str = "namespace legacy { inline int f(A) { return 9; } }\n";
 const STAY: &str = "stay legacy::call\nstay legacy::A\n";
 
-fn lookup(rounds: u64, name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
-    let main = format!(
+fn lookups(parts: &[&str]) -> String {
+    format!(
         "#include \"dep/dep.h\"\n{TYPE}{}int main() {{ return legacy::call(legacy::A{{}}); }}\n",
         parts.concat()
-    );
+    )
+}
+
+fn lookup(rounds: u64, name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
     let tag = format!("wp584-lookup-{name}");
-    migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], policy, JUDGED, None)
+    migrate_within(rounds, &tag, &lookups(parts), &[("dep/dep.h", dep)], policy, JUDGED, None)
 }
 
 /// The first answer of such a run. In the end every mover of the file stays.
@@ -682,22 +685,12 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
 }
 
-/// A STATED LIMIT, not wanted behaviour. Both programs have a right image,
-/// which returns 9 as they do. It needs a `using` declaration that lets the
-/// kept call find the moved template. The ladder loop adds one as a repair.
-/// The control only chooses among the steps of the sites, and has none here.
+/// A STATED LIMIT, not wanted behaviour. The program has a right image, which
+/// returns 9 as it does. It needs a `using` declaration that lets the kept
+/// call find the moved template. The ladder loop adds one as a repair. The
+/// control only chooses among the steps of the sites, and has none here.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
-    let run = lost_lookup(
-        "type-moves",
-        &[GENERIC, CALL, LATER],
-        "",
-        "stay legacy::call\n",
-        "finding: Changed: all of m.cpp: legacy::A; legacy::f; legacy::f(legacy::A)",
-    );
-    let left = first_rows(&run);
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
     let run = lost_lookup(
         "earlier",
         &[GENERIC, LATER, CALL],
@@ -708,6 +701,43 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
+}
+
+/// The kept template no longer finds the generic one by itself. Its only call
+/// finds both by the argument, which moves too, and selects the same one: 9
+/// before and after. The open world cannot know that no other call is there.
+#[test]
+fn wp730_a_kept_call_is_judged_by_its_instantiations_in_the_closed_world() {
+    let parts = [GENERIC, CALL, LATER];
+    let run = lookup(40, "type-moves", &parts, "", "stay legacy::call\n");
+    assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+    assert!(run.patch.contains("+int main() { return legacy::call(acme::A{}); }"), "{}", run.patch);
+    assert_eq!(run.code, 9);
+    let (src, image) = (run.root.join("src"), run.root.join("image"));
+    skipped_includes::image_tree(&src, &run.root.join("vfs.json"), &image);
+    for tree in [src, image] {
+        let values = template_lookups::values(&run.root, &tree, &["m.cpp"], "c++23");
+        assert!(values.iter().all(|v| *v == 9), "{values:?}");
+    }
+
+    let open = [JUDGED, &["--open-world"]].concat();
+    let stays = "finding: Changed: all of m.cpp: legacy::A; legacy::f; legacy::f(legacy::A)";
+    let then = Then { stop: "base_verified", stays: &[stays], value: 9 };
+    let run = first_answer("c++23", &then, self::parts, |rounds, mark| {
+        let tag = format!("wp584-lookup-type-moves-open-{mark}");
+        let main = lookups(&parts);
+        migrate_within(
+            rounds,
+            &tag,
+            &main,
+            &[("dep/dep.h", "")],
+            "stay legacy::call\n",
+            &open,
+            None,
+        )
+    });
+    let left = first_rows(&run);
+    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
 }
 
 /// The type moves together with its overload, and the kept call still

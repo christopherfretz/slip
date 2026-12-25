@@ -538,7 +538,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         post: &post_out.relaxed,
         has_namespace_rule: has_ns_rule,
         namespace_rule_used: ns_used,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &claim_holds,
         pre_attempts: &[],
         post_attempts: &[],
@@ -1982,6 +1982,63 @@ fn s6_2_s6_exclusions_lambda_requires_and_generic_lambda_unevaluated() {
         );
         assert!(res_u.accepted().is_empty(), "S6 ({label}) must NOT be accepted");
         assert!(res_u.post_out.relaxed.is_empty(), "S6 ({label}) must emit NO site");
+    }
+}
+
+/// A dependent range-for has the sites of its operators where the front end's
+/// rows of the statement are whole (WP-730). They are not for a range whose
+/// `begin` is a data member with a call operator, and an unevaluated operand
+/// of a generic lambda has no site (S6): both stay strict. C++20.
+#[test]
+fn wp730_a_range_for_with_incomplete_rows_or_in_an_s6_place_has_no_site() {
+    let dep_h = r"
+        namespace other {
+            struct It {
+                const int *p;
+                bool operator!=(It b) const { return p != b.p; }
+                It &operator++() { ++p; return *this; }
+                int operator*() const { return *p; }
+            };
+            struct Members {
+                int a[2] = {1, 2};
+                It begin() const { return {a}; }
+                It end() const { return {a + 2}; }
+            };
+            struct Fn { const int *p; It operator()() const { return {p}; } };
+            struct Callables { int a[2] = {1, 2}; Fn begin{a}; Fn end{a + 2}; };
+        }
+        namespace legacy { struct Z {}; bool operator!=(Z, Z); }
+    ";
+    let sum = "{ int s = 0; for (int v : r) s += v; return s; }";
+    let plain = format!("template <class T> int sum(const T &r) {sum}");
+    let unevaluated = format!(
+        "inline constexpr auto sum = [](const auto &q) {{
+            return sizeof([](const auto &r) {sum}(q)); }};"
+    );
+    for (label, template, range, sites) in [
+        ("members", &plain, "Members", 4),
+        ("callables", &plain, "Callables", 0),
+        ("unevaluated", &unevaluated, "Members", 0),
+    ] {
+        let image = |ns: &str| {
+            format!(
+                "#include \"dep.h\"\nnamespace {ns} {{ {template}
+                 int use() {{ return sum(other::{range}()); }} }}"
+            )
+        };
+        let (pre, post) = (image("legacy"), image("acme"));
+        let res = run_pair(&PairSpec {
+            pre_files: &[("dep.h", dep_h), ("main.cpp", &pre)],
+            post_files: &[("dep.h", dep_h), ("main.cpp", &post)],
+            read_only_files: &["dep.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        for (side, out) in [("before", &res.pre_out), ("after", &res.post_out)] {
+            let found: usize = out.relaxed.iter().map(|u| u.sites.len()).sum();
+            assert_eq!(found, sites, "{label}, {side}: {:?}", out.relaxed);
+        }
+        assert!(!res.findings().is_empty() || sites > 0, "{label}");
     }
 }
 
