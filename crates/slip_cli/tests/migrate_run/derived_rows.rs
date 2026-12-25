@@ -1122,3 +1122,13 @@ fn an_operand_found_by_argument_dependent_lookup_rejects() {
         if p.name.contains("_same_") { moved(p) } else { kept(p) }
     });
 }
+
+/// The programs of the two lists (WP-800) that `local_places.txt` lacks.
+#[test]
+fn zz_the_listed_programs() {
+    for standard in ["17", "20", "23"] {
+        let mut programs = programs(include_str!("derived_rows/zz_list.txt"));
+        programs.retain(|p| p.name.ends_with(standard) || p.name.starts_with("control_"));
+        check_with(&format!("zz-list-{standard}"), &programs, &programs, moved);
+    }
+}
