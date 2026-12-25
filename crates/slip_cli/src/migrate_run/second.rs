@@ -646,6 +646,9 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use slip_exec::store::Access;
+    use slip_model::{Command, FileRef, Language, Origin};
+
     use super::*;
 
     /// An answer: `equal`, `no compiler`, or a refusal.
@@ -654,6 +657,42 @@ pub(super) mod tests {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+        }
+    }
+
+    fn observer() -> Observer {
+        let argv = [&b"c++"[..], b"a.cpp"].map(<[u8]>::to_vec).into();
+        Observer {
+            id: Digest([3; 32]),
+            command: Command { directory: b"/".to_vec(), argv, env: Vec::new() },
+            language: Language::Cxx,
+            main: FileRef { path: b"/a.cpp".to_vec(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        }
+    }
+
+    /// WP-713 §4: texts are proven by a shard. Without it nothing is said of
+    /// them, and one that cannot be read is no shard without texts.
+    #[test]
+    fn wp713_a_shard_that_is_not_there_is_an_error_that_names_it() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp713-no-shard").unwrap();
+        let store = Store::open(&dir.join("store"), Access::Shared).unwrap();
+        let observer = observer();
+        let plan = Digest([1; 32]);
+        let read = |bytes: Option<&[u8]>| {
+            let path = store.shard_path(&plan, Phase::Verify, 7, &observer.id);
+            if let Some(bytes) = bytes {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            }
+            shard(&store, (&plan, Phase::Verify, 7), &observer).unwrap_err()
+        };
+        let at = format!("the Verify shard of {} in round 7: ", observer.id);
+        assert_eq!(read(None), format!("{at}there is none"));
+        for bytes in [&b""[..], b"no shard"] {
+            let why = read(Some(bytes));
+            assert!(why.starts_with(&at) && why.len() > at.len(), "{why}");
         }
     }
 
