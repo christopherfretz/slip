@@ -382,6 +382,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -409,6 +410,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };

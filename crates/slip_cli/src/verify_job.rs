@@ -3608,6 +3608,7 @@ mod tests {
                 declared: Declared::none(),
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
+                symbols: false,
                 limit: 64,
                 locate: 16,
             };
@@ -3685,6 +3686,7 @@ mod tests {
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,
             image: Image::overlay(id, overlay.into()),
+            symbols: false,
             limit: 1,
             locate: 1,
         };
