@@ -220,7 +220,12 @@ fn a_block_scope_declaration_that_names_another_entity_is_rejected() {
         sites.insert(name.clone(), ends);
     }
     assert_eq!(changed, names.iter().map(String::as_str).collect());
-    let made = |n: &&str| n.ends_with("_instantiated") || n.ends_with("_called");
+    // A directive and an alias have a unit beside the pattern alone (WP-613).
+    let made = |n: &&str| {
+        (n.ends_with("_instantiated") || n.ends_with("_called"))
+            && !n.starts_with("directive_")
+            && !n.starts_with("alias_")
+    };
     assert_eq!(instances, changed.iter().copied().filter(made).collect());
     // The finding stands at the declaration and says what it names.
     for (kind, _, member) in KINDS {
@@ -249,7 +254,10 @@ fn a_block_scope_declaration_that_names_the_moved_entity_is_accepted() {
 #[test]
 fn the_order_of_block_scope_directives_and_an_inline_child_are_compared() {
     let pre = around("using namespace llvm::sys; using namespace llvm::w;");
-    let changed = [("changed", "llvm::w::g()")];
+    let changed = [
+        ("changed", "llvm::w::g()::<using_directive 0>"),
+        ("changed", "llvm::w::g()::<using_directive 1>"),
+    ];
     let post = moved("using namespace llvm::w; using namespace llvm::msys;");
     rejected("swapped", MOVES, &pre, &post, &changed);
     accepted(
@@ -263,15 +271,15 @@ fn the_order_of_block_scope_directives_and_an_inline_child_are_compared() {
         |text: String| text.replacen("int f();", "int f(); inline namespace v1 { int i(); }", 1);
     let pre = inline(around("using namespace llvm::sys;"));
     let post = inline(moved("using namespace llvm::msys::v1;"));
-    rejected("inline-child", MOVES, &pre, &post, &changed);
+    rejected("inline-child", MOVES, &pre, &post, &changed[..1]);
     let pre = inline(around("using namespace llvm::sys::v1;"));
     accepted("inline-same", MOVES, &pre, &post);
 }
 
-/// A `using enum` does not make a templated function indeterminate, so a
-/// declaration beside it is the function's, with no unit of its own.
+/// A `using enum` does not make a templated function indeterminate, so what the
+/// directive beside it names is the one finding.
 #[test]
-fn a_block_scope_declaration_beside_a_using_enum_in_a_template_is_the_functions() {
+fn a_block_scope_declaration_beside_a_using_enum_in_a_template_is_the_one_finding() {
     let program = |at: &str, named: &str| {
         format!(
             "namespace llvm {{ namespace {at} {{ {MEMBERS} }} namespace w {{ \
@@ -282,7 +290,7 @@ fn a_block_scope_declaration_beside_a_using_enum_in_a_template_is_the_functions(
     let pre = program("sys", "sys");
     for standard in ["c++20", "c++23"] {
         let of = In { standard, ..CXX20 };
-        let changed = [("changed", "template <class> void llvm::w::g()")];
+        let changed = [("changed", "template <class> void llvm::w::g()::<using_directive 0>")];
         of.rejected("beside-enum", MOVES, &pre, &program("msys", "msys"), &changed);
         of.accepted("beside-enum-right", MOVES, &pre, &program("msys", "llvm::msys"));
     }
@@ -312,7 +320,11 @@ fn a_block_scope_directive_through_an_alias_names_the_namespace() {
         for (kind, text) in [("directive", "using namespace A;"), ("alias", "namespace B = A;")] {
             let only =
                 |t: &str| t.replace("using namespace A; namespace B = A; namespace C = B;", text);
-            let changed = [("changed", "A"), ("changed", "llvm::w::g()")];
+            let unit = format!(
+                "llvm::w::g()::<{}>",
+                if kind == "alias" { "namespace_alias 0" } else { "using_directive 0" }
+            );
+            let changed = [("changed", "A"), ("changed", unit.as_str())];
             of.rejected(
                 &format!("alias-retargeted-{kind}"),
                 MOVES,
@@ -383,7 +395,8 @@ fn a_directive_that_becomes_an_alias_is_rejected() {
     for standard in ["c++20", "c++23"] {
         let of = In { standard, ..CXX20 };
         assert_eq!([&pre, &post].map(|t| of.value("kind", t)), [7, 50]);
-        of.rejected("kind", MOVES, &pre, &post, &[("changed", "g()"), PICKED]);
+        let nominee = ("changed", "g()::<using_directive 1>");
+        of.rejected("kind", MOVES, &pre, &post, &[nominee, PICKED]);
     }
     // In either direction and without a rule, with nothing found through it.
     for (tag, function, name) in [
@@ -400,8 +413,10 @@ fn a_directive_that_becomes_an_alias_is_rejected() {
         for standard in STANDARDS {
             let of = In { standard, ..CXX20 };
             let tag = format!("kind-{tag}");
-            of.rejected(&tag, "", &directive, &alias, &[("changed", name)]);
-            of.rejected(&format!("{tag}-back"), "", &alias, &directive, &[("changed", name)]);
+            let [directive_at, alias_at] =
+                ["using_directive", "namespace_alias"].map(|kind| format!("{name}::<{kind} 0>"));
+            of.rejected(&tag, "", &directive, &alias, &[("changed", &directive_at)]);
+            of.rejected(&format!("{tag}-back"), "", &alias, &directive, &[("changed", &alias_at)]);
         }
     }
 }
@@ -730,7 +745,9 @@ fn a_block_scope_directive_may_name_either_half_of_a_split_namespace() {
             accepted(&tag, rule, &pre, &program(true, &function(half)));
         }
         let tag = format!("split-{kind}-other");
-        rejected(&tag, rule, &pre, &program(true, &function("other")), &[("changed", "g()")]);
+        let part = if kind == "alias" { "namespace_alias" } else { "using_directive" };
+        let nominee = format!("g()::<{part} 0>");
+        rejected(&tag, rule, &pre, &program(true, &function("other")), &[("changed", &nominee)]);
     }
 }
 
@@ -753,8 +770,8 @@ fn images(lexical: bool, head: &str, inner: &str, call: &str) -> [String; 3] {
 }
 
 /// `operator==` of a defaulted comparison is found through the directive
-/// alone. Its function is `changed`, and so is the unit of the comparison's
-/// body. The wrong image returns 50, the right one 7.
+/// alone. The unit of what the directive names is `changed`, and so is that of
+/// the comparison's body. The wrong image returns 50, the right one 7.
 #[test]
 fn a_directive_that_rebinds_a_defaulted_comparison_is_rejected() {
     let head = "struct E { int v; }; namespace llvm { namespace @ { \
@@ -779,7 +796,8 @@ fn a_directive_that_rebinds_a_defaulted_comparison_is_rejected() {
             let w = if lexical { "llvm::w" } else { "w" };
             let unit = format!("{w}::{unit}");
             let picked = format!("{unit}{}", picked.replace('%', &unit));
-            let rows = [("changed", unit.as_str()), ("derived_changed", &picked)];
+            let nominee = format!("{unit}::<using_directive 0>");
+            let rows = [("changed", nominee.as_str()), ("derived_changed", &picked)];
             let report = rejected(&tag, MOVES, &pre, &wrong, &rows);
             names(&report, &tag, ["llvm::sys", &format!("{w}::msys")]);
             accepted(&format!("{tag}-right"), MOVES, &pre, &right);
@@ -806,7 +824,8 @@ fn a_directive_that_names_another_namespace_is_rejected_with_nothing_found_throu
         let tag = format!("nominee-{lexical}");
         let [pre, wrong, right] = images(lexical, head, inner, "g()");
         let w = if lexical { "llvm::w" } else { "w" };
-        let report = rejected(&tag, MOVES, &pre, &wrong, &[("changed", &format!("{w}::g()"))]);
+        let nominee = format!("{w}::g()::<using_directive 0>");
+        let report = rejected(&tag, MOVES, &pre, &wrong, &[("changed", &nominee)]);
         names(&report, &tag, ["llvm::sys", &format!("{w}::msys")]);
         accepted(&format!("{tag}-right"), MOVES, &pre, &right);
     }
@@ -1051,7 +1070,7 @@ fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
             "array-beside-enum",
             1,
             "enum class Z { z }; template<class T> void g(int n) { int a[n]; using enum Z; # }",
-            ("using namespace @;", "using_directive 1"),
+            ("using namespace @;", "using_directive 0"),
             "template <class> void llvm::w::g(int)",
         ),
         ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); # }", directive, "llvm::w::g(int)"),
@@ -1109,7 +1128,8 @@ fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
 
 /// What an instantiation made of a declaration has no unit of its own where
 /// the unit of the pattern holds the text: neither in a derived function nor
-/// for a closure in a type.
+/// for a closure in a type. The body's copy has a finding of its own for the
+/// array, and the closure's has none (WP-613).
 #[test]
 fn a_block_scope_declaration_an_instantiation_made_is_compared_in_the_pattern() {
     let closure = "template<class T> void g() { using TT = decltype([] { # }); } \
@@ -1134,7 +1154,8 @@ fn a_block_scope_declaration_an_instantiation_made_is_compared_in_the_pattern() 
                 of.image(&tag, MOVES, &program("sys", "sys"), &program("msys", "msys"));
             assert_eq!(definite(&result), [("changed", &*nominee(pattern))], "{tag}: {result:?}");
             let of_instance = |(_, name): &&(String, String)| name.starts_with(instance);
-            assert!(result.findings.iter().any(|f| of_instance(&f)), "{tag}: {result:?}");
+            let found = result.findings.iter().any(|f| of_instance(&f));
+            assert_eq!(found, tag == "instance-used", "{tag}: {result:?}");
             assert!(
                 result.findings.iter().all(|(_, name)| *name != nominee(instance)),
                 "{tag}: {result:?}"
@@ -1216,8 +1237,8 @@ fn an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only()
 /// An array bound that is no constant expression makes its function
 /// indeterminate (`digest-kinds.md`, `VariableArray`), so verify accepts not
 /// even the right image. In the wrong one `operator+` is another, the bound is
-/// a constant and the function is determinate: the finding its directive had
-/// of its own before is `removed`.
+/// a constant and the function is determinate. What its directive names is a
+/// unit in both images, and `changed`.
 #[test]
 fn a_directive_that_rebinds_an_array_bound_is_rejected() {
     let head = "enum U { u0, u1 }; namespace llvm { namespace @ { \
@@ -1230,11 +1251,11 @@ fn a_directive_that_rebinds_an_array_bound_is_rejected() {
         let g = if lexical { "llvm::w::g()" } else { "w::g()" };
         let (nominee, operands) = (format!("{g}::<using_directive 0>"), format!("{g}::<operands>"));
         let same = [("indeterminate", g), ("derived_indeterminate", operands.as_str())];
-        let gone = [("removed", nominee.as_str()), same[0], same[1]];
+        let another = [("changed", nominee.as_str()), same[0], same[1]];
         for standard in STANDARDS {
             let of = In { standard, ..CXX20 };
             assert_eq!([&pre, &wrong, &right].map(|t| of.value(&tag, t)), [7, 50, 7], "{tag}");
-            of.rejected(&format!("{tag}-wrong"), MOVES, &pre, &wrong, &gone);
+            of.rejected(&format!("{tag}-wrong"), MOVES, &pre, &wrong, &another);
             let (result, _) = of.image(&format!("{tag}-right"), MOVES, &pre, &right);
             assert_eq!(result.states, ["indeterminate_only", "mismatch"], "{tag}: {result:?}");
             only(&tag, &result, &same);
