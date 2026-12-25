@@ -26,7 +26,7 @@ pub(super) struct Compiler {
     pub build: Box<dyn Fn() -> std::process::Command>,
 }
 
-fn clang() -> Compiler {
+pub(super) fn clang() -> Compiler {
     let path = oracle::oracle().as_command_word().to_owned();
     Compiler { name: "clang", path, build: Box::new(|| oracle::oracle().link()) }
 }
@@ -565,20 +565,20 @@ int main() { return legacy::k(); }
     }
 }
 
-const RIGHT: &str = "namespace legacy { struct E { int v; }; }
+pub(super) const RIGHT: &str = "namespace legacy { struct E { int v; }; }
 int main() { return legacy::E{7}.v; }
 ";
 
 /// What a run left behind: its exit code, output, patch and summary.
-struct Left {
-    code: i32,
-    said: String,
-    patch: String,
-    summary: Option<Value>,
+pub(super) struct Left {
+    pub code: i32,
+    pub said: String,
+    pub patch: String,
+    pub summary: Option<Value>,
 }
 
 impl Left {
-    fn summary(&self) -> &Value {
+    pub fn summary(&self) -> &Value {
         self.summary.as_ref().unwrap_or_else(|| panic!("no summary: {}", self.said))
     }
 }

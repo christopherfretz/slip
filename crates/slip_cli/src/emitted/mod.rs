@@ -9,7 +9,7 @@ mod names;
 mod tree;
 
 pub(crate) use compare::Changed;
-pub(crate) use judge::{Answer, Compilers, Judge, Reader, Same};
+pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
 pub(crate) use names::{Entity, Moved};
 
 #[cfg(test)]

@@ -50,7 +50,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
-               [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]…
+               [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--allow-not-asked <as written>]…
                [--publish-unconfirmed <reader>]…
                [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
@@ -121,7 +121,7 @@ pub struct Options {
     /// Forward `--judged-control`; sets `site_ladders` too.
     pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
-    /// Forwarded: `--compiler`, `--allow-not-compiled` and
+    /// Forwarded: `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and
     /// `--publish-unconfirmed` with their values.
     pub compilers: Vec<String>,
     pub passes: Option<u64>,
@@ -555,7 +555,10 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
-            "--compiler" | "--allow-not-compiled" | "--publish-unconfirmed" => {
+            "--compiler"
+            | "--allow-not-compiled"
+            | "--allow-not-asked"
+            | "--publish-unconfirmed" => {
                 compilers.extend([arg.clone(), value()?]);
             }
             "--max-rounds" if max_rounds.is_none() => {
@@ -1338,7 +1341,9 @@ fn execute_run(
     let given = |option: &str| opts.compilers.iter().any(|a| a == option);
     let excepted = match m_out.status.code() {
         Some(4) if given("--allow-not-compiled") => Some("not_compiled"),
-        Some(5) if given("--publish-unconfirmed") => Some("not_confirmed"),
+        Some(5) if given("--publish-unconfirmed") || given("--allow-not-asked") => {
+            Some("not_confirmed")
+        }
         _ => None,
     };
     if !matches!(m_out.status.code(), Some(0 | 1)) && excepted.is_none() {

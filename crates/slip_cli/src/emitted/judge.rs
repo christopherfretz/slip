@@ -15,10 +15,10 @@ use slip_exec::jobserver::Pool;
 use slip_exec::process::{self, Child, GroupSampler, Io, Limits, SAMPLE_INTERVAL};
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
-use slip_model::{Digest, Observer};
+use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
-use super::build::{Builder, Compiler, OfImage, find_program, library};
+use super::build::{Builder, Compiler, OfImage, Side, find_program, library};
 use super::compare::{Changed, Comparison, Verdict, compare};
 use super::names::Moved;
 use super::tree::Tree;
@@ -30,12 +30,35 @@ pub(crate) struct Compilers {
     pub named: BTreeMap<Vec<u8>, PathBuf>,
     /// `--allow-not-compiled=<compiler>`, as written.
     pub not_compiled: BTreeSet<Vec<u8>>,
+    /// `--allow-not-asked=<compiler>`, as written: its commands that the
+    /// front end does not take need not say what they read.
+    pub not_asked: BTreeSet<Vec<u8>>,
 }
 
 /// Gives the entity map of a command. The files are those that its compiler
 /// read and the front end did not.
 pub(crate) type Map<'a> =
     dyn Fn(&Observer, &BTreeSet<PathBuf>) -> Result<Moved, String> + Sync + 'a;
+
+/// A command of the database that the front end does not take.
+#[derive(Clone, Debug)]
+pub(crate) struct Outside {
+    /// Its main file, by its real path if it is there.
+    pub main: Vec<u8>,
+    /// Without what only launches the compiler. An error is why the entry of
+    /// the database has no command.
+    pub command: Result<Command, String>,
+}
+
+/// What the compiler of an [`Outside`] says that it reads of the source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Reads(BTreeSet<PathBuf>),
+    /// It is not on the machine, as the command line allows.
+    NotCompiled,
+    /// It does not say it, and why.
+    Silent(String),
+}
 
 /// One reader of an image.
 #[derive(Debug)]
@@ -130,10 +153,89 @@ type ReadList = Result<Option<Arc<BTreeSet<PathBuf>>>, String>;
 type Named = (Vec<u8>, Option<PathBuf>);
 
 fn named(observer: &Observer) -> Named {
-    let argv0 = observer.command.argv.first().cloned().unwrap_or_default();
+    named_by(&observer.command)
+}
+
+fn named_by(command: &Command) -> Named {
+    let argv0 = command.argv.first().cloned().unwrap_or_default();
     let relative = argv0.contains(&b'/') && !argv0.starts_with(b"/");
-    let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
+    let directory = Path::new(OsStr::from_bytes(&command.directory));
     (argv0, relative.then(|| directory.to_owned()))
+}
+
+/// Looks up the programs of `commands`. An error is what the user has to
+/// decide before the run is worth its time.
+fn look_up<'a>(
+    all: impl Iterator<Item = &'a Command>,
+    options: &Compilers,
+    say: &mut dyn FnMut(&str),
+) -> Result<BTreeMap<Named, Found>, String> {
+    let mut commands: BTreeMap<Named, u64> = BTreeMap::new();
+    for command in all {
+        *commands.entry(named_by(command)).or_default() += 1;
+    }
+    for given in options.named.keys().chain(&options.not_compiled) {
+        if !commands.keys().any(|(argv0, _)| argv0 == given) {
+            return Err(format!("no command names the compiler `{}`", shown(given)));
+        }
+    }
+    let mut compilers = BTreeMap::new();
+    let mut missing = Vec::new();
+    for (name, commands) in commands {
+        let written = shown(&name.0);
+        let own = find_program(
+            OsStr::from_bytes(&name.0),
+            name.1.as_deref().unwrap_or_else(|| Path::new("/")),
+        );
+        let allowed = options.not_compiled.contains(&name.0);
+        let found = match (options.named.get(&name.0), own) {
+            (Some(other), own) => {
+                let other = Compiler::ask(other.clone())?;
+                say(&format!(
+                    "`{written}` is run as {} ({})",
+                    other.program.display(),
+                    other.version
+                ));
+                if let Some(own) = own.and_then(|own| Compiler::ask(own).ok()) {
+                    say(&format!("{} is {}", own.program.display(), own.version));
+                    if own.major() != other.major() && !allowed {
+                        return Err(format!(
+                            "`--compiler {written}={}`: another major version than {} \
+                             ({} and {}); `--allow-not-compiled={written}` takes it",
+                            other.program.display(),
+                            own.program.display(),
+                            other.version,
+                            own.version
+                        ));
+                    }
+                }
+                Found::Here(other)
+            }
+            (None, own) => match own.map(Compiler::ask) {
+                Some(Ok(own)) => Found::Here(own),
+                _ if allowed => Found::Missing,
+                Some(Err(why)) => return Err(why),
+                None => {
+                    missing.push(format!("`{written}` ({commands} commands)"));
+                    Found::Missing
+                }
+            },
+        };
+        if allowed && matches!(found, Found::Missing) {
+            say(&format!("NOT COMPILED: {commands} commands, {written}"));
+        }
+        compilers.insert(name, found);
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "no compiler on this machine for {}: an image is published only when what the \
+             compiler of each command emits is the same. `--compiler <as written>=<path>` \
+             names the same compiler at another place; `--allow-not-compiled=<as written>` \
+             publishes without the comparison for the commands of one compiler",
+            missing.join(", ")
+        ));
+    }
+    Ok(compilers)
 }
 
 fn shown(bytes: &[u8]) -> String {
@@ -196,9 +298,7 @@ pub(super) fn tells_apart(filter: &Path) -> Result<(), String> {
 const FIRST_PEAK: u64 = 512 << 20;
 
 impl Judge {
-    /// Looks up the compiler of every command. An error is what the user has
-    /// to decide before the run is worth its time. `say` gets the lines
-    /// about programs the command line speaks of.
+    #[cfg(test)]
     pub fn new(
         dir: PathBuf,
         observers: &[Observer],
@@ -208,74 +308,28 @@ impl Judge {
         budget: u64,
         say: &mut dyn FnMut(&str),
     ) -> Result<Self, String> {
+        Self::with(dir, (observers, &[]), options, pool, limits, budget, say)
+    }
+
+    /// Looks up the compiler of every command, also of those that the front
+    /// end does not take. An error is what the user has to decide before the
+    /// run is worth its time. `say` gets the lines about programs the command
+    /// line speaks of.
+    pub fn with(
+        dir: PathBuf,
+        (observers, outside): (&[Observer], &[Outside]),
+        options: &Compilers,
+        pool: Pool,
+        limits: Limits,
+        budget: u64,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<Self, String> {
         let filter = find_program(OsStr::new(FILTER), Path::new("/"))
             .ok_or_else(|| format!("the comparison of what is emitted needs `{FILTER}`"))?;
         tells_apart(&filter)?;
-        let mut commands: BTreeMap<Named, u64> = BTreeMap::new();
-        for observer in observers {
-            *commands.entry(named(observer)).or_default() += 1;
-        }
-        for given in options.named.keys().chain(&options.not_compiled) {
-            if !commands.keys().any(|(argv0, _)| argv0 == given) {
-                return Err(format!("no command names the compiler `{}`", shown(given)));
-            }
-        }
-        let mut compilers = BTreeMap::new();
-        let mut missing = Vec::new();
-        for (name, commands) in commands {
-            let written = shown(&name.0);
-            let own = find_program(
-                OsStr::from_bytes(&name.0),
-                name.1.as_deref().unwrap_or_else(|| Path::new("/")),
-            );
-            let allowed = options.not_compiled.contains(&name.0);
-            let found = match (options.named.get(&name.0), own) {
-                (Some(other), own) => {
-                    let other = Compiler::ask(other.clone())?;
-                    say(&format!(
-                        "`{written}` is run as {} ({})",
-                        other.program.display(),
-                        other.version
-                    ));
-                    if let Some(own) = own.and_then(|own| Compiler::ask(own).ok()) {
-                        say(&format!("{} is {}", own.program.display(), own.version));
-                        if own.major() != other.major() && !allowed {
-                            return Err(format!(
-                                "`--compiler {written}={}`: another major version than {} \
-                                 ({} and {}); `--allow-not-compiled={written}` takes it",
-                                other.program.display(),
-                                own.program.display(),
-                                other.version,
-                                own.version
-                            ));
-                        }
-                    }
-                    Found::Here(other)
-                }
-                (None, own) => match own.map(Compiler::ask) {
-                    Some(Ok(own)) => Found::Here(own),
-                    _ if allowed => Found::Missing,
-                    Some(Err(why)) => return Err(why),
-                    None => {
-                        missing.push(format!("`{written}` ({commands} commands)"));
-                        Found::Missing
-                    }
-                },
-            };
-            if allowed && matches!(found, Found::Missing) {
-                say(&format!("NOT COMPILED: {commands} commands, {written}"));
-            }
-            compilers.insert(name, found);
-        }
-        if !missing.is_empty() {
-            return Err(format!(
-                "no compiler on this machine for {}: an image is published only when what the \
-                 compiler of each command emits is the same. `--compiler <as written>=<path>` \
-                 names the same compiler at another place; `--allow-not-compiled=<as written>` \
-                 publishes without the comparison for the commands of one compiler",
-                missing.join(", ")
-            ));
-        }
+        let commands = observers.iter().map(|observer| &observer.command);
+        let outside = outside.iter().filter_map(|entry| entry.command.as_ref().ok());
+        let compilers = look_up(commands.chain(outside), options, say)?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
         Ok(Self { dir, builder, compilers, pool, budget, filter, lists: Mutex::default() })
@@ -296,6 +350,31 @@ impl Judge {
         let mut lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
         lists.insert(observer.id, list.clone());
         list
+    }
+
+    /// Asks the compiler of each of `outside` once which files of the source
+    /// it reads, and says how many processes that took.
+    pub fn ask(&self, outside: &[Outside]) -> (Vec<Asked>, u64) {
+        let runs = AtomicU64::new(0);
+        let answers = Mutex::new(BTreeMap::new());
+        let items: Vec<_> = outside.iter().enumerate().collect();
+        self.each(&items, |(at, entry), _| {
+            let asked = match &entry.command {
+                Err(why) => Asked::Silent(format!("not asked: {why}")),
+                Ok(command) => match self.compiler_of(&named_by(command)) {
+                    Err(why) => Asked::Silent(why),
+                    Ok(None) => Asked::NotCompiled,
+                    Ok(Some(compiler)) => {
+                        let (processes, list) = self.builder.asked(command, compiler);
+                        runs.fetch_add(processes, Ordering::Relaxed);
+                        list.map_or_else(Asked::Silent, Asked::Reads)
+                    }
+                },
+            };
+            answers.lock().unwrap_or_else(PoisonError::into_inner).insert(*at, asked);
+        });
+        let answers = answers.into_inner().unwrap_or_else(PoisonError::into_inner);
+        (answers.into_values().collect(), runs.into_inner())
     }
 
     /// Compares what each of `readers` emits whose compiler reads a file of
@@ -382,8 +461,11 @@ impl Judge {
     /// The compiler of `observer`; `None` if the command line allows that it
     /// is not on the machine.
     fn compiler(&self, observer: &Observer) -> Result<Option<&Compiler>, String> {
-        let name = named(observer);
-        match self.compilers.get(&name) {
+        self.compiler_of(&named(observer))
+    }
+
+    fn compiler_of(&self, name: &Named) -> Result<Option<&Compiler>, String> {
+        match self.compilers.get(name) {
             Some(Found::Here(compiler)) => Ok(Some(compiler)),
             // `new` let it pass, so the command line allows it.
             Some(Found::Missing) => Ok(None),

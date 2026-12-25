@@ -1590,7 +1590,7 @@ output.
 | 2 | Usage error (unknown command or option, missing or malformed argument, duplicate or missing configuration names). One line on standard error, then the usage text. |
 | 3 | Input error: a database, plan, store or container that cannot be read or is invalid, an image that is refused, or a busy store. One line on standard error: `slip: <what>: <why>`. |
 | 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). For a migration: it is published, and commands of a compiler that `--allow-not-compiled` names were not compiled (`spec/landed/migrate/WP-713.md` §8). |
-| 5 | A migration is published with a reader that the comparison of the emitted code does not confirm, as `--publish-unconfirmed` allows for it (`spec/landed/migrate/WP-713.md` §8). It wins over 4. |
+| 5 | A migration is published with a reader that the comparison of the emitted code does not confirm, as `--publish-unconfirmed` allows for it, or with commands that do not say what they read, as `--allow-not-asked` allows (`spec/landed/migrate/WP-713.md` §8). It wins over 4. |
 | 70 | Internal error (a bug): a panic in the coordinator. One line on standard error, `slip: internal error: <message> (<file>:<line>)`, after every live child has been killed and every pool token returned. |
 | killed by signal | Interrupted (§7). |
 

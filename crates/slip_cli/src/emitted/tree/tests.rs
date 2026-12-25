@@ -17,7 +17,7 @@ fn wp713_a_command_writes_its_text_and_nothing_else() {
         words(&line).into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     let end = ["-frandom-seed=slip", "-w", "-fno-lto", "-fno-verbose-asm", "-S"];
-    let cases: [(&[&str], &[&str]); 7] = [
+    let cases: [(&[&str], &[&str]); 8] = [
         (&["-c", "-o", "a.o", "-O2", "a.cpp"], &["-O2", "a.cpp"]),
         (&["-MMD", "-MF", "a.d", "-MT", "a.o", "-MP", "a.cpp"], &["a.cpp"]),
         (&["-g3", "-ggdb", "-Wall", "-Werror", "-oa.o", "a.cpp"], &["a.cpp"]),
@@ -26,6 +26,7 @@ fn wp713_a_command_writes_its_text_and_nothing_else() {
         (&["-I", "-c", "-Wp,-DX=1", "a.cpp"], &["-I", "-c", "-Wp,-DX=1", "a.cpp"]),
         (&["-include", "-o", "a.cpp"], &["-include", "-o", "a.cpp"]),
         (&["-save-temps", "-flto", "a.cpp"], &["-flto", "a.cpp"]),
+        (&["--output=a.o", "--output", "a.o", "a.cpp"], &["a.cpp"]),
     ];
     for (argv, kept) in cases {
         let argv = [&["c++"], argv].concat();
