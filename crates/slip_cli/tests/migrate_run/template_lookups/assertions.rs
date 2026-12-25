@@ -220,7 +220,7 @@ fn wrong_operands() -> Vec<(&'static str, Program)> {
     let deduced =
         "template <class T> constexpr auto make(int, T) { return (char)(&Reg<T>::r != nullptr); }";
     let (_, last) = main("return acme::S<int>::v + Done<Late>::v + K().k;");
-    let completes = last.replacen("\n", "\nnamespace $NS { struct Late {}; }\n", 1);
+    let completes = last.replacen('\n', "\nnamespace $NS { struct Late {}; }\n", 1);
     vec![
         ("operand-value", wrong("", deduced, IN_OPERAND, used)),
         // The call is not dependent: no instantiation is needed for its effect.
