@@ -91,7 +91,9 @@ the premise as ineffective.
 
 The judges of `migrate run` use the same premise and the same rules
 (`migrate.md` §1.1), and compare as in the open world when a reader has no
-pre-image. A repeated comparison of one reader has the premise of its run,
+pre-image. The gate of its ordinary mode always compares so: it publishes
+beside a reader that verify could not decide, and the premise needs each
+instantiation decided. A repeated comparison of one reader has the premise of its run,
 although it selects one observer: it does not decide what is published.
 
 **What the premise is for, and what happens without it.** If a unit

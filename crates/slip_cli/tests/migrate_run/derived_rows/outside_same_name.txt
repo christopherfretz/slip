@@ -2,8 +2,9 @@ A template outside the namespaces has a using-directive for the one that moves,
 and the destination has a function of the same name, which a call in the
 template finds after the move.
 `complete_outside_`: no instantiation chooses it, every unit is recorded
-completely, and in the closed world the instantiations decide (WP-730): moved,
-7 before and after. In the open world the changed row of the template rejects.
+completely, and in the closed world the instantiations decide in the judged
+modes (WP-730): moved, 7 before and after. In the ordinary mode, and in the
+open world, the changed row of the template rejects.
 `o_`: no instantiation chooses it either, so the program means the same, and it
 is refused. The function is not recorded completely, and what is recorded
 differs. They need WP-644 (`_vla_`, `_vlatype_`) or WP-643 (a closure, the
@@ -274,7 +275,7 @@ namespace llvm::sys { namespace o_in_noexcept_23 { struct S {}; constexpr int f(
 } }
 namespace app_o_in_noexcept_23 { using namespace llvm::sys::o_in_noexcept_23; template <class T> constexpr int h(T t) { decltype([]() noexcept(w(T(), 0) == 7) {}) l; return (noexcept(l()) ? 7 : 50) + f(t); } }
 int main() { return app_o_in_noexcept_23::h(llvm::sys::o_in_noexcept_23::S()); }
-//== complete_outside_17 c++17 7 7
+//== complete_outside_17 c++17 7 -/7 changed template <class> int app_complete_outside_17::h(type-parameter-0-0) || 
 //-- ../dep.h
 namespace llvm::msys { namespace complete_outside_17 { struct U {}; constexpr int f(U) { return 50; }  } }
 //-- m.cpp
@@ -284,7 +285,7 @@ namespace llvm::sys { namespace complete_outside_17 { struct S {}; constexpr int
 } }
 namespace app_complete_outside_17 { using namespace llvm::sys::complete_outside_17; template <class T> inline int h(T t) { int n = 2; int a[2]; (void)sizeof(a); (void)n; return w(t, 0) + f(t); } }
 int main() { return app_complete_outside_17::h(llvm::sys::complete_outside_17::S()); }
-//== complete_outside_20 c++20 7 7
+//== complete_outside_20 c++20 7 -/7 changed template <class> int app_complete_outside_20::h(type-parameter-0-0) || 
 //-- ../dep.h
 namespace llvm::msys { namespace complete_outside_20 { struct U {}; constexpr int f(U) { return 50; }  } }
 //-- m.cpp
@@ -294,7 +295,7 @@ namespace llvm::sys { namespace complete_outside_20 { struct S {}; constexpr int
 } }
 namespace app_complete_outside_20 { using namespace llvm::sys::complete_outside_20; template <class T> inline int h(T t) { int n = 2; int a[2]; (void)sizeof(a); (void)n; return w(t, 0) + f(t); } }
 int main() { return app_complete_outside_20::h(llvm::sys::complete_outside_20::S()); }
-//== complete_outside_23 c++23 7 7
+//== complete_outside_23 c++23 7 -/7 changed template <class> int app_complete_outside_23::h(type-parameter-0-0) || 
 //-- ../dep.h
 namespace llvm::msys { namespace complete_outside_23 { struct U {}; constexpr int f(U) { return 50; }  } }
 //-- m.cpp

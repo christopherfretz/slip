@@ -183,8 +183,9 @@ fn wp730_a_local_type_whose_comparison_takes_a_gained_operator_is_refused() {
 }
 
 /// The unit that reads the operator instantiates nothing, or another unit
-/// does, which does not read it: published in every mode, and the run names
-/// the lookup. In the open world the lookup is the reason to refuse.
+/// does, which does not read it: published in the judged modes, and the run
+/// names the lookup. In the ordinary mode and in the open world the lookup is
+/// the reason to refuse.
 #[test]
 fn wp730_a_gained_comparison_that_no_reader_instantiates_moves_and_is_listed() {
     for compare in [EQUAL, THREE_WAY] {
@@ -194,7 +195,8 @@ fn wp730_a_gained_comparison_that_no_reader_instantiates_moves_and_is_listed() {
         for (form, program) in [("unused", unused), ("instantiated-elsewhere", far)] {
             let name = format!("local-{}-{form}", compare.name);
             for standard in COMPARES {
-                for mode in MODES {
+                program.ran_in(&name, standard, &[]).refused_by_the_lookup(7);
+                for mode in [ENGINE, LADDERS] {
                     let ran = program.ran_in(&name, standard, mode);
                     ran.publishes(7);
                     let listed = ran.summary.get("template_lookups").unwrap();
@@ -273,8 +275,9 @@ fn wp730_a_unit_outside_the_database_takes_a_gained_comparison_known_limit() {
 
 /// The destination has an operator of its own type beside the owned one of
 /// the same name, and a template of the global namespace compares what
-/// neither takes: both images return 0. A type that converts to the
-/// destination's selects that operator after the move, 1 for 0.
+/// neither takes: both images return 0. The ordinary mode refuses it for the
+/// lookup. A type that converts to the destination's selects that operator
+/// after the move, 1 for 0.
 #[test]
 fn wp406_a_resident_operator_moves_where_no_instantiation_selects_it() {
     let program = |dep: &str, call: &str| {
@@ -309,9 +312,10 @@ namespace acme { constexpr bool operator==(other::Z, unsigned) { return false; }
     let changed = || BTreeSet::from(["finding/Changed".to_owned()]);
     for standard in STANDARDS {
         let right = program(resident, "3ul");
-        for mode in MODES {
+        for mode in [ENGINE, LADDERS] {
             right.ran_in("resident-operator", standard, mode).publishes(0);
         }
+        right.ran_in("resident-operator", standard, &[]).refused_by_the_lookup(0);
         let ran = right.ran("resident-operator", standard, &["--open-world"]);
         ran.rejects();
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), changed())], "{standard}");

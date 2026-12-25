@@ -83,7 +83,7 @@ impl Fold {
         let (compared, open) = self.counts();
         let _ = write!(out, "template lookups: {compared} accepted by compared instantiations");
         if open > 0 {
-            let _ = write!(out, ", {open} with no instantiation in this run");
+            let _ = write!(out, ", {open} with a lookup that no instantiation uses");
             if world.holds() {
                 out.push_str(" (they rest on the closed world)");
             }
@@ -183,8 +183,8 @@ mod tests {
             fold.text(&World::default(), &mut out);
             assert_eq!(
                 out,
-                "template lookups: 1 accepted by compared instantiations, 1 with no \
-                 instantiation in this run\n  /t.h:13: one; no longer finds f3 at a.h:1\n"
+                "template lookups: 1 accepted by compared instantiations, 1 with a \
+                 lookup that no instantiation uses\n  /t.h:13: one; no longer finds f3 at a.h:1\n"
             );
             readers.reverse();
         }

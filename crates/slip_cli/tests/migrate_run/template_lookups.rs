@@ -182,6 +182,17 @@ impl Ran {
         }
     }
 
+    /// The ordinary mode judges as in the open world. The changed lookup of a
+    /// template is the only thing that refuses its first image, and it
+    /// publishes nothing.
+    fn refused_by_the_lookup(&self, value: i32) {
+        self.never_changes(value);
+        self.has_no_patch("base_verified");
+        let first = rejected(rows(&self.summary, "rounds")[0].get("publication").unwrap());
+        assert!(!first.is_empty(), "{:?}", self.summary);
+        assert!(first.iter().all(|(_, kinds)| *kinds == ["changed"]), "{first:?}");
+    }
+
     /// The run ends with `stop` and has no patch. `base_verified`
     /// still names the overlay that it verified.
     fn has_no_patch(&self, stop: &str) {
@@ -251,6 +262,18 @@ impl Ran {
     fn provisional(&self) -> Option<&Value> {
         rows(&self.summary, "rounds").last()?.get("publication")?.get("provisional")
     }
+}
+
+/// The file of each reader that the ordinary mode rejects in a round, and the
+/// kinds of its findings.
+fn rejected(publication: &Value) -> Vec<(String, Vec<&str>)> {
+    let readers = rows(publication, "rejected").iter();
+    readers
+        .map(|reader| {
+            let Some(Value::Object(found)) = reader.get("findings") else { panic!("{reader:?}") };
+            (file(reader), found.iter().map(|(kind, _)| kind.as_str()).collect())
+        })
+        .collect()
 }
 
 /// The name of a reader's main file.

@@ -898,7 +898,8 @@ fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
         let mut want =
             vec![format!("template lookups: {compared} accepted by compared instantiations")];
         if !open.is_empty() {
-            want[0] += ", 1 with no instantiation in this run (they rest on the closed world)";
+            want[0] +=
+                ", 1 with a lookup that no instantiation uses (they rest on the closed world)";
         }
         for (row, (lost, gained)) in rows.iter().zip(open) {
             let at = get_str(row, "file").unwrap();
