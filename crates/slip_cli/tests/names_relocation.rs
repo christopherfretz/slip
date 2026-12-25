@@ -242,6 +242,7 @@ fn job(store: &Store, o: &Observer, phase: Phase, round: u64) -> Job {
         post: None,
         files: None,
         base_image: None,
+        execution: 0,
     }
 }
 

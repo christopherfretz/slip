@@ -365,7 +365,7 @@ fn verify(
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
-    fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
+    fold_verify_observers(input, pass, &jobbed, &summary, diagnostics.as_deref(), &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
     if let Some(path) = input.report {
@@ -378,13 +378,15 @@ fn fold_verify_observers(
     input: &CheckInput<'_>,
     pass: &Pass,
     jobbed: &[bool],
-    run: &slip_model::RunRecord,
+    summary: &pool::Summary,
     diagnostics: Option<&Path>,
     report: &mut Report,
 ) -> Result<(), CommandError> {
     let store = input.store;
-    let last = verify_cmd::last_shards(run);
-    let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
+    let last = verify_cmd::last_shards(&summary.run);
+    let sidecars = diagnostics.map(|dir| {
+        verify_cmd::Sidecars::new(dir, input.plan_id, &summary.run, &summary.completed_executions)
+    });
     let mut ownership_fold = OwnershipFolder::new(store);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {

@@ -709,13 +709,14 @@ impl Basis<'_> {
                 other => Failure::Input(format!("migration judge pre-image: {other}")),
             })?;
             let published = crate::verify_cmd::last_shards(&summary.run);
-            driver.pre_unpublished = Some(
-                self.selected
-                    .iter()
-                    .filter(|o| !published.get(&o.id).is_some_and(Option::is_some))
-                    .map(|o| o.id)
-                    .collect(),
-            );
+            let mut unpublished: BTreeSet<Digest> = self
+                .selected
+                .iter()
+                .filter(|o| !published.get(&o.id).is_some_and(Option::is_some))
+                .map(|o| o.id)
+                .collect();
+            unpublished.extend(summary.lost_workers.iter().copied());
+            driver.pre_unpublished = Some(unpublished);
         }
         let unpublished = driver.pre_unpublished.clone().unwrap_or_default();
         let mut gaps = unpublished.clone();

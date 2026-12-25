@@ -3556,6 +3556,7 @@ mod tests {
             post: None,
             files: None,
             base_image: None,
+            execution: 0,
         };
         let pre = MapTask::new().run(&job).unwrap();
         assert_eq!(pre.outcome.status, Status::Ok);

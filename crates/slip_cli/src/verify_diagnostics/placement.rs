@@ -15,6 +15,7 @@ pub(crate) struct Placement {
 pub(crate) fn write_placement(
     dir: &Path,
     plan: Digest,
+    execution: u64,
     shard: &Shard,
     rows: &Placement,
 ) -> std::io::Result<()> {
@@ -23,7 +24,7 @@ pub(crate) fn write_placement(
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
     let mut e = Encoder::new();
-    e.digest(&plan).digest(&id).count(rows.sides.len());
+    e.digest(&plan).digest(&id).uv(execution).count(rows.sides.len());
     for (key, moved) in &rows.sides {
         e.digest(key).bool(*moved);
     }
@@ -34,16 +35,21 @@ pub(crate) fn write_placement(
             e.digest(key).digest(other);
         }
     }
-    let path = dir.join(format!("{id}.placement"));
+    let path = dir.join(format!("{id}.{execution}.placement"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
     std::fs::rename(tmp, path)
 }
 
-pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Placement> {
-    let bytes = std::fs::read(dir.join(format!("{id}.placement"))).ok()?;
+pub(crate) fn read_placement(
+    dir: &Path,
+    plan: Digest,
+    execution: u64,
+    id: Digest,
+) -> Option<Placement> {
+    let bytes = std::fs::read(dir.join(format!("{id}.{execution}.placement"))).ok()?;
     let mut d = Decoder::new(&bytes);
-    if d.digest().ok()? != plan || d.digest().ok()? != id {
+    if d.digest().ok()? != plan || d.digest().ok()? != id || d.uv().ok()? != execution {
         return None;
     }
     let mut rows = Vec::new();
@@ -80,11 +86,12 @@ mod tests {
         let dir = crate::case_scratch::Scratch::in_temp("wp530-links").unwrap();
         let (plan, id, key, unit) =
             (Digest([1; 32]), Digest([2; 32]), Digest([3; 32]), Digest([4; 32]));
-        let file = dir.join(format!("{id}.placement"));
-        let read = || read_placement(&dir, plan, id);
+        let exec = 7u64;
+        let file = dir.join(format!("{id}.{exec}.placement"));
+        let read = || read_placement(&dir, plan, exec, id);
         for n in [1, 2] {
             let mut e = Encoder::new();
-            e.digest(&plan).digest(&id).count(0).count(n);
+            e.digest(&plan).digest(&id).uv(exec).count(0).count(n);
             for _ in 0..n {
                 e.digest(&key).digest(&unit);
             }
@@ -92,7 +99,8 @@ mod tests {
             std::fs::write(&file, &data).unwrap();
             if n == 1 {
                 assert_eq!(read().unwrap().created, [(key, unit)].into());
-                assert!(read_placement(&dir, key, id).is_none());
+                assert!(read_placement(&dir, key, exec, id).is_none());
+                assert!(read_placement(&dir, plan, exec + 1, id).is_none());
             } else {
                 assert!(read().is_none());
             }
@@ -106,18 +114,25 @@ mod tests {
     fn wp501_placement_requires_the_plan_and_the_exact_complete_shard() {
         let dir = crate::case_scratch::Scratch::in_temp("wp501-placement").unwrap();
         let (plan, id, key) = (Digest([1; 32]), Digest([2; 32]), Digest([3; 32]));
-        let file = dir.join(format!("{id}.placement"));
-        let read = || read_placement(&dir, plan, id);
+        let exec = 3u64;
+        let file = dir.join(format!("{id}.{exec}.placement"));
+        let read = || read_placement(&dir, plan, exec, id);
         assert!(read().is_none());
-        for (p, s, n) in [(plan, key, 1), (key, id, 1), (plan, id, 2), (plan, id, 1)] {
+        for (p, s, ex, n) in [
+            (plan, key, exec, 1),
+            (key, id, exec, 1),
+            (plan, id, exec + 1, 1),
+            (plan, id, exec, 2),
+            (plan, id, exec, 1),
+        ] {
             let mut data = Encoder::new();
-            data.digest(&p).digest(&s).count(n);
+            data.digest(&p).digest(&s).uv(ex).count(n);
             for _ in 0..n {
                 data.digest(&key).bool(true);
             }
             let mut bytes = data.into_bytes();
             std::fs::write(&file, &bytes).unwrap();
-            if p != plan || s != id || n != 1 {
+            if p != plan || s != id || ex != exec || n != 1 {
                 assert!(read().is_none());
                 continue;
             }

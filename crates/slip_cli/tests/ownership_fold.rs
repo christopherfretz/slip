@@ -123,6 +123,7 @@ impl Tree {
             post: None,
             files: None,
             base_image: None,
+            execution: 0,
         }
     }
 

@@ -883,12 +883,12 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 program: "sh".into(),
                 args: vec![
                     "-c".into(),
-                    // A worker of protocol 5 (before the base image field).
-                    r"printf '\004\000\000\000\001\005\001t'; cat >/dev/null".into(),
+                    // A worker of protocol 6 (before the execution field).
+                    r"printf '\004\000\000\000\001\006\001t'; cat >/dev/null".into(),
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 5, not 6",
+            "protocol violation: Ready for protocol 6, not 7",
         ),
         (
             WorkerCommand {
@@ -1989,6 +1989,115 @@ fn s6_late_exec_variant_probes() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 1);
     assert_eq!(records_of(&s.run, &obs[0])[0].end, End::KilledMemory);
+    assert!(!s.completed_executions.contains_key(&obs[0].id));
+}
+
+#[test]
+fn completed_executions_tracks_winning_attempt_across_eviction_and_retry() {
+    // 1. Pressure eviction: both observers finish End::Completed; the evicted
+    //    observer's winning execution is > 2 and distinct from the other's.
+    let dir = scratch("exec-evict");
+    let gate = dir.join("evict.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let store = open(&dir);
+    let sampler = FakeSampler::new(Mode::AfterScratchBarrier {
+        tmp: store.root().join("tmp"),
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
+    let opts = options(2, config(300 * MIB, Some(GIB)));
+    let r = run_bounded(store, &obs, &scratch_worker(1), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+    assert!(s.ends[End::KilledMemory as usize] >= 1, "expected at least one eviction");
+    let e0 = s.completed_executions[&obs[0].id];
+    let e1 = s.completed_executions[&obs[1].id];
+    assert!(e0 >= 1 && e1 >= 1 && e0 != e1, "distinct winning executions: {e0}, {e1}");
+    assert!(e0.max(e1) >= 3, "evicted observer got a fresh execution nonce >= 3: {e0}, {e1}");
+    assert!(
+        s.lost_workers.is_empty(),
+        "evicted observer that succeeded on retry must not be reported as lost"
+    );
+
+    // 2. Crash retry on attempt 1, then completion on attempt 2: winning
+    //    execution is 2; a double-crash observer has no entry in
+    //    `completed_executions`.
+    let dir = scratch("exec-retry");
+    let flag = dir.join("crashed-once");
+    let worker = shell_worker(
+        fake_worker(1),
+        r#"if mkdir "$1" 2>/dev/null; then exit 1; fi
+           shift 1; exec "$@""#,
+        &[&flag],
+    );
+    let obs = observers(&["ok", "exit:2"]);
+    let opts = options(1, config(0, None));
+    let sampler = FakeSampler::new(Mode::Real);
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+    assert_eq!(records_of(&s.run, &obs[0]).len(), 2);
+    assert_eq!(records_of(&s.run, &obs[0])[0].end, End::Crashed);
+    assert_eq!(records_of(&s.run, &obs[0])[1].end, End::Completed);
+    assert_eq!(s.completed_executions.get(&obs[0].id), Some(&2));
+    assert_eq!(s.completed_executions.get(&obs[1].id), None);
+    assert_eq!(
+        s.lost_workers,
+        vec![obs[1].id],
+        "lost_workers reports only observers whose final attempt was lost, not retried successes"
+    );
+}
+
+/// A worker that answers `Done` and exits 0 while its output pipe delivery is
+/// delayed past 1 s (simulated by a forked stdout holder that delivers the
+/// `Done` frame 1.5 s after the direct child exits) must finish in a single
+/// `End::Completed` attempt rather than being misclassified as `End::Crashed`
+/// and retried.
+#[test]
+fn reply_arriving_over_one_second_after_worker_exit_completes_in_one_attempt() {
+    let dir = scratch("reap-pipe-grace");
+    let worker = shell_worker(
+        fake_worker(1),
+        r#"exec python3 -c '
+import os, struct, subprocess, sys, time
+proc = subprocess.Popen(sys.argv[1:], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
+def read_frame(f):
+    hdr = f.read(4)
+    if len(hdr) < 4:
+        return None
+    (n,) = struct.unpack("<I", hdr)
+    body = f.read(n)
+    return hdr + body
+ready = read_frame(proc.stdout)
+assert ready is not None
+os.write(1, ready)
+done = read_frame(proc.stdout)
+assert done is not None
+proc.stdout.close()
+rc = proc.wait()
+if os.fork() == 0:
+    os.close(0)
+    os.close(2)
+    time.sleep(1.5)
+    os.write(1, done)
+    os._exit(0)
+os._exit(rc)
+' "$@""#,
+        &[],
+    );
+    let obs = observers(&["ok"]);
+    let opts = options(1, config(0, None));
+    let sampler = FakeSampler::new(Mode::Real);
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    let jobs = records_of(&s.run, &obs[0]);
+    assert_eq!(jobs.len(), 1, "expected 1 attempt without spurious retry: {jobs:#?}");
+    assert_eq!(jobs[0].end, End::Completed, "expected End::Completed: {jobs:#?}");
+    assert_eq!(s.statuses, [1, 0, 0, 0]);
+    assert_eq!(s.completed_executions.get(&obs[0].id), Some(&1));
 }
 
 #[path = "../../../tests/common/scratch.rs"]

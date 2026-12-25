@@ -174,6 +174,7 @@ impl Tree {
             post,
             files: None,
             base_image: None,
+            execution: 0,
         }
     }
 

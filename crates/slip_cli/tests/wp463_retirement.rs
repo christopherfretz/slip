@@ -56,13 +56,15 @@ impl Task for Probe {
             // actual diagnostic without its sites to force the terminal
             // comparison. Successful rechecks keep their placement data.
             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
-            fs::remove_file(self.diagnostics.join(format!("{id}.ladder"))).unwrap();
+            fs::remove_file(self.diagnostics.join(format!("{id}.{}.ladder", job.execution)))
+                .unwrap();
         }
         if self.mode == "missing_placement" && job.round == START + 3 {
             // Drop just the retired reader's final sidecar. The live
             // reader still moves spare and supplies its own evidence.
             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
-            fs::remove_file(self.diagnostics.join(format!("{id}.placement"))).unwrap();
+            fs::remove_file(self.diagnostics.join(format!("{id}.{}.placement", job.execution)))
+                .unwrap();
         }
         let PostImage::Overlay(id) = &job.post.as_ref().unwrap().image else { panic!() };
         let store = Store::open(job.store_path(), Access::Shared).unwrap();
@@ -158,11 +160,12 @@ impl Probe {
     fn final_placement(&self, job: &Job, shard: &Shard) {
         use slip_model::wire::{Decoder, Encoder};
         let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
-        let file = self.diagnostics.join(format!("{id}.placement"));
+        let file = self.diagnostics.join(format!("{id}.{}.placement", job.execution));
         let bytes = fs::read(&file).unwrap();
         let mut d = Decoder::new(&bytes);
         assert_eq!(d.digest().unwrap(), job.plan);
         assert_eq!(d.digest().unwrap(), id);
+        assert_eq!(d.uv().unwrap(), job.execution);
         assert_eq!(d.count().unwrap(), 1);
         let spare = d.digest().unwrap();
         assert!(d.bool().unwrap());
@@ -170,7 +173,12 @@ impl Probe {
         match self.mode.as_str() {
             "gate_stay" => {
                 let mut e = Encoder::new();
-                e.digest(&job.plan).digest(&id).count(1).digest(&spare).bool(false);
+                e.digest(&job.plan)
+                    .digest(&id)
+                    .uv(job.execution)
+                    .count(1)
+                    .digest(&spare)
+                    .bool(false);
                 fs::write(file, e.into_bytes()).unwrap();
             }
             "gate_missing" => fs::remove_file(file).unwrap(),
