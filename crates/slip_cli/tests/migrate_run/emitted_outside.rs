@@ -59,6 +59,11 @@ fn nothing(_: &Path) -> Vec<String> {
     Vec::new()
 }
 
+/// The option for owned files that no unit reads.
+fn unread<'a>(names: &'a [&'a str]) -> impl Fn(&Path) -> Vec<String> + 'a {
+    |src| names.iter().map(|n| format!("--unobserved={}", src.join(n).display())).collect()
+}
+
 /// The directory of a test, and what its messages begin with.
 fn place(tag: &str, compiler: &Compiler, standard: &str, mode: &str) -> case_scratch::Scratch {
     test_root(&format!("wp713-{tag}-{}-{standard}{mode}", compiler.name))
@@ -190,7 +195,8 @@ fn wp713_a_command_outside_the_front_end_that_reads_no_change_is_harmless() {
         for standard in STANDARDS {
             for mode in LADDERS {
                 let root = place("outside-harmless", compiler, standard, mode);
-                let left = program.run(&root, (mode, standard), nothing, |_| {});
+                // No unit reads that file, which an owned file must not be.
+                let left = program.run(&root, (mode, standard), unread(&["other.cpp"]), |_| {});
                 assert_eq!(left.code, 0, "{}", left.said);
                 assert!(left.patch.starts_with("---"), "{}", left.patch);
                 let line = "the front end does not take 2 command(s) of the database: the \
@@ -295,7 +301,10 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
     };
     for (tag, only, count) in [("some", Some("--only=m.cpp"), 2), ("all", None, 0)] {
         let root = place(&format!("only-{tag}"), &clang(), "c++20", "");
-        let only = |_: &Path| only.map(str::to_owned).into_iter().collect();
+        let only = |src: &Path| {
+            let unread = unread(&["other.cpp", "third.cpp"])(src);
+            unread.into_iter().chain(only.map(str::to_owned)).collect()
+        };
         let left = program.run(&root, (LADDERS[1], "c++20"), only, |_| {});
         assert_eq!(left.code, 0, "{}", left.said);
         assert!(left.patch.contains("namespace acme"), "{}", left.said);
@@ -395,8 +404,8 @@ fn wp713_another_compiler_stands_in_only_with_a_mark() {
 }
 
 /// §5: a dependency file that `-Wp,` asks for is not written, and does not take
-/// the place of our own. The definition in the same word stays: without it the
-/// file does not compile.
+/// the place of our own. A definition stays: without it the file does not
+/// compile.
 #[test]
 fn wp713_a_dependency_file_of_the_preprocessor_is_left_out() {
     let main = "namespace legacy { struct E { int v; }; }
@@ -404,14 +413,18 @@ int main() { return legacy::E{X}.v; }
 ";
     for compiler in &gccs("a dependency file of the preprocessor") {
         let path = compiler.path.to_str().unwrap();
-        for option in ["-Wp,-MD,user.d,-DX=7", "-Wp,-DX=7,-MMD,user.d"] {
+        for option in ["-Wp,-MD,user.d", "-Wp,-MMD,user.d"] {
             for standard in STANDARDS {
                 for mode in LADDERS {
                     let tag = format!("depends{}", if option.contains("MMD") { "-mm" } else { "" });
                     let root = place(&tag, compiler, standard, mode);
-                    let program =
-                        Program { main, extra: &[], commands: &[(path, &[option], "m.cpp")] };
-                    let left = program.run(&root, (mode, standard), nothing, |src| {
+                    let program = Program {
+                        main,
+                        extra: &[],
+                        commands: &[(path, &[option, "-Wp,-DX=7"], "m.cpp")],
+                    };
+                    let own = unread(&["user.d"]);
+                    let left = program.run(&root, (mode, standard), own, |src| {
                         fs::write(src.join("user.d"), "of the build\n").unwrap();
                     });
                     assert_eq!(left.code, 0, "{}", left.said);

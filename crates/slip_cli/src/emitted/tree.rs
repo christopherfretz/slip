@@ -245,8 +245,8 @@ fn left_out(word: &[u8]) -> usize {
 /// How many words of a driver to one of its programs, from this one on, only
 /// make it write a list of files or say where it writes.
 fn left_out_of_passed(word: &[u8]) -> usize {
-    let with_value: [&[u8]; 7] =
-        [b"-MD", b"-MMD", b"-MF", b"-MT", b"-MQ", b"-dependency-file", b"-o"];
+    let with_value: [&[u8]; 8] =
+        [b"-MD", b"-MMD", b"-MF", b"-MT", b"-MQ", b"-dependency-file", b"-dependency-dot", b"-o"];
     let alone: [&[u8]; 5] = [b"-M", b"-MM", b"-MP", b"-MG", b"-MV"];
     if with_value.contains(&word) {
         return 2;
