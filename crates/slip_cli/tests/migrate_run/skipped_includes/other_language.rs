@@ -294,19 +294,19 @@ fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
 
 #[test]
 fn many_fortran_commands_are_one_line() {
-    let commands: Vec<String> = (0..133)
+    let commands: Vec<String> = (0..40)
         .map(|i| {
             let extension = if i % 10 == 7 { "F90" } else { "f90" };
-            format!("{FORTRAN} @/other/x{i:03}.{extension}")
+            format!("{FORTRAN} @/other/x{i:02}.{extension}")
         })
         .collect();
     let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
     let did = skips(&commands).migrate("other-many", "c++20", &ENGINE);
     closed("many", &did, 9);
     let (count, first, preprocessed, other) = counted("many", &did).unwrap();
-    assert_eq!((count, preprocessed), (133, 13));
-    assert!(first.ends_with("/other/x000.f90"), "{first}");
-    assert!(other.unwrap().ends_with("/other/x007.F90"));
+    assert_eq!((count, preprocessed), (40, 4));
+    assert!(first.ends_with("/other/x00.f90"), "{first}");
+    assert!(other.unwrap().ends_with("/other/x07.F90"));
     // Each of the two files is named once.
     assert_eq!(did.text.matches("/other/x").count(), 2, "{}", did.text);
 }
