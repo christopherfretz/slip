@@ -199,12 +199,15 @@ template <class T> int Reg<T>::r = (count = 11);
 inline int get() { return count; }
 ";
 
-/// Programs whose assertion holds before and after, and selects something else
-/// that has an effect.
+/// The class and its assertion are not accepted, and the instantiation adds a
+/// row of what it selects now.
 const SELECTED: Refusal = Refusal(
     Some("legacy::Reg"),
     &["added", "changed", "derived_changed", "derived_only_post", "removed"],
 );
+
+/// Programs whose assertion holds before and after, and selects something else
+/// that has an effect.
 fn wrong() -> Vec<(&'static str, Program)> {
     let less = |result: &str| {
         format!(
