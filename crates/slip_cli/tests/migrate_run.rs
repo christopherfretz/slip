@@ -3243,6 +3243,8 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/refused_name.rs"]
+mod refused_name;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
