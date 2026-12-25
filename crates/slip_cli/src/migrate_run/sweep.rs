@@ -1337,7 +1337,7 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
-        if complete && self.keep_unwritten(basis, first_id, plan, context.table, driver)? {
+        if complete && self.keep_unwritten(basis, first_id, context.table, driver)? {
             self.trace.refutations = refutations;
             return Ok(self.plan_again(basis.round, basis_id, 0, counts, judges));
         }
