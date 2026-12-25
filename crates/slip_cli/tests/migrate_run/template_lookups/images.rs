@@ -154,6 +154,94 @@ fn wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong() {
     }
 }
 
+/// KNOWN WRONG in the same way, of owned text that is no lambda with a call:
+/// the range-for is in a default member initializer, or in a `constexpr`
+/// function that initializes a `constexpr` variable template. The template
+/// stays, its user moves, and Clang selects the operator of the iterator's own
+/// namespace from there (7 becomes 14 for `*`, 3 for `++`). g++ keeps 7.
+#[test]
+fn wp730_a_range_for_in_an_owned_initializer_changes_with_its_user_known_wrong() {
+    let operators = [
+        (
+            "deref",
+            14,
+            "constexpr It &operator++() { ++p; return *this; }",
+            "template <class I> constexpr int operator*(I a) { return 2 * *a.p; }",
+            "constexpr int operator*(other::It a) { return *a.p; }",
+        ),
+        (
+            "inc",
+            3,
+            "constexpr int operator*() const { return *p; }",
+            "template <class I> constexpr I &operator++(I &a) { a.p += a.p[0]; return a; }",
+            "constexpr other::It &operator++(other::It &a) { ++a.p; return a; }",
+        ),
+    ];
+    let forms = [
+        (
+            "member",
+            "template <class T> struct S { T r{}; int n = [this] {
+  int s = 0; for (int v : r) s += v; return s; }(); };",
+            "S<other::R>().n",
+        ),
+        (
+            "variable",
+            "template <class T> constexpr int go() {
+  T r{}; int s = 0; for (int v : r) s += v; return s; }
+template <class T> constexpr int total = go<T>();",
+            "total<other::R>",
+        ),
+    ];
+    for (operator, changed, member, generic, better) in operators {
+        for (form, template, call) in forms {
+            let mut program = program([
+                main(&format!("return {call};")),
+                (
+                    "own.h",
+                    format!(
+                        "{HEAD}#include \"dep/other.h\"\nnamespace $NS {{
+struct K {{ int k = 0; }};
+{template}
+}}\n"
+                    ),
+                ),
+                (
+                    "dep/other.h",
+                    format!(
+                        "{HEAD}namespace other {{
+struct It {{
+  const int *p;
+  constexpr bool operator!=(It b) const {{ return p != b.p; }}
+  {member}
+}};
+{generic}
+struct R {{
+  int a[4] = {{1, 2, 4, 0}};
+  constexpr It begin() const {{ return {{a}}; }}
+  constexpr It end() const {{ return {{a + 3}}; }}
+}};
+}}
+namespace legacy {{ {better} }}\n"
+                    ),
+                ),
+            ]);
+            program.clang_22 = true;
+            let gcc = gcc("the value that stays").map(|_| 7);
+            let clang = clang22().map(|_| changed);
+            let after: Vec<_> = [changed].into_iter().chain(gcc).chain(clang).collect();
+            let name = format!("range-{form}-{operator}");
+            for standard in STANDARDS {
+                for mode in [ENGINE, LADDERS, &[], &["--judged-control", "--open-world"]] {
+                    let ran = program.ran_in(&name, standard, mode);
+                    assert_eq!(ran.stop(), "refusal_free", "{name} {standard} {mode:?}");
+                    assert_eq!(ran.before, vec![7; after.len()], "{name} {standard}");
+                    assert_eq!(ran.after.as_ref(), Some(&after), "{name} {standard} {mode:?}");
+                }
+            }
+        }
+    }
+}
+
 /// A right program: how a mode ends with it. `None` publishes it.
 type Ends = [Option<&'static str>; 3];
 /// The engine rejects the first image and then moves nothing, the ladders

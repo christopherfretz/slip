@@ -180,6 +180,19 @@ impl Ran {
         }
     }
 
+    /// The ordinary mode judges as in the open world: a changed lookup of a
+    /// template is alone the reason that `m.cpp` is refused, and no value
+    /// changes.
+    fn refused_by_the_lookup(&self, value: i32) {
+        self.never_changes(value);
+        let first = rows(&self.summary, "rounds")[0].get("publication").unwrap();
+        let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
+        assert_eq!(file(reader), "m.cpp");
+        let Some(Value::Object(found)) = reader.get("findings") else { panic!("{reader:?}") };
+        let found: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(found, ["changed"]);
+    }
+
     /// The run ends with `stop` and has no patch. `base_verified`
     /// still names the overlay that it verified.
     fn has_no_patch(&self, stop: &str) {

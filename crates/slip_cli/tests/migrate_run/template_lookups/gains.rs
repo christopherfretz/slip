@@ -116,9 +116,10 @@ fn right() -> Vec<(&'static str, i32, Program)> {
 fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     for (name, value, program) in right() {
         for standard in STANDARDS {
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 program.ran_in(name, standard, mode).publishes(value);
             }
+            program.ran_in(name, standard, &[]).refused_by_the_lookup(value);
             // The lookup itself is the reason where other units may exist.
             let ran = program.ran(name, standard, &["--open-world"]);
             ran.rejects();
@@ -203,8 +204,7 @@ fn wp730_an_instantiation_that_selects_a_gained_operator_is_refused() {
 }
 
 /// The operator turns a partial specialization on or off, and no selection in
-/// the text differs. The comparison finds the other specialization itself, so
-/// the ordinary mode does not publish it either.
+/// the text differs. The comparison finds the other specialization itself.
 #[test]
 fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
     let (_, _, form) = DECIDES.iter().find(|(name, ..)| *name == "specialization").unwrap();
@@ -462,9 +462,10 @@ fn wp730_a_range_for_that_gains_operators_stays_right_when_its_instantiations_ke
     programs.extend(SUMS.map(|(name, template, call)| (name, program(template, call))));
     for (name, program) in &programs {
         for standard in STANDARDS {
-            for mode in MODES {
+            for mode in [ENGINE, LADDERS] {
                 program.ran_in(&format!("gains-{name}"), standard, mode).publishes(7);
             }
+            program.ran_in(&format!("gains-{name}"), standard, &[]).refused_by_the_lookup(7);
         }
     }
 }

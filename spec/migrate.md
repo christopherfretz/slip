@@ -120,12 +120,14 @@ world and is no gap. An `.S` file can include a C header that the change edits,
 so `migrate run` names it with the owned files and macros that it reads
 (`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
 
-**The judges of a migration** (WP-730). In every mode `migrate run`
-compares its images under the premise when it holds for the run and every
-selected reader has a pre-image to be compared with. In any other run the
-comparison is that of the open world. The ordinary mode publishes beside
-readers that verify could not decide, so its result is not the judged
-engine's. That one of the readers does not parse *after* the change is
+**The judges of a migration** (WP-730). In the judged modes
+(`--judged-control`, `--site-ladders`) `migrate run` compares its images
+under the premise when it holds for the run and every selected reader has a
+pre-image to be compared with. In any other run the comparison is that of
+the open world. So is that of the ordinary mode, always: it publishes beside
+a reader that verify could not decide, and the premise needs each
+instantiation decided. It therefore refuses right programs that the judged
+modes publish. That one of the readers does not parse *after* the change is
 known only once the image has been compared. The premise then does not hold
 for that image, and a reader that is accepted only by it is **provisional**
 (`spec/verify.md` §7.4): not accepted, and not rejected either. A template of
@@ -154,7 +156,7 @@ a lookup that no instantiation of the run uses. It names each of the last
 (the first 16; the report has all):
 
 ```
-template lookups: <n> accepted by compared instantiations, <m> with no instantiation in this run (they rest on the closed world)
+template lookups: <n> accepted by compared instantiations, <m> with a lookup that no instantiation uses (they rest on the closed world)
   <file>:<line>: <template>; no longer finds <declaration> at <file>:<line>, … and <k> more; now finds …
   <n> more (see the report)
 ```
