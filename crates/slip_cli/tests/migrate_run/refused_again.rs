@@ -45,12 +45,12 @@ fn a_right_edit_that_a_broken_reader_refused_is_published() {
     let end = ("refusal_free", 4, STAYS, &["all.h", "m.cpp"][..]);
     for (count, value) in [(1, 4), (2, 7), (8, 46), (20, 104), (45, 42)] {
         let picks: Vec<_> = (0..count).map(|n| (n, n % 8)).collect();
-        let all: String = picks
+        let all: Vec<_> = picks
             .iter()
             .map(|(n, plus)| format!("inline int pick{n}() {{ return {plus} + tok::kc; }}\n"))
             .collect();
         let sum: Vec<_> = picks.iter().map(|(n, _)| format!("legacy::pick{n}()")).collect();
-        let all = format!("namespace legacy {{\n{all}}}\n");
+        let all = format!("namespace legacy {{\n{}}}\n", all.concat());
         let runs = beside_look(&format!("picks-{count}"), &all, &sum.join(" + "), value, end);
         for (_, patch) in runs {
             assert!(patch.contains("+namespace acme {\n"), "{patch}");
@@ -104,8 +104,8 @@ fn an_edit_that_the_search_stepped_past_is_not_refused_again() {
 
 /// [`PAIRS`] with `count` tokens more.
 fn long_list(count: usize) -> String {
-    let more: String = (0..count).map(|n| format!("PUNCTUATOR(p{n}, \"p\")\n")).collect();
-    PAIRS.replacen("PUNCTUATOR(l_square", &format!("{more}PUNCTUATOR(l_square"), 1)
+    let more: Vec<_> = (0..count).map(|n| format!("PUNCTUATOR(p{n}, \"p\")\n")).collect();
+    PAIRS.replacen("PUNCTUATOR(l_square", &format!("{}PUNCTUATOR(l_square", more.concat()), 1)
 }
 
 fn with_list<'a>(dep: &'a str, def: &'a str) -> Vec<(&'a str, &'a str)> {
@@ -195,9 +195,12 @@ fn a_right_edit_in_the_file_of_the_wrong_ones_is_published() {
 /// had the first error of a reader, so `all.h` is tried alone, and before it.
 #[test]
 fn right_edits_are_tried_before_the_file_that_broke_their_reader() {
-    let picks: String =
+    let picks: Vec<_> =
         (0..3).map(|n| format!("inline int pick{n}() {{ return {n} + tok::kc; }}\n")).collect();
-    let all = format!("#pragma once\n#include \"kinds.h\"\n{LOOK}namespace legacy {{\n{picks}}}\n");
+    let all = format!(
+        "#pragma once\n#include \"kinds.h\"\n{LOOK}namespace legacy {{\n{}}}\n",
+        picks.concat()
+    );
     let two = LOOK.replace("inline int look", "int look2");
     let two = format!(
         "#include \"all.h\"\n{two}int two() {{ return legacy::tok::look2(legacy::tok::ka); }}\n"
@@ -332,7 +335,7 @@ fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay_in_a_source() 
 /// for a place and not only for a text: `u2` moves.
 #[test]
 fn a_text_that_was_refused_at_one_place_is_written_at_another() {
-    let main = r##"#include "h0.h"
+    let main = r#"#include "h0.h"
 namespace legacy {  int u6(){ int n=0; using namespace legacy::tok;
 #define F(X) n=n*3+(X);
 #include "d0.def"
@@ -341,25 +344,25 @@ return n%50; } }
 namespace legacy { inline int other(int x){return x;} }
 int got_r(); int got_s();
 int main(){ return legacy::other(::legacy::tok::u1()+::legacy::u6()+got_r()*3+got_s())%200; }
-"##;
+"#;
     let files = [
         (
             "dep/dep.h",
-            r##"#pragma once
+            r"#pragma once
 namespace legacy { int unrelated(); }
 namespace acme { constexpr int k0a=40;constexpr int k0b=41;constexpr int k0c=42; }
-"##,
+",
         ),
         (
             "d0.def",
-            r##"F(k0a)
+            r"F(k0a)
 F(k0b)
 F(k0c)
-"##,
+",
         ),
         (
             "h0.h",
-            r##"#pragma once
+            r#"#pragma once
 #include "dep/dep.h"
 #define ID(X) X
 #define LEN(X) ((void)sizeof(X),(int)sizeof(#X))
@@ -380,11 +383,11 @@ namespace legacy::tok {  inline int u1(){ int n=0;
 #undef F
 return n%50; } }
 namespace legacy { inline int u2(char (&)[ID(tok::k0c)+3]){ return 2; } inline int u2(...){return 22;} }
-"##,
+"#,
         ),
         (
             "h1.h",
-            r##"#pragma once
+            r#"#pragma once
 #include "h0.h"
 namespace legacy { inline int u3(char (&)[ID(tok::k0c)+3]){ return 3; } }
 namespace legacy::in { using namespace ::legacy::tok; inline int u4(){ int n=0;
@@ -392,23 +395,23 @@ namespace legacy::in { using namespace ::legacy::tok; inline int u4(){ int n=0;
 #include "d0.def"
 #undef F
 return n%50; } }
-"##,
+"#,
         ),
         (
             "r.cpp",
-            r##"#include "h0.h"
+            r#"#include "h0.h"
 #include "h1.h"
 namespace legacy { int u5(char (&)[tok::k0a+3]){ return 5; } }
 int got_r(){ return ::legacy::tok::u1()+::legacy::in::u4(); }
-"##,
+"#,
         ),
         (
             "s.cpp",
-            r##"#include "h0.h"
+            r#"#include "h0.h"
 #include "h1.h"
 namespace legacy { constexpr int u7=LEN(tok::k0b)%16; }
 int got_s(){ return ::legacy::u7+::legacy::tok::u1()+::legacy::in::u4(); }
-"##,
+"#,
         ),
     ];
     let policy =
