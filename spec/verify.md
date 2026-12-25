@@ -2142,6 +2142,27 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    reads no name and no position. `indeterminate` (step 1) is never
    prevented.
 
+   What a reader of a refusal sees of such a unit:
+
+   - *The kind.* The unit is there whether or not its owner is determinate, so
+     a declaration that names something else is `changed`, also where the edit
+     makes an indeterminate function determinate. `removed` and `added` say
+     that one image has fewer such declarations in the owner.
+   - *The number.* `<using_directive 0>` is the unit's ordinal. It is not the
+     declaration's place among the directives. The using-directives and
+     namespace aliases that the owner's stream meets come first, in its order
+     and in one count; the other declarations follow. So a directive after a
+     `using enum` in an indeterminate function is number 0, and one after an
+     alias is number 1.
+   - *The word.* `using_directive` or `namespace_alias` is the kind that the
+     declaration has in the image before the edit, or in the image after it for
+     an `added` one.
+   - *A closure.* What a directive or an alias in a closure in a type names has
+     this one finding, at the unit that declares the closure. The closure's own
+     unit, `derived_changed` with the name `...::local(0)`, reports what the
+     closure calls. It holds the namespace too only where no holder has the text
+     (`digest-kinds.md` §11.12).
+
    A key normally has one unit on each side, and then this is the obvious
    rule: equal, different, gone, new. Several units of one key arise only
    from a content-keyed unit written in several files (equal digests, a
@@ -5611,8 +5632,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
   `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
   Where the edit rebinds an operator in the bound itself, the bound can become
-  a constant. The function is then determinate in the image, and the nominee
-  unit it had before is `removed`.
+  a constant. The function is then determinate in the image. What its directive
+  names is in a nominee unit in both images, so a directive that names another
+  namespace is `changed`. (Before WP-785 a determinate function had no such
+  unit, and the finding was `removed`.)
   (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
 
 - **A block-scope declaration in a closure that no deciding unit holds**
