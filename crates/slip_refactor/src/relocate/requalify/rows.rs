@@ -87,6 +87,23 @@ pub struct HeadAnchor {
     pub carrier_hi: u32,
 }
 
+/// TRIAL ONLY, never for a PR: borrows the chain from another call.
+fn paste_of(
+    pp: &slip_kiln::kiln::pp::PpRecord,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    def: DefIx,
+    tok: u32,
+) -> Option<(u32, u32)> {
+    let at = pp.def(def).def.body().nth(tok as usize)?.span.lo;
+    pp.fates(sm, at).find_map(|(_, fate)| match fate {
+        slip_kiln::kiln::pp::Fate::Pasted { made } => match pp.origin(sm, made) {
+            Origin::Made { exp: Some(e), body: Some(b), .. } if pp.exp(e).def == def => Some(b),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// Bound on every walk up a context or qualifier chain.
 const MAX_CHAIN: usize = 1024;
 
@@ -1208,7 +1225,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         classes: &mut [(RowClass, Option<Site>)],
         file_cache: &mut FileCache<'_>,
     ) -> Option<(Site, BodyKey, HeadAnchor)> {
-        if a == 0 || classes[a].0 != RowClass::X {
+        let whole = classes[a].0 != RowClass::X;
+        if a == 0 || (whole && std::env::var_os("T788A").is_none()) {
             return None;
         }
         let (site, key, h) = self.head_site(chain, a, file_cache)?;
@@ -1257,6 +1275,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Origin::Made { exp: Some(exp), body: Some((first, last)), .. }
                     if pp.exp(exp).def == key.def =>
                 {
+                    pp.body_tokens(sm, key.def, first, last)?
+                }
+                Origin::Body { exp, tok }
+                    if pp.exp(exp).def == key.def && std::env::var_os("T788A").is_some() =>
+                {
+                    let (first, last) = paste_of(pp, sm, key.def, tok)?;
                     pp.body_tokens(sm, key.def, first, last)?
                 }
                 _ => return None,
