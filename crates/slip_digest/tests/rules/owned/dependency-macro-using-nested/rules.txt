@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. The same in a nested namespace: `acme::n` gets no dependency view.
+relocate legacy => :: acme

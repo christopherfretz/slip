@@ -4108,7 +4108,18 @@ verify accepted a changed value over them. It parses the image before again
 only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
 see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
 
-WP-772 moves `scheme` to **17** (9 to 16 are left to changes made beside it).
+WP-783 moves `scheme` to **15** (the numbers between are taken by changes made
+beside it). No stream, key or digest of an image under the empty table changes.
+What changes is which declarations a run owns ([verify](verify.md) §2.1: a
+using-declaration at namespace scope that a read-only macro writes), and with it
+the owned lists that `slip parse --owned` stores ([model](model.md) §8.11). A
+list made before lacks the using-declarations of such a macro in a namespace
+that the image holds already, and does not say so. `slip declare` reads the list
+for an `enumerate` line, so with the older list a right image was not verified.
+The list carries `scheme`, and a reader refuses the older number
+(`slip_cli` `enumerate::wp783_an_older_store_is_refused`).
+
+WP-772 moves `scheme` to **17** (16 is left to a change made beside it).
 The reflection of a type or of an entity is written (`spec/digest-kinds.md`
 §10.8), as a constant and as an expression, with the names of local entities in
 it (§4.3 "Names a program reads"). A key that holds one has no cause any more,

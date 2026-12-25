@@ -2452,6 +2452,10 @@ read_elsewhere sema_resolved_lookup rules/observers/s8-u0 (A) main.cpp:2:33 Unre
 read_elsewhere sema_resolved_lookup rules/observers/s8-u0 (B) main.cpp:2:33 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/c-linkage-redeclared-in-rebuilt (A) main.cpp:3:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/c-linkage-redeclared-in-rebuilt (B) main.cpp:4:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-block-scope (A) main.cpp:2:53 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-block-scope (B) main.cpp:2:51 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-other-overload (A) main.cpp:2:53 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-other-overload (B) main.cpp:2:51 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/friend-defined-in-owned-class (A) main.cpp:2:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/friend-defined-in-owned-class (B) main.cpp:2:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/generated-inc-after-direct (A) own.h:9:49 UnresolvedLookupExpr
@@ -2953,6 +2957,8 @@ read_elsewhere sema_resolved_member rules/instantiated/swap-member-templates-of-
 read_elsewhere sema_resolved_member rules/instantiated/swap-member-templates-of-class-template (B) main.cpp:2:27 MemberExpr
 read_elsewhere sema_resolved_member rules/kinds/using_declaration-in-namespace (A) main.cpp:7:25 MemberExpr
 read_elsewhere sema_resolved_member rules/kinds/using_declaration-in-namespace (B) main.cpp:7:27 MemberExpr
+read_elsewhere sema_resolved_member rules/owned/dependency-macro-using-class-scope (A) main.cpp:3:34 MemberExpr
+read_elsewhere sema_resolved_member rules/owned/dependency-macro-using-class-scope (B) main.cpp:3:32 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/alignof (A) main.cpp:3:42 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/array-bound-conv (A) main.cpp:2:42 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/class-tmpl-member-default-lambda (A) main.cpp:3:73 MemberExpr
