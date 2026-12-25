@@ -116,6 +116,9 @@ pub enum PostReason {
     KeepAlternative,
     /// The candidate must preserve the complete definition-time set.
     DefinitionCandidates,
+    /// The name's routes are those of its definition context only: a
+    /// specialization can look it up again (Kiln `spec/ast.md` §18.16.9).
+    DefinitionOnlyRoutes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -585,7 +588,7 @@ pub(super) fn refused_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     target: Option<(Side, DeclId)>,
-    why: Why,
+    why: PostReason,
 ) -> Option<super::judge::Offer> {
     let refs = &ask.unit.ast().written_refs;
     if ask.tier != Tier::File
@@ -605,11 +608,7 @@ pub(super) fn refused_spellings(
     let anchor = anchor_piece(ask, keys, definition).ok()?;
     let mut spellings = Vec::new();
     let mut add = |rung, lead, path| {
-        let reason = if definition {
-            PostReason::DefinitionCandidates
-        } else {
-            PostReason::LookupRefused(why)
-        };
+        let reason = if definition { PostReason::DefinitionCandidates } else { why };
         let candidate = JudgeSpelling {
             spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
             check: SpellingCheck::Post { expected, reason },
@@ -622,7 +621,9 @@ pub(super) fn refused_spellings(
     if let Some((side, view)) = target
         && let Ok(image) = image_path(ask, side, view)
     {
-        for form in [Form::FullUnrooted, Form::FullRooted] {
+        // The rooted form of a tag's head is its full form ([`unrooted_head`]).
+        let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
+        for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
             if let Ok((lead, path)) = image_spelling(ask, form, false, &image.components) {
                 add(form.rung(), lead, path);
             }
@@ -704,11 +705,33 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
 
-fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
-    if let Spelled::Replace(r) = &candidate.spelling {
+/// The candidate as it may be written. Every claim spelling passes here.
+fn checked(ask: &Ask<'_>, mut candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
+    if let Spelled::Replace(r) = &mut candidate.spelling {
+        unrooted_head(ask, r);
         writable(ask, r)?;
     }
     Ok(candidate)
+}
+
+/// Drops the leading `::` of a replacement for the name that a class or enum
+/// definition declares ([`defines_tag`]). GCC rejects such a head:
+/// `struct ::n::S { };` is "global qualification of class name is invalid",
+/// and `enum class ::n::E { };` is an unnamed enum to it. Clang takes both,
+/// and every compiler takes the head without the `::`. The lookup of what is
+/// left starts at the head, where another name can be nearer. The check of
+/// the image finds that, as for every other spelling.
+fn unrooted_head(ask: &Ask<'_>, r: &mut Replacement) {
+    if !matches!(r.pieces.first(), Some(Piece::Literal(lead)) if lead == b"::")
+        || !defines_tag(ask.unit.ast(), ask.terminal)
+    {
+        return;
+    }
+    r.pieces.remove(0);
+    if !spliced(ask, r) {
+        // `struct::n::S { };`: the `::` also parted the name from the keyword.
+        r.pieces.insert(0, Piece::Literal(b" ".to_vec()));
+    }
 }
 
 /// Whether `pieces` may be written over the claim site: the one check every
@@ -1114,6 +1137,24 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
         });
     }
     false
+}
+
+/// Whether the name at `id` is the class-head-name or enum-head-name of a
+/// definition. Read from Kiln's records alone: the declaration written at the
+/// name, and the braces of the extent that declares it there. An explicit
+/// instantiation, a specialization that is only declared, an opaque enum
+/// declaration, a friend and a use have none.
+///
+/// It says nothing about whether the name may take a qualifier at all. A check
+/// of that reads the same declaration, and should share this one.
+fn defines_tag(ast: &Ast, id: WrittenRefId) -> bool {
+    let refs = &ast.written_refs;
+    let name = refs.get(id).range.lo;
+    refs.declared(id).is_some_and(|d| {
+        matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            // Each written redeclaration has its own declaration and row: a guard only.
+            && ast.decl_extents.rows_of(d).any(|e| e.name.lo == name && e.body.is_valid())
+    })
 }
 
 /// Verifies that `target`'s projected namespace path in `session` matches
@@ -2147,6 +2188,7 @@ mod judge_tests {
     use super::*;
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::MigrateClaimBuilder;
+    use crate::relocate::requalify::judge::JudgeAction;
 
     fn with_name(
         source: &str,
@@ -2422,6 +2464,45 @@ namespace use_site { ENABLE() }
         );
     }
 
+    /// WP-677. A name that defines no tag keeps the rooted form.
+    #[test]
+    fn the_head_of_a_tag_definition_has_no_rooted_form() {
+        let full = |ask: &mut Ask<'_>, keys: &mut Keys<'_>, view| {
+            let full = spell(ask, keys, Rung::Full, Side::M, view).unwrap();
+            replacement(&full).bytes().unwrap()
+        };
+        for (name, source) in [
+            ("n::S", "namespace outer { namespace n { struct S; } struct n::S { }; }"),
+            (
+                "::outer::n::S",
+                "namespace outer { namespace n { enum class S; } }\nenum class ::outer::n::S { };",
+            ),
+        ] {
+            with_name(source, name, "outer::n", "outer::acme", |ask, keys, view| {
+                assert_eq!(full(ask, keys, view), b"outer::acme::S", "{source}");
+                // With site ladders a refused head is offered the full form, once.
+                let why = PostReason::LookupRefused(Reason::DeclaratorPlacementUnknown.into());
+                let offer = refused_spellings(ask, keys, Some((Side::M, view)), why).unwrap();
+                let texts = offer.candidates.iter().map(|c| match &c.action {
+                    JudgeAction::Replace(text) => String::from_utf8(text.clone()).unwrap(),
+                    JudgeAction::Keep => panic!("{source}"),
+                });
+                let texts: Vec<_> = texts.collect();
+                assert!(!texts.iter().any(|t| t.starts_with("::")), "{source}: {texts:?}");
+                assert_eq!(offer.candidates.last().unwrap().rung, JudgeRung::Full, "{source}");
+            });
+        }
+        // A space where only the `::` ended the keyword.
+        let glued = "namespace n { struct S; }\nstruct::n::S { };";
+        with_name(glued, "::n::S", "n", "acme", |ask, keys, view| {
+            assert_eq!(full(ask, keys, view), b" acme::S");
+        });
+        let variable = "namespace outer { namespace n { struct S { }; } struct n::S v; }";
+        with_name(variable, "n::S", "outer::n", "outer::acme", |ask, keys, view| {
+            assert_eq!(full(ask, keys, view), b"::outer::acme::S");
+        });
+    }
+
     #[test]
     fn wp471_refused_spellings_exclude_heads_even_with_an_exact_binding() {
         with_name(
@@ -2433,9 +2514,13 @@ namespace use_site { ENABLE() }
                 let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
                 assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
                 let target = Some((Side::M, view));
-                assert!(refused_spellings(ask, keys, target, why).is_some());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_some()
+                );
                 ask.head = true;
-                assert!(refused_spellings(ask, keys, target, why).is_none());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_none()
+                );
             },
         );
     }
@@ -3486,5 +3571,106 @@ int cl::flag = 1;
             })
             .unwrap();
         res.unwrap();
+    }
+}
+
+/// The rows [`defines_tag`] reads. `@` stands before the name asked about and
+/// is not part of the source.
+#[cfg(test)]
+mod defines_tag_tests {
+    use super::*;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    const DECLARED: &str = "namespace n {
+struct X { struct I; union U; enum class E : int; enum F : int; void f(); struct K { }; static int s;
+  template<class T> struct M; };
+struct S; union W; enum class G : int;
+template<class T> struct V { struct I; enum class E : int; };
+template<class T> struct P;
+template<class T> int v = 0;
+int g();
+}
+";
+
+    fn answer(standard: &str, marked: &str) -> bool {
+        let marked = format!("{DECLARED}{marked}");
+        let at = marked.find('@').unwrap();
+        let source = marked.replacen('@', "", 1);
+        assert!(!source.contains('@'), "{marked}");
+        let snippet =
+            Snippet { files: &[("m.cpp", &source)], main: "m.cpp", include: &[], std: standard };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{marked}: {}", parsed.diagnostics);
+            let sm = parsed.sm;
+            let mut rows = parsed.ast.written_refs.iter().filter(|(_, row)| {
+                sm.offset_of(sm.spelling_loc(row.range.lo)).is_some_and(|(_, lo)| lo as usize == at)
+            });
+            let (id, _) = rows.next().unwrap_or_else(|| panic!("no row: {marked}"));
+            assert!(rows.next().is_none(), "{marked}");
+            defines_tag(parsed.ast, id)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_head_of_a_class_or_enum_definition_defines_its_tag() {
+        for source in [
+            "struct n::@S { };",
+            "struct ::n::@S { };",
+            "union n::@W { int a; };",
+            "enum class n::@G : int { a };",
+            "struct n::X::@I { };",
+            "struct [[maybe_unused]] n::X::@I final : n::X::K { };",
+            "struct alignas(8) n::X::@I { };",
+            "union n::X::@U { int a; };",
+            "enum class n::X::@E : int { a };",
+            "enum n::X::@F : int { a };",
+            "template<class T> struct n::@P { };",
+            "template<class T> struct n::X::@M { };",
+            "template<class T> struct n::V<T>::@I { };",
+            "template<class T> enum class n::V<T>::@E : int { a };",
+            "template<> struct n::V<int>::@I { };",
+            "template<> enum class n::V<int>::@E : int { a };",
+            "template<> struct n::@V<int> { };",
+            "template<class T> struct n::@V<T *> { };",
+            "using namespace n; struct X::@I { };",
+            "namespace n { struct @S { }; }",
+            "#define HEAD(x) struct x { }\nHEAD(n::X::@I);",
+            "#define HEAD struct n::X::@I { }\nHEAD;",
+            "#define NAME(x) x\nstruct n::X::NAME(@I) { };",
+        ] {
+            for standard in ["c++17", "c++20", "c++23"] {
+                assert!(answer(standard, source), "{standard}: {source}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_that_defines_no_tag_is_not_such_a_head() {
+        for source in [
+            "template<> struct n::@V<int>;",
+            "template<> struct n::@V<int>; template<> struct n::V<int> { };",
+            "template<> struct n::V<int> { }; template<> struct n::@V<int>;",
+            "template<class T> struct n::@V<T *>;",
+            "template<> enum class n::V<int>::@E : int;",
+            "template struct n::@V<int>;",
+            "extern template struct n::@V<int>;",
+            "template<> struct n::V<int> { }; template struct n::@V<int>;",
+            "namespace n { struct @S; }",
+            "struct Q { friend struct n::@S; };",
+            "struct Q { friend struct n::X::@K; };",
+            "struct Q { template<class T> friend struct n::@V; };",
+            "struct n::X::@K v;",
+            "n::X::@K v;",
+            "enum n::X::@F *p;",
+            "void n::X::@f() { }",
+            "int n::X::@s = 1;",
+            "int n::@g() { return 1; }",
+            "template<> int n::@v<int> = 1;",
+        ] {
+            for standard in ["c++17", "c++20", "c++23"] {
+                assert!(!answer(standard, source), "{standard}: {source}");
+            }
+        }
     }
 }

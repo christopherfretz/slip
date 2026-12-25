@@ -651,6 +651,7 @@ fn is_part(u: &Written) -> bool {
         || u.resolved().is_some()
         || u.operands.is_some()
         || u.substitution().is_some()
+        || u.nominee().is_some()
 }
 
 fn record_unit_id(w: &mut Walk<'_>, u: &Written, part: bool) -> (Option<Digest>, Option<Vec<u8>>) {
@@ -724,6 +725,10 @@ fn record_key(w: &mut Walk<'_>, u: &Written, name: Option<&str>) -> Result<Optio
         // root.
         None if u.substitution().is_some() => {
             u.substitution().map(|part| crate::subst::key_of(w, None, part))
+        }
+        // A friend an instantiation defines, keyed under it.
+        None if u.kind == KeyKind::InjectedFriend => {
+            u.read.and_then(|d| crate::injected::key_of(w, d))
         }
         // The order unit: the key `units::order_unit` builds, mapped;
         // its operand unit (`operands::order`) is keyed under it.
@@ -986,7 +991,7 @@ mod tests {
             ownership_pending: None,
             applied_pending: None,
             cmdline_skipped_groups: Vec::new(),
-            predefine_skipped_includes: 0,
+            skipped_includes: slip_model::ownership::SkippedIncludes::default(),
             cmdline_once_guard_skips: 0,
         }
     }
@@ -1077,7 +1082,7 @@ mod tests {
                     ownership_pending: None,
                     applied_pending: None,
                     cmdline_skipped_groups: Vec::new(),
-                    predefine_skipped_includes: 0,
+                    skipped_includes: slip_model::ownership::SkippedIncludes::default(),
                     cmdline_once_guard_skips: 0,
                     kept: Vec::new(),
                     named: Vec::new(),

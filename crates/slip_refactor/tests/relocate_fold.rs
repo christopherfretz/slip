@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use slip_kiln::ParseOptions;
@@ -363,7 +363,7 @@ fn fold_declared_only() {
     assert_eq!(out.stay_set.get(&k_var), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out.stay_set.contains(&fx.key_named("legacy::unused_var")));
     assert_eq!(
-        out.t2_entities.iter().map(|entity| entity.key).collect::<std::collections::BTreeSet<_>>(),
+        out.t2_entities.iter().map(|entity| entity.key).collect::<BTreeSet<_>>(),
         [k_ext, k_var].into_iter().collect()
     );
     // Defined in b.cpp -> moves!
@@ -1489,13 +1489,25 @@ fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link
     assert_eq!(out.physical_friend_links, 0);
 }
 
+/// Every link of the first observer's kind 4 rows.
+fn primary_links(fx: &Fixture) -> Vec<PrimaryLink> {
+    fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_PRIMARIES))
+        .flat_map(|row| PrimariesFact::from_bytes(row).unwrap().links)
+        .collect()
+}
+
+/// The friend line is the declaration that introduces `f`, and it stands in the
+/// text of `C`, so `f` has no other place to stay.
 #[test]
-fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_edge() {
+fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_ties_the_class() {
     let source = "namespace legacy { struct C { friend void f(C); }; }\n";
-    let (_scratch, _tree, facts) =
-        try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
-    let facts = facts.expect("a hidden friend declaration is a valid observer");
-    assert!(facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()));
+    let fx = Fixture::build("wp304_hidden_declaration", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let row =
+        PrimaryLink { dependent: fx.key_named("legacy::f"), primary: fx.key_named("legacy::C") };
+    assert_eq!(primary_links(&fx), [row]);
 }
 
 /// Kiln WP-4560: the instantiated binding ties the class even when the
@@ -1551,19 +1563,27 @@ fn fold_wp434_class_friend_uses_the_recorded_binding() {
     }
 }
 
+/// The friend line introduces `F` twice: as the entity of the pattern and, with a key
+/// of its own, as the entity that the instance declares. Both stand in the text of
+/// `Owner`, so neither has another place to stay, and each gives one row.
 #[test]
-fn fold_wp434_instantiation_only_friend_chain_is_not_a_pattern_binding() {
+fn fold_wp434_a_friend_that_only_the_pattern_and_an_instance_declare_ties_the_pattern() {
     let source = "namespace legacy {\n\
                   template<class T> struct Owner { template<class U> friend struct F; };\n\
                   Owner<int> instance;\n\
                   }\n";
-    let (_scratch, _tree, facts) =
-        try_extract("wp434_instantiation_only", &[("a.cpp", source)], "a.cpp");
-    let facts = facts.expect("the instantiation-only friend is a valid observer");
-    assert!(
-        facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()),
-        "a namespace chain created only by instantiation cannot be tied to the pattern"
-    );
+    let fx = Fixture::build("wp434_instantiation_only", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let owner = fx.key_named("legacy::Owner");
+    let named: BTreeSet<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_OWNERSHIP))
+        .flat_map(|row| OwnershipFact::from_bytes(row).unwrap().entities)
+        .filter(|entity| entity.name == "legacy::F")
+        .map(|entity| PrimaryLink { dependent: entity.key, primary: owner })
+        .collect();
+    assert_eq!(named.len(), 2);
+    assert_eq!(primary_links(&fx).into_iter().collect::<BTreeSet<_>>(), named);
 }
 
 #[test]
@@ -1577,12 +1597,7 @@ fn fold_wp434_unbound_redeclaring_friend_ties_the_second_pattern() {
     let friend = fx.key_named("legacy::F");
     let first = fx.key_named("legacy::First");
     let second = fx.key_named("legacy::Second");
-    let links: Vec<_> = fx.extracted[0]
-        .blobs
-        .values()
-        .filter_map(|(blob, _)| blob.row(FACT_KIND_PRIMARIES))
-        .flat_map(|row| PrimariesFact::from_bytes(row).unwrap().links)
-        .collect();
+    let links = primary_links(&fx);
     assert!(links.contains(&PrimaryLink { dependent: friend, primary: first }), "{links:?}");
     assert!(links.contains(&PrimaryLink { dependent: friend, primary: second }), "{links:?}");
 }
@@ -3275,7 +3290,7 @@ fn fold_w4_class_template_instantiation_units() {
             }
         }
     }
-    let distinct_non_mine: std::collections::BTreeSet<_> =
+    let distinct_non_mine: BTreeSet<_> =
         member_keys.into_iter().filter(|&k| k != fx_spec.key_named("legacy::Mine")).collect();
     assert!(distinct_non_mine.contains(&k_box));
     assert_eq!(
@@ -5176,7 +5191,7 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
     );
     let out_mfb_hdr = fx_mfb_hdr.fold_default();
     let h_path = fx_mfb_hdr.path("h.h");
-    let h_ids: std::collections::BTreeSet<_> = fx_mfb_hdr
+    let h_ids: BTreeSet<_> = fx_mfb_hdr
         .extracted
         .iter()
         .filter_map(|ext| ext.blobs.iter().find(|(_, (b, _))| b.file == h_path).map(|(id, _)| *id))
@@ -6200,7 +6215,7 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
         let out_mv = run(&format!("stay @{k_tpl}\nmoves @{k_spec}\n"));
         assert_eq!(stay_keys(&out_mv), stay_keys(&out_by_name), "{tag}: moves never splits S7");
         let mut ties = BTreeMap::new();
-        ties.insert(k_tpl, std::collections::BTreeSet::from([k_spec]));
+        ties.insert(k_tpl, BTreeSet::from([k_spec]));
         assert!(matches!(
             check_ties(&ties, &|k: &Digest| *k == k_tpl),
             Err(FoldError::FriendFirstDeclaration { dependent, primary })

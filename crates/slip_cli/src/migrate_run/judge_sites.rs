@@ -1126,6 +1126,7 @@ pub(super) mod tests {
                 "verify.findings.derived_only_pre",
                 "verify.findings.indeterminate",
                 "verify.findings.removed",
+                "verify.findings.side_effect_unplaced",
             ]
             .into_iter()
             .map(|name| Counter { name: name.into(), value: 0 })
@@ -1316,10 +1317,10 @@ pub(super) mod tests {
         reason = "exercise both planted slot failures on one exact image"
     )]
     fn wp463_i5_a_silent_keep_and_a_declined_write_are_both_compared() {
-        use slip_model::Status;
         use slip_model::declared::Declared;
         use slip_model::overlay::{Content, OverlayFile};
         use slip_model::spellings::{Failed, Span};
+        use slip_model::{Phase, Status};
         use slip_reduce::ladder::{Base, Proposals};
         use slip_verify::run::migration::JudgeInput;
         use slip_verify::run::{Header, MapShard, Report};
@@ -1395,15 +1396,19 @@ pub(super) mod tests {
         for bad in 0..2 {
             let mut report = Report::new(header.clone(), &declared);
             report.enable_migration_verdicts();
+            report.migration_edits(false);
             report.overlay(image, &overlay);
+            report.identities(BTreeMap::from([(file.path.clone(), (1, 1))]));
             let mut shard = verified_reader(reader, &header, image, &file, true);
             let s = shard.spellings.as_mut().unwrap();
             s.seen = 2;
             s.held = vec![Span { first: 1 - bad, count: 1 }];
             s.failed = vec![Failed { index: bad, found: Some(Digest([42; 32])), name: "f".into() }];
             shard.validate().unwrap();
-            let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
-            report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+            let mut pre = shard.clone();
+            (pre.phase, pre.round, pre.binding, pre.verdict) = (Phase::Map, 0, None, None);
+            let read = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+            report.add_unchanged_with_job_at(0, &reader, b"/src/m.cpp", Some(&shard), read, &pre);
             let checked = report
                 .migration_verdicts(JudgeInput {
                     plan,

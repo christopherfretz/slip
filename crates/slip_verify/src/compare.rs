@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -103,7 +103,8 @@ impl Exemptions {
             | FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost
-            | FindingKind::DerivedIndeterminate => None,
+            | FindingKind::DerivedIndeterminate
+            | FindingKind::SideEffectUnplaced => None,
         }
     }
 }
@@ -305,6 +306,10 @@ pub struct RelaxedStats {
     pub patterns: u64,
     /// `verify.relaxed.strings`: accepted pairs with at least one changed string site.
     pub strings: u64,
+    /// Changed string sites accepted on Kiln's deferred pattern proof.
+    pub deferred_strings: u64,
+    /// Of those, how many had no concrete holder in this command.
+    pub unwitnessed_strings: u64,
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
@@ -398,6 +403,12 @@ pub struct Comparison {
     /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
     /// [`verdict`] does not read it.
     pub indeterminate_attempts: Vec<Digest>,
+    /// The indeterminate findings whose recorded part differs (WP-609): the
+    /// key has indeterminate units in both images and each image has a
+    /// digest among them that the other has not; or, for a derived key, one
+    /// image alone has a unit emitted unreferenced. The publication gate
+    /// reads it; [`verdict`] does not.
+    pub recorded_part_differs: u64,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -552,7 +563,7 @@ fn check_groups(groups: &[&Group], post: bool) -> Result<(), CompareError> {
         if units.windows(2).any(|w| (w[0].key, w[0].digest) >= (w[1].key, w[1].digest)) {
             return Err(CompareError::UnitsNotAscending { class, file: file(), post });
         }
-        if units.iter().any(|u| u.flags & !Unit::FLAGS != 0) {
+        if units.iter().any(|u| !u.flags_allowed(class)) {
             return Err(CompareError::BadFlags { class, file: file(), post });
         }
         if u64::try_from(units.len()).ok() != Some(g.count) {
@@ -594,6 +605,8 @@ struct Occ<'a> {
     operand: bool,
     /// The unit records a failed or rejected substitution attempt (WP-318).
     substitution_attempt: bool,
+    /// The unit says an instantiation defines a friend (flag bit 4, WP-631).
+    injected_friend: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -623,6 +636,7 @@ impl<'a> Multisets<'a> {
             emitted: u.is_emitted(),
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
+            injected_friend: u.is_injected_friend(),
             class,
             file,
             differs,
@@ -924,6 +938,31 @@ fn indeterminate(kind: FindingKind, key: Digest, p: &[Occ<'_>], q: &[Occ<'_>]) -
     }
 }
 
+/// Whether the recorded parts of a key's indeterminate units differ
+/// (WP-609): each image has one the other has not. What the walk cannot
+/// record it writes as a constant, so equal digests say that all it did
+/// record is equal, and different ones that something recorded is not. A
+/// key with an indeterminate unit in one image only says neither: there is
+/// nothing to compare with ([`emitted_in_one_image`]), or only a unit
+/// without the gap.
+fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let flagged = |run: &[Occ<'_>]| -> Vec<Digest> {
+        run.iter().filter(|o| o.indeterminate).map(|o| o.digest).collect()
+    };
+    let (p, q) = (flagged(p), flagged(q));
+    let lacks = |a: &[Digest], b: &[Digest]| a.iter().any(|d| !b.contains(d));
+    lacks(&p, &q) && lacks(&q, &p)
+}
+
+/// Whether one image of a derived key with an indeterminate unit has all the
+/// other has and, beyond it, a unit emitted unreferenced ([`emitted`],
+/// WP-155, WP-609): a definition that a program can miss although nothing
+/// names it is in one image only, whatever its unit does not record.
+fn emitted_in_one_image(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let (r, a) = differences(p, q);
+    (a.is_empty() && emitted(p, &r)) || (r.is_empty() && emitted(q, &a))
+}
+
 /// §4 over the unit lists of the groups given: the groups of `G` from each
 /// image (§4.1 step 2), or all of them; the result is the same (§4.1).
 /// Steps 1 to 4: step 4 (a key declared in one image and derived in the
@@ -1133,14 +1172,17 @@ fn site_passes(
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
-        SiteKind::String => {
+        SiteKind::String | SiteKind::DeferredString | SiteKind::UnwitnessedString => {
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
                 return None;
             }
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(SitePass::Changed(0))
+            if pre_s.kind == SiteKind::String {
+                return Some(SitePass::Changed(0));
+            }
+            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
 }
@@ -1184,6 +1226,8 @@ fn try_step_2r(
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut deferred = 0;
+    let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     let owned = cx
         .closed_world
@@ -1198,8 +1242,17 @@ fn try_step_2r(
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if matches!(differs, SitePass::Changed(_)) {
+        } else if let SitePass::Changed(flags) = differs {
             strings += 1;
+            // A literal its own stream decays needs no instantiation. One a
+            // pattern defers does: it is residue until some observer of the
+            // run shows a decay (§9.3).
+            if flags & CHANGED_STRING != 0 {
+                let rows = u64::from(pre_s.kind == SiteKind::DeferredString);
+                deferred += 1;
+                unwitnessed += 1 - rows;
+                changed.push(ChangedSite { index: idx as u64, rows, flags });
+            }
         }
     }
     let file = first_file(pk, |o| o.differs)
@@ -1213,11 +1266,14 @@ fn try_step_2r(
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
     stats.accepted += 1;
-    if !changed.is_empty() {
+    if changed.iter().any(|c| !c.is_string()) {
         stats.patterns += 1;
     }
     if strings > 0 {
+        // A later, refused site must not leave an acceptance note behind.
         stats.strings += 1;
+        stats.deferred_strings += deferred;
+        stats.unwitnessed_strings += unwitnessed;
     }
     Ok(Some(Accepted {
         class,
@@ -1281,8 +1337,12 @@ pub fn compare_groups_full(
     // The keys step 4 gave `changed` (or that `changed` prevented),
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
+    let mut recorded_part_differs = 0u64;
 
-    // §4 steps 1, 2, 2r and 4, over D.
+    // The keys of step 1b's findings, ascending.
+    let mut injected: Vec<Digest> = Vec::new();
+
+    // §4 steps 1b, 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
         &after.declared,
@@ -1291,9 +1351,17 @@ pub fn compare_groups_full(
             if step2r_err.is_some() {
                 return;
             }
+            // Step 1b: an instantiation defines this friend, in either image.
+            // No exemption, no step 2r and no tier admits it.
+            if pk.iter().chain(qk).any(|o| o.injected_friend) {
+                injected.push(key);
+                findings.push(indeterminate(FindingKind::SideEffectUnplaced, key, pk, qk));
+                return;
+            }
             // Step 1: an indeterminate unit on either side; no exemption applies.
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
+                recorded_part_differs += u64::from(recorded_differs(pk, qk));
                 return;
             }
             // Step 2, on the differences.
@@ -1365,6 +1433,15 @@ pub fn compare_groups_full(
         return Err(e);
     }
 
+    // Step 1b: a friend that only one image has is one finding, step 1b's.
+    if !injected.is_empty() {
+        findings.retain(|f| {
+            let one_sided = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
+            let row = f.key.filter(|_| one_sided).map(|k| Key::injected_friend(k).id());
+            row.is_none_or(|k| injected.binary_search(&k).is_err())
+        });
+    }
+
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
     let mut attempts = Vec::new();
@@ -1387,6 +1464,7 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut recorded_part_differs,
     )?;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
@@ -1502,6 +1580,7 @@ pub fn compare_groups_full(
         relaxed_stats,
         unproven,
         indeterminate_attempts,
+        recorded_part_differs,
     })
 }
 
@@ -1572,6 +1651,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1583,6 +1663,8 @@ fn compare_derived(
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+            *recorded_part_differs +=
+                u64::from(recorded_differs(pk, qk) || emitted_in_one_image(pk, qk));
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
@@ -1892,6 +1974,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,
+        recorded_part_differs: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

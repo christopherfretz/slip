@@ -1,10 +1,12 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
-use super::wp636_stays::{Then, first_answer, refused_by_gcc, stays};
+use super::wp636_stays::{Then, first_answer, refused_by_gcc, rejection, stays};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -59,6 +61,9 @@ fn judge_within(
     Judged { root, summary, patch }
 }
 
+/// The row of a file whose comparison of two `Arg` is lost.
+const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
+
 /// The first answer of a run that is rejected. It then ends as `then` says.
 fn first(
     tag: &str,
@@ -86,6 +91,11 @@ impl Judged {
         report(&self.summary).get("judged_control").unwrap()
     }
 
+    /// Why the image is not published.
+    fn why(&self) -> &Value {
+        self.control().get("unpublished").unwrap()
+    }
+
     fn published(&self) {
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"));
         assert!(!self.patch.is_empty());
@@ -93,13 +103,7 @@ impl Judged {
     }
 
     /// The rows of each rejected reader: the reason, and the kind or the
-    /// message of its evidence.
-    fn rejected(&self) -> BTreeMap<&str, Vec<(&str, &str)>> {
-        self.stopped("rejected")
-    }
-
-    /// The rows of each rejected reader, in a run that ends with `stop` and
-    /// in which no unit stayed.
+    /// message of its evidence. The run ends with `stop`, and no unit stayed.
     fn stopped(&self, stop: &str) -> BTreeMap<&str, Vec<(&str, &str)>> {
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop));
         assert!(stays(&self.summary).is_empty(), "{:?}", self.control());
@@ -113,7 +117,7 @@ impl Judged {
             let text = get_str(evidence, "kind").or_else(|| get_str(evidence, "message"));
             (get_str(r, "reason").unwrap(), text.unwrap())
         };
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers");
+        let readers = rows(self.why(), "readers");
         readers.iter().map(|r| (file_name(r), rows(r, "rows").iter().map(row).collect())).collect()
     }
 
@@ -152,8 +156,9 @@ const PRINT: &str = " void print() const;";
 const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 
 /// The library has a `swap` of its own, so the image builds and returns 50.
-/// The one row is verify's `DerivedChanged`. No other rule sees it. After it
-/// the `swap` stays with its class, and that image is published.
+/// The one row is verify's `DerivedChanged`, which rejects a reader (WP-609).
+/// No other rule sees it. After it the `swap` stays with its class, and that
+/// image is published.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let main = format!(
@@ -165,10 +170,11 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let library = LIBRARY.replace(PRINT, "");
     let then = ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"][..]);
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
-    let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
+    assert_eq!(rejection(split.why()), ["m.cpp: finding: DerivedChanged"]);
+    let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
     assert_eq!(split.stopped("budget_exhausted"), wanted);
     let c = split.control();
-    assert_eq!(rows(c, "stopped_by_verify_alone").len(), 1, "{c:?}");
+    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
     judge("swap-together", &moves, &[("r.h", &library)]).published();
 }
 
@@ -191,14 +197,15 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         (main, other)
     };
     let breaks = "oth::equal(&a, &b)";
-    let changes = "oth::iter_swap(&a, &b)";
+    let swap = "oth::iter_swap(&a, &b)";
     let run = |tag, swap, equal, then| {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
+    let row = format!("b.cpp: diagnostic: {OPERANDS}");
     let both = run(
         "blind-changed",
-        changes,
+        swap,
         breaks,
         (
             "refusal_free",
@@ -206,10 +213,11 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
                lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"],
         ),
     );
+    assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
-    assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
+    assert!(rejected["m.cpp"].contains(&("finding", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
     let blind = run(
@@ -221,6 +229,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
             &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &)"],
         ),
     );
+    assert_eq!(rejection(blind.why()), [&*row]);
     let rejected = blind.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
@@ -228,10 +237,11 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
 
     let alone = run(
         "changed-only",
-        changes,
+        swap,
         "a == b",
         ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"]),
     );
+    assert_eq!(rejection(alone.why()), ["m.cpp: finding: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
 
@@ -305,7 +315,7 @@ int main() { return c(legacy::A{1}); }
             continue;
         }
         let run = first(name, &main, &[], policy, ("refusal_free", &["lookup_apart: legacy::A"]));
-        let row = ("unverified", "DerivedChanged");
+        let row = ("finding", "DerivedChanged");
         assert_eq!(
             run.stopped("budget_exhausted"),
             BTreeMap::from([("m.cpp", vec![row])]),
@@ -322,9 +332,9 @@ int main() { return c(legacy::A{1}); }
 }
 
 /// STATED LIMITS, not wanted behaviour. Verify has no reading for the
-/// qualifier of a pseudo-destructor and rejects a reader of one
-/// (`lost-read`, WP-616), also one that no edit reaches (`lost-apart`,
-/// WP-623). The qualifier gets no new spelling either (WP-567), so a template
+/// qualifier of a pseudo-destructor and rejects an edited reader of one
+/// (`lost-read`, WP-616; WP-623 has the reader that no edit reaches). The
+/// qualifier gets no new spelling either (WP-567), so a template
 /// that moves with one does not build (`lost-qualified`, WP-616). An
 /// unqualified one in a moving template is a changed reading without a site
 /// (`lost-plain`, WP-624). All but `lost-qualified` are right images: the one
@@ -344,65 +354,45 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     };
     let apart = "namespace legacy { int unrelated() { return 0; } }\n\
                  int main() { return legacy::unrelated() + 7; }\n";
-    let other = "#include \"dep/dep.h\"\nint other() { Q q; return gone(&q); }\n";
     let qualified = template("p->B::~B()");
     let plain = template("p->~B()");
     let reads = format!("#include \"dep/dep.h\"\n{apart}");
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
-    let changed = &[("finding", "Changed")][..];
+    let changed =
+        &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
     let broken = &[(
         "diagnostic",
         "'B' does not refer to a type name in pseudo-destructor expression; \
          expected the name of type 'T'",
     )][..];
-    let programs: [(_, _, _, _, _, _, (_, &[&str])); 4] = [
+    let programs: [(_, _, _, _, (_, &[&str])); 3] = [
         (
             "lost-qualified",
             &qualified[..],
             used,
-            None,
-            "m.cpp",
             broken,
-            ("rejected", &["diagnostic: legacy::f"]),
+            ("base_verified", &["diagnostic: legacy::f"]),
         ),
         (
             "lost-read",
             &reads,
             library,
-            None,
-            "m.cpp",
             undecided,
             (
-                "rejected",
+                "base_verified",
                 &["unaccounted spelling/pseudo-destructor-qualifier: all that m.cpp reads: \
                      legacy::unrelated()"],
             ),
         ),
-        ("lost-apart", apart, library, Some(other), "b.cpp", undecided, ("rejected", &[])),
-        (
-            "lost-plain",
-            &plain,
-            used,
-            None,
-            "m.cpp",
-            changed,
-            ("base_verified", &["finding: legacy::f"]),
-        ),
+        ("lost-plain", &plain, used, changed, ("base_verified", &["finding: legacy::f"])),
     ];
-    for (name, main, dep, other, reader, wanted, then) in programs {
-        let extra: Vec<_> =
-            [("dep/dep.h", dep)].into_iter().chain(other.map(|o| ("b.cpp", o))).collect();
-        // Nothing that `b.cpp` reads moves, so nothing can stay for it.
-        let (run, stop) = if then.1.is_empty() {
-            (judge(name, main, &extra), "rejected")
-        } else {
-            (first(name, main, &extra, "", then), "budget_exhausted")
-        };
-        let mut rejected = run.stopped(stop);
+    for (name, main, dep, wanted, then) in programs {
+        let run = first(name, main, &[("dep/dep.h", dep)], "", then);
+        let mut rejected = run.stopped("budget_exhausted");
         for rows in rejected.values_mut() {
             rows.sort_unstable();
         }
-        assert_eq!(rejected, BTreeMap::from([(reader, wanted.to_vec())]), "{name}");
+        assert_eq!(rejected, BTreeMap::from([("m.cpp", wanted.to_vec())]), "{name}");
         if wanted == broken {
             continue;
         }
@@ -410,12 +400,6 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
         let mut clang = oracle::oracle().link();
         clang.arg(format!("-std={STANDARD}")).arg("-w");
         clang.arg("-I").arg(run.root.join("src")).arg(image.join("m.cpp"));
-        if let Some(other) = other {
-            // The image holds the file, but no edit reached it.
-            let unit = image.join("b.cpp");
-            assert_eq!(fs::read_to_string(&unit).unwrap(), other);
-            clang.arg(unit);
-        }
         let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
         let code = proc::program(run.root.join("prog")).status().unwrap().code();
@@ -423,71 +407,57 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     }
 }
 
-/// STATED LIMIT, not wanted behaviour: a use that reaches an enumerator
-/// through a using-declaration gets no new spelling, because the owner of
-/// the name is not known to be the moving namespace. The search proposes the
-/// move all the same, and the use then does not build. `using enum` is the
-/// same (Kiln's WP-5578).
+/// A use that reaches an enumerator through a using-declaration or a `using
+/// enum` moves with it. Until Kiln's WP-5578 (pin of WP-630) the owner of such
+/// a name was not known to be the moving namespace. The use kept `legacy::a`,
+/// did not build after the move, and the image was rejected. The programs return 7
+/// before and after with GCC too.
 #[test]
-fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
+fn wp584_an_enumerator_by_a_using_declaration_is_published() {
     let programs = [
-        (
-            "enum-declared",
-            "namespace legacy { enum class E { a = 7 }; using E::a; }",
-            "a",
-            "legacy::E; legacy::a",
-        ),
-        (
-            "enum-class",
-            "namespace legacy { struct S { enum K { a = 7 }; }; using S::a; }",
-            "a",
-            "legacy::S; legacy::a",
-        ),
+        ("enum-declared", "namespace legacy { enum class E { a = 7 }; using E::a; }", "a"),
+        ("enum-class", "namespace legacy { struct S { enum K { a = 7 }; }; using S::a; }", "a"),
         (
             "enum-outside",
             "namespace ext { enum class E { a = 7 }; } namespace legacy { using ext::E::a; }",
             "a",
-            "legacy::a",
         ),
-        (
-            "enum-all",
-            "namespace legacy { enum class E { a = 7 }; using enum E; }",
-            "a",
-            "legacy::E",
-        ),
-        ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a", ""),
-        ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a", ""),
+        ("enum-all", "namespace legacy { enum class E { a = 7 }; using enum E; }", "a"),
+        ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
+        ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
     ];
-    for (name, declared, used, held) in programs {
+    let gcc = gcc("an enumerator by a using-declaration");
+    for (name, declared, used) in programs {
         let main =
             format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
-        if ["enum-written", "enum-unscoped"].contains(&name) {
-            judge(name, &main, &[]).published();
-            continue;
+        let run = judge(name, &main, &[]);
+        run.published();
+        if let Some(gcc) = &gcc {
+            for file in [run.root.join("src/m.cpp"), published(&run.root)] {
+                let code = code_at(STANDARD, &run.root, with_linker(gcc), &file);
+                assert_eq!(code, Some(7), "{name}: {}", file.display());
+            }
         }
-        let cause = "diagnostic: use of undeclared identifier 'legacy'";
-        let stays = format!("{cause}: all of m.cpp: {held}");
-        let run = first(name, &main, &[], "", ("base_verified", &[&stays]));
-        let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-        assert_eq!(
-            run.stopped("budget_exhausted"),
-            BTreeMap::from([("m.cpp", vec![row])]),
-            "{name}"
-        );
+        let moved = format!("+int main() {{ return static_cast<int>(acme::{used}); }}");
+        assert!(run.patch.contains(&moved), "{name}: {}", run.patch);
     }
 }
 
 /// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
 /// a `static_assert` at namespace scope, in the underlying type of an
-/// enumeration or in an explicit instantiation, and rejects a reader of one.
-/// One such line in a file that reads nothing that moves withholds the image
-/// of the whole run, although that image is right. WP-643 is to let verify
+/// enumeration or in an explicit instantiation, and rejects an edited reader
+/// of one. One such line in a file that names what moves refuses the image,
+/// although that image is right. All that the file reads stays then (WP-636),
+/// which here is all that could move. WP-643 is to let verify
 /// read them, and WP-616 to keep a row that is equal before and after from
-/// rejecting a reader. In an initializer the same lambda is read.
+/// rejecting a reader. In an initializer the same lambda is read. WP-623 has
+/// the same lines in a file that no edit reaches.
 #[test]
-fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
-    let main = "namespace legacy { int moves() { return 7; } }\n\
-                int main() { return legacy::moves(); }\n";
+fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
+    let main = "namespace legacy { int moves() { return 7; } }\nint other();\n\
+                int main() { return legacy::moves() + other(); }\n";
+    let uses = "namespace legacy { int moves(); }\n\
+                int other() { return legacy::moves() - 7; }\n";
     let programs = [
         ("lambda-assert", "static_assert([] { return 4; }() == 4);\n", "Indeterminate"),
         ("lambda-enum", "enum E : decltype([] { return 4; }()) { e };\n", "DerivedIndeterminate"),
@@ -499,23 +469,27 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
         ("lambda-variable", "int v = [] { return 4; }();\n", ""),
     ];
     for (name, other, kind) in programs {
-        let run = judge(name, main, &[("b.cpp", other)]);
+        let b = format!("{other}{uses}");
+        let extra = [("b.cpp", &*b)];
         if kind.is_empty() {
-            run.published();
+            judge(name, main, &extra).published();
             continue;
         }
+        let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
+        let run = first(name, main, &extra, "", ("base_verified", &stays));
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
-        assert_eq!(run.rejected(), wanted, "{name}");
-        let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+        assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");
+        let readers = rows(run.why(), "readers");
         let evidence = get_field(&rows(&readers[0], "rows")[0], "evidence").unwrap();
         for side in ["pre", "post"] {
             let what = get_str(get_field(evidence, side).unwrap(), "what");
             assert_eq!(what, Some("unsupported local/closure-owner"), "{name} {side}");
         }
         let image = judged_image(&run.root, &run.summary);
-        assert!(!image.join("b.cpp").exists(), "{name}: the image edits b.cpp");
-        assert!(fs::read_to_string(image.join("m.cpp")).unwrap().contains("namespace acme"));
-        let units = [image.join("m.cpp"), run.root.join("src/b.cpp")];
+        let units = [image.join("m.cpp"), image.join("b.cpp")];
+        for unit in &units {
+            assert!(fs::read_to_string(unit).unwrap().contains("namespace acme"), "{name}");
+        }
         let mut clang = oracle::oracle().link();
         clang.arg(format!("-std={STANDARD}")).args(units);
         let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
@@ -575,20 +549,14 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
             used(lambda),
             one,
             lost,
-            (
-                "refusal_free",
-                &["diagnostic: legacy::FE; diagnostic: legacy::g(); diagnostic: legacy::make"],
-            ),
+            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make"]),
         ),
         (
             "using-function",
             used(function),
             one,
             lost,
-            (
-                "refusal_free",
-                &["diagnostic: legacy::FE; diagnostic: legacy::g(); diagnostic: legacy::make()"],
-            ),
+            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make()"]),
         ),
         (
             "wildcard-lambda",
@@ -630,7 +598,7 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
 fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, &[&str])) {
     let run = first(name, main, &[("dep/dep.h", DEPK)], policy, then);
     assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-    let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+    let readers = rows(run.why(), "readers");
     assert_eq!(readers.len(), 1, "{name}: {readers:?}");
     let found = rows(&readers[0], "rows").iter().any(|row| {
         let message = get_field(row, "evidence").and_then(|e| get_str(e, "message"));
@@ -659,13 +627,15 @@ fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {
         instantiation,
         "",
         why,
-        ("rejected", &["diagnostic: legacy::f"]),
+        ("base_verified", &["diagnostic: legacy::f"]),
     );
     let unrelated = "diagnostic: use of undeclared identifier 'B': \
                      all of m.cpp: legacy::unrelated()";
     rejected_first("macro-assertion", assertion, "", why, ("rejected", &[unrelated]));
     let run = judge("macro-instantiation-end", instantiation, &[("dep/dep.h", DEPK)]);
-    let undecided = [("unverified", "DerivedIndeterminate")];
-    assert_eq!(run.rows(), BTreeMap::from([("m.cpp", undecided.to_vec())]));
+    // `f` stays, so no edit reaches `m.cpp`, whose lambda has no digest (WP-623).
+    let [reader] = rows(run.control(), "overruled") else { panic!("{:?}", run.control()) };
+    let kinds = rows(reader, "rows").iter().map(|row| get_str(row, "kind").unwrap());
+    assert_eq!((file_name(reader), kinds.collect()), ("m.cpp", vec!["DerivedIndeterminate"]));
     refused_by_gcc(STANDARD, &run.root);
 }

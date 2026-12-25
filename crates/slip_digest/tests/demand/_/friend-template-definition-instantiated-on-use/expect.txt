@@ -4,3 +4,6 @@
 # a write of definition instantiation, which digest-kinds §11.9 reads in
 # `definition` only, so t<int>'s own unit does not move.
 added make()
+# The instantiated class defines a friend that is declared elsewhere too,
+# so that friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate-b template <class> void t(type-parameter-0-0)::<injected_friend>

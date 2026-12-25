@@ -4,12 +4,12 @@
 //! and both must return the same value.
 use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, migrate_within};
+use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::write_image;
 use super::wp610_equal_texts::pinned;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -60,14 +60,14 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             let units: Vec<_> = names.iter().map(|(name, why)| format!("{why}: {name}")).collect();
             return units.join("; ");
         }
-        let files: Vec<_> = files
+        let mut files: Vec<_> = files
             .iter()
             .map(|file| {
                 let of = |key| get_str(file, key).unwrap();
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
-                    "unverifiable" => ["that ", " reads"],
+                    "unverifiable" | "inputs" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
                 let [before, after] = all;
@@ -78,25 +78,82 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
             })
             .collect();
+        // The summary has them by the id of the reader, which has the path of
+        // the scratch in it.
+        files.sort_unstable();
         let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
         format!("{}: {}", files.join("; "), names.join("; "))
     };
     rows(control(summary), "stays").iter().map(cause).collect()
 }
 
-/// Why each reader was rejected: its file, and the reason, the kind and the
-/// message of every row.
-pub(super) fn rejection(unpublished: &Value) -> BTreeSet<[String; 4]> {
-    let mut all = BTreeSet::new();
+/// Why each reader was rejected, word for word, in sorted lines: its file, the
+/// reason and the message of each row, or the kind of a finding. ` x2` says
+/// that two rows have the same line. The unit of a `split` is left out: its key
+/// has the path of the scratch in it.
+pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
+    let mut lines = BTreeMap::<_, usize>::new();
     for reader in rows(unpublished, "readers") {
         let main = get_str(reader, "main").unwrap().rsplit_once('/').unwrap().1;
         for row in rows(reader, "rows") {
-            let evidence = |key| get_field(row, "evidence").and_then(|e| get_str(e, key));
-            let texts = [Some(main), get_str(row, "reason"), evidence("kind"), evidence("message")];
-            all.insert(texts.map(|text| text.unwrap_or_default().to_owned()));
+            let evidence = get_field(row, "evidence");
+            let key = |key| evidence.and_then(|e| get_str(e, key));
+            let why = key("message").or(key("kind")).or(evidence.and_then(Value::as_str));
+            let reason = get_str(row, "reason");
+            let texts = [Some(main), reason, why.filter(|_| reason != Some("split"))];
+            let line = texts.into_iter().flatten().collect::<Vec<_>>().join(": ");
+            *lines.entry(line).or_default() += 1;
         }
     }
-    all
+    let lines = lines.into_iter();
+    lines.map(|(line, n)| if n > 1 { format!("{line} x{n}") } else { line }).collect()
+}
+
+/// The rejection that the first stay of a run answers.
+pub(super) fn first_rejection(summary: &Value) -> Vec<String> {
+    rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())
+}
+
+/// The run refused an image before anything stayed. Its end alone does not say
+/// so: a run that has nothing to move ends `base_verified` too.
+pub(super) fn refused_an_image(tag: &str, summary: &Value) {
+    let first = rows(control(summary), "stays").first();
+    let refused = first.map(|stay| rejection(stay.get("unpublished").unwrap()));
+    assert!(refused.is_some_and(|rows| !rows.is_empty()), "{tag}: {summary:?}");
+}
+
+/// A run that went on after a rejection: `first` has the rows of that one, and
+/// `stop` and `stays` are as in [`Then`].
+pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str, stays: &[&str]) {
+    let kept = causes(root, summary);
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
+    assert_eq!(kept, stays);
+    assert_eq!(first_rejection(summary), first, "{kept:?}");
+    ended(root, summary);
+}
+
+/// The process ends with 0, whatever is published: only `stop_reason` says it.
+/// A run in which every mover stays has a complete plan, since staying is what
+/// it says of each unit. Its image is the original, so nothing is written, and
+/// the printed text names the reader that the stays are for.
+fn ended(root: &Path, summary: &Value) {
+    let read = |name| fs::read_to_string(root.join(name)).unwrap_or_default();
+    assert_eq!(read("exit"), "0");
+    if get_str(summary, "stop_reason") != Some("base_verified") {
+        return;
+    }
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert!(read("final.patch").is_empty() && rows(summary, "changed_files").is_empty());
+    let census = get_field(summary, "stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(0), "{census:?}");
+    let judgments = get_u64(control(summary), "judgments").unwrap();
+    let why = rows(control(summary), "stays")[0].get("unpublished").unwrap();
+    let main = rows(why, "readers").iter().map(|r| get_str(r, "main").unwrap()).min().unwrap();
+    let text = read("stdout");
+    let said = format!(
+        "judged control: nothing to publish, {judgments} judgment(s)\nfirst rejected {main}: "
+    );
+    assert!(text.contains(&said) && !text.contains("published"), "{text}");
 }
 
 /// `run` takes a budget and a mark for its files, and `parts` gives the root
@@ -111,18 +168,39 @@ pub(super) fn first_answer<R>(
 ) -> R {
     let all = run(40, "stays");
     let (root, summary) = parts(&all);
-    let stays = causes(root, summary);
-    assert_eq!(get_str(summary, "stop_reason"), Some(then.stop), "{stays:?}");
-    assert_eq!(stays, then.stays);
+    let first = first_rejection(summary);
+    assert!(!first.is_empty());
+    let first: Vec<_> = first.iter().map(String::as_str).collect();
+    answered(root, summary, &first, then.stop, then.stays);
     same_value(standard, root, summary, then.value);
-    let first = run(first_search(summary), "first");
-    let (_, last) = parts(&first);
+    bounded(summary, parts, run)
+}
+
+/// [`first_answer`] of a run whose first rejection has the rows `first`.
+pub(super) fn first_answer_of<R>(
+    standard: &str,
+    first: &[&str],
+    then: &Then,
+    parts: fn(&R) -> (&Path, &Value),
+    run: impl Fn(u64, &str) -> R,
+) -> R {
+    let bounded = first_answer(standard, then, parts, run);
+    assert_eq!(rejection(control(parts(&bounded).1).get("unpublished").unwrap()), first);
+    bounded
+}
+
+/// The run `all` again, with the budget that its first search had.
+pub(super) fn bounded<R>(
+    all: &Value,
+    parts: fn(&R) -> (&Path, &Value),
+    run: impl Fn(u64, &str) -> R,
+) -> R {
+    let bounded = run(first_search(all), "first");
+    let (_, last) = parts(&bounded);
     assert_eq!(get_str(last, "stop_reason"), Some("budget_exhausted"));
     let rejected = rejection(control(last).get("unpublished").unwrap());
-    let stay = &rows(control(summary), "stays")[0];
-    assert!(!rejected.is_empty());
-    assert_eq!(rejected, rejection(stay.get("unpublished").unwrap()));
-    first
+    assert_eq!(rejected, first_rejection(all));
+    bounded
 }
 
 /// For [`first_answer`].
@@ -221,7 +299,7 @@ pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
 }
 
 /// GCC 14, and GCC 13 where it is installed.
-fn gccs() -> impl Iterator<Item = Command> {
+pub(super) fn gccs() -> impl Iterator<Item = Command> {
     let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
     gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
@@ -596,7 +674,8 @@ const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 /// The rejection names no moving unit, only a place in one. That unit stays,
 /// and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9.
+/// and with the unit staying it would call the other one: 5 instead of 9. In
+/// the last two programs `g` moves with that overload, and the value stays 9.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
@@ -609,7 +688,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
-            (name, text, "", 4, vec!["legacy::u()"], 2)
+            (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
         })
         .collect();
     programs.push((
@@ -621,7 +700,7 @@ int main() { return legacy::f(); }\n"
             .into(),
         "",
         4,
-        vec!["legacy::f()"],
+        vec![vec!["legacy::f()"]],
         2,
     ));
     let kept = "#define UE(x) using FE::x;
@@ -633,11 +712,13 @@ int main() { return legacy::g(); }\n";
         ("kept-lambda", "auto make = [] { enum E { a = 4 }; return a; };", "legacy::make"),
         ("kept-function", "auto make() { enum E { a = 4 }; return a; }", "legacy::make()"),
     ] {
-        let units = vec!["legacy::FE", "legacy::g()", unit];
-        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, units, 2));
+        // `FE` has the first error. With it stays the opening of `UE(a)`, and
+        // `g` moves and names `::legacy::a` (since the front end of WP-630).
+        let steps = vec![vec!["legacy::FE", unit]];
+        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, steps, 3));
     }
     let beside = "namespace legacy { int unrelated() { return 0; } }\n";
-    for (name, text, policy, value, units, movers) in programs {
+    for (name, text, policy, value, steps, movers) in programs {
         let main = format!("#include \"dep/dep.h\"\n{PICK}\n{text}{beside}");
         for standard in STANDARDS {
             let extra = [("dep/dep.h", EXT)];
@@ -647,16 +728,40 @@ int main() { return legacy::g(); }\n";
             let right = run_of("0", "around");
             assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
             assert_eq!(right.code, value, "{name}");
-            let stayed = stays(&right.summary);
-            let [(kept, "diagnostic", mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
-            assert_eq!(BTreeSet::from_iter(kept), BTreeSet::from_iter(&units), "{name}");
-            assert_eq!(*mains, ["m.cpp"], "{name}");
+            let mut kept = Vec::new();
+            for (mut units, reason, mains) in stays(&right.summary) {
+                units.sort_unstable();
+                assert_eq!((reason, &mains[..]), ("diagnostic", &["m.cpp"][..]), "{name}");
+                kept.push(units);
+            }
+            assert_eq!(kept, steps, "{name}");
+            if name.starts_with("kept-") {
+                assert!(right.patch.contains("(::legacy::a)"), "{name}: {}", right.patch);
+                // The image of a run in which the policy keeps the same units
+                // from the start.
+                let by_policy = format!("{policy}stay legacy::FE\nstay legacy::make\n");
+                let tag = format!("around-policy-{name}");
+                let at_once = run(&tag, standard, &main.replace("MORE", "0"), &extra, &by_policy);
+                assert!(stays(&at_once.summary).is_empty(), "{name}: {:?}", at_once.summary);
+                let edits = |patch: &str| -> Vec<String> {
+                    patch.lines().skip(2).map(str::to_owned).collect()
+                };
+                assert_eq!(edits(&right.patch), edits(&at_once.patch), "{name}");
+            }
             assert_eq!(right.side("movers").len(), movers, "{name}");
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
+            if name.starts_with("kept-") {
+                assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
+                assert_eq!(stays(&wrong.summary), stays(&right.summary), "{name}");
+                gcc_agrees(standard, &wrong);
+                continue;
+            }
             // Without WP-702 `unrelated` stayed too, with the whole file.
-            one_more_stays(&wrong, name, &[&kept[..]], "finding", ("legacy::pick(int)", 1));
+            let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
+            let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
+            one_more_stays(&wrong, name, &steps, "finding", ("legacy::pick(int)", 1));
         }
     }
 }
@@ -737,8 +842,9 @@ int main() { return legacy::F{}.a; }
 /// that header. The plan writes both names there and has no second choice,
 /// and the old one does not exist yet. An opening of the old namespace before
 /// the directive would be right. In the second program the stay is a policy's.
+/// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
-fn wp636_a_stay_behind_a_planned_directive_pair_is_not_published() {
+fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
     let headers = [
         ("h.h", "#pragma once\nnamespace legacy { struct Bits { int v = 3; }; }\n"),
         (
@@ -755,23 +861,30 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
     let q = "#pragma once\nnamespace legacy { struct Q { int n = 4; }; }\n";
     let checks = "#pragma once\nnamespace legacy { extern int checks; }\n";
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
-    for (name, main, late, dep, stay, kept) in [
-        ("judged", judged, q, dep, "", &["legacy::Q"][..]),
-        ("policy", policy, checks, "#pragma once\n", "stay legacy::checks\n", &[]),
+    let bits = "diagnostic: expected namespace name: all that m.cpp reads: legacy::Bits";
+    let lost = "m.cpp: diagnostic: expected namespace name";
+    let taken = "m.cpp: diagnostic: redefinition of 'Q'";
+    for (name, main, late, dep, stay, first, kept) in [
+        ("judged", judged, q, dep, "", taken, &["diagnostic: legacy::Q", bits][..]),
+        ("policy", policy, checks, "#pragma once\n", "stay legacy::checks\n", lost, &[bits]),
     ] {
         let extra = [headers[0], headers[1], ("late.h", late), ("dep/dep.h", dep)];
         for standard in STANDARDS {
             let run = run(&format!("pair-{name}"), standard, main, &extra, stay);
-            assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
-            assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+            answered(&run.root, &run.summary, &[first], "base_verified", kept);
             assert_eq!(run.code, 7, "{name}");
-            let units: Vec<_> = stays(&run.summary).into_iter().flat_map(|s| s.0).collect();
-            assert_eq!(units, kept, "{name}");
+            let why = rows(control(&run.summary), "stays").last().unwrap().get("unpublished");
+            assert_eq!(rejection(why.unwrap()), [lost], "{name}");
+            // With `Bits` staying no name is written, so the choice is read from
+            // a run that ends before it stays: one judgment, and the policy keeps
+            // what stayed before.
+            let flags = [&*format!("-std={standard}")];
+            let tag = format!("wp636-pair-{name}-spent-{standard}");
+            let stay = if stay.is_empty() { "stay legacy::Q\n" } else { stay };
+            let run = migrate_limited("1", &flags, &tag, main, &extra, stay, JUDGED);
+            assert_eq!(run.stop(), "budget_exhausted", "{name}");
             let why = control(&run.summary).get("unpublished").unwrap();
-            let [reader] = rows(why, "readers") else { panic!("{name}: {why:?}") };
-            let [row] = rows(reader, "rows") else { panic!("{name}: {reader:?}") };
-            let message = get_str(row.get("evidence").unwrap(), "message");
-            assert_eq!(message, Some("expected namespace name"), "{name}");
+            assert_eq!(rejection(why), [lost], "{name}");
             let sites = rows(report(&run.summary), "sites").iter();
             let at = |s: &&Value| {
                 get_str(s, "path").unwrap().ends_with("/t.h") && get_u64(s, "lo") == Some(directive)
@@ -815,7 +928,7 @@ int main() { return legacy::unrelated(); }\n";
             assertion,
             vec![("dep/dep.h", dep), ("own.h", own), ("b.cpp", &*beside)],
             format!(
-                "{why}: all of m.cpp; {why}: all of b.cpp: \
+                "{why}: all of b.cpp; {why}: all of m.cpp: \
 legacy::elsewhere(); legacy::unrelated()"
             ),
         ),
@@ -826,7 +939,8 @@ legacy::elsewhere(); legacy::unrelated()"
             assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
             assert_eq!(causes(&run.root, &run.summary), [&**stayed], "{name}");
             let last = rejection(control(&run.summary).get("unpublished").unwrap());
-            let undeclared = last.iter().any(|row| row[3] == "use of undeclared identifier 'B'");
+            let undeclared =
+                last.iter().any(|row| row.contains(": use of undeclared identifier 'B'"));
             assert!(undeclared, "{name}: {last:?}");
             same_value(standard, &run.root, &run.summary, 0);
         }

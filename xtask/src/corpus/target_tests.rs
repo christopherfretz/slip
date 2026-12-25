@@ -21,11 +21,13 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use slip_exec::jobserver::Pool;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 
 use crate::corpus::build_env::Jobserver;
 use crate::corpus::closure::{self, TargetInfo, read_json};
+use crate::corpus::frozen::MigratedSide;
 use crate::corpus::migrate::{self, Database, Env, Failure, Record, TargetRecord};
 use crate::corpus::support_tests::{
     self, Built, Change, Comparison, Difference, Lines, MigratedUnit, Reaper, Run, Side,
@@ -857,6 +859,30 @@ struct BaselineOutcome {
     source: &'static str,
 }
 
+/// Runs `first` on this thread and `second` beside it, each on a slot of its
+/// own (`spec/exec.md` §3): their children are jobserver clients that run one
+/// job without a byte, which their parent has to hold a slot for. `first` has
+/// this process's implicit one. `second` waits for one of the pool's, or for
+/// `first` to end.
+fn beside<A, B: Send>(
+    pool: &Pool,
+    second: Option<impl FnOnce() -> B + Send>,
+    first: impl FnOnce() -> A,
+) -> (Option<std::thread::Result<B>>, A) {
+    let slot = pool.acquire();
+    std::thread::scope(|s| {
+        let worker = second.map(|second| {
+            s.spawn(|| {
+                let _slot = pool.acquire();
+                second()
+            })
+        });
+        let a = first();
+        drop(slot);
+        (worker.map(std::thread::ScopedJoinHandle::join), a)
+    })
+}
+
 /// The baseline of every binary and extra closure target, built one after
 /// another; each test binary is run twice when it built, and each extra
 /// `STATIC_LIBRARY` target is linked whole-archive with `-Wl,--no-undefined`.
@@ -1308,8 +1334,14 @@ pub fn run_slice(
             let patch_file =
                 final_patch.as_deref().ok_or("the migration kept no work directory")?;
             say(out, &format!("judge: copying and applying {}", patch_file.display()));
-            runner.copy(&migr)?;
-            runner.apply(&migr, patch_file, 1, "the migration's final.patch")?;
+            let side = MigratedSide::copy_and_apply(
+                &runner,
+                &migr,
+                patch_file,
+                migrated.generated.as_ref(),
+                &t.generated_stages,
+                out,
+            )?;
             let readonly_changed =
                 readonly_changes(&runner.shared.dir, &migr.dir, &t.owned, &t.readonly, &t.rebuilt)?;
             if !readonly_changed.is_empty() {
@@ -1318,27 +1350,27 @@ pub fn run_slice(
                     readonly_changed.join(", ")
                 ));
             }
-            runner.seal(&migr)?;
-            let model = runner.configure(&migr)?;
-            let ml = migr.layout();
-            let to_build =
-                closure::slice_closures(&model, &ml.source_dir(row), &ml.src, &selected_units)?;
-            for item in to_build {
-                say(out, &format!("judge: building {}", item.name));
-                let built = runner.build(&migr, &item.name, &item.units)?;
-                say(
-                    out,
-                    &format!(
-                        "judge: {} build {} in {:.0}s, {} failed recipe(s)",
-                        item.name,
-                        if built.ok { "ok" } else { "FAILED" },
-                        secs(built.measured.wall_ns),
-                        built.failures.len()
-                    ),
-                );
-                built_targets.push((item.name, built));
-            }
-            Ok(())
+            side.build(out, |builds, model, out| {
+                let ml = migr.layout();
+                let to_build =
+                    closure::slice_closures(model, &ml.source_dir(row), &ml.src, &selected_units)?;
+                for item in to_build {
+                    say(out, &format!("judge: building {}", item.name));
+                    let built = builds.build(&item.name, &item.units)?;
+                    say(
+                        out,
+                        &format!(
+                            "judge: {} build {} in {:.0}s, {} failed recipe(s)",
+                            item.name,
+                            if built.ok { "ok" } else { "FAILED" },
+                            secs(built.measured.wall_ns),
+                            built.failures.len()
+                        ),
+                    );
+                    built_targets.push((item.name, built));
+                }
+                Ok(())
+            })
         })();
         if let Err(e) = res {
             judge_err = Some(e);
@@ -1599,18 +1631,16 @@ pub fn run(
         witnesses: targets::witnesses(t),
         defer_history: true,
     }));
-    let (built_baseline, migrated) = std::thread::scope(|s| {
-        let worker = (cached.is_none()).then(|| {
-            s.spawn(|| {
-                let mut o = Lines { out: &out, buf: Vec::new() };
-                build_baseline(&run, &base, &closures_list, &extra_list, &extra_links, &mut o)
-            })
-        });
-        let m = migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out);
-        let b = worker
-            .map(|w| w.join().unwrap_or_else(|_| Err("the baseline thread panicked".to_owned())));
-        (b, m)
-    });
+    let (built_baseline, migrated) = beside(
+        &Pool::from_env(),
+        cached.is_none().then_some(|| {
+            let mut o = Lines { out: &out, buf: Vec::new() };
+            build_baseline(&run, &base, &closures_list, &extra_list, &extra_links, &mut o)
+        }),
+        || migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out),
+    );
+    let built_baseline = built_baseline
+        .map(|b| b.unwrap_or_else(|_| Err("the baseline thread panicked".to_owned())));
     let migrated = migrated?;
     reaper.kept.clone_from(&migrated.kept);
 
@@ -1773,8 +1803,14 @@ fn after_migration(
     if a.baseline_clean && migrated_anything {
         let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
         say(out, &format!("migrated: copying and applying {}", final_patch.display()));
-        a.run.copy(a.migr)?;
-        a.run.apply(a.migr, final_patch, 1, "the migration's final.patch")?;
+        let mut side = MigratedSide::copy_and_apply(
+            a.run,
+            a.migr,
+            final_patch,
+            a.migrated.generated.as_ref(),
+            &t.generated_stages,
+            out,
+        )?;
         // Read-only sources are checked against the corpus's before any
         // companion patch: the migration's own patch must leave them alone.
         readonly_changed =
@@ -1793,85 +1829,85 @@ fn after_migration(
         );
         for (i, p) in t.patch.iter().enumerate() {
             say(out, &format!("migrated: applying the companion patch {}", p.subject));
-            a.run.apply(
-                a.migr,
+            side.apply(
                 &a.repo.join(&p.subject),
                 i + 2,
                 &format!("the companion patch {}", p.subject),
             )?;
         }
-        a.run.seal(a.migr)?;
-        let model = a.run.configure(a.migr)?;
-        let ml = a.migr.layout();
-        let msrc_dir = ml.source_dir(a.run.corpus);
-        let mclosures = closures(&model, &ml.build, &msrc_dir, &ml.src, &t.tests)?;
-        let mextras = extra_closures(&model, &msrc_dir, &ml.src, &t.closure_targets)?;
-        let same = mclosures.iter().zip(a.bins).all(|(m, b)| *m == b.closure)
-            && mextras.iter().zip(a.extras).all(|(m, e)| *m == e.closure);
-        migrated_side_same = Value::Bool(same);
-        for b in a.bins {
-            let cl = &b.closure;
-            say(out, &format!("migrated: building {}", cl.name));
-            let built = a.run.build(a.migr, &cl.name, &cl.units)?;
-            say(
-                out,
-                &format!(
-                    "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
-                    cl.name,
-                    if built.ok { "ok" } else { "FAILED" },
-                    secs(built.measured.wall_ns),
-                    built.failures.len()
-                ),
-            );
-            let ran = if built.ok {
-                let r = a.run.run_tests(a.migr, &cl.name, &ml.build.join(&cl.binary), 1)?;
+        side.build(out, |builds, model, out| {
+            let ml = a.migr.layout();
+            let msrc_dir = ml.source_dir(a.run.corpus);
+            let mclosures = closures(model, &ml.build, &msrc_dir, &ml.src, &t.tests)?;
+            let mextras = extra_closures(model, &msrc_dir, &ml.src, &t.closure_targets)?;
+            let same = mclosures.iter().zip(a.bins).all(|(m, b)| *m == b.closure)
+                && mextras.iter().zip(a.extras).all(|(m, e)| *m == e.closure);
+            migrated_side_same = Value::Bool(same);
+            for b in a.bins {
+                let cl = &b.closure;
+                say(out, &format!("migrated: building {}", cl.name));
+                let built = builds.build(&cl.name, &cl.units)?;
                 say(
                     out,
                     &format!(
-                        "migrated: {} run: exit {:?}, {} tests in {:.0}s",
-                        cl.name,
-                        r.exit,
-                        r.tests.as_ref().map_or(0, BTreeMap::len),
-                        secs(r.measured.wall_ns)
-                    ),
-                );
-                Some(r)
-            } else {
-                None
-            };
-            sides.push((built, ran));
-        }
-        for ex in a.extras {
-            let cl = &ex.closure;
-            say(out, &format!("migrated: building {}", cl.name));
-            let mut built = a.run.build(a.migr, &cl.name, &cl.units)?;
-            say(
-                out,
-                &format!(
-                    "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
-                    cl.name,
-                    if built.ok { "ok" } else { "FAILED" },
-                    secs(built.measured.wall_ns),
-                    built.failures.len()
-                ),
-            );
-            if built.ok
-                && let Some(spec) = closure::static_link_spec(&model, &cl.name, &t.tests)?
-            {
-                say(out, &format!("migrated: linking {} (whole-archive)", cl.name));
-                let link_wall_ns = a.run.link_static_target(a.migr, &spec, &mut built)?;
-                say(
-                    out,
-                    &format!(
-                        "migrated: {} link {} in {:.0}s",
+                        "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
                         cl.name,
                         if built.ok { "ok" } else { "FAILED" },
-                        secs(link_wall_ns)
+                        secs(built.measured.wall_ns),
+                        built.failures.len()
                     ),
                 );
+                let ran = if built.ok {
+                    let r = builds.run_tests(&cl.name, &ml.build.join(&cl.binary), 1)?;
+                    say(
+                        out,
+                        &format!(
+                            "migrated: {} run: exit {:?}, {} tests in {:.0}s",
+                            cl.name,
+                            r.exit,
+                            r.tests.as_ref().map_or(0, BTreeMap::len),
+                            secs(r.measured.wall_ns)
+                        ),
+                    );
+                    Some(r)
+                } else {
+                    None
+                };
+                sides.push((built, ran));
             }
-            extra_sides.push(built);
-        }
+            for ex in a.extras {
+                let cl = &ex.closure;
+                say(out, &format!("migrated: building {}", cl.name));
+                let mut built = builds.build(&cl.name, &cl.units)?;
+                say(
+                    out,
+                    &format!(
+                        "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
+                        cl.name,
+                        if built.ok { "ok" } else { "FAILED" },
+                        secs(built.measured.wall_ns),
+                        built.failures.len()
+                    ),
+                );
+                if built.ok
+                    && let Some(spec) = closure::static_link_spec(model, &cl.name, &t.tests)?
+                {
+                    say(out, &format!("migrated: linking {} (whole-archive)", cl.name));
+                    let link_wall_ns = builds.link_static_target(&spec, &mut built)?;
+                    say(
+                        out,
+                        &format!(
+                            "migrated: {} link {} in {:.0}s",
+                            cl.name,
+                            if built.ok { "ok" } else { "FAILED" },
+                            secs(link_wall_ns)
+                        ),
+                    );
+                }
+                extra_sides.push(built);
+            }
+            Ok(())
+        })?;
     }
 
     // Compare, per binary.
@@ -2189,6 +2225,46 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// `spec/exec.md` §3: under a jobserver of `k` slots the migration and
+    /// the baseline build beside it are at most `k` + 1 jobs, both run, and
+    /// every slot is back; the baseline's failure leaves the migration's
+    /// result alone. Without a jobserver both run at once.
+    #[test]
+    fn migration_and_baseline_hold_a_slot_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::time::Duration;
+        let dir = scratch("beside");
+        let (now, high) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let job = || {
+            high.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            // Long enough for the other job to start if nothing stops it.
+            std::thread::sleep(Duration::from_millis(200));
+            now.fetch_sub(1, SeqCst);
+        };
+        for k in 0..3usize {
+            let fifo = dir.path().join(format!("fifo-{k}"));
+            assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+            let pool = Pool::from_fifo(&fifo).unwrap();
+            slip_exec::jobserver::refill(&fifo, k).unwrap();
+            high.store(0, SeqCst);
+            let (second, first) = beside(&pool, Some(|| (job(), "baseline").1), || {
+                job();
+                "migration"
+            });
+            assert_eq!((second.unwrap().unwrap(), first), ("baseline", "migration"));
+            assert_eq!(high.load(SeqCst), 2.min(k + 1), "{k} slots");
+            assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), k);
+        }
+        high.store(0, SeqCst);
+        beside(&Pool::none(), Some(job), job);
+        assert_eq!(high.load(SeqCst), 2, "no jobserver");
+
+        let (second, first) = beside(&Pool::none(), Some(|| panic!("the baseline")), || 1);
+        assert!(second.unwrap().is_err());
+        assert_eq!(first, 1);
+        assert_eq!(beside(&Pool::none(), None::<fn()>, || 2).1, 2);
     }
 
     fn key(stamp: &str, kiln: &str, make: &str, compiler: &str, tests: &[&str]) -> CacheKey {
@@ -2611,6 +2687,16 @@ mod tests {
 
         let pct_only = json::parse(br#"{"target":"t","moved_pct":92.5}"#).unwrap();
         assert_eq!(moved_owned_pct_of(&pct_only), Some(92.5));
+
+        // WP-636: an image was rejected and all that its reader reads stays.
+        // The run ends `base_verified` with a complete plan, and is not met.
+        let stayed = json::parse(
+            br#"{"target":"t","status":"ok","stop_reason":"base_verified",
+                 "plan_state":"complete","rounds":[{"movers":0,"stayers":2}]}"#,
+        )
+        .unwrap();
+        assert_eq!(moved_owned_pct_of(&stayed), Some(0.0));
+        assert!(!is_met(moved_owned_pct_of(&stayed), BuildStatus::Ok, BuildStatus::Ok, true));
     }
 
     #[test]

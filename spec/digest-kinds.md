@@ -426,10 +426,26 @@ says so in its note.
   holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
-- a using-declaration, a using-directive and an empty declaration write
-  nothing: their effect is in the references resolved through them;
-- a `using enum` writes the enumeration it names, as a `ref`, then what
-  its qualifier holds as written (§4.4 "Spellings", rule 11);
+- a declaration that only makes names visible writes `tag DK` of its kind,
+  then what it names. A using-directive and a namespace alias write the
+  `ref` of the namespace, through any alias, and a `using enum` that of its
+  enumeration, then what its qualifier holds as written (§4.4 "Spellings",
+  rule 11). A namespace is a plain `ref` here, not a reading (digest §3.4
+  *Named whole*). A using-declaration writes what its qualifier holds (§4.4
+  "Spellings", rule 11), then the tag, then, as `ref*sorted`, the entities it
+  brings in, each behind any other using-declaration; a `using_if_exists`
+  that found nothing brings in none. One whose qualifier is dependent brings
+  in nothing yet, and writes the qualifier (`Nns`) and the name instead. None
+  of them has a unit of its own in a block, so what such a declaration names
+  is the function's meaning even when nothing is found through it; where the
+  function's own digest does not decide, it has a nominee unit, but for the
+  closures §11.12 names. A member using-declaration of a local class that is
+  not dependent writes neither tag nor entities: its shadows are units
+  ([WP-602](landed/digest-kinds/WP-602.md)). Where the class stands in a
+  lambda they are not, and nothing compares what the declaration names
+  (`verify.md` §8). The ordinary order of statements holds the order of
+  directives;
+- an empty declaration writes nothing;
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
   unit of the namespace it belongs to. A function's `ref` is followed by a
@@ -487,6 +503,8 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
 | 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
+| 36 | `nominee` | a nominee unit (§11.12): what a block-scope declaration that only makes names visible names; its parent is the unit that holds the declaration |
+| 37 | `injected_friend` | a friend that an instantiation defines (digest §2.1a); its parent is the friend's unit |
 
 ### 3.2 Name
 
@@ -509,6 +527,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
 | 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 5 `Deduction`; 6 `NttpType`; 7 `BaseClause`; 8 `VarInit`; 9 `ConstexprBody`; 0 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
+| 18 | `injected_friend` | nothing (a friend that an instantiation defines, digest §2.1a) |
 
 A class's constructors and destructor are named `constructor` and
 `destructor`, never by the class name: renaming the class changes their
@@ -6916,6 +6935,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11): restates where a class is written that an elaborated type specifier first declares; `members` of the namespace, which is read, still has the class |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -6934,7 +6954,8 @@ WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
-transient and off by default.
+transient and off by default. It is on only in the parses of
+`slip census start-up`, which are not digested (`spec/landed/exec/WP-651.md`).
 
 ### `kiln_ast::decl_extents::DeclExtents`
 
@@ -7373,6 +7394,103 @@ recording options and PCH coverage, so the digest excludes this evidence.
 | `marks` | bookkeeping | out | - | recording count |
 | `derived` | bookkeeping | out | - | recomputed witness cache |
 
+### 10.11 The lexical lists
+
+A class first declared by an elaborated type specifier inside another
+declaration (`struct Q *p;`) is a member of the nearest namespace or block.
+`LexicalLists` (Kiln WP-5596) restates where it is written: the class body,
+namespace part or statement around it.
+
+In C++, leaving it out loses nothing that was read before. The lists the
+digest walks (`Ast::members`, `DeclArena::lexical_ctx`,
+`StmtArena::decl_stmt_decls`) are unchanged there: such a class at namespace
+scope is still a member of its namespace, and its unit is written from there.
+One in a block is in none of those lists, so its function stays indeterminate,
+as before (`indeterminate/_/local-class-by-elaborated-type`).
+
+**In C one detail is lost.** Since WP-5596 a tag that an attribute after a
+structure's `}` declares first is a member of the scope around the structure,
+not of the structure. The digest of such a structure, or of the function around
+it, is therefore another one than before the pin move. An unnamed structure or
+union in a block is not read from its new place, so the digest misses it:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int k; })))) d = {1}; return d.x; }
+```
+
+Two answers are lost. `int k` changed to `unsigned k` was `changed` and is
+`verified` now, and so is the width of a bit-field there. An enumerator inside
+that structure made the function `indeterminate`, so every image was refused;
+where nothing uses the enumerator, the function is not indeterminate now:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
+```
+
+`K = 1` changed to `K = 2` is `verified` (the program returns 1 with both). With
+a use of `K` every such image is still refused. Where the use is a value
+(`return K;`), the function is indeterminate as before. Where it is in a type
+(`char a[K];`), the function is compared and `changed`, and its operands unit,
+`main()::<operands>`, is indeterminate. WP-652 is to read the tag from its new
+place.
+
+No such change that alters a program's value was found. That is a search, not a
+proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
+gcc 13:
+
+- of an unnamed structure or union in the attribute, in a block: a member's
+  type (also with `typeof` in the function, behind a typedef, and where the
+  attribute measures a pointer to it), its name, the size, a bit-field's width,
+  an enumerator or a named tag inside it; a member's type where a later unnamed
+  structure has the same change;
+- what the attribute computes from it: `offsetof`, `_Generic` over a member,
+  the sign of a member's type;
+- of a named structure there: a member's type and the order of two members,
+  with a use of the tag after it; the same in a cast and in a parameter;
+- of an enumerator there, with a use after it: of an unnamed and of a named
+  enumeration; behind a typedef; in a cast, in `sizeof`, in the head of a
+  `for` (clang only) and in a parameter; in the attribute of a union in an
+  inner block and of an enumeration;
+- in a structure inside a local structure: a member's type and an enumerator;
+- at file scope: a member's type of a named and of an unnamed structure, an
+  enumerator, and a tag that a function's parameter names.
+
+A store is not read across this change, although the digest scheme keeps its
+number: a plan and a map run hold Kiln's revision (`Plan.tool_kiln`), and
+`slip` refuses those of another one.
+
+### `kiln_ast::lexical_lists::LexicalLists`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owners` | location | out | - | the scope each such class is written in |
+| `members` | location | out | - | those a class body or a namespace part holds |
+| `stmt_tags` | location | out | - | those a statement holds |
+| `restored` | bookkeeping | out | - | the declarations and statements module images restored |
+| `reopened` | bookkeeping | out | - | the restored classes whose body the unit's own text has |
+| `text` | bookkeeping | out | - | the result of Kiln's own check of the lists; a snapshot leaves it out |
+
+### `kiln_ast::lexical_lists::PlacedMember`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owner` | location | out | - | the scope that lists the class |
+| `tag` | location | out | - | the class |
+| `after` | location | out | - | the member of `owner` before it |
+
+### `kiln_ast::lexical_lists::Restored`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `decls` | bookkeeping | out | - | a range of declaration ids |
+| `stmts` | bookkeeping | out | - | a range of statement ids |
+
 ## 11. Demand-driven fields
 
 Kiln fills the fields decided `demand` only when the translation unit
@@ -7403,7 +7521,7 @@ The numbers are Slip's own and are never reused.
 | 5 | `dtor_delete` | a virtual destructor | `ref`: `ColdDeclData` `dtor_delete`; then `child?`: `dtor_delete_this` |
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
-| 8 | `definition` | an entity of the definition class, or one whose definition an instantiation added outside its class (§11.9) | the rows §11.9 lists, in its order |
+| 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as
@@ -7792,7 +7910,7 @@ in the resolved unit `definition` (§11.1):
 |---|---|
 | every entity with a `SpecInfo` | `SpecInfo` `from`, `from_args` |
 | a function | its parameters (`FunctionData` `params`), as the own unit writes them, so that the body's local entities are numbered in this stream; `FunctionData` `body`; `ColdDeclData` `ctor_inits`; one flag word: `FnSpec` `0-implicit-inline` (clear if any declaration is `inline`), `0-has-contracts`, `0-is-coroutine`, `0-escalated`; `ColdDeclData` `contracts` of the defining declaration (a count, then each as `child`); the attributes of kinds `WEAK` and `PRAGMA_CLANG_SECTION` on the declarations made by instantiation: per declaration, first to last in chain order, a list of its nodes of those kinds in stored order, not inherited; the non-empty lists, preceded by their count, each a count then its nodes as the own unit writes them (§10.1); and, when the pattern's declared return type holds a placeholder, `DeclNode` `ty-type` and one flag word: `FnSpec` `0-return-deduced` |
-| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
+| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the declaration that holds them is no instantiation or the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
 | a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, `members-virtual-overrides` (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
 | an enumeration | `EnumData` `members`, `int_type`, `promotion_type`; one flag word: `flags-fixed`, `flags-complete` |
 
@@ -7831,7 +7949,21 @@ holds the definition at the end of the translation unit.
   `Sema::is_var_definition`), else the one that holds an initialiser (an
   in-class `static const int x = 1;` of an instantiation, whose
   initialiser Kiln substitutes on use, `subst_static_member_init`).
-  When the pattern has no initialiser, the variable is default-initialised
+  A declaration in source can be in the class with no pattern to ask, for what is
+  around it is an instantiation: a member of a partial specialisation written for
+  an implicit specialisation (`template<> template<class U> struct
+  P<long>::B<U*> { static constexpr int w = sizeof(U); };`), or a variable
+  template's partial specialisation of that kind. Its `init` and `0-init-style`
+  are written (`templ::made_by_instantiation` is false of it).
+  A member of a class specialised in its class and defined outside
+  (`int O<char>::I<int>::s = 7;`) is not in the class, for the class around it is
+  an explicit specialisation; but an instantiation made the member, and its own
+  unit leaves the definition out as one that an instantiation made. It has a
+  `definition`, read from that declaration, and its `init` is written. When the
+  initialiser is in the class (`static constexpr int c = 7;`, then
+  `constexpr int O<char>::I<int>::c;` outside), the member's own unit writes it, and
+  the `init` of `definition` is absent and its `0-init-style` `C`: the body is not written twice.
+  When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use
   (`kiln_sema/src/templ/var.rs:212-221`, `instantiate_var_spec_init`).
@@ -7840,7 +7972,8 @@ holds the definition at the end of the translation unit.
   constructor default-initialisation calls is a function of the
   variable's type, which the own unit holds, and of the units of that
   type's class; two programs whose default-initialisations differ
-  differ in one of those units.
+  differ in one of those units. `definition` is its holder in the count of
+  bodies (`digest.md` §2.2).
 - A class or an enumeration: `Ast::definition`, recorded when the
   definition begins (`begin_record_definition`,
   `begin_enum_definition`, `kiln_ast/src/builder.rs:585`, `:665`).
@@ -8087,6 +8220,56 @@ list (§5.5) of a class made by instantiation holds the keys of its member
 templates that are derived units, sorted with the others: a name moved
 in a member template's partly substituted signature changes its key,
 and so the class.
+
+### 11.12 Nominee units
+
+A block-scope declaration that only makes names visible (§2.4) is written
+in the stream it stands in. That stream does not always decide: the finding
+of an indeterminate unit is `indeterminate` whatever else differs in it, and
+a closure in a type, a template argument or a `noexcept` is in no stream of
+its unit, or only in that of the operand unit. There the declaration has a
+**nominee unit** (WP-602). A closure that is a derived unit of its own
+(`digest.md` §4.3 "A local type in an operand", WP-611) has none, and what
+stands in it counts here as held by the unit that declares the closure: the
+closure's own finding is `derived_indeterminate` where an image makes it
+indeterminate, which rejects nothing. A unit that is not derived has one for
+
+- each such declaration it holds, if it is indeterminate;
+- each such declaration its stream did not meet, if it is determinate.
+
+A member using-declaration of a local class that writes nothing (§2.4) has
+none. A declaration that an instantiation made has none unless the stream of its
+unit met it: the unit of the pattern holds its text. A declaration in a
+`static_assert` at namespace scope has none from the namespace's unit: where
+the assertion's stream meets it, the assertion's unit holds it.
+
+A closure in a type at namespace scope, or in a base or a member's type of a
+local class, has none when its unit's stream does not meet it. The type can be
+an alias's, a variable's, the type of a function's parameter or its return
+type, in a class's or an enumeration's head, or the operand of a `sizeof` in an
+assertion. (`using P = decltype([] { ... });` has one, and `using P = void
+(*)(decltype([] { ... })*);` has none.) A change there has no finding on the
+declaration. The unit that holds the type, or its operand unit, is
+indeterminate for the right image as for the wrong one. The namespace's operand
+unit can be `derived_changed`, for which the publication gate rejects the reader
+(WP-609). Where it is not, this is a known wrong result (`verify.md` §8).
+
+Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
+unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
+those its stream met, in that order, then the others in the order of the
+front end's declarations. No rule maps the key. It is in the file group and of
+the class of its unit. Its stream is what §2.4 writes for the declaration
+after the using-declaration's qualifier, and without what a `using enum`'s
+qualifier holds as written, with the causes of that alone. So it is
+indeterminate only when the front end recorded nothing of what is named, or
+when the dependent qualifier it writes is itself indeterminate, as one with a
+lambda in an argument is. Two nominee units of one key are a collision
+(`digest.md` §3.4), which makes both indeterminate: two assertions of one
+namespace that differ at most inside their lambdas have one key, and so have
+their nominee units.
+
+A nominee unit can be in one image alone, when its unit is indeterminate in
+one image alone. It is then a `removed` or an `added` finding.
 
 ## 12. Unsupported
 

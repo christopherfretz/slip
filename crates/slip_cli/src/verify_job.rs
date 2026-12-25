@@ -67,6 +67,7 @@ use slip_verify::guards::{
 use slip_verify::outcome;
 
 use crate::image::{Image, Resolver, Side, show_path};
+use crate::skipped_includes::SkippedIncludes;
 use crate::worker::post::{Loaded, Read, reads};
 use crate::{locate, negatives};
 
@@ -77,6 +78,9 @@ use crate::{locate, negatives};
 pub struct Params {
     /// This run selected every observer of a closed-world plan.
     pub closed_world: bool,
+    /// What the post walk is told of the skipped `#include`s of read-only
+    /// files (`spec/verify.md` §2.1 limit (iii); WP-242).
+    pub skipped_includes: SkippedIncludes,
     /// The round of the map shard compared against (`Job.post.pre`,
     /// §5.2 step 0). Not in `spec/exec.md` §8.6's `Params` as written:
     /// without it `verify` would have to read the job's `post`.
@@ -248,6 +252,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
             post.ownership_pending.as_ref().or(post.applied_pending.as_ref()),
+            &post.skipped_includes,
         )?;
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
@@ -322,6 +327,10 @@ fn compare_live(
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    if through.is_some() && slip_digest::has_linker_text(input) {
+        let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: 1 });
+    }
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     let unverifiable_now =
         |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
@@ -457,6 +466,15 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
+    // Step 1b is not for an observer whose image is its pre-image byte for
+    // byte (§5.5): nothing there can move an instantiation (WP-631). A base
+    // image is an edited one, so equal to it is not unchanged.
+    if through.is_some()
+        && pre.shard.base_image.is_none()
+        && pre.shard.inputs.as_deref() == Some(post_inputs)
+    {
+        comparison.findings.retain(|f| f.kind != FindingKind::SideEffectUnplaced);
+    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
@@ -539,6 +557,11 @@ fn compare_live(
         let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
         post.counters.push(Counter { name, value: nominated });
     }
+    // WP-609: read by the publication gate alone.
+    if comparison.recorded_part_differs > 0 {
+        let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: comparison.recorded_part_differs });
+    }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(
         &outcome::dropped_directives(
@@ -562,11 +585,13 @@ fn compare_live(
         keys.dedup();
     }
     let determinate: Vec<Finding> =
-        comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
+        comparison.findings.iter().filter(|f| !f.kind.has_cause()).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
+    let named = params.skipped_includes.owned_named(files, &params.image);
+    let policy = params.skipped_includes.policy(&named);
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
@@ -575,6 +600,7 @@ fn compare_live(
             input,
             rules,
             files,
+            Some(&policy),
             params.declared.existing(),
             params.declared.existing_local(),
             active_openings,
@@ -623,7 +649,7 @@ fn compare_live(
             (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             sides = (pre_side, Some(post_side));
         } else {
-            post.by_kind = [0; 8];
+            post.by_kind = [0; FindingKind::COUNT];
             post.outcome = None;
             post.not_waived.clear();
             post.finding_causes.clear();
@@ -717,7 +743,7 @@ fn qualified_string_sites(relaxed: &[RelaxedUnit], claims: &HashSet<u64>) -> u64
     }
     let sites = relaxed.iter().flat_map(|u| &u.sites);
     let n = sites
-        .filter(|s| s.kind == SiteKind::String && s.marks.iter().any(|m| claims.contains(m)))
+        .filter(|s| s.kind != SiteKind::Set && s.marks.iter().any(|m| claims.contains(m)))
         .count();
     n as u64
 }
@@ -743,6 +769,8 @@ pub(crate) fn post_walk_parse_options(declared: &Declared) -> ParseOptions<'stat
     // The ownership walk's skipped-group checks, and section 44's pending
     // causes, read the preprocessing record under any rule (WP-180).
     parse_opts.pp_record |= !declared.rules().is_empty();
+    // And the file each skipped `#include` names (limit (iii), WP-242).
+    parse_opts.resolve_skipped_includes |= !declared.rules().is_empty();
     parse_opts
 }
 
@@ -763,6 +791,7 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     // `decl_extents` (WP-482: off when there are no obligations).
     let obligated = loaded.overlay().obligation_count() != 0;
     options.pp_record |= !declared.rules().is_empty() || obligated;
+    options.resolve_skipped_includes |= !declared.rules().is_empty();
     options.decl_extents_only |= obligated;
     options
 }
@@ -923,6 +952,8 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     // Tree form has no overlay spans, so G-str is inactive there (`O5`).
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
+    let named = params.skipped_includes.owned_named(files, &params.image);
+    let policy = params.skipped_includes.policy(&named);
     let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
@@ -938,7 +969,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
                         rules,
-                        read_only: ReadOnly::files(&read_only),
+                        read_only: ReadOnly::files(&read_only).with_skipped_includes(&policy),
                         existing,
                         existing_local,
                         existing_openings,
@@ -1072,6 +1103,8 @@ fn overlay_walk(
         (params.declared.rules(), params.declared.files(), params.declared.kept());
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
+    let named = params.skipped_includes.owned_named(files, &params.image);
+    let policy = params.skipped_includes.policy(&named);
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(Some(loaded.overlay()));
     let relax_on = relaxed_active_with_edits(&params.declared, &edits);
@@ -1118,7 +1151,7 @@ fn overlay_walk(
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
                         rules,
-                        read_only: ReadOnly::files(&read_only),
+                        read_only: ReadOnly::files(&read_only).with_skipped_includes(&policy),
                         existing,
                         existing_local,
                         existing_openings,
@@ -1155,7 +1188,7 @@ fn overlay_walk(
                         let (heads, head_indices) = l.heads(unit.inputs())?;
                         let walk_inputs = WalkInputs {
                             rules,
-                            read_only: ReadOnly::files(&read_only),
+                            read_only: ReadOnly::files(&read_only).with_skipped_includes(&policy),
                             existing,
                             existing_local,
                             existing_openings,
@@ -1635,7 +1668,17 @@ fn pre_image(
                             keys.sort_unstable();
                             keys.dedup();
                             (!c.findings.is_empty() || !keys.is_empty()).then(|| {
-                                locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
+                                locate::take(
+                                    input,
+                                    &no_rules,
+                                    None,
+                                    None,
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &keys,
+                                )
                             })
                         }
                         _ => None,
@@ -1695,7 +1738,7 @@ struct Post {
     /// `verify.reparsed`.
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
-    by_kind: [u64; 8],
+    by_kind: [u64; FindingKind::COUNT],
     /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
     /// 5), present only when not 0.
     operands_one_sided: u64,
@@ -1752,10 +1795,9 @@ struct Post {
     /// `verify.ownership.cmdline_skipped_groups`.
     cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
     cmdline_skipped_count: u64,
-    /// `verify.ownership.predefine_skipped_includes` (WP-216 round 4, option
-    /// B): predefine-only read-only skipped groups that hold a skipped
-    /// inclusion, counted under a non-empty rule table.
-    predefine_skipped_count: u64,
+    /// The skipped `#include`s of read-only files (limit (iii), WP-242),
+    /// published with the pending groups.
+    skipped_includes: slip_model::ownership::SkippedIncludes,
     /// `verify.ownership.cmdline_once_guard_skips` (WP-247 fix round 1,
     /// limit (iii)): command-line-decided guard and once skips of read-only
     /// files, counted under a non-empty rule table.
@@ -1886,11 +1928,13 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
         ("verify.relaxed.strings", stats.strings),
+        (slip_verify::run::DEFERRED_STRINGS, stats.deferred_strings),
+        (slip_verify::run::UNWITNESSED_STRINGS, stats.unwitnessed_strings),
         ("verify.relaxed.refused", stats.refused),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
@@ -1905,7 +1949,6 @@ fn push_optional_counters(
     panicked: u64,
     pre_unmarked: u64,
     cmdline_skipped_count: u64,
-    predefine_skipped_count: u64,
     cmdline_once_guard_count: u64,
     relaxed_stats: &RelaxedStats,
 ) {
@@ -1915,7 +1958,6 @@ fn push_optional_counters(
         ("verify.traces.panicked", panicked),
         ("verify.invalid.unmarked.pre", pre_unmarked),
         (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
-        (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
         (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
     ]
     .into_iter()
@@ -1933,7 +1975,7 @@ fn verdict_counters(
     v: &Verdict,
     differing: u64,
     reparsed: u64,
-    by_kind: &[u64; 8],
+    by_kind: &[u64; FindingKind::COUNT],
 ) -> Vec<Counter> {
     let by_name = [
         ("verify.groups.differing", differing),
@@ -1969,7 +2011,6 @@ impl Post {
         };
         let cmdline_skipped_count: u64 =
             cmdline_skipped.as_ref().map_or(0, |v| v.iter().map(|c| c.count).sum());
-        let predefine_skipped_count = if counted { output.predefine_skipped_includes } else { 0 };
         let cmdline_once_guard_count = if counted { output.cmdline_once_guard_skips } else { 0 };
         Post {
             counters,
@@ -1984,7 +2025,7 @@ impl Post {
             digests: output.digests,
             differing: 0,
             reparsed: 0,
-            by_kind: [0; 8],
+            by_kind: [0; FindingKind::COUNT],
             operands_one_sided: 0,
             names: Names {
                 units: output
@@ -2014,7 +2055,7 @@ impl Post {
             applied_pending: output.applied_pending.filter(|_| counted),
             cmdline_skipped,
             cmdline_skipped_count,
-            predefine_skipped_count,
+            skipped_includes: output.skipped_includes,
             cmdline_once_guard_count,
             read_only_cuts: None,
             outcome_keys,
@@ -2078,7 +2119,7 @@ impl Post {
             applied_pending: _,
             cmdline_skipped,
             cmdline_skipped_count,
-            predefine_skipped_count,
+            skipped_includes: _,
             cmdline_once_guard_count,
             read_only_cuts,
             outcome_keys: _,
@@ -2099,7 +2140,6 @@ impl Post {
             panicked,
             pre_unmarked,
             cmdline_skipped_count,
-            predefine_skipped_count,
             cmdline_once_guard_count,
             &relaxed_stats,
         );
@@ -2149,7 +2189,7 @@ impl Post {
     }
 }
 
-fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {
+fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; FindingKind::COUNT]) {
     counters.extend(
         KINDS
             .iter()
@@ -2197,12 +2237,6 @@ fn consequence_counters(n: u64, only: bool) -> Vec<Counter> {
     v
 }
 
-/// An `indeterminate` or `derived_indeterminate` finding; every other
-/// kind is determinate (§4 step 5 "Blame").
-fn is_indeterminate(kind: FindingKind) -> bool {
-    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-}
-
 /// Section 67 (`blame`, WP-287; `spec/verify.md` §4 step 5 "Blame"):
 /// beside a `mismatch` verdict `v`, the field ([`locate::field`]) of each
 /// listed determinate finding with a key, the reason
@@ -2235,7 +2269,7 @@ fn blame_section(
     let mut reasons = Vec::new();
     let mut attempts = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
-        if is_indeterminate(f.kind) || f.key.is_none() {
+        if f.kind.has_cause() || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
@@ -2288,9 +2322,7 @@ fn causes_section(
         .findings
         .iter()
         .enumerate()
-        .filter(|(_, f)| {
-            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-        })
+        .filter(|(_, f)| f.kind.has_cause())
         .filter_map(|(i, f)| Some((i as u64, causes.get(&f.key?)?.as_str())))
         .collect();
     let names: Vec<String> = listed
@@ -2325,9 +2357,7 @@ fn finding_causes(
 ) -> BTreeMap<Digest, String> {
     findings
         .iter()
-        .filter(|f| {
-            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-        })
+        .filter(|f| f.kind.has_cause())
         .filter_map(|f| {
             let key = f.key?;
             let cause = outcome::finding_cause(&key, pre, post)?;
@@ -2779,8 +2809,8 @@ fn guard_rb(image: &Image, declares: &[slip_digest::Declares]) -> Option<String>
     })
 }
 
-/// The eight kinds, in the order of `by_kind`, with their counter word.
-const KINDS: [(FindingKind, &str); 8] = [
+/// The nine kinds, in the order of `by_kind`, with their counter word.
+const KINDS: [(FindingKind, &str); FindingKind::COUNT] = [
     (FindingKind::Changed, "changed"),
     (FindingKind::Removed, "removed"),
     (FindingKind::Added, "added"),
@@ -2789,6 +2819,7 @@ const KINDS: [(FindingKind, &str); 8] = [
     (FindingKind::DerivedIndeterminate, "derived_indeterminate"),
     (FindingKind::DerivedOnlyPre, "derived_only_pre"),
     (FindingKind::DerivedOnlyPost, "derived_only_post"),
+    (FindingKind::SideEffectUnplaced, "side_effect_unplaced"),
 ];
 
 fn kind_index(kind: FindingKind) -> usize {
@@ -3565,6 +3596,7 @@ mod tests {
         for (limit, expected) in [(1, header.pre), (2, header.post)] {
             let params = Params {
                 closed_world: false,
+                skipped_includes: SkippedIncludes::default(),
                 pre: 1,
                 declared: Declared::none(),
                 declared_id,
@@ -3641,6 +3673,7 @@ mod tests {
         let declared = Declared::none();
         let params = Params {
             closed_world: false,
+            skipped_includes: SkippedIncludes::default(),
             pre: 0,
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,

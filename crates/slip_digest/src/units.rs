@@ -261,6 +261,9 @@ pub(crate) struct WrittenPart {
     pub default_argument: Option<u64>,
     /// For a substitution unit (`subst.rs`, WP-267), what it is.
     pub substitution: Option<crate::subst::SubstPart>,
+    /// For a nominee unit (`nominee.rs`, WP-602), its ordinal and its
+    /// declaration; its `entity` is the holder's.
+    pub nominee: Option<(u64, DeclId)>,
 }
 
 /// Cold metadata of a [`Written`] unit (indeterminate cause, view `denotes`,
@@ -372,6 +375,12 @@ impl Written {
     #[inline]
     pub(crate) fn substitution(&self) -> Option<&crate::subst::SubstPart> {
         self.part.as_deref().and_then(|p| p.substitution.as_ref())
+    }
+
+    /// For a nominee unit (`nominee.rs`), its ordinal and declaration.
+    #[inline]
+    pub(crate) fn nominee(&self) -> Option<(u64, DeclId)> {
+        self.part.as_deref().and_then(|p| p.nominee)
     }
 
     #[inline]
@@ -505,6 +514,13 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
                 UnitClass::Derived | UnitClass::OnDemand => UnitClass::Derived,
             },
         );
+    }
+}
+
+/// Drops what [`unit_class_cached`] keeps of `e`.
+pub(crate) fn forget_class(w: &mut Walk<'_>, e: DeclId) {
+    if let Some(slot) = w.unit_class_cache.get_mut((e.raw() as usize).saturating_sub(1)) {
+        *slot = 0;
     }
 }
 
@@ -734,6 +750,10 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         | Role::InParent
         | Role::Unsupported(_) => return None,
     }
+    // A local type an operand declares (digest §4.3).
+    if crate::local::operand_type(w, e) {
+        return Some(UnitClass::Derived);
+    }
     // A local entity is no unit, but for what would be a derived unit
     // were its local type not local (digest §4.3).
     if w.is_local(e) && !w.is_local_extern(e) && !crate::local::derived_under_local(w, e) {
@@ -789,6 +809,11 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         && let Some((_, i)) = ast.spec_info(e)
     {
         return spec_class(i.kind);
+    }
+    // A defaulted member of a local class, for the same reason before
+    // `in_builtin` (the class may be in a closure's call operator).
+    if crate::local::defaulted_member(w, e) {
+        return Some(UnitClass::Derived);
     }
     if in_builtin(w, e) {
         return Some(UnitClass::OnDemand);
@@ -1239,6 +1264,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let (hashed, mut causes, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
         w.pending_operands = w.content_operands.get(&e).cloned().flatten();
+        w.pending_nominees = w.content_nominees.get(&e).cloned().unwrap_or_default();
         let causes = match w.content_causes.get(&e) {
             Some((digest, causes)) if *digest == h.digest => causes.clone(),
             _ => h.cause.map(Causes::of).unwrap_or_default(),
@@ -1254,7 +1280,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // `local::stream_source`, which numbering an owner reads from.
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
-        w.unit.local.holder = Some(e);
+        crate::local::begin_unit(w, e);
         crate::operands::begin(w, e, Some(from));
         let mut s = Stream::new();
         w.relax_begin(&s);
@@ -1271,6 +1297,8 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // armed stream module records one stream at a time, `trace.rs`).
         let (h, causes) = s.finish_unit(UNIT_TAG);
         w.respell_unit(h.digest);
+        // Before the operand unit is written, whose rows are not this one's.
+        w.pending_nominees = std::mem::take(&mut w.unit.nominees);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
         w.restore_unit(saved);
@@ -1569,6 +1597,13 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     let key = Key { kind: KeyKind::Order, parent: Parent::Root, name: Name::Order, disc: None };
     let mut s = Stream::new();
     crate::order::write(w, &mut s);
+    unit_wide(w, key, GroupClass::Tu, s)
+}
+
+/// The unit `key` that is the translation unit's, not an entity's, with
+/// the stream `s`.
+pub(crate) fn unit_wide(w: &mut Walk<'_>, key: Key, class: GroupClass, s: Stream) -> Written {
+    let kind = key.kind;
     let (h, causes) = s.finish_unit(UNIT_TAG);
     w.respell_unit(h.digest);
     let h = w.hashed(h);
@@ -1580,9 +1615,9 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         entity: None,
         read: None,
         key: key.id(),
-        kind: KeyKind::Order,
+        kind,
         digest: h.digest,
-        class: GroupClass::Tu,
+        class,
         file: empty_file(),
         view: None,
         stays: false,
@@ -1679,9 +1714,12 @@ pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u
 }
 
 /// Marks `u` as in a collision: `collided`, and `Collision` merged into
-/// its cause.
+/// its cause. It is `emitted` too (`spec/digest.md` §11, "The mark"): which
+/// declarations are one entity is not known, so neither is whether a
+/// declaration elsewhere makes a program miss the definition.
 pub(crate) fn collide(u: &mut Written) {
     u.collided = true;
+    u.emitted = true;
     u.add_cause(Cause::Collision);
 }
 
@@ -1767,11 +1805,15 @@ pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
 }
 
 /// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
-/// §11.11; a substitution unit, `spec/digest.md` §2.5).
+/// §11.11, §11.12; a substitution unit, `spec/digest.md` §2.5).
 fn is_part(kind: KeyKind) -> bool {
     matches!(
         kind,
-        KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Substitution | KeyKind::Operands
+        KeyKind::Resolved
+            | KeyKind::DefaultArgument
+            | KeyKind::Substitution
+            | KeyKind::Operands
+            | KeyKind::Nominee
     )
 }
 

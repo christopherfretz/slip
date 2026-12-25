@@ -2,13 +2,13 @@
 //! verification can accept: the digest of its own function or of the library
 //! that it includes is indeterminate, before the edits as after them.
 //!
-//! WAITS FOR WP-623. Every mover of the files that the C++26 unit reads stays,
-//! and the run lists the unit with the cause and the number of its movers. The
-//! unit then reads what it read before, and still it keeps the whole run from
-//! publishing. Wanted: the C++23 units are published. That needs a rule for a
-//! reader whose input did not change.
+//! Every mover of the files that the C++26 unit reads stays, and the run lists
+//! the unit with the cause and the number of its movers. No edit reaches the
+//! unit then, so it is `unchanged` (WP-623), and the rest of the C++23 units is
+//! published. If the unit reads the header that they all have, nothing is left.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
+use super::wp584_operators::write_image;
 use super::*;
 use std::process::Command;
 
@@ -20,13 +20,19 @@ const SHARED: &str = "#pragma once\nnamespace legacy { inline int s() { return 5
 /// What the front end cannot digest. No other compiler of this suite has it.
 const REFLECT: &str = "#ifdef REFLECT\nstatic_assert(^^int == ^^int);\n#endif\n";
 
+/// A name, what the C++26 unit includes, and the value of its function. Then the
+/// movers in what it reads, which stay, and the files that are published.
+type Variant =
+    (&'static str, &'static str, &'static str, &'static [&'static str], &'static [&'static str]);
+
 /// The C++26 unit has only movers of its own, it uses one of the C++23 units,
-/// or it shares a header with one of them. Last, the movers in what it reads.
-const VARIANTS: [(&str, &str, &str, u64); 3] = [
-    ("own", "", "7", 1),
-    ("uses", "#include \"a.h\"\n", "f() + 4", 3),
-    ("shared", "#include \"s.h\"\n", "s() + 2", 2),
+/// or it shares a header with one of them.
+const VARIANTS: [Variant; 3] = [
+    ("own", "", "7", &["legacy::q()"], ALL),
+    ("uses", "#include \"a.h\"\n", "f() + 4", &["legacy::f()", "legacy::g()", "legacy::q()"], &[]),
+    ("shared", "#include \"s.h\"\n", "s() + 2", &["legacy::q()", "legacy::s()"], ALL),
 ];
+const ALL: &[&str] = &["a.cpp", "a.h", "b.cpp", "m.cpp"];
 
 struct Mixed {
     root: case_scratch::Scratch,
@@ -36,7 +42,7 @@ struct Mixed {
 /// `before` and `inside` are what the C++26 unit has before its declarations
 /// and in its function. `arguments` are those of its compiler.
 fn mixed(tag: &str, variant: usize, before: &str, inside: &str, arguments: &[String]) -> Mixed {
-    let (name, include, value, _) = VARIANTS[variant];
+    let (name, include, value, ..) = VARIANTS[variant];
     let root = test_root(&format!("wp636-mixed-{tag}-{name}"));
     let r = format!(
         "{before}{include}namespace legacy {{ inline int q() {{\n{inside}return {value}; }} }}
@@ -64,16 +70,21 @@ int r() {{ return legacy::q(); }}\n"
 }
 
 impl Mixed {
-    /// Nothing is published, and the C++26 unit is why, before and after all
-    /// that it reads stays. Gives the findings of that reader.
-    fn waits(&self, variant: usize) -> &[Value] {
+    /// The C++26 unit refuses the first image. All that it reads stays, no more
+    /// than that, and what is left is published. Gives the rows of the first
+    /// image and those that no longer count.
+    fn publishes(&self, variant: usize) -> [&[Value]; 2] {
         let control = report(&self.summary).get("judged_control").unwrap();
-        assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"), "{:?}", self.summary);
-        assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"));
+        let (_, _, _, kept, published) = VARIANTS[variant];
+        let held = kept.len() as u64;
+        let stop = if published.is_empty() { "base_verified" } else { "refusal_free" };
+        assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{:?}", self.summary);
         assert_eq!(get_u64(control, "judgments"), Some(1));
         let [stay] = rows(control, "stays") else { panic!("{control:?}") };
-        let held = VARIANTS[variant].3;
-        assert_eq!(rows(stay, "units").len() as u64, held, "{stay:?}");
+        let units = rows(stay, "units").iter();
+        let mut names: Vec<_> = units.map(|unit| get_str(unit, "name").unwrap()).collect();
+        names.sort_unstable();
+        assert_eq!(names, kept, "{stay:?}");
         let [file] = rows(stay, "files") else { panic!("{stay:?}") };
         let [main, reason, why] = ["main", "reason", "why"].map(|k| get_str(file, k).unwrap());
         assert!(main.ends_with("/r.cpp") && reason == "unverifiable", "{file:?}");
@@ -82,61 +93,83 @@ impl Mixed {
         let text = fs::read_to_string(self.root.join("stdout")).unwrap();
         assert!(text.contains(&line), "{text}");
         let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
-        assert!(patch.is_empty(), "{patch}");
-        let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
-            panic!("{control:?}")
-        };
-        assert!(get_str(reader, "main").unwrap().ends_with("/r.cpp"));
-        let rows = rows(reader, "rows");
-        assert!(rows.iter().all(|row| get_str(row, "reason") == Some("unverified")), "{rows:?}");
-        rows
+        let files = patch.lines().filter_map(|line| line.strip_prefix("+++ "));
+        let mut files: Vec<_> = files.map(|path| path.rsplit('/').next().unwrap()).collect();
+        files.sort_unstable();
+        assert_eq!(files, published, "{patch}");
+        let [first] = rows(stay.get("unpublished").unwrap(), "readers") else { panic!("{stay:?}") };
+        let [last] = rows(control, "overruled") else { panic!("{control:?}") };
+        for reader in [first, last] {
+            assert!(get_str(reader, "main").unwrap().ends_with("/r.cpp"), "{reader:?}");
+        }
+        let first = rows(first, "rows");
+        assert!(first.iter().all(|row| get_str(row, "reason") == Some("unverified")), "{first:?}");
+        [first, rows(last, "rows")]
     }
 
-    /// The program from the sources. `compile` gives the command for a unit.
-    fn code(&self, compile: impl Fn(&str) -> Command, mut link: Command) -> Option<i32> {
-        let objects = ["a", "b", "m", "r"].map(|unit| {
-            let object = self.root.join(unit).with_extension("o");
-            let mut compiler = compile(unit);
-            compiler.arg("-c").arg(self.root.join("src").join(unit).with_extension("cpp"));
-            let out = compiler.arg("-o").arg(&object).output().unwrap();
+    /// The program returns 14 from the sources and, if something is published,
+    /// from the image. `compile` gives the command for a unit.
+    fn has_its_value(&self, compile: impl Fn(&str) -> Command, link: impl Fn() -> Command) {
+        let src = self.root.join("src");
+        let mut trees = vec![src.clone()];
+        if get_str(&self.summary, "stop_reason") == Some("refusal_free") {
+            let image = write_image(&self.root, get_str(&self.summary, "overlay").unwrap());
+            for name in ["a.h", "s.h", "a.cpp", "b.cpp", "m.cpp", "r.cpp"] {
+                if !image.join(name).exists() {
+                    fs::copy(src.join(name), image.join(name)).unwrap();
+                }
+            }
+            trees.push(image);
+        }
+        for tree in trees {
+            let objects = ["a", "b", "m", "r"].map(|unit| {
+                let object = self.root.join(unit).with_extension("o");
+                let mut compiler = compile(unit);
+                compiler.arg("-c").arg(tree.join(unit).with_extension("cpp"));
+                let out = compiler.arg("-o").arg(&object).output().unwrap();
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                object
+            });
+            let out = link().args(objects).arg("-o").arg(self.root.join("prog")).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            object
-        });
-        let out = link.args(objects).arg("-o").arg(self.root.join("prog")).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        proc::program(self.root.join("prog")).status().unwrap().code()
+            let code = proc::program(self.root.join("prog")).status().unwrap().code();
+            assert_eq!(code, Some(14), "{}", tree.display());
+        }
     }
 }
 
 /// The reflection is in the unit's own function.
 #[test]
-fn wp636_waits_for_wp623_a_reflecting_unit_keeps_the_others_from_publishing() {
+fn wp636_a_reflecting_unit_holds_back_only_what_it_reads() {
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for variant in 0..VARIANTS.len() {
         let run = mixed("own-reflection", variant, "", REFLECT, &arguments);
-        let [row] = run.waits(variant) else { panic!("{:?}", run.summary) };
-        let evidence = row.get("evidence").unwrap();
-        assert_eq!(get_str(evidence, "kind"), Some("Indeterminate"));
-        for image in ["pre", "post"] {
-            let what = get_str(evidence.get(image).unwrap(), "what");
-            assert_eq!(what, Some("unsupported ExprKind/CXXReflectExpr"), "{image}");
+        let [[first], [last]] = run.publishes(variant) else { panic!("{:?}", run.summary) };
+        for evidence in [first.get("evidence").unwrap(), last] {
+            assert_eq!(get_str(evidence, "kind"), Some("Indeterminate"));
+            for image in ["pre", "post"] {
+                let what = get_str(evidence.get(image).unwrap(), "what");
+                assert_eq!(what, Some("unsupported ExprKind/CXXReflectExpr"), "{image}");
+            }
         }
         let compile = |unit: &str| {
             let mut clang = oracle::oracle().link();
             clang.arg(if unit == "r" { "-std=c++26" } else { "-std=c++23" });
             clang
         };
-        assert_eq!(run.code(compile, oracle::oracle().link()), Some(14));
+        run.has_its_value(compile, || oracle::oracle().link());
     }
 }
 
 /// The unit includes `<meta>`. One construct of the library that has no digest
 /// leaves every function of the unit without one, those of the project too.
-/// `SLIP_GCC16_ROOT` is the root of an unpacked GCC 16.1. Without it the test
-/// is skipped.
+///
+/// A MANUAL CHECK: no hosted job has that library, so there this test passes
+/// without a look at anything. `SLIP_GCC16_ROOT` is the root of an unpacked
+/// GCC 16.1 for x86-64 Linux.
 #[test]
-fn wp636_waits_for_wp623_a_unit_with_meta_keeps_the_others_from_publishing() {
+fn wp636_a_unit_with_meta_holds_back_only_what_it_reads() {
     let Some(gcc) = std::env::var_os("SLIP_GCC16_ROOT").map(PathBuf::from) else {
         eprintln!("skipped: SLIP_GCC16_ROOT names no GCC 16.1");
         return;
@@ -150,7 +183,8 @@ fn wp636_waits_for_wp623_a_unit_with_meta_keeps_the_others_from_publishing() {
     }
     for variant in 0..VARIANTS.len() {
         let run = mixed("meta", variant, "#include <meta>\n", "", &arguments);
-        for row in run.waits(variant) {
+        let [first, _] = run.publishes(variant);
+        for row in first {
             let evidence = row.get("evidence").unwrap();
             assert!(get_str(evidence, "kind").unwrap().ends_with("Indeterminate"), "{evidence:?}");
             let what = ["pre", "post"].map(|i| get_str(evidence.get(i).unwrap(), "what").unwrap());
@@ -163,6 +197,6 @@ fn wp636_waits_for_wp623_a_unit_with_meta_keeps_the_others_from_publishing() {
             command.args(if unit == "r" { &c26[..] } else { &["-std=c++23"] });
             command
         };
-        assert_eq!(run.code(new, new("r")), Some(14));
+        run.has_its_value(new, || new("r"));
     }
 }

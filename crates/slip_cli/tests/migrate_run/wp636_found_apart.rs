@@ -4,12 +4,12 @@
 //! rejection names no unit. One of the two stays, and the rest is published.
 //! With WP-636 alone the whole file was held back, or nothing was proposed.
 //!
-//! The programs are COPIES of `hash_template`, `eq_base`, `lt_conv`, `std_swap`
-//! and `class_moves` in `derived_rows/standard_library.txt`, and of
-//! `w_independent` in `derived_rows/lookup_records.txt` (WP-609). A tree that
-//! has those files does not need this one.
+//! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
+//! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
+//! `derived_rows/lookup_records.txt` (WP-609), which says what each mode
+//! publishes. Here is what stays.
 use super::wp438_judge::run_with_standard;
-use super::wp636_stays::{causes, same_value};
+use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -154,10 +154,10 @@ fn wp702_a_function_that_only_the_move_brings_into_a_lookup_stays() {
     let files = [("a.h", W_HEADER), ("a.cpp", W_OTHER)];
     for standard in STANDARDS {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let first = ["m.cpp: finding: DerivedChanged"];
         let stay = "found_after_the_move: \
                     llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
-        assert_eq!(causes(&root, &summary), [stay]);
+        answered(&root, &summary, &first, "refusal_free", &[stay]);
         assert_eq!(movers(&summary), Some(1));
         same_value(standard, &root, &summary, 7);
     }

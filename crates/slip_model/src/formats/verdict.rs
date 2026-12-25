@@ -40,11 +40,12 @@ impl Enumeration for FindingKind {
         (FindingKind::DerivedIndeterminate, 5, "derived_indeterminate"),
         (FindingKind::DerivedOnlyPre, 6, "derived_only_pre"),
         (FindingKind::DerivedOnlyPost, 7, "derived_only_post"),
+        (FindingKind::SideEffectUnplaced, 8, "side_effect_unplaced"),
     ];
     const UNLISTED: &'static str = "unlisted FindingKind value";
     const EXPECTED: &'static str = "expected one of \"changed\", \"removed\", \"added\", \
          \"indeterminate\", \"derived_changed\", \"derived_indeterminate\", \
-         \"derived_only_pre\", \"derived_only_post\"";
+         \"derived_only_pre\", \"derived_only_post\", \"side_effect_unplaced\"";
 }
 
 // ---------------------------------------------------------------------------

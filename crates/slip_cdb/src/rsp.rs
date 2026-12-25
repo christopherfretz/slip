@@ -1,6 +1,6 @@
 //! Response-file expansion (`spec/cdb.md` §4). Work package WP-003.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use slip_model::Reason;
 
@@ -21,10 +21,21 @@ pub const MAX_DEPTH: usize = 16;
 /// Errors, all `malformed_entry`: a file cannot be read, is not valid UTF-8,
 /// or is malformed by the GNU rules; nesting exceeds [`MAX_DEPTH`].
 pub fn expand(directory: &Path, arguments: &[String]) -> Result<Vec<String>, Exclusion> {
-    let mut out = Vec::with_capacity(arguments.len());
+    Ok(expand_with_files(directory, arguments)?.0)
+}
+
+/// [`expand`], and the files that it read in the order it read them: each
+/// joined to `directory` when relative, at every depth, and not resolved.
+///
+/// Errors: as [`expand`].
+pub fn expand_with_files(
+    directory: &Path,
+    arguments: &[String],
+) -> Result<(Vec<String>, Vec<PathBuf>), Exclusion> {
+    let mut out = (Vec::with_capacity(arguments.len()), Vec::new());
     let mut arguments = arguments.iter();
     if let Some(argv0) = arguments.next() {
-        out.push(argv0.clone());
+        out.0.push(argv0.clone());
     }
     for argument in arguments {
         expand_one(directory, argument, 1, &mut out)?;
@@ -36,10 +47,10 @@ fn expand_one(
     directory: &Path,
     argument: &str,
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut (Vec<String>, Vec<PathBuf>),
 ) -> Result<(), Exclusion> {
     let Some(name) = argument.strip_prefix('@').filter(|name| !name.is_empty()) else {
-        out.push(argument.to_owned());
+        out.0.push(argument.to_owned());
         return Ok(());
     };
     if depth > MAX_DEPTH {
@@ -59,6 +70,7 @@ fn expand_one(
     })?;
     let words = split_response(&text)
         .map_err(|e| malformed(format!("response file `{}` is malformed: {e}", path.display())))?;
+    out.1.push(path);
     for word in &words {
         expand_one(directory, word, depth + 1, out)?;
     }

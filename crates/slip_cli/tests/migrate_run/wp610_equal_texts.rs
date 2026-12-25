@@ -3,7 +3,7 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::{causes, control, same_value};
+use super::wp636_stays::{answered, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -65,26 +65,15 @@ pub(super) fn pinned(run: &Run) -> Vec<&str> {
     pins.map(|row| get_str(row, "name").unwrap()).collect()
 }
 
-/// What the judged control does with a program that it does not publish.
-fn rejected(name: &str, run: &Run) {
-    assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
-    assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+/// The judged control publishes nothing. It rejected an image in which `main`
+/// selects another entity, and then `stays` stays.
+fn rejected(main: &str, stays: &str, run: &Run) {
+    let first = format!("{main}: finding: Changed");
+    let stays = format!("finding: Changed: all that {main} reads: {stays}");
+    answered(&run.root, &run.summary, &[&first], "base_verified", &[&stays]);
 }
 
-/// The reader `b.cpp` rejects the first image. Then `Take(int)` stays.
-fn first_is_rejected(standard: &str, run: &Run) {
-    let stay = "found_after_the_move: legacy::detail::Take(int)";
-    assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
-    let [stay] = rows(control(&run.summary), "stays") else { panic!("{:?}", run.summary) };
-    let [reader] = rows(stay.get("unpublished").unwrap(), "readers") else { panic!("{stay:?}") };
-    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
-    let reasons: Vec<_> =
-        rows(reader, "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
-    assert_eq!(reasons, ["finding"], "{standard}");
-    assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
-    assert_eq!(run.side("movers").len(), 2, "{standard}: {:?}", run.summary);
-    same_value(standard, &run.root, &run.summary, 0);
-}
+const BOX_AND_TAKE: &str = "legacy::Box; legacy::detail::Take(int); legacy::detail::Take(long)";
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
@@ -142,7 +131,7 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
 /// keeps the overloads that the macro names. The judged control rejects each
 /// first image. In `stays` the other overload is of the source namespace, so
 /// `Take(int)` stays after that (WP-702), and two others move. In the others
-/// no stay is found and nothing is published.
+/// all that the reader reads stays, and nothing is published.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
@@ -168,9 +157,14 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
         for standard in STANDARDS {
             let engine = run(name, standard, &header, units, true);
             if name == "stays" {
-                first_is_rejected(standard, &engine);
+                let first = ["b.cpp: finding: Changed"];
+                let stay = "found_after_the_move: legacy::detail::Take(int)";
+                answered(&engine.root, &engine.summary, &first, "refusal_free", &[stay]);
+                assert_eq!(engine.side("movers").len(), 2, "{standard}: {:?}", engine.summary);
+                same_value(standard, &engine.root, &engine.summary, 0);
             } else {
-                rejected(name, &engine);
+                let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
+                rejected(reader, BOX_AND_TAKE, &engine);
             }
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
@@ -193,7 +187,8 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
         "#define TEXT\n//t.h\nint text() { return EXPECT_TAKE(1); }\n",
     ];
     for standard in STANDARDS {
-        rejected("text", &run("text", standard, &header, units, true));
+        let stays = "legacy::Box; legacy::detail::Take; legacy::detail::Take";
+        rejected("c.cpp", stays, &run("text", standard, &header, units, true));
         let run = run("text", standard, &header, units, false);
         assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{standard}: {}", run.patch);
@@ -209,7 +204,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
         header(&format!("#ifdef ALT\n{other}\n#else\n{first}\n#endif\n")) + last
     };
     let value = "#define VALUE() EXPECT(legacy::detail::Value";
-    for (name, header, call, sum, stay) in [
+    for (name, header, call, sum, stay, judged) in [
         (
             "type",
             kinds(
@@ -220,6 +215,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "SIZE()",
             12,
             ["Kind", "Kind"],
+            ("b.cpp", "legacy::Box; legacy::detail::Kind; legacy::detail::Kind"),
         ),
         (
             "variable",
@@ -227,6 +223,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "VALUE()",
             9,
             ["(anonymous enum)", "Value"],
+            ("m.cpp", "legacy::Box; legacy::detail::(anonymous enum); legacy::detail::Value"),
         ),
         (
             "function-object",
@@ -238,6 +235,10 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "VALUE()",
             9,
             ["Value()", "Value"],
+            (
+                "m.cpp",
+                "legacy::Box; legacy::detail::F; legacy::detail::Value; legacy::detail::Value()",
+            ),
         ),
         (
             "header",
@@ -249,12 +250,14 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "shared()",
             7,
             ["Take(int)", "Take(long)"],
+            ("b.cpp", BOX_AND_TAKE),
         ),
     ] {
         let main = format!("int other();\nint main() {{ return {call} + other() - {sum}; }}\n");
         let other = format!("#define ALT\n//t.h\nint other() {{ return {call}; }}\n");
         for standard in STANDARDS {
-            rejected(name, &run(name, standard, &header, [&main, &other, ""], true));
+            let (reader, stays) = judged;
+            rejected(reader, stays, &run(name, standard, &header, [&main, &other, ""], true));
             let run = run(name, standard, &header, [&main, &other, ""], false);
             // This one ends with the original image.
             let stop = if name == "function-object" { "base_verified" } else { "refusal_free" };
@@ -279,7 +282,12 @@ int other() { return g<legacy::Box<int>>(); }\n",
         "",
     ];
     for standard in STANDARDS {
-        rejected("dependent", &run("dependent", standard, &header, units, true));
+        // The conversions of the call in the template are a row of their own.
+        let first = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged"];
+        let stays = "finding: Changed: all that b.cpp reads: \
+                     legacy::Box; legacy::detail::Take; legacy::detail::Take";
+        let engine = run("dependent", standard, &header, units, true);
+        answered(&engine.root, &engine.summary, &first, "base_verified", &[stays]);
         let run = run("dependent", standard, &header, units, false);
         assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         assert!(!run.patch.contains("+#define"), "{standard}: {}", run.patch);

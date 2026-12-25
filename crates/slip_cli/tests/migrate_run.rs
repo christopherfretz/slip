@@ -2616,6 +2616,8 @@ mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
 
+#[path = "migrate_run/skipped_includes.rs"]
+mod skipped_includes;
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 #[path = "migrate_run/wp477_ownership.rs"]
@@ -3238,6 +3240,12 @@ mod split_moving_declarators;
 #[path = "migrate_run/unwritten_roots.rs"]
 mod unwritten_roots;
 
+#[path = "migrate_run/block_scope_names.rs"]
+mod block_scope_names;
+
+#[path = "migrate_run/refused_openings.rs"]
+mod refused_openings;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
@@ -3406,6 +3414,22 @@ mod wp557_using_shadow;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
+#[path = "migrate_run/wp630_block_scope.rs"]
+mod wp630_block_scope;
+#[path = "migrate_run/wp630_definition_proposals.rs"]
+mod wp630_definition_proposals;
+#[path = "migrate_run/wp630_flipped_value.rs"]
+mod wp630_flipped_value;
+#[path = "migrate_run/wp630_kept_root.rs"]
+mod wp630_kept_root;
+#[path = "migrate_run/wp630_kiln_pin.rs"]
+mod wp630_kiln_pin;
+#[path = "migrate_run/wp630_known_base.rs"]
+mod wp630_known_base;
+#[path = "migrate_run/wp630_type_first.rs"]
+mod wp630_type_first;
+#[path = "migrate_run/wp734_block_class.rs"]
+mod wp734_block_class;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
@@ -3413,8 +3437,12 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/friend_first.rs"]
+mod friend_first;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+#[path = "migrate_run/wp631_friend.rs"]
+mod wp631_friend;
 
 #[path = "migrate_run/wp610_keys.rs"]
 mod wp610_keys;
@@ -3431,6 +3459,9 @@ mod wp636_found_apart;
 #[path = "migrate_run/wp636_library.rs"]
 mod wp636_library;
 
+#[path = "migrate_run/wp636_local_comparisons.rs"]
+mod wp636_local_comparisons;
+
 #[path = "migrate_run/wp636_mixed.rs"]
 mod wp636_mixed;
 
@@ -3439,6 +3470,9 @@ mod wp636_programs;
 
 #[path = "migrate_run/wp636_proposals.rs"]
 mod wp636_proposals;
+
+#[path = "migrate_run/wp636_rejected_readers.rs"]
+mod wp636_rejected_readers;
 
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
@@ -3449,11 +3483,26 @@ mod wp702_apart;
 #[path = "migrate_run/wp702_ordinary.rs"]
 mod wp702_ordinary;
 
+#[path = "migrate_run/derived_rows.rs"]
+mod derived_rows;
+#[path = "migrate_run/wp609_gate.rs"]
+mod wp609_gate;
+
+#[path = "migrate_run/defaulted_comparison.rs"]
+mod defaulted_comparison;
+#[path = "migrate_run/wp623_unedited.rs"]
+mod wp623_unedited;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+
+#[path = "migrate_run/header_included_twice.rs"]
+mod header_included_twice;
+#[path = "migrate_run/tag_heads.rs"]
+mod tag_heads;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
@@ -3660,3 +3709,15 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
+
+#[path = "migrate_run/trait_builtin_constrained.rs"]
+mod trait_builtin_constrained;
+#[path = "migrate_run/wp526.rs"]
+mod wp526;
+#[path = "migrate_run/wp526_engine.rs"]
+mod wp526_engine;
+
+#[path = "migrate_run/failed_lookup.rs"]
+mod failed_lookup;
+#[path = "common/failed_lookup.rs"]
+mod failed_lookup_programs;

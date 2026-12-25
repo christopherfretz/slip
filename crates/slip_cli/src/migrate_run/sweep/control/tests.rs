@@ -14,6 +14,7 @@ use slip_model::migrate::MigrateRule;
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
+use slip_verify::run::IdenticalFold;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 use std::os::unix::ffi::OsStringExt as _;
@@ -442,6 +443,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         failures: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
+        errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
         places: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
@@ -451,7 +453,97 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         evidence: Evidence::new(),
         publishes: false,
         unverified: vec![],
+        unchanged: IdenticalFold::default(),
     }
+}
+
+/// The end of a search whose last image has the answer `m`.
+fn ended(
+    m: Measured,
+    stop: protocol::Stop,
+    forward_stop: &'static str,
+) -> protocol::Outcome<(), Measured> {
+    let id = protocol::ImageId { overlay: [0; 32], declared: [0; 32], plan: [0; 32] };
+    let judgment = protocol::Judgment { evidence: m, readers: BTreeMap::new() };
+    protocol::Outcome {
+        control: Some(protocol::Control {
+            image: (),
+            id,
+            judgment: Rc::new(judgment),
+            accepted: BTreeSet::new(),
+        }),
+        ledger: protocol::Ledger::default(),
+        generations: vec![],
+        judgments: 1,
+        reuses: 0,
+        reader_retries: 0,
+        states: vec![],
+        stop,
+        forward_stop,
+        failure_readers: protocol::Readers::new(),
+    }
+}
+
+const UNIT: Digest = Digest([2; 32]);
+
+/// Whether a unit stays after `result`, and the pins that the fold was asked
+/// about.
+fn next_plan(
+    p: &mut Projection,
+    result: &protocol::Outcome<(), Measured>,
+) -> (bool, Option<BTreeSet<Digest>>) {
+    let asked = std::cell::RefCell::new(None);
+    let again = with_basis("wp636-next-plan", |basis| {
+        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
+            *asked.borrow_mut() = Some(pins.clone());
+            Ok(())
+        };
+        let basis = Basis { refold: Some(&refold), ..*basis };
+        let (table, driver) = (Physical::default(), Driver::default());
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
+    });
+    (again, asked.into_inner())
+}
+
+/// Only an image that was rejected, with no step left to try, asks for a unit
+/// to stay. The answer names one in every case here.
+#[test]
+fn wp636_only_a_search_without_a_step_left_makes_a_unit_stay() {
+    use protocol::Stop;
+    let left = "nothing_to_propose";
+    for (stop, forward_stop, again) in [
+        (Stop::Rejected, left, true),
+        (Stop::GateRejected, left, true),
+        (Stop::Published, left, false),
+        (Stop::Rejected, "judgments_disagreed", false),
+        (Stop::GateRejected, "budget", false),
+        (Stop::RegressionWithoutDifference, "regression_without_difference", false),
+    ] {
+        let mut p = projection();
+        let around = BTreeMap::from([(UNIT, "finding")]);
+        let m = Measured { around, ..measured(&p, &[], &[]) };
+        let asked = again.then(|| BTreeSet::from([UNIT]));
+        let result = ended(m, stop, forward_stop);
+        assert_eq!(next_plan(&mut p, &result), (again, asked), "{stop:?} {forward_stop}");
+    }
+}
+
+/// The next plan starts at the image that was rejected. A trial after it that
+/// was refused leaves no pin and no spelling to that plan or to the report.
+#[test]
+fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
+    let (pinned, tried) = (Digest([3; 32]), Digest([4; 32]));
+    let mut p = projection();
+    p.pins.insert(pinned);
+    let units = BTreeMap::from([(UNIT, "finding")]);
+    let m = Measured { units, ..measured(&p, &[], &[]) };
+    let control = p.ladders.clone();
+    assert!(p.ladders.advance(&at(10)));
+    p.pins.insert(tried);
+    let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let kept = BTreeSet::from([UNIT, pinned]);
+    assert_eq!(next_plan(&mut p, &result), (true, Some(kept.clone())));
+    assert_eq!((&p.pins, &p.ladders), (&kept, &control));
 }
 
 /// The spellings that `wanted` offers, by site.
@@ -555,4 +647,28 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// The readers are in the summary by their ids. In the text they are by path:
+/// the first that was rejected, and the files that hold back the same.
+#[test]
+fn wp636_the_text_has_the_rejected_readers_by_path() {
+    let ladders = br#"{"judged_control": {"stop": "published", "judgments": 1, "stays": [{
+        "units": [],
+        "files": [{"main": "b.cpp", "reason": "inputs", "why": "of b", "held": 1},
+                  {"main": "a.cpp", "reason": "inputs", "why": "of a", "held": 1},
+                  {"main": "c.cpp", "reason": "file", "why": "of c", "held": 2}],
+        "unpublished": {"readers": [{"main": "b.cpp"}, {"main": "a.cpp"}, {"main": "c.cpp"}]}}]}}"#;
+    let ladders = slip_model::json::parse(ladders).unwrap();
+    let printed = |unchanged| {
+        let mut out = Vec::new();
+        text(&mut out, &ladders, unchanged);
+        String::from_utf8(out).unwrap()
+    };
+    let stays = "stays all of c.cpp: 2 mover(s) held back, of c\n\
+                 stays all that a.cpp reads: 1 mover(s) held back, of a\n\
+                 stays all that b.cpp reads: 1 mover(s) held back, of b\n";
+    let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
+    assert_eq!(printed(true), format!("{nothing}{stays}"));
+    assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
 }

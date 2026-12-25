@@ -3,7 +3,8 @@
 //! files is the cause. The program has three such causes, so that it says
 //! something of the shape and not of one cause.
 use super::wp438_judge::{run_configured, run_with_standard};
-use super::wp636_stays::{causes, control, outcome_of_verify, same_value};
+use super::wp463_ladders::rows;
+use super::wp636_stays::{answered, causes, control, outcome_of_verify, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -68,40 +69,25 @@ return lib() + {value}; }} }}\nint t() {{ return legacy::q(); }}\n"
     }
 }
 
-/// Nothing of the shared headers is held back. A file that holds no moved
-/// name needs no answer for the include. With WP-242 a skipped header of the
-/// system needs none in any file: then all three move.
+/// A skipped header of the system is no question to a file (WP-242), whether the
+/// file uses a function of a shared header or not. So nothing stays for it, and
+/// all three functions move.
 #[test]
-fn wp636_a_file_that_a_skipped_include_stops_stays_and_the_rest_moves() {
+fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
     let then = Then {
         stop: "refusal_free",
-        stays: &["unverified: Indeterminate: all of t.cpp: legacy::q()"],
-        moves: &["legacy::f()", "legacy::g()"],
+        stays: &[],
+        moves: &["legacy::f()", "legacy::g()", "legacy::q()"],
     };
     check("skipped", SKIPPED, false, &then);
-}
-
-/// Known limit. The file also uses a function of a shared header. Only its
-/// own file stays, so it still holds a moved name, and nothing is published.
-/// All that it reads stays only for a cause that is there before the edits
-/// too. This one is asked of the edited image alone, and stands for a build
-/// that is not in the run: a file without a moved name loses the row, not the
-/// reason for it. With WP-242 all three move.
-#[test]
-fn wp636_limit_a_skipped_include_and_a_shared_function_publish_nothing() {
-    let then = Then {
-        stop: "rejected",
-        stays: &["unverified: Indeterminate: all of t.cpp: legacy::q()"],
-        moves: &[],
-    };
     check("skipped", SKIPPED, true, &then);
 }
 
-/// WAITS FOR WP-623. The header has something without a digest, before the
-/// edits as after them. All that the file reads stays, so its input does not
-/// change, and still it keeps the whole run from publishing.
+/// The header has something without a digest, before the edits as after them.
+/// All that the file reads stays, so its input does not change, and it is
+/// `unchanged` (WP-623). What the file does not read is published.
 #[test]
-fn wp636_waits_for_wp623_a_library_without_a_digest_publishes_nothing() {
+fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
     for (name, cause, [own, shared]) in [
         (
             "array",
@@ -120,8 +106,10 @@ fn wp636_waits_for_wp623_a_library_without_a_digest_publishes_nothing() {
             ],
         ),
     ] {
-        check(name, cause, false, &Then { stop: "rejected", stays: &[own], moves: &[] });
-        check(name, cause, true, &Then { stop: "rejected", stays: &[shared], moves: &[] });
+        let then = |stays, moves| Then { stop: "refusal_free", stays, moves };
+        let (own, shared) = ([own], [shared]);
+        check(name, cause, false, &then(&own, &["legacy::f()", "legacy::g()"]));
+        check(name, cause, true, &then(&shared, &["legacy::g()"]));
     }
 }
 
@@ -162,52 +150,64 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
     }
 }
 
-/// KNOWN WRONG, WP-242. The skipped include names an owned file. `q()` stays,
-/// so the file holds no moved name and is not asked about the include. The run
-/// returns the same value, and a build with `LIB_OWN` gets another one: `lib`
-/// finds the function of the library and not that of `b.h`, which moved.
-#[test]
-fn wp636_known_wrong_a_skipped_include_of_an_owned_file_is_forgotten() {
+/// The skipped include names an owned file. What `q()` calls stays, so the file
+/// holds no moved name, and the judge would accept an image in which `g` moves. A
+/// build with `LIB_OWN` would then return 45 and not 12: `lib` finds the function
+/// of the library and not that of `b.h`. Before WP-242 that image was published,
+/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays.
+fn a_skipped_include_publishes_nothing(name: &str, include: &str, call: &str, stays: &[&str]) {
     let lib = "#pragma once\nnamespace legacy { inline int g(...) { return 40; } }
 #if LIB_OWN\n#include \"../b.h\"\nnamespace legacy { inline int lib() { return g(1) - 2; } }
 #else\nnamespace legacy { inline int lib() { return 5; } }\n#endif\n";
+    let test = format!(
+        "#include \"dep/lib.h\"\n{include}namespace legacy {{ static int q() {{ return {call}; }} }}
+int t() {{ return legacy::q(); }}\n"
+    );
     let files = [
         ("dep/lib.h", lib),
+        ("a.h", "#pragma once\nnamespace legacy { int f(); }\n"),
+        ("a.cpp", "#include \"a.h\"\nnamespace legacy { int f() { return 0; } }\n"),
         ("b.h", "#pragma once\nnamespace legacy { int g(int); }\n"),
         ("b.cpp", "#include \"b.h\"\nnamespace legacy { int g(int) { return 7; } }\n"),
-        (
-            "t.cpp",
-            "#include \"dep/lib.h\"\nnamespace legacy { static int q() { return lib(); } }
-int t() { return legacy::q(); }\n",
-        ),
+        ("t.cpp", &test),
     ];
     let main = "#include \"b.h\"\nint t();\nint main() { return legacy::g(1) + t(); }\n";
     for standard in ["c++20", "c++23"] {
-        let root = test_root(&format!("wp636-library-owned-{standard}"));
+        let root = test_root(&format!("wp636-library-{name}-{standard}"));
         let options = ["--judged-control"];
         let summary = run_configured(&root, "", main, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_OWN=0\"");
             fs::write(db, raw.replace("\"-std=c++20\"", &flags)).unwrap();
         });
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let stay = "unverified: Indeterminate: all of t.cpp: legacy::q()";
-        assert_eq!(causes(&root, &summary), [stay]);
+        let first = ["t.cpp: unverified: Indeterminate"];
+        answered(&root, &summary, &first, "gate_rejected", stays);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert_eq!(patch, "", "{name} {standard}: published");
+        assert_eq!(rows(&summary, "changed_files").len(), 0, "{name} {standard}: {summary:?}");
         same_value(standard, &root, &summary, 12);
-        // `same_value` wrote the image. The library is beside it, as in the tree.
-        let image = root.join("image");
-        fs::create_dir(image.join("dep")).unwrap();
-        fs::write(image.join("dep/lib.h"), lib).unwrap();
-        for (dir, value) in [(root.join("src"), 12), (image, 45)] {
-            let mut clang = oracle::oracle().link();
-            clang.args([&format!("-std={standard}"), "-DLIB_OWN=1", "-I"]).arg(&dir);
-            clang.args(["b.cpp", "m.cpp", "t.cpp"].map(|unit| dir.join(unit)));
-            let out = clang.arg("-o").arg(root.join("prog")).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let status = proc::program(root.join("prog")).status().unwrap();
-            assert_eq!(status.code(), Some(value));
-        }
     }
+}
+
+#[test]
+fn wp636_a_skipped_include_of_an_owned_file_publishes_nothing() {
+    let stays = ["unverified: Indeterminate: all of t.cpp: legacy::q()"];
+    a_skipped_include_publishes_nothing("owned", "", "lib()", &stays);
+}
+
+/// The file also calls a function of a shared header, which stays too.
+#[test]
+fn wp636_a_skipped_include_beside_a_shared_header_publishes_nothing() {
+    let stays = [
+        "unverified: Indeterminate: all of t.cpp: legacy::q()",
+        "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
+    ];
+    a_skipped_include_publishes_nothing(
+        "owned-shared",
+        "#include \"a.h\"\n",
+        "lib() + f()",
+        &stays,
+    );
 }
 
 pub(super) const STREAM_H: &str = "#ifndef DEP_D_H

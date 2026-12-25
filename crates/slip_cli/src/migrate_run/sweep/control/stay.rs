@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, apart, compare,
-    json_obj, json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, apart, compare, json_obj,
+    json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -23,42 +23,66 @@ impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
-    pub(super) fn stay(
+    /// The searches so far took `judges` of the budget. If two more like the one
+    /// before the latest stay do not fit in it, then all that the rejected
+    /// readers read stays: a chain of stays does not take from the run what it
+    /// does not touch.
+    pub(super) fn stay<I>(
         &mut self,
-        result: &protocol::Outcome<Prepared, Measured>,
+        result: &protocol::Outcome<I, Measured>,
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
         driver: &Driver,
+        judges: u64,
     ) -> Option<u64> {
-        let ended = matches!(result.forward_stop, "nothing_to_propose" | "rounds_without_judgment")
+        let left = basis.args.judge_rounds.saturating_sub(judges);
+        let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
+        let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
+        let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
-        let m = &control.judgment.evidence;
-        let rejected = control.rejected();
-        // The units that are named come first, then those around the names.
-        let moving = |units: &Units| -> Units {
-            let units = units.iter().filter(|(key, _)| movers.contains(key));
-            units.map(|(&key, &why)| (key, why)).collect()
-        };
-        // Before both comes less: the lookups that the plan itself breaks.
-        let mut apart = apart::broken(&m.places, &rejected, &self.survey, movers, table);
+        let (m, rejected) = (&control.judgment.evidence, &control.rejected());
+        // A trial that was refused leaves no pin for the next plan.
+        m.frame.restore(self);
         let refold = basis.refold?;
         let pins = self.pins.clone();
-        let with =
-            |units: Vec<Digest>| -> BTreeSet<_> { pins.iter().copied().chain(units).collect() };
-        if !apart.is_empty() && refold(&with(apart.keys().copied().collect()), driver).is_err() {
+        let with = |units: &Units| pins.iter().chain(units.keys()).copied().collect();
+        // First comes less than a unit that is named: the lookups that the plan
+        // itself breaks. If the fold refuses that, the wider stays follow, and
+        // the last stay of the budget has no room for a smaller one.
+        let mut apart = BTreeMap::new();
+        if !last {
+            apart = apart::broken(&m.places, rejected, &self.survey, movers, table);
+        }
+        let less: Units = apart.iter().map(|(&key, unit)| (key, unit.why)).collect();
+        if !less.is_empty() && refold(&with(&less), driver).is_err() {
             apart.clear();
         }
-        let less = || (!apart.is_empty()).then(|| apart.iter().map(|(&k, a)| (k, a.why)).collect());
-        let named = || {
-            let named = [&m.units, &m.around].into_iter().map(moving);
-            named.into_iter().find(|units| !units.is_empty())
-        };
-        let (units, files) = match less().or_else(named) {
-            Some(units) => (units, Vec::new()),
-            None => self.whole_files(m, &rejected, movers, basis.tracks),
-        };
+        // Then the units that are named, those around the names, and whole
+        // files.
+        let (mut units, mut files) = (Units::new(), Vec::new());
+        if last {
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if !apart.is_empty() {
+            units = less;
+        }
+        if units.is_empty() {
+            units.clone_from(&m.units);
+        }
+        if units.is_empty() {
+            units.clone_from(&m.around);
+            // An error can cause others, so the first one is tried alone. If
+            // its reader has errors after that, then they are all taken: each
+            // stay costs a plan.
+            let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
+            units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
+            self.trace.erred.extend(m.errors.keys());
+        }
+        if units.is_empty() {
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
+        }
         if units.is_empty() {
             return None;
         }
@@ -83,16 +107,15 @@ impl Projection {
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
         if apart.is_empty()
-            && let Err(why) = refold(&with(units.keys().copied().collect()), driver)
+            && let Err(why) = refold(&with(&units), driver)
         {
             let why = Value::Str(why);
             let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
             self.trace.refused_stay = Some(refused);
             return None;
         }
-        m.frame.restore(self);
         let round = m.verdict.verify_round;
-        let why = m.unpublished(&rejected, basis.tracks, self);
+        let why = m.unpublished(rejected, basis.tracks, self);
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),
@@ -115,7 +138,9 @@ impl Projection {
     /// stays. If no edit can cure the reader, then every mover of each file
     /// that it reads stays at once. With a real difference beside that cause
     /// its own file goes first: less can cure the difference, and what
-    /// accepts the reader then may not mind the cause. Nothing wider is ever
+    /// accepts the reader then may not mind the cause. If all this keeps
+    /// nothing back, then every mover of all that the rejected readers read
+    /// stays, and at once if this is the `last` stay. Nothing wider is ever
     /// asked for.
     fn whole_files(
         &self,
@@ -123,26 +148,36 @@ impl Projection {
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
+        last: bool,
     ) -> (Units, Vec<Whole>) {
-        let (mut units, mut files) = (Units::new(), Vec::new());
-        for track in tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
+        let read = |track: &UnitTrack| {
+            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            all.collect::<BTreeSet<_>>()
+        };
+        let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
-            let wide = m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty());
-            let (reason, why, held) = match wide {
-                Some(u) => {
-                    let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
-                    ("unverifiable", u.why.clone(), all.collect())
-                }
-                None => ("file", m.rows.cause(id), own),
-            };
-            if !held.is_empty() {
-                let main = compare::main_of(tracks, id);
-                files.push(Whole { main, reason, why, held: held.len() });
+            match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
+                Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
+                None => (id, "file", m.rows.cause(id), own),
             }
-            units.extend(held.into_iter().map(|key| (key, reason)));
+        });
+        let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
+        if held.iter().all(|(.., units)| units.is_empty()) {
+            let all = rejected().map(|track| {
+                let id = track.observer;
+                (id, "inputs", m.rows.cause(id), read(track))
+            });
+            held = all.collect();
         }
-        files.sort_by_key(|file| std::cmp::Reverse(file.held));
+        held.retain(|(.., units)| !units.is_empty());
+        let (mut units, mut files) = (Units::new(), Vec::new());
+        for (id, reason, why, keys) in held {
+            let main = compare::main_of(tracks, id);
+            files.push(Whole { main, reason, why, held: keys.len() });
+            units.extend(keys.into_iter().map(|key| (key, reason)));
+        }
         (units, files)
     }
 }

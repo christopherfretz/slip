@@ -149,6 +149,7 @@ impl Tree {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
         Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: 0,
             declared,
             declared_id,
@@ -853,6 +854,7 @@ fn synthetic_shard_with(
         "verify.findings.derived_changed",
         "verify.findings.derived_indeterminate",
         "verify.findings.derived_only_post",
+        "verify.findings.side_effect_unplaced",
         "verify.findings.derived_only_pre",
         "verify.findings.indeterminate",
         "verify.findings.removed",
@@ -1040,6 +1042,46 @@ fn fail_closed_bad_blobs() {
         assert_eq!(r.verdict(), RunVerdict::Incomplete, "{label}");
         assert_eq!(state_count(&r, State::Failed), 1, "{label}: {}", r.to_text());
         assert_eq!(r.ownership().unwrap().folded_observers, 0, "{label}");
+    }
+}
+
+/// WP-242: a blob of what the walk said of the skipped includes that cannot be
+/// read fails its reader: nobody knows what they name.
+#[test]
+fn an_unreadable_blob_of_the_skipped_includes_fails_its_reader() {
+    let tree = Tree::new("bad-pending", &[], &[]);
+    let decl = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])));
+    let decl_id = content_id(&decl.to_bytes()).unwrap();
+    let map = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+    let corrupt = tree.store.publish_blob(b"no record").unwrap();
+    let make_report = |n: u64| {
+        let header = Header {
+            plan: Digest([9; 32]),
+            round: 1,
+            declared: decl_id,
+            rules: decl.rules_id(),
+            image: Vec::new(),
+            limit: 64,
+            locate: 16,
+            plan_observers: n,
+            run: b"runs/0001.run".to_vec(),
+        };
+        Report::new(header, &decl)
+    };
+    for (label, bad, failed) in
+        [("none", None, 0), ("missing", Some(Digest([0xEE; 32])), 1), ("corrupt", Some(corrupt), 1)]
+    {
+        let mut r = make_report(1);
+        let mut f = OwnershipFolder::new(&tree.store);
+        let mut s = synthetic_ok_shard(Digest([9; 32]), decl_id, decl.rules_id(), vec![]);
+        s.pending_sites = bad;
+        f.add_observer(&mut r, 0, &s.observer, b"/s/u0.cpp", Some(&s), Some(map)).unwrap();
+        let peak = f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
+        assert_eq!(peak.bad_lists, 0, "{label}");
+        assert_eq!(r.verdict() == RunVerdict::Incomplete, failed == 1, "{label}");
+        assert_eq!(state_count(&r, State::Failed), failed, "{label}: {}", r.to_text());
     }
 }
 

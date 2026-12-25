@@ -419,7 +419,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             token_homes: Vec::new(),
             skipped_group_opener: None,
             cmdline_skipped_groups: Vec::new(),
-            predefine_skipped_includes: 0,
+            skipped_includes: slip_model::ownership::SkippedIncludes::default(),
             cmdline_once_guard_skips: 0,
             relaxed: Vec::new(),
             attempts: Vec::new(),
@@ -657,6 +657,7 @@ fn fold_results(
             "verify.findings.derived_indeterminate",
             "verify.findings.derived_only_pre",
             "verify.findings.derived_only_post",
+            "verify.findings.side_effect_unplaced",
         ]
         .iter()
         .map(|&name| Counter { name: name.to_owned(), value: 0 })

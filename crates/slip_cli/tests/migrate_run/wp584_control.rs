@@ -1,11 +1,16 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
     LADDERS, OPEN, Run, USER, migrate_at, migrate_limited, migrate_within, programs,
 };
-use super::wp636_stays::{Then, first_answer, first_search, parts, stays, values};
+use super::wp584_compilers::code_at;
+use super::wp584_operators::judged_image;
+use super::wp636_stays::{
+    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays,
+};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -54,12 +59,7 @@ fn steps(control: &Value) -> Vec<&str> {
 }
 
 /// Nothing is published. Returns the rows of the one rejected reader, by
-/// its reason and whether a site is named.
-fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str, bool)> {
-    held_back(summary, patch, main, ["nothing_to_propose", "rejected"])
-}
-
-/// The same with the ends of the search and of the run.
+/// its reason and whether a site is named. `stop` is the end of the run.
 fn held_back<'a>(
     summary: &'a Value,
     patch: &str,
@@ -86,12 +86,6 @@ const SPENT: [&str; 2] = ["budget", "budget_exhausted"];
 /// The rows of the reader that the first search rejected in `m.cpp`.
 fn first_rows(run: &Run) -> Vec<(&str, bool)> {
     held_back(&run.summary, &run.patch, "/m.cpp", SPENT)
-}
-
-fn run(tag: &str, source: &str, extra: &[(&str, &str)]) -> (Value, String) {
-    let root = test_root(tag);
-    let summary = run_with_standard(&root, "40", source, "", extra, JUDGED, "c++23");
-    (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
 }
 
 const USE: &str = "namespace legacy { int k(){return 7;} }
@@ -216,10 +210,20 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
         ("dep/d.h", "namespace legacy { int dep(); }\n"),
         ("dep/other.h", "namespace legacy { namespace sub { int keep(); } }\n"),
     ];
-    let (summary, patch) = run("wp584-follower", source, &extra);
-    let left = unpublished(&summary, &patch, "/m.cpp");
-    assert!(!left.is_empty() && left.iter().all(|(why, _)| *why == "finding"), "{left:?}");
-    let c = control(&summary);
+    let run = |rounds: u64, mark: &str| {
+        let root = test_root(&format!("wp584-follower-{mark}"));
+        let rounds = rounds.to_string();
+        let summary = run_with_standard(&root, &rounds, source, "", &extra, JUDGED, "c++23");
+        (root, summary)
+    };
+    let (root, all) = run(40, "stays");
+    let first = ["m.cpp: finding: Added", "m.cpp: finding: Removed"];
+    let stays = ["finding: Removed: all that m.cpp reads: legacy::g(); legacy::sub::f()"];
+    answered(&root, &all, &first, "base_verified", &stays);
+    let (root, summary) = bounded(&all, |(root, summary)| (root, summary), run);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    held_back(&summary, &patch, "/m.cpp", SPENT);
+    let c = control_at(&summary, "budget");
     assert_eq!(get_u64(c, "judgments"), Some(2));
     let last = rows(c, "generations").last().unwrap();
     assert_eq!(rows(&rows(last, "trials")[0], "changed").len(), 1);
@@ -311,7 +315,8 @@ fn wp584_a_split_between_two_readers_is_not_published() {
 
 /// Two directives claim one name under this rule, so one reader has no plan
 /// at all. It is judged and rejected. The other readers go on to their own
-/// answers, and only the missing plan holds back the image.
+/// answers, and only the missing plan holds back the image. Then all that this
+/// reader reads stays, and the rest is published.
 #[test]
 fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
     let directives = "using namespace legacy;\nusing namespace sys;\n";
@@ -328,55 +333,54 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
 ";
     let extra = [("a.h", header), ("d.cpp", definition), ("n.cpp", user)];
     let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
-    let run = |tag: &str, main: &str| {
-        let root = test_root(tag);
+    let run = |rounds, tag: &str, main: &str| {
         let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
-        let summary = run_with_standard(&root, "20", &main, "", &extra, &options, "c++23");
-        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+        let tag = format!("wp584-unplanned-{tag}");
+        migrate_within(rounds, &tag, &main, &extra, "", &options, None)
     };
     let programs = [
-        ("global", format!("{directives}int g() {{ return f(); }}\n")),
-        ("qualuse", format!("{directives}int g() {{ return sys::f(); }}\n")),
+        ("global", "f", 55..58, format!("{directives}int g() {{ return f(); }}\n")),
+        ("qualuse", "sys", 55..58, format!("{directives}int g() {{ return sys::f(); }}\n")),
         (
             "withext",
+            "f",
+            98..101,
             format!(
                 "namespace legacy {{ int h() {{ return 0; }} }}\n{directives}\
                  int g() {{ return f() + h(); }}\n"
             ),
         ),
     ];
-    for (name, main) in programs {
-        let (summary, patch) = run(&format!("wp584-unplanned-{name}"), &main);
-        let left = unpublished(&summary, &patch, "/m.cpp");
+    let then = Then {
+        stop: "refusal_free",
+        stays: &["diagnostic: expected namespace name: all that m.cpp reads: legacy::sys::f()"],
+        value: 7,
+    };
+    for (name, lost, at, main) in programs {
+        let first = [
+            "m.cpp: diagnostic: expected namespace name",
+            &format!("m.cpp: diagnostic: use of undeclared identifier '{lost}'"),
+            &format!(
+                "m.cpp: map_failed: requalify: a directive retarget at FileId(0)+{}..{} \
+                 meets a claim of the plan (fail closed)",
+                at.start, at.end
+            ),
+        ];
+        let run = first_answer_of("c++23", &first, &then, parts, |rounds, mark| {
+            run(rounds, &format!("{name}-{mark}"), &main)
+        });
+        // Neither the missing plan nor a compiler error names a site.
+        let left = held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
         assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
         assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
-        assert_eq!(steps(control(&summary)), ["accepted"], "{name}");
+        assert_eq!(steps(control_at(&run.summary, "budget")), ["accepted"], "{name}");
     }
-    let (summary, patch) = run("wp584-unplanned-twin", "int g() { return legacy::sys::f(); }\n");
-    assert_eq!(get_str(control(&summary), "stop"), Some("published"));
-    assert_eq!(steps(control(&summary)), ["accepted"]);
+    let Run { summary, patch, .. } = &run(20, "twin", "int g() { return legacy::sys::f(); }\n");
+    assert_eq!(get_str(control(summary), "stop"), Some("published"));
+    assert_eq!(steps(control(summary)), ["accepted"]);
     for line in ["int q() { return legacy::msys::f(); }", "msys { int moved() { return 2; } } }"] {
         assert!(patch.lines().any(|l| l.starts_with('+') && l.ends_with(line)), "{patch}");
     }
-}
-
-/// The one reader of the program is rejected for no reason but that verify
-/// does not accept it. The summary names it, with the judge's findings.
-fn stopped_by_verify_alone(run: &Run, name: &str) {
-    let c = control_at(&run.summary, "budget");
-    let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
-    assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
-    assert_eq!(get_str(reader, "reasons"), Some("mismatch"), "{name}");
-    let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
-    assert!(kinds.contains(&Some("DerivedChanged")), "{name}: {kinds:?}");
-    // The search and the publication each refuse the image.
-    let left = first_rows(run);
-    assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
-    let why = c.get("unpublished").unwrap();
-    assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
-    let [unverified] = rows(c, "unverified") else { panic!("{name}: {c:?}") };
-    assert_eq!(unverified.get("accepted"), Some(&Value::Bool(false)), "{name}");
-    assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
 }
 
 /// `g` calls an operator through a directive, in the bound of a
@@ -402,34 +406,55 @@ int main() {{ return legacy::w::g(); }}
     migrate_within(rounds, &tag, &main, &[("a.h", header)], "", &options, None)
 }
 
-/// Verify's only answer is that it cannot decide.
+/// Verify's only answer is that it cannot decide. That is all it refuses alone
+/// since WP-609: a row that says that something changed is the judge's finding.
 fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
     let left = held_back(&run.summary, &run.patch, "/m.cpp", ends);
     assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
     let c = control_at(&run.summary, ends[0]);
     let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
+    assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
+    let why = c.get("unpublished").unwrap();
+    assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
+    let [unverified] = rows(c, "unverified") else { panic!("{name}: {c:?}") };
+    assert_eq!(unverified.get("accepted"), Some(&Value::Bool(false)), "{name}");
+    assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
     let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
 
-/// Why an undecided reader is rejected. The directive's new spelling finds
-/// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
+/// The directive's new spelling finds `w::msys`, so the operator is lost. The
+/// image is WRONG with every compiler, 7 before the move and 50 after it, and
+/// nothing of it is published. Verify cannot decide `g`, but what the
+/// directive names has a finding of its own (WP-602). Then nothing moves, and
+/// the answer that verify cannot give no longer counts (WP-623).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    let run = bound(5, "wrong", "namespace msys { }", JUDGED[0]);
-    undecided(&run, "wrong", ["nothing_to_propose", "rejected"]);
+    let run = |rounds, mark: &str| {
+        bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", JUDGED[0])
+    };
+    let then = Then {
+        stop: "base_verified",
+        stays: &["finding: Removed: all that m.cpp reads: \
+             legacy::sys::f(); legacy::sys::operator+(U, U)"],
+        value: 7,
+    };
+    let run = first_answer_of("c++23", &["m.cpp: finding: Removed"], &then, parts, run);
+    assert_eq!(held_back(&run.summary, &run.patch, "/m.cpp", SPENT), [("finding", false)]);
+    assert_eq!(judged_values(&run, "c++23"), [Some(7), Some(50)]);
 }
 
-/// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
-/// Without `w::msys` the image is right, and the reader is undecided too.
+/// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
+/// but verify cannot decide `g`, and a wrong image can look the same
+/// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair. No
-/// edit is the cause, so all that the reader reads stays, and it is rejected
-/// without an edit as well (WP-623).
+/// edit is the cause, so all that the reader reads stays, and nothing is left to
+/// publish.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
     let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", JUDGED[0]);
     let then = Then {
-        stop: "rejected",
+        stop: "base_verified",
         stays: &["unsupported TypeView/VariableArray: all that m.cpp reads: \
              legacy::sys::f(); legacy::sys::operator+(U, U)"],
         value: 7,
@@ -440,29 +465,56 @@ fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
 
+fn run_within(
+    standard: &str,
+    rounds: u64,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> Run {
+    let flags = [&*format!("-std={standard}")];
+    migrate_limited(&rounds.to_string(), &flags, tag, main, extra, policy, JUDGED)
+}
+
+/// The values of the program and of the first image the run judged, with Clang
+/// and, if it is there, GCC.
+fn judged_values(run: &Run, standard: &str) -> [Option<i32>; 2] {
+    let image = judged_image(&run.root, &run.summary);
+    let programs = [run.root.join("src/m.cpp"), image.join("m.cpp")];
+    let clang =
+        programs.each_ref().map(|main| code_at(standard, &run.root, oracle::oracle().link(), main));
+    if let Some(gcc) = gcc("the values of a judged image") {
+        let with_gcc =
+            programs.each_ref().map(|main| code_at(standard, &run.root, with_linker(&gcc), main));
+        assert_eq!(with_gcc, clang, "{standard}");
+    }
+    clang
+}
+
+/// `call` stays, and so does the class of its argument. The overload `f` moves, so the
+/// `requires` no longer finds it.
+fn requires(name: &str, standard: &str, otherwise: u8) -> Run {
+    let main = format!(
+        "{TYPE}namespace legacy {{ template <class T> int call(T x) {{
+  if constexpr (requires {{ f(x); }}) return 9; else return {otherwise}; }} }}
+{LATER}int main() {{ return legacy::call(legacy::A{{}}); }}
+{UNRELATED}"
+    );
+    let run = |rounds, mark: &str| {
+        let tag = format!("wp584-requires-{name}-{mark}-{standard}");
+        run_within(standard, rounds, &tag, &main, &[], STAY)
+    };
+    let stays =
+        &["finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A); legacy::unrelated()"];
+    first_answer(standard, &Then { stop: "base_verified", stays, value: 9 }, parts, run)
+}
+
 /// `cf` is no unit of the plan, because the read-only file declares it too
 /// (WP-689).
 /// It moves with its opening, and nothing can make it stay: only `unrelated`
 /// does, and the image is rejected again.
-fn c_linkage(name: &str, otherwise: u8) -> Run {
-    let (main, dep) = c_linkage_files(otherwise);
-    let run = |rounds, mark: &str| {
-        let tag = format!("wp584-c-linkage-{name}-{mark}");
-        migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)
-    };
-    first_answer(
-        "c++23",
-        &Then {
-            stop: "rejected",
-            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::unrelated()"],
-            value: 4,
-        },
-        parts,
-        run,
-    )
-}
-
-fn c_linkage_files(otherwise: u8) -> (String, &'static str) {
+fn c_linkage(name: &str, standard: &str, otherwise: u8) -> Run {
     let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let main = format!(
         "#include \"dep/dep.h\"
@@ -472,31 +524,68 @@ namespace app {{ template <class T> int f(T t) {{
 int main() {{ return app::f(1); }}
 {UNRELATED}"
     );
-    (main, dep)
+    let run = |rounds, mark: &str| {
+        let tag = format!("wp584-c-linkage-{name}-{mark}-{standard}");
+        run_within(standard, rounds, &tag, &main, &[("dep/dep.h", dep)], "")
+    };
+    let stays = &["finding: DerivedChanged: all of m.cpp: legacy::unrelated()"];
+    first_answer(standard, &Then { stop: "rejected", stays, value: 4 }, parts, run)
+}
+
+/// The judge itself rejects the reader, by what changed.
+fn stopped_by_the_judge(run: &Run, name: &str) {
+    let left = first_rows(run);
+    assert!(!left.is_empty(), "{name}");
+    assert!(left.iter().all(|(why, _)| *why == "finding"), "{name}: {left:?}");
+    let c = control_at(&run.summary, SPENT[0]);
+    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{name}: {c:?}");
 }
 
 /// The default argument of the C function's other declaration comes into
 /// view with the move, so a `requires` in a template changes its answer.
-/// The program returned 4, and the image that verify does not accept 3.
+/// The program returned 4, and the image 3. The changed answer is a row of
+/// the template, and the judge refuses it (WP-609).
 #[test]
 fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
+    for standard in ["c++20", "c++23"] {
+        let run = c_linkage("wrong", standard, 3);
+        stopped_by_the_judge(&run, "c linkage");
+        assert_eq!(judged_values(&run, standard), [Some(4), Some(3)], "{standard}");
+    }
+}
 
-    // KNOWN WRONG, not wanted behaviour: a run without `--judged-control` or
-    // `--site-ladders` publishes that image.
-    let (main, dep) = c_linkage_files(3);
-    let root = test_root("wp584-c-linkage-ordinary");
-    let summary = run_with_standard(&root, "5", &main, "", &[("dep/dep.h", dep)], &[], "c++23");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    values("c++23", &root, &summary, [4, 3]);
+/// The same without C linkage: 4 for 9.
+#[test]
+fn wp584_a_changed_requires_answer_is_not_published() {
+    for standard in ["c++20", "c++23"] {
+        let run = requires("wrong", standard, 4);
+        stopped_by_the_judge(&run, "requires");
+        assert_eq!(judged_values(&run, standard), [Some(9), Some(4)], "{standard}");
+    }
 }
 
 /// A STATED LIMIT, not wanted behaviour. This image is right, since both
-/// answers of the `requires` return 4. Verify sees the changed answer and
-/// not that nothing depends on it, so the control publishes nothing.
+/// answers of the `requires` return 4. The judge refuses the changed answer
+/// and does not see that nothing depends on it.
+#[test]
+fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
+    for standard in ["c++20", "c++23"] {
+        let run = c_linkage("right", standard, 4);
+        stopped_by_the_judge(&run, "equal answers");
+        assert_eq!(judged_values(&run, standard), [Some(4), Some(4)], "{standard}");
+    }
+}
+
+/// A STATED LIMIT, not wanted behaviour. This image is right, since both
+/// answers of the `requires` return 9. The judge refuses the changed answer
+/// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
+    for standard in ["c++20", "c++23"] {
+        let run = requires("right", standard, 9);
+        stopped_by_the_judge(&run, "equal answers");
+        assert_eq!(judged_values(&run, standard), [Some(9), Some(9)], "{standard}");
+    }
 }
 
 /// One overload is read-only and stays, so the set's other members cannot
@@ -585,7 +674,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
         STAY,
         ("base_verified", "lookup_apart: legacy::f(legacy::A)"),
     );
-    stopped_by_verify_alone(&run, "later overload");
+    stopped_by_the_judge(&run, "later overload");
 
     // With the generic one moved as well, the kept call names nothing.
     let run = lost_lookup(
@@ -667,14 +756,11 @@ namespace depns { void consume(int); }
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
 
-/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
-/// changes its spelling with the move. If the call that takes it depends on
-/// a template parameter, its conversion is only decided at instantiation, and
-/// verify does not accept the change. The ladder loop publishes with the old
-/// spelling and an alias for it. The twin's call does not depend on the
-/// parameter, and its string may change.
+/// The string of a macro argument changes its spelling with the move. That
+/// is accepted, also where the call that takes it depends on a template
+/// parameter and its conversion is only decided at instantiation (WP-526).
 #[test]
-fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+fn wp584_a_string_in_a_dependent_call_changes_with_its_argument() {
     let main = |callee: &str| {
         format!(
             "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
@@ -686,32 +772,20 @@ int main() {{ return P<int>().run(); }}
 "
         )
     };
-    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
-    let dependent = |rounds, mark: &str| {
-        let tag = format!("wp584-string-dependent-{mark}");
-        migrate_within(rounds, &tag, &main("hw<T>"), &[], "", JUDGED, None)
-    };
-    let dependent = first_answer(
-        "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: legacy::S"],
-            value: 49,
-        },
-        parts,
-        dependent,
-    );
-    let left = first_rows(&dependent);
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
-    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
-    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
-    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
-    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
-
-    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
-    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
-    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
+    for (callee, name) in [("hw<T>", "dependent"), ("hw<int>", "twin")] {
+        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            let tag = format!("wp584-string-{name}-{mode}");
+            let run = migrate(&tag, &main(callee), &[], "", options, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(run.code, i32::from(b'1'), "{tag}");
+            if mode == "engine" {
+                assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+            }
+            let call = format!("{callee}(acme::S(\"123\"))");
+            assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
+        }
+    }
 }
 
 /// STATED LIMITS. The macro body opens `legacy` for a helper, and its

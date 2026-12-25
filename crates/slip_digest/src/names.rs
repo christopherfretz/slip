@@ -38,7 +38,7 @@
 //!   function's or field's name and `::<default_argument n>`
 //!   (`X<int>::f(int)::<default_argument 0>`), before the property of a
 //!   resolved unit of it;
-//! - under a local type, the type as its key, its owner's name and
+//! - a local type, and under one, the type as its key, its owner's name and
 //!   `local(n)` (`mk()::local(0)::operator()<int>(int) const`, `?` for a
 //!   number not known; `spec/landed/digest/WP-040.md`);
 //! - the order unit as `<order>`.
@@ -83,11 +83,25 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
             if let Some(part) = u.substitution() {
                 return (u.key, n.substitution(u, part));
             }
+            // A friend an instantiation defines (`injected.rs`): `u.read`.
+            if u.kind == KeyKind::InjectedFriend
+                && let Some(d) = u.read
+            {
+                let kind = match w.ast.decls.get(d).kind() {
+                    DeclKind::FunctionTemplate => KeyKind::FunctionTemplate,
+                    _ => KeyKind::Function,
+                };
+                let name = n.unit(d, w.entity(d), kind);
+                return (u.key, format!("{name}::<injected_friend>"));
+            }
             let name = match u.entity {
                 Some(e) => {
                     // An operand unit is named as its parent, by the
                     // parent's kind.
-                    let kind = u.operands.unwrap_or(u.kind);
+                    let kind = u.operands.unwrap_or(match u.nominee() {
+                        Some(_) => w.key_kind_of(e).unwrap_or(u.kind),
+                        None => u.kind,
+                    });
                     let mut name = n.unit(u.read.unwrap_or(e), e, kind);
                     if let Some(i) = u.default_argument() {
                         name.push_str("::<default_argument ");
@@ -118,6 +132,19 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                             name.push(' ');
                             name.push_str(&i.to_string());
                         }
+                        name.push('>');
+                    }
+                    if let Some((k, d)) = u.nominee() {
+                        let kind = match w.ast.decls.get(d).kind() {
+                            DeclKind::UsingDirective => KeyKind::UsingDirective,
+                            DeclKind::NamespaceAlias => KeyKind::NamespaceAlias,
+                            DeclKind::UsingEnum => KeyKind::UsingEnum,
+                            _ => KeyKind::UsingDeclaration,
+                        };
+                        name.push_str("::<");
+                        name.push_str(kind.name());
+                        name.push(' ');
+                        name.push_str(&k.to_string());
                         name.push('>');
                     }
                     if u.operands.is_some() {
@@ -200,6 +227,11 @@ impl<'n, 'w> Names<'n, 'w> {
     /// The name of the unit of entity `e`, read from declaration `d`.
     pub(crate) fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
         let ast = self.ast;
+        if crate::local::operand_type(self.w, e)
+            && let Some(name) = self.local_name(e)
+        {
+            return name;
+        }
         let mut out = String::new();
         let n = ast.decls.get(d);
         match info(n.kind()).role {
@@ -672,6 +704,13 @@ impl<'n, 'w> Names<'n, 'w> {
             inner = format!("{one}::{inner}");
             x = ast.decls.get(c).ctx();
         }
+        Some(format!("{}::{inner}{rest}", self.local_name(t)?))
+    }
+
+    /// Local type `t` as its key: its owner's name and `local(n)` (`?` for
+    /// a number not known).
+    fn local_name(&self, t: DeclId) -> Option<String> {
+        let ast = self.ast;
         let (owner, n) = match crate::local::known_number(self.w, t) {
             Some((o, n)) => (o, n.to_string()),
             None => (crate::local::owner(self.w, t)?, "?".to_owned()),
@@ -686,7 +725,7 @@ impl<'n, 'w> Names<'n, 'w> {
             | Role::Unsupported(_) => KeyKind::Function,
         };
         let owner_name = self.unit(owner, self.w.entity(owner), kind);
-        Some(format!("{owner_name}::local({n})::{inner}{rest}"))
+        Some(format!("{owner_name}::local({n})"))
     }
 
     /// `d` is a class or enumeration without a name of its own.

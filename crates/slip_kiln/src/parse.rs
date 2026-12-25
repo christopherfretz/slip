@@ -89,6 +89,12 @@ pub struct ParseOptions<'a> {
     /// read no discard marks leave this `false` (`Some(false)`); a pass
     /// that reads them sets `true` (`Some(true)`).
     pub discard_marks: bool,
+    /// Record how each static variable starts (Kiln
+    /// `FrontEndOptions::static_init_facts`, Kiln `spec/ast.md` §25). It
+    /// changes the bits of a variable, so the digest of such a parse is not
+    /// that of an ordinary one: never set it on a parse whose digest is
+    /// stored or compared (`spec/landed/exec/WP-651.md`).
+    pub start_up: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -677,6 +683,22 @@ impl<'r> Unit<'r> {
     /// predefines, the command line's macros, a lazy buffer never read).
     pub fn real_path(&self, file: FileId) -> Option<&'r [u8]> {
         self.input_for_file(file).map(|input| input.path.as_slice())
+    }
+
+    /// The real path of a file Kiln only identified
+    /// (`FileOrigin::Identified`: a skipped `#include` names it, or an
+    /// `#embed`, whose bytes are in the token stream; it is no input); `None`
+    /// for any other buffer.
+    ///
+    /// # Errors
+    ///
+    /// The path no longer resolves.
+    pub fn identified_path(&self, file: FileId) -> Option<Result<Vec<u8>, String>> {
+        if self.sm.file_origin(file) != FileOrigin::Identified {
+            return None;
+        }
+        let dir = self.sm.work_dir().dir().unwrap_or(Path::new("."));
+        Some(real_path(dir, self.sm.file_name(file)).map(|(path, _)| path))
     }
 
     pub(crate) fn input_for_file(&self, file: FileId) -> Option<&'r FileRef> {
@@ -1360,7 +1382,12 @@ fn parse_observer_hooked<R: Send>(
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
         let inclusions = fe.pp.record().map(|rec| {
-            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
+            let mut inc =
+                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+            if let Some(log) = fe.lookups {
+                inc.search_origins.clone_from(&log.list_origins);
+            }
+            inc
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let unit = Unit {
@@ -1664,6 +1691,7 @@ fn fe_options(
     fe.decl_extents = rec.decl_extents;
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
+    fe.static_init_facts = options.start_up;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;
@@ -2297,8 +2325,11 @@ mod tests {
     // recorded using-directive call and operator candidates),
     // WP-5437 (347..349, compiler-run operator lookup rows and named gaps),
     // WP-5447 (350, written-site diagnostics), WP-5450 (351, formed type of
-    // class/alias template-id rows), and WP-5479 (352, substitution-account
-    // delegation roles and attempt-evidence policy "6").
+    // class/alias template-id rows), WP-5479 (352, substitution-account
+    // delegation roles and attempt-evidence policy "6"), WP-5530 (353,
+    // the check of `template` after `.` or `->`), WP-5764 (362, the
+    // definition-only routes of member-access qualifiers), and WP-5596
+    // (363, the lexical lists).
     fn pch_load_note(base: &std::path::Path, pch_path: &std::path::Path) -> String {
         use std::io;
         use std::sync::{Arc, Mutex};
@@ -2378,7 +2409,7 @@ mod tests {
 
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-352");
+        let base = test_dir("pch-363");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2397,12 +2428,12 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &352u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xb6b6_d244_3a87_d1e1u64.to_le_bytes());
+        assert_eq!(&header[..4], &363u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xf466_8ea7_e50f_941du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
-        // WP-548: attempt-evidence policy moved "5" -> "6" alongside format 352;
-        // verify the current PCH is loaded while stale format 351 and policy "5"
+        // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that
+        // the current PCH is loaded while stale format 362 and policy "5"
         // snapshots are not reused.
         let attempt_policy = b"written-reference attempt evidence";
         assert!(
@@ -2413,19 +2444,19 @@ mod tests {
         let fresh_note = pch_load_note(&base, &output);
         assert!(
             fresh_note.contains("snapshot matches; restoring it"),
-            "expected current format 352 PCH to be used, got:\n{fresh_note}"
+            "expected current format 363 PCH to be used, got:\n{fresh_note}"
         );
 
-        let old_pch = base.join("p_old_351.pch");
+        let old_pch = base.join("p_old_362.pch");
         let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
-            sec[8..12].copy_from_slice(&351u32.to_le_bytes());
+            sec[8..12].copy_from_slice(&362u32.to_le_bytes());
         });
         std::fs::write(&old_pch, &stale_ver).unwrap();
         let old_ver_note = pch_load_note(&base, &old_pch);
         assert!(
-            old_ver_note.contains("not used: its section has format version 351, expected 352")
+            old_ver_note.contains("not used: its section has format version 362, expected 363")
                 && !old_ver_note.contains("snapshot matches; restoring it"),
-            "expected stale format 351 PCH not to be reused, got:\n{old_ver_note}"
+            "expected stale format 362 PCH not to be reused, got:\n{old_ver_note}"
         );
 
         let old_pol_pch = base.join("p_old_pol5.pch");
@@ -2494,7 +2525,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &225u32.to_le_bytes(), "expected current image format 225");
+        assert_eq!(&img.bytes[..4], &238u32.to_le_bytes(), "expected current image format 238");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -2507,12 +2538,12 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln image format advanced through WP-5479 to 225. Since Kiln
+        // Kiln image format advanced through WP-5764 to 238. Since Kiln
         // WP-5111, a source capsule with an incompatible declaration image
         // replays its source instead of diagnosing, while a truncated image
         // section that bypasses the header gate still fails in sema with
         // `unsupported version`.
-        img.bytes[..4].copy_from_slice(&224u32.to_le_bytes());
+        img.bytes[..4].copy_from_slice(&237u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let replayed = parse_with_pcm(&old_pcm);
         assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
@@ -2523,7 +2554,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        img.bytes = 224u32.to_le_bytes().to_vec();
+        img.bytes = 237u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

@@ -1,0 +1,45 @@
+Programs that the compilers build, with the value 7, and the front end does not:
+it reports an error and the run stops. When it accepts them they belong in
+`local_bodies_in_templates.txt` and `failed_substitutions_in_templates.txt`.
+`member_lambda`: a lambda, not generic, in the signature of a member template of
+a class template (Kiln WP-5673).
+`unequal_of_a_base`: a defaulted `!=` whose `==` is a function of a namespace. The
+front end takes it for a comparison that is not rewritten and deletes the `!=`; so
+it does a defaulted `<` with a `<=>` there, and a `==` template. A `==` that is a
+member or a friend is accepted.
+//== member_lambda_20 c++20 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_lambda_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_lambda_20 { No hit(const msys::member_lambda_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_lambda_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== member_lambda_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_lambda_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_lambda_23 { No hit(const msys::member_lambda_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_lambda_23::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== unequal_of_a_base_20 c++20 7 -
+struct E { int v; };
+namespace llvm::sys { namespace unequal_of_a_base_20 { inline int other() { return 0; } } }
+inline bool operator==(const E&, const E&) { return true; }
+int g() { struct L : E { bool operator!=(const L&) const = default; }; return L{} != L{} ? 50 : 7; }
+int main() { return g(); }
+//== unequal_of_a_base_23 c++23 7 -
+struct E { int v; };
+namespace llvm::sys { namespace unequal_of_a_base_23 { inline int other() { return 0; } } }
+inline bool operator==(const E&, const E&) { return true; }
+int g() { struct L : E { bool operator!=(const L&) const = default; }; return L{} != L{} ? 50 : 7; }
+int main() { return g(); }

@@ -9,7 +9,7 @@ use slip_cdb::normalise::{
     ACTIONS, KEPT_SEPARATE, LAUNCHERS, NOT_SOURCE_EXTENSIONS, Normalised, REMOVED_ALONE,
     REMOVED_SEPARATE, normalise,
 };
-use slip_cdb::rsp::{MAX_DEPTH, expand};
+use slip_cdb::rsp::{MAX_DEPTH, expand, expand_with_files};
 use slip_cdb::split::split_command;
 use slip_model::Reason;
 
@@ -48,7 +48,9 @@ fn excluded(t: &TempDir, args: &[&str]) -> Reason {
 /// Normalising the result again returns it unchanged (§5 "Result").
 fn assert_idempotent(directory: &str, n: &Normalised, file: &str) {
     let again = normalise(directory, &argv(n), file).expect("re-normalise");
-    assert_eq!(again, *n, "normalisation is not idempotent");
+    let of = |n: &Normalised| (n.command.clone(), n.main.clone());
+    assert_eq!(of(&again), of(n), "normalisation is not idempotent");
+    assert_eq!(again.output, None, "a kept argument names an output");
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +244,28 @@ fn s5_step3_removed_joined() {
             ["clang++", "-Wall", "main.cpp"],
             "{option}"
         );
+    }
+}
+
+/// §5 "Result": the output is no part of the command, and is told beside it.
+#[test]
+fn s5_the_output_is_told_as_spelled() {
+    let t = fixture();
+    t.write("args.rsp", "-o 'from a file.o'");
+    for (args, expected) in [
+        (&["-o", "main.o"][..], Some("main.o")),
+        (&["-omain.o"], Some("main.o")),
+        (&["--output=../o/main.o"], Some("../o/main.o")),
+        (&["-o", "first.o", "-Wall", "-olast.o"], Some("last.o")),
+        (&["-olast.o", "-o", "", "--output="], Some("last.o")),
+        (&["@args.rsp"], Some("from a file.o")),
+        // The value of another option.
+        (&["-MF", "-o", "-I", "-ox"], None),
+        (&["-MTmain.o"], None),
+        (&[], None),
+    ] {
+        let all = [&["clang++"][..], args, &["main.cpp"]].concat();
+        assert_eq!(ok(&t, &all, "main.cpp").output.as_deref(), expected, "{args:?}");
     }
 }
 
@@ -837,6 +861,21 @@ fn s4_gnu_rules_apply_in_files() {
 fn s4_argv0_not_expanded() {
     let t = TempDir::new("rsp");
     assert_eq!(expanded(&t, &["@cc", "x.c"]), ["@cc", "x.c"]);
+}
+
+/// WP-623: the files that gave the words, at every depth, in the order read.
+#[test]
+fn s4_the_files_that_were_read() {
+    let t = TempDir::new("rsp");
+    t.write("sub/outer.rsp", "@inner.rsp -DA @sub/../last.rsp");
+    t.write("inner.rsp", "");
+    t.write("last.rsp", "-DB");
+    let absolute = format!("@{}", t.abs("last.rsp"));
+    let args = strings(&["@cc", "@sub/outer.rsp", "x.c", "@", &absolute]);
+    let (words, files) = expand_with_files(t.path(), &args).unwrap();
+    assert_eq!(words, expand(t.path(), &args).unwrap());
+    let read = ["sub/outer.rsp", "inner.rsp", "sub/../last.rsp", "last.rsp"];
+    assert_eq!(files, read.map(|f| t.path().join(f)));
 }
 
 #[test]

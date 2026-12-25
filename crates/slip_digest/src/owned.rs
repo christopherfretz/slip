@@ -32,14 +32,15 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use slip_kiln::inclusions::InclusionOutcome;
+use slip_kiln::inclusions::{InclusionOutcome, SkippedTarget};
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
-use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
+use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 use slip_model::transform::{FileClass, Ownership};
 
 use crate::Cause;
@@ -74,7 +75,25 @@ pub enum Class {
 /// its threads). The walk asks each file it reaches once
 /// (`OwnedState::files`).
 #[derive(Clone, Copy)]
-pub struct ReadOnly<'a>(Inner<'a>);
+pub struct ReadOnly<'a> {
+    files: Inner<'a>,
+    /// [`Self::with_skipped_includes`].
+    skipped: Option<&'a SkippedIncludePolicy<'a>>,
+}
+
+/// What the caller knows of the skipped `#include`s of read-only files, for
+/// limit (iii) of `spec/verify.md` §2.1 (WP-242): given to the walk whose
+/// ownership answer the run judges, with
+/// [`ReadOnly::with_skipped_includes`].
+#[derive(Clone, Copy)]
+pub struct SkippedIncludePolicy<'a> {
+    /// The run declares its closed world: a skipped include of an owned
+    /// file is listed and refuses nothing.
+    pub closed_world: bool,
+    /// An owned or rebuilt file whose path ends with a header name (its
+    /// whole components), for a name the front end found no file for.
+    pub owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
+}
 
 #[derive(Clone, Copy)]
 enum Inner<'a> {
@@ -84,33 +103,47 @@ enum Inner<'a> {
     Fn(&'a (dyn Fn(FileId) -> bool + Sync)),
 }
 
+impl std::fmt::Debug for SkippedIncludePolicy<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SkippedIncludePolicy(closed_world: {})", self.closed_world)
+    }
+}
+
 impl<'a> ReadOnly<'a> {
     /// Every file is read-only: every entity is a dependency entity, no
     /// rule matches, and every key is the key of the empty table. What
     /// the walk is given when ownership is not known (the map phase,
     /// whose table is empty, and any caller without a run's files):
     /// knowing less never accepts more.
-    pub const EVERY_FILE: ReadOnly<'static> = ReadOnly(Inner::Every);
+    pub const EVERY_FILE: ReadOnly<'static> = ReadOnly { files: Inner::Every, skipped: None };
 
     /// No file is read-only: every entity with a location in a file is
     /// owned (WP-103's behaviour, for tests that compare with it).
-    pub const NO_FILE: ReadOnly<'static> = ReadOnly(Inner::NoFile);
+    pub const NO_FILE: ReadOnly<'static> = ReadOnly { files: Inner::NoFile, skipped: None };
 
     /// The files [`ReadOnlyFiles`] decided: the verify job's.
     pub fn files(files: &'a ReadOnlyFiles) -> ReadOnly<'a> {
-        ReadOnly(Inner::Files(files))
+        ReadOnly { files: Inner::Files(files), skipped: None }
+    }
+
+    /// With the check of the skipped `#include`s of read-only files
+    /// (`spec/verify.md` §2.1 limit (iii), WP-242). A walk without it (the
+    /// map phase, a survey, the pre-image) says nothing of them.
+    #[must_use]
+    pub fn with_skipped_includes(self, policy: &'a SkippedIncludePolicy<'a>) -> ReadOnly<'a> {
+        ReadOnly { skipped: Some(policy), ..self }
     }
 
     /// Any predicate (a test's).
     pub fn new(f: &'a (dyn Fn(FileId) -> bool + Sync)) -> ReadOnly<'a> {
-        ReadOnly(Inner::Fn(f))
+        ReadOnly { files: Inner::Fn(f), skipped: None }
     }
 
     /// The class of `file`: [`Self::EVERY_FILE`] answers read-only,
     /// [`Self::NO_FILE`] owned, a predicate owned or read-only; only
     /// [`ReadOnlyFiles`] answers rebuilt.
     pub fn class(&self, file: FileId) -> Class {
-        match self.0 {
+        match self.files {
             Inner::Files(f) => f.class(file),
             Inner::Every => Class::ReadOnly,
             Inner::Fn(f) if f(file) => Class::ReadOnly,
@@ -125,24 +158,27 @@ impl<'a> ReadOnly<'a> {
 
     /// Every file is read-only ([`Self::EVERY_FILE`]).
     pub(crate) fn is_every_file(&self) -> bool {
-        matches!(self.0, Inner::Every)
+        matches!(self.files, Inner::Every)
     }
 
     /// No file is read-only ([`Self::NO_FILE`]).
     pub(crate) fn is_no_file(&self) -> bool {
-        matches!(self.0, Inner::NoFile)
+        matches!(self.files, Inner::NoFile)
     }
 }
 
 impl std::fmt::Debug for ReadOnly<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let what = match self.0 {
+        let what = match self.files {
             Inner::Every => "EVERY_FILE",
             Inner::NoFile => "NO_FILE",
             Inner::Files(_) => "files",
             Inner::Fn(_) => "fn",
         };
-        write!(f, "ReadOnly({what})")
+        match self.skipped {
+            None => write!(f, "ReadOnly({what})"),
+            Some(policy) => write!(f, "ReadOnly({what}, {policy:?})"),
+        }
     }
 }
 
@@ -335,6 +371,7 @@ struct PendingEvidence {
     causes: Vec<Cause>,
     definitions: BTreeSet<(Vec<u8>, u64, u64)>,
     unknown_definition: bool,
+    include: Option<SkippedInclude>,
 }
 
 /// The walk's ownership state: entities by ownership, and the keys of
@@ -368,13 +405,9 @@ pub(crate) struct OwnedState {
     /// definition or `-U` undefine, and which were not already refused by
     /// rule (2). Keyed by `(subject_path, line, column)` -> `(count, macros)`.
     cmdline_skipped_groups: CmdlineSkippedMap,
-    /// WP-216 round 4 (operator option B, ledger row 86): read-only skipped
-    /// conditional groups that hold a skipped inclusion and whose only
-    /// configuration input is a compiler predefine (no command-line `-D` or
-    /// `-U`, direct or derived), not refused by rule (2): counted, a lower
-    /// bound, until Kiln WP-3865 resolves the file a skipped `#include`
-    /// would name.
-    predefine_skipped_includes: u64,
+    /// WP-242 (limit (iii)): what the skipped `#include`s of read-only files
+    /// name ([`Walk::check_skipped_includes`]).
+    pub(crate) skipped_includes: SkippedIncludes,
     /// WP-247 fix round 1 (limit (iii)): guard and once skips of read-only
     /// files whose Kiln provenance has `CMDLINE`, not the rule (2) opener:
     /// counted, not refused.
@@ -442,19 +475,16 @@ const SKIPPED_GROUP_IN_TAINTED: Cause =
 const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
     Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
 
-/// Limit (iii) (`spec/verify.md` §2.1; WP-216, operator decision D2 of
-/// 2026-11-30): a skipped conditional group in a read-only file or on a
-/// read-only include chain whose condition (or an earlier branch) read a
-/// command-line `-D` definition or `-U` undefine (a derived one included),
-/// with or without a compiler predefine, and that holds a skipped
-/// inclusion directive, directly or in a nested group (`has_skipped_inc`,
-/// Kiln WP-3728). Another build of that file may take the group, and the
-/// record does not say which header the skipped directive would name
-/// (request KR15), so whether the group brings in owned code is unknown:
-/// `<order>` is indeterminate until it does (ledger row 15). A group whose
-/// only configuration input is a predefine is counted instead
-/// (`Output::predefine_skipped_includes`, WP-216 round 4, ledger row 86).
-const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause = Cause::Unsupported("kiln/skipped-include-rows");
+/// Limit (iii) (`spec/verify.md` §2.1; WP-242): a skipped `#include` in a
+/// read-only file names an owned or rebuilt file. A build with other flags
+/// may take the group and read that file, so `<order>` is indeterminate,
+/// whatever decided the group in this run.
+const SKIPPED_INCLUDE_OF_OWNED: Cause =
+    Cause::Unsupported("ownership/skipped-include-of-owned-file");
+
+/// Limit (iii) (WP-242): the same for a skipped `#include` whose operand is
+/// a macro. Kiln names no file for it, so it may be an owned one.
+const SKIPPED_INCLUDE_OF_MACRO: Cause = Cause::Unsupported("ownership/skipped-include-of-macro");
 
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
@@ -526,24 +556,6 @@ pub(crate) struct ExistingState {
     pub(crate) override_hits: BTreeSet<DeclId>,
 }
 
-/// Whether the TU-order walk says skipped conditional `cond`, or an earlier
-/// branch of its conditional, read a compiler predefine
-/// ([`crate::macro_walk::PREDEF`]; limit (iii)'s predefine channel,
-/// WP-216 round 3).
-fn reads_predefine(walk: Option<&crate::macro_walk::WalkResult>, cond: u32) -> bool {
-    walk.and_then(|w| w.bits.get(cond as usize))
-        .is_some_and(|&b| b & crate::macro_walk::PREDEF != 0)
-}
-
-/// The first skipped group of each pending cause in
-/// `check_read_only_skipped_groups`: rule (2)'s owned-macro read, and
-/// limit (iii)'s command-line macro (WP-216).
-#[derive(Default)]
-struct SkippedOpeners {
-    owned: Option<Loc>,
-    cmdline: Option<Loc>,
-}
-
 impl Walk<'_> {
     /// Whether either entity-level `existing` list (`existing` or
     /// `existing_local`) is non-empty. `existing_openings` is presence-only
@@ -583,6 +595,8 @@ impl Walk<'_> {
                     | KeyKind::DefaultArgument
                     | KeyKind::Substitution
                     | KeyKind::Operands
+                    | KeyKind::Nominee
+                    | KeyKind::InjectedFriend
             )
         {
             return false;
@@ -594,7 +608,7 @@ impl Walk<'_> {
     /// The `KeyKind` entity `e` has, structurally without forming its key.
     /// Called only when `key_namespace(e)` is `Some`, so specialisations
     /// and non-unit roles are already excluded.
-    fn key_kind_of(&self, e: DeclId) -> Option<KeyKind> {
+    pub(crate) fn key_kind_of(&self, e: DeclId) -> Option<KeyKind> {
         let r = self.representative(e);
         match info(self.ast.decls.get(r).kind()).role {
             Role::Entity(KeyKind::Variable) if self.ast.decls.is_decomposition(r) => {
@@ -1431,6 +1445,7 @@ impl Walk<'_> {
         let mut walk = None;
         self.check_tainted_skipped_groups(inc, &tainted, &row_sites, &mut walk);
         self.check_read_only_skipped_groups(inc, &row_sites, &tainted, walk);
+        self.check_skipped_includes(inc, &tainted);
         self.owned_state.skipped =
             SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
@@ -1670,16 +1685,12 @@ impl Walk<'_> {
     }
 
     /// Evaluates one skipped conditional in a read-only file or on a
-    /// read-only chain: notes it as `first.owned` when `can_refuse` holds and
-    /// the condition read an owned/influenced macro; otherwise, when
-    /// `inc.stream.has_cmdline` or `has_predefined` holds, records it for
-    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro and, when Kiln's
-    /// record shows a skipped inclusion in it or in a group nested in it
-    /// (`has_skipped_inc`), notes it as `first.cmdline` if it read a
-    /// `-D`/`-U` macro (limit (iii), WP-216), or else counts it in
-    /// `predefine_skipped_includes` if it read a compiler predefine (WP-216
-    /// round 4, option B). Keep every opener for the pending evidence even
-    /// after finding the aggregate's first refusal.
+    /// read-only chain: notes it in `first` when `can_refuse` holds and the
+    /// condition read an owned/influenced macro; otherwise, when
+    /// `inc.stream.has_cmdline` holds, records it for
+    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro. Keep every
+    /// opener for the pending evidence even after finding the aggregate's
+    /// first refusal.
     #[allow(
         clippy::too_many_arguments,
         reason = "shared per-conditional body for check_read_only_skipped_groups"
@@ -1687,25 +1698,24 @@ impl Walk<'_> {
     fn visit_ro_skipped_cond(
         &mut self,
         walk: &mut Option<crate::macro_walk::WalkResult>,
-        first: &mut SkippedOpeners,
+        first: &mut Option<Loc>,
         inc: &slip_kiln::inclusions::Inclusions,
         row_sites: &[SiteChain],
         tainted: &HashMap<FileId, Option<FileId>>,
         can_refuse: bool,
-        has_skipped_inc: bool,
         cond: u32,
         hash: Loc,
         read_def_files: &[FileId],
         exempt_self: Option<FileId>,
     ) {
-        let track_cmdline = inc.stream.has_cmdline || inc.stream.has_predefined;
+        let track_cmdline = inc.stream.has_cmdline;
         if !can_refuse && !track_cmdline {
             return;
         }
         let hit = can_refuse
             && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
         if hit {
-            first.owned.get_or_insert(hash);
+            first.get_or_insert(hash);
             if !self.rules.is_empty() {
                 let res = walk.get_or_insert_with(|| self.run_macro_walk(inc, row_sites, tainted));
                 self.record_pending_group(
@@ -1721,22 +1731,7 @@ impl Walk<'_> {
             if walk.is_none() && cond != slip_kiln::inclusions::NO_COND && !inc.stream.unordered {
                 *walk = Some(self.run_macro_walk(inc, row_sites, tainted));
             }
-            let cmdline = self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond, hash);
-            if has_skipped_inc {
-                if cmdline {
-                    first.cmdline.get_or_insert(hash);
-                    self.record_pending_group(
-                        hash,
-                        SKIPPED_GROUP_READS_CMDLINE_MACRO,
-                        inc,
-                        walk.as_ref().and_then(|r| r.owned_defs.get(&cond)),
-                    );
-                } else if reads_predefine(walk.as_ref(), cond) {
-                    // Option B (WP-216 round 4): counted, not indeterminate,
-                    // until Kiln WP-3865 (ledger row 86).
-                    self.owned_state.predefine_skipped_includes += 1;
-                }
-            }
+            self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond, hash);
         }
     }
 
@@ -1755,14 +1750,9 @@ impl Walk<'_> {
     /// Any other skipped group there whose condition (or an earlier branch)
     /// read a command-line `-D` definition or `-U` undefine is recorded for
     /// the `verify.ownership.cmdline_skipped_groups` counter and per-site
-    /// notes, and, when it (or a group nested in it) holds a skipped
-    /// inclusion directive, makes `<order>` indeterminate with
-    /// `kiln/skipped-include-rows` (limit (iii), WP-216: until Slip resolves
-    /// a skipped inclusion's header name, KR15). A group whose only
-    /// configuration input is a compiler predefine (Kiln's
-    /// `DefSource::Predefined`) and that holds a skipped inclusion is
-    /// counted in `predefine_skipped_includes`, not refused (WP-216 round 4,
-    /// option B, ledger row 86; round 3 had made it indeterminate).
+    /// notes, and refuses nothing: what a skipped group could bring in is
+    /// judged by the files its includes name
+    /// ([`Self::check_skipped_includes`], WP-242).
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1770,7 +1760,7 @@ impl Walk<'_> {
         tainted: &HashMap<FileId, Option<FileId>>,
         mut walk: Option<crate::macro_walk::WalkResult>,
     ) {
-        let mut first = SkippedOpeners::default();
+        let mut first = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
                 self.visit_ro_skipped_cond(
@@ -1779,7 +1769,6 @@ impl Walk<'_> {
                     inc,
                     row_sites,
                     tainted,
-                    cond.has_skipped_inc,
                     cond.has_skipped_inc,
                     cond.cond,
                     cond.hash,
@@ -1813,7 +1802,6 @@ impl Walk<'_> {
                     row_sites,
                     tainted,
                     !is_ro_file || cond.has_skipped_inc,
-                    cond.has_skipped_inc,
                     cond.cond,
                     cond.hash,
                     &cond.read_def_files,
@@ -1834,23 +1822,124 @@ impl Walk<'_> {
                 row_sites,
                 tainted,
                 !is_ro_file || ic.has_skipped_inc,
-                ic.has_skipped_inc,
                 ic.cond,
                 ic.hash,
                 &ic.read_def_files,
                 None,
             );
         }
-        first.owned = first.owned.or(self.inclusion_hit(&mut walk, inc, row_sites, tainted));
-        self.count_cmdline_skips(inc, first.owned);
-        if let Some(loc) = first.owned {
+        let first = first.or(self.inclusion_hit(&mut walk, inc, row_sites, tainted));
+        self.count_cmdline_skips(inc, first);
+        if let Some(loc) = first {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
             self.record_skipped_group_opener(loc);
         }
-        if let Some(loc) = first.cmdline {
-            self.owned_state.pending.push(SKIPPED_GROUP_READS_CMDLINE_MACRO);
+    }
+
+    /// Limit (iii) (`spec/verify.md` §2.1; WP-242): every `#include` or
+    /// `#embed` a skipped group of a read-only file holds, by the file
+    /// Kiln's record says it names, whatever decided the group. One that
+    /// names an owned or rebuilt file is a pending row of its own, unless
+    /// the run declares its closed world. A name Kiln found no file for
+    /// counts when an owned file's path ends with it, unless a header of the
+    /// C++ library or of the compiler holds the directive (it asks for a
+    /// file of the compiler's build). A found read-only file this unit did
+    /// not read is only listed: what it would include is unknown.
+    ///
+    /// The holding file is judged per inclusion, as everywhere in §2.1: an
+    /// owned header that a read-only one includes is compiled by the
+    /// library's own build too, and with the library's flags.
+    ///
+    /// A macro operand names no file in Kiln's record, so it is a row
+    /// wherever it is written, with a cause of its own. An operand the record
+    /// calls malformed has no entry here. Most name no file in any build; one
+    /// does, `<GT` where the macro `GT` closes the header name, and it is
+    /// missed (`spec/landed/verify/WP-242.md` §6).
+    fn check_skipped_includes(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) {
+        let Some(policy) = self.read_only.skipped.filter(|_| !self.rules.is_empty()) else {
+            return;
+        };
+        let mut unread: BTreeSet<Vec<u8>> = BTreeSet::new();
+        // By cause, the first include that makes the order indeterminate.
+        let mut first: Vec<(Cause, Loc)> = Vec::new();
+        for x in &inc.skipped_incs {
+            if !self.in_read_only_inclusion(x, tainted) {
+                continue;
+            }
+            let (target, found) = match x.target {
+                SkippedTarget::Computed => (Vec::new(), false),
+                SkippedTarget::Found(f) if self.file_class(f) != Class::ReadOnly => {
+                    ((self.subject_path)(f), true)
+                }
+                _ if inc.in_compiler_header(x) => continue,
+                SkippedTarget::Found(f) => {
+                    if self.sm.file_origin(f) == FileOrigin::Identified {
+                        unread.insert((self.subject_path)(f));
+                    }
+                    continue;
+                }
+                SkippedTarget::Missing => match (policy.owned_named)(x.header_name()) {
+                    Some(target) => (target, false),
+                    None => continue,
+                },
+            };
+            let (file, line, column) = self.sm.line_col(x.hash).map_or_else(
+                || (Vec::new(), 0, 0),
+                |p| ((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
+            );
+            let row = SkippedInclude {
+                file,
+                line,
+                column,
+                embed: x.embed,
+                written: x.written.to_string(),
+                target,
+                found,
+                refused: !policy.closed_world,
+            };
+            if row.refused {
+                let cause = if x.target == SkippedTarget::Computed {
+                    SKIPPED_INCLUDE_OF_MACRO
+                } else {
+                    SKIPPED_INCLUDE_OF_OWNED
+                };
+                if !first.iter().any(|&(c, _)| c == cause) {
+                    first.push((cause, x.hash));
+                }
+                self.record_pending_group(x.hash, cause, inc, None);
+                if let Some(group) = self.pending_group_at(x.hash) {
+                    group.include.get_or_insert_with(|| row.clone());
+                }
+            }
+            self.owned_state.skipped_includes.named.push(row);
+        }
+        let said = &mut self.owned_state.skipped_includes;
+        said.named.sort();
+        said.named.dedup();
+        said.unread = unread.into_iter().filter(|p| !p.is_empty()).collect();
+        for (cause, loc) in first {
+            self.owned_state.pending.push(cause);
             self.record_skipped_group_opener(loc);
         }
+    }
+
+    /// Whether a build of a read-only file reads `x`: a read-only file
+    /// holds it, or the inclusion of its file, or of one on that chain, is
+    /// written in one, also where a guard or `#pragma once` skipped that
+    /// inclusion (`tainted`) or an imported image holds it. A directive in
+    /// no known file counts as one.
+    fn in_read_only_inclusion(
+        &mut self,
+        x: &slip_kiln::inclusions::SkippedInc,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> bool {
+        x.file.is_none_or(|f| self.file_class(f) == Class::ReadOnly || tainted.contains_key(&f))
+            || matches!(self.site_chain_of_loc(x.hash), SiteChain::ReadOnly(_))
+            || x.import_at.is_some_and(|at| self.import_site_is_ro(at, tainted))
     }
 
     /// Rule (2)(g) and (h) (design 180r3 G3, G4): the `#` of the first
@@ -1918,22 +2007,20 @@ impl Walk<'_> {
     /// Records a read-only skipped conditional group that was not refused by
     /// rule (2) when [`crate::macro_walk`] flagged it with [`CMDLINE`]
     /// (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)), for the
-    /// counter and the notes; true when it did, and the caller makes
-    /// `<order>` indeterminate with `kiln/skipped-include-rows` when the
-    /// group holds a skipped inclusion (WP-216).
+    /// counter and the notes.
     fn maybe_record_cmdline_skipped(
         &mut self,
         walk: Option<&crate::macro_walk::WalkResult>,
         inc: &slip_kiln::inclusions::Inclusions,
         cond: u32,
         hash: Loc,
-    ) -> bool {
-        let Some(res) = walk else { return false };
+    ) {
+        let Some(res) = walk else { return };
         let bits = res.bits.get(cond as usize).copied().unwrap_or(0);
         if bits & crate::macro_walk::CMDLINE == 0 {
-            return false;
+            return;
         }
-        let Some(name_ids) = res.cmdline_macros.get(&cond) else { return false };
+        let Some(name_ids) = res.cmdline_macros.get(&cond) else { return };
         let (file, line, col) = self.sm.line_col(hash).map_or_else(
             || (Vec::new(), 0, 0),
             |p| {
@@ -1949,7 +2036,6 @@ impl Walk<'_> {
                 entry.1.insert(s.to_string());
             }
         }
-        true
     }
 
     /// Whether skipped conditional `cond` (on a read-only chain or in a
@@ -2047,6 +2133,23 @@ impl Walk<'_> {
                 .is_some_and(|f| tainted.contains_key(&f))
     }
 
+    fn pending_place(&self, loc: Loc) -> PendingPlace {
+        let p = self.sm.line_col(loc)?;
+        let (file, offset) = self.sm.offset_of(loc)?;
+        let path = (self.subject_path)(file);
+        (p.file == file && !path.is_empty()).then_some((
+            path,
+            u64::from(p.line),
+            u64::from(p.col),
+            u64::from(offset),
+        ))
+    }
+
+    fn pending_group_at(&mut self, loc: Loc) -> Option<&mut PendingEvidence> {
+        let place = self.pending_place(loc);
+        self.owned_state.pending_groups.get_mut(&place)
+    }
+
     /// Accumulate the evidence for a site independently of the aggregate
     /// first opener used by the digest and existing diagnostics.
     fn record_pending_group(
@@ -2059,16 +2162,7 @@ impl Walk<'_> {
         if self.rules.is_empty() {
             return;
         }
-        let place = self.sm.line_col(loc).and_then(|p| {
-            let (file, offset) = self.sm.offset_of(loc)?;
-            let path = (self.subject_path)(file);
-            (p.file == file && !path.is_empty()).then_some((
-                path,
-                u64::from(p.line),
-                u64::from(p.col),
-                u64::from(offset),
-            ))
-        });
+        let place = self.pending_place(loc);
         let end = inc.directive_ends.get(&loc).and_then(|&end| {
             let (file, lo) = self.sm.offset_of(loc)?;
             let (end_file, hi) = self.sm.offset_of(end)?;
@@ -2165,6 +2259,7 @@ impl Walk<'_> {
                 causes: group.causes.clone(),
                 definitions: group.definitions.iter().cloned().collect(),
                 unknown_definition: group.unknown_definition,
+                include: group.include.clone(),
             })
             .collect();
         Some(crate::OwnershipPending {
@@ -2172,13 +2267,6 @@ impl Walk<'_> {
             opener: self.owned_state.pending_opener.clone(),
             groups,
         })
-    }
-
-    /// Read-only skipped conditional groups that hold a skipped inclusion
-    /// and whose only configuration input is a compiler predefine
-    /// (`spec/verify.md` §2.1 limit (iii); WP-216 round 4, ledger row 86).
-    pub(crate) fn predefine_skipped_includes(&self) -> u64 {
-        self.owned_state.predefine_skipped_includes
     }
 
     /// Guard and once skips of read-only files that a command-line macro or

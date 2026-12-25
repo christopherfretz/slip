@@ -5,8 +5,8 @@
 //! marked content) iff all five conditions of §4.2 hold with KG1 & KG5
 //! interims:
 //!
-//! 1. **Decayed:** the literal is the operand (through parentheses only) of an
-//!    `ArrayToPointerDecay` written in the same stream (`decayed && by_value == 0`).
+//! 1. **Use:** a same-stream decay or an exact deferred-pattern proof from
+//!    Kiln, in either case outside a by-value context.
 //! 2. **Origin:** ordinary `StringKind`; following zero or more plain
 //!    `Origin::Arg` hops (each with `ParamUse::Plain` and not `REGROUPED`,
 //!    bounded and cycle-checked) reaches
@@ -30,16 +30,17 @@
 use std::collections::HashMap;
 
 use slip_kiln::kiln::ast::expr::StringKind;
-use slip_kiln::kiln::ast::{Ast, ExprId, StringLitId};
+use slip_kiln::kiln::ast::{Ast, ExprId, NsCounterfactual, StringLitId};
 use slip_kiln::kiln::lex::literal::{CodeUnits, LiteralOptions, decode_string};
 use slip_kiln::kiln::lex::{Encoding, Interner, LexOptions, token_end};
 use slip_kiln::kiln::pp::{ExpFlags, ExpIx, MadeKind, Origin, ParamUse, PpRecord};
+use slip_kiln::kiln::requal::{RequalSession, StringizedKind, stringized_literal_holders};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::overlay::Overlay;
 use slip_model::wire::Encoder;
 
-use crate::relax::{MarkedPart, SiteDecision, StringSiteData};
+use crate::relax::{MarkedPart, SiteDecision, SiteKind, StringSiteData};
 use crate::tables::string_kind;
 
 /// Which image of a verify comparison a relaxed walk is digesting.
@@ -390,6 +391,45 @@ struct AlignedTok<'a> {
     edited_by: Option<usize>,
 }
 
+type HolderQuery<'a> = Box<dyn Fn(ExprId) -> Option<SiteKind> + 'a>;
+
+/// One lazy Kiln index per image. An `ExprId` shared with a specialization
+/// must be queried in this AST, never matched to another image by position.
+// Keep the session behind its query so that a shorter borrow of the walk
+// does not also shorten the invariant lifetime of Kiln's internal cache.
+#[derive(Default)]
+pub(crate) struct Holders<'a>(Option<HolderQuery<'a>>);
+
+impl<'a> Holders<'a> {
+    pub(crate) fn deferred(
+        &mut self,
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        expr: ExprId,
+    ) -> Option<SiteKind> {
+        let query = self.0.get_or_insert_with(|| {
+            let session = RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE);
+            Box::new(move |expr| deferred_use(&session, expr))
+        });
+        query(expr)
+    }
+}
+
+fn deferred_use(session: &RequalSession<'_, '_>, expr: ExprId) -> Option<SiteKind> {
+    let proof = stringized_literal_holders(session, expr);
+    // Kiln's aggregate Deferred requires a pattern and excludes every
+    // Unknown or LengthObserved holder, including direct lambda bodies.
+    if !proof.exact || proof.holders.is_empty() || proof.verdict != StringizedKind::Deferred {
+        return None;
+    }
+    Some(if proof.holders.iter().any(|h| h.kind == StringizedKind::Decays) {
+        SiteKind::DeferredString
+    } else {
+        SiteKind::UnwitnessedString
+    })
+}
+
 /// Evaluates the G-str string-site predicate (§4.2 conditions 1–5) on a
 /// `StringLiteral` candidate `expr`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -399,7 +439,7 @@ pub(crate) fn eval_string_site(
     pp: &PpRecord,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     expr: ExprId,
-    can_decay: bool,
+    prove_use: impl FnOnce() -> Option<SiteKind>,
     elem_type_digest: Option<Digest>,
     side: RelaxSide,
     edits: &[MarkableEdit],
@@ -420,11 +460,8 @@ pub(crate) fn eval_string_site(
         AlignOutcome::Aligned(raw) => raw,
     };
 
-    // Condition 1: operand through parentheses only of ArrayToPointerDecay in
-    // the same stream (`decayed && by_value == 0`).
-    if !can_decay {
-        return SiteDecision::NotAdmitted;
-    }
+    // Ask about use only after Kiln has proven stringization.
+    let Some(kind) = prove_use() else { return SiteDecision::NotAdmitted };
 
     // Element type digest (without array bound) must be available and determinate.
     let Some(elem_type_digest) = elem_type_digest else {
@@ -529,7 +566,7 @@ pub(crate) fn eval_string_site(
     }
 
     let kind_tag = u64::from(string_kind::row(&StringKind::Ordinary).tag);
-    SiteDecision::String(StringSiteData { kind_tag, elem_type_digest, parts, marks })
+    SiteDecision::String(StringSiteData { kind, kind_tag, elem_type_digest, parts, marks })
 }
 
 /// Diagnostic counts from evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5)

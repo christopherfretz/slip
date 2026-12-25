@@ -687,7 +687,8 @@ pub(super) fn json_name(n: &Name) -> Value {
         | Name::Anonymous
         | Name::Content
         | Name::Order
-        | Name::Operands => return Value::Str(n.form().to_owned()),
+        | Name::Operands
+        | Name::InjectedFriend => return Value::Str(n.form().to_owned()),
     };
     object(vec![(n.form(), value)])
 }
@@ -725,6 +726,7 @@ fn read_name_at(v: &Value, at: &At<'_>, wrappers: usize) -> JResult<Name> {
             "content" => Ok(Name::Content),
             "order" => Ok(Name::Order),
             "operands" => Ok(Name::Operands),
+            "injected_friend" => Ok(Name::InjectedFriend),
             form if has_value(form) => {
                 Err(at.error(format!("the form {form} is written {{\"{form}\": <value>}}")))
             }

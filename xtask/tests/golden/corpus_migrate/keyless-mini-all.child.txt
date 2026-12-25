@@ -1,0 +1,475 @@
+== slip
+migrate run --db <root>/corpora/mini/build/compile_commands.json --from legacy --to acme --store <work>/migrate-store --max-rounds 8 --patch <work>/final.patch --vfs <work>/vfs.json --declared <work>/declared.decl --rounds-dir <work>/rounds --summary <work>/summary.json --relative-to <root>/corpora/mini/src --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1 --policy <root>/repo/bench/policies/keep.policy
+toolchain --json
+parse --store <work>/verify-store --db <root>/corpora/mini/build/compile_commands.json --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1
+verify --plan <id> --store <work>/verify-store --declared <work>/declared.decl --overlay <id> --findings 100000 --locate 16 --report <work>/verify-report.json --harness-selection <work>/verify-observers -j 1 --round 1
+== tools
+cp -a <root>/corpora/mini/src/clang_rejected_tu.cpp <root>/corpora/mini/src/dep <root>/corpora/mini/src/indeterminate_tu.cpp <root>/corpora/mini/src/ok_tu.cpp <root>/corpora/mini/src/refused_tu.cpp <root>/corpora/mini/src/tests_T1.txt <root>/corpora/mini/src/tests_T2.txt <root>/corpora/mini/src/unchanged_tu.cpp <root>/corpora/mini/src/verify_rejected_tu.cpp <root>/repo/target/corpus-targets/mini-all.child/migrated/src
+patch -p0 --forward --batch --no-backup-if-mismatch -d <root>/repo/target/corpus-targets/mini-all.child/migrated/src -i <work>/final.patch
+chmod -R a-w <root>/repo/target/corpus-targets/mini-all.child/migrated/src
+cp <root>/stage/file-api-reply/codemodel-v2.json <root>/stage/file-api-reply/index-1.json <root>/stage/file-api-reply/target-A.json <root>/stage/file-api-reply/target-B.json <root>/stage/file-api-reply/target-T1.json <root>/stage/file-api-reply/target-T2.json .cmake/api/v1/reply/
+cp <root>/stage/test-binary bin/A
+cp <root>/stage/test-binary bin/B
+cp <root>/stage/test-binary bin/T1
+== cmake
+cmake --fresh -S <root>/repo/target/corpus-targets/mini-all.child/migrated/src -B <root>/repo/target/corpus-targets/mini-all.child/migrated/build -G Unix Makefiles -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=<clang++> -DCMAKE_CXX_COMPILER=<clang++> -DCMAKE_CXX_STANDARD=20 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+== make
+make -k --output-sync=target A
+make -k --output-sync=target B
+make -k --output-sync=target T1
+== files
+<work>/declared.decl
+<work>/final.patch
+<work>/summary.json
+<work>/verify-observers
+<work>/verify-report.json
+<work>/vfs.json
+<work>/xtask.lock
+<sides>/migrated/A.build.log
+<sides>/migrated/B.build.log
+<sides>/migrated/T1.build.log
+<sides>/migrated/build/.cmake/api/v1/query/codemodel-v2
+<sides>/migrated/build/.cmake/api/v1/reply/codemodel-v2.json
+<sides>/migrated/build/.cmake/api/v1/reply/index-1.json
+<sides>/migrated/build/.cmake/api/v1/reply/target-A.json
+<sides>/migrated/build/.cmake/api/v1/reply/target-B.json
+<sides>/migrated/build/.cmake/api/v1/reply/target-T1.json
+<sides>/migrated/build/.cmake/api/v1/reply/target-T2.json
+<sides>/migrated/build/bin/A
+<sides>/migrated/build/bin/B
+<sides>/migrated/build/bin/T1
+<sides>/migrated/build/compile_commands.json
+<sides>/migrated/chmod.log
+<sides>/migrated/configure.log
+<sides>/migrated/copy.log
+<sides>/migrated/patch1.log
+<sides>/migrated/src/clang_rejected_tu.cpp
+<sides>/migrated/src/dep/keep.h
+<sides>/migrated/src/indeterminate_tu.cpp
+<sides>/migrated/src/ok_tu.cpp
+<sides>/migrated/src/refused_tu.cpp
+<sides>/migrated/src/tests_T1.txt
+<sides>/migrated/src/tests_T2.txt
+<sides>/migrated/src/unchanged_tu.cpp
+<sides>/migrated/src/verify_rejected_tu.cpp
+== mini-all.child.json
+{
+  "target": "mini-all.child",
+  "corpus": "mini",
+  "commit": "*",
+  "kiln_pin": "*",
+  "slip_digest": "*",
+  "from": "legacy",
+  "to": "acme",
+  "selection": {
+    "owned": [
+      "src"
+    ],
+    "readonly": [
+      "src/dep"
+    ],
+    "rebuilt": [
+      "build"
+    ],
+    "only": [],
+    "max_rounds": 8,
+    "closed_world": false,
+    "policy": "bench/policies/keep.policy",
+    "target_tests": [],
+    "excluded": []
+  },
+  "status": "ok",
+  "blocked_by_fold": 0,
+  "rounds_run": 2,
+  "stop_reason": "refusal_free",
+  "plan_state": "complete",
+  "clang_failed": 1,
+  "s8_units": 0,
+  "line_directives": null,
+  "line_shifting_edits": null,
+  "paired_routes": null,
+  "frozen_observers": [],
+  "ft1_unbound_pattern_fallback": 3,
+  "rounds": [
+    {
+      "round": 1,
+      "stop_reason": "continue",
+      "stay_not_honoured": 1,
+      "movers": 40,
+      "stayers": 2,
+      "stay_seeds_by_rule": {
+        "S2": 2
+      },
+      "sites_by_reason": {
+        "macro_body": 2,
+        "stay_not_honoured": 1
+      },
+      "pin_none_by_reason": {
+        "macro_body": 1
+      },
+      "pin_none_files": 1,
+      "pins_per_use": 1,
+      "pins_hf_only": 2,
+      "hf_roots": 1
+    },
+    {
+      "round": 2,
+      "stop_reason": "refusal_free",
+      "stay_not_honoured": 0,
+      "movers": 95,
+      "stayers": 5,
+      "stay_seeds_by_rule": {
+        "S2": 2,
+        "S6": 3
+      },
+      "sites_by_reason": {},
+      "pin_none_by_reason": {},
+      "pin_none_files": 0,
+      "pins_per_use": 0,
+      "pins_hf_only": 0,
+      "hf_roots": 0
+    }
+  ],
+  "totals": {
+    "total": 6,
+    "wrong": 0,
+    "broken": 0,
+    "frozen": 0,
+    "verified": 1,
+    "verified_by_outcome": 0,
+    "refused": 1,
+    "verify_rejected": 1,
+    "clang_rejected": 1,
+    "unchanged": 1,
+    "indeterminate": 1
+  },
+  "wrong_by_outcome": 0,
+  "policy": null,
+  "witnesses": null,
+  "kept": {
+    "keys": 0,
+    "held": 0,
+    "via": 0,
+    "unfit": 0,
+    "held_0": 0,
+    "held_0_keys": []
+  },
+  "verify_causes": {
+    "causes": [],
+    "not_waived": []
+  },
+  "verify_blame": {
+    "classes": [],
+    "overlay_read": []
+  },
+  "moved_pct": 95.0,
+  "unobserved_files": [],
+  "unobserved_count": 0,
+  "unread_owned_headers": [],
+  "unread_owned_headers_count": 0,
+  "stayer_census": {
+    "movers": 95,
+    "stayers": 5,
+    "moved_pct": 95.0,
+    "by_rule": {
+      "S2:declared_only": 2,
+      "S6:pin": 3
+    },
+    "pinned_by_class": {
+      "macro_body": 1,
+      "spell_rejected:anchor_unnamed": 2
+    }
+  },
+  "assumptions": null,
+  "excluded_entries": {},
+  "causes": {
+    "wrong": {},
+    "broken": {},
+    "frozen": {},
+    "refused": {
+      "stay_not_honoured": 1
+    },
+    "verify_rejected": {
+      "mismatch:changed vr_call": 1
+    },
+    "clang_rejected": {
+      "error: use of undeclared identifier 'legacy'": 1
+    },
+    "indeterminate": {
+      "unverifiable:incomplete verify evidence": 1
+    }
+  },
+  "phases": {
+    "survey": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    },
+    "plan": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    },
+    "apply": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    },
+    "coordinator": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    },
+    "clang": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    },
+    "verify": {
+      "wall_ns": "*",
+      "peak_rss_max": "*",
+      "peak_rss_sum": "*"
+    }
+  },
+  "wall_ns": "*",
+  "peak_rss": "*",
+  "peak_rss_max": "*",
+  "peak_rss_sum": "*",
+  "units": [
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [],
+      "survey_digest_indeterminate": {},
+      "main": "clang_rejected_tu.cpp",
+      "outcome": "clang_rejected",
+      "cause": "clang_rejected_tu.cpp:2:24: error: use of undeclared identifier 'legacy'"
+    },
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [],
+      "survey_digest_indeterminate": {},
+      "main": "indeterminate_tu.cpp",
+      "outcome": "indeterminate",
+      "cause": "unverifiable:incomplete verify evidence"
+    },
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [],
+      "survey_digest_indeterminate": {},
+      "main": "ok_tu.cpp",
+      "outcome": "verified",
+      "cause": null
+    },
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [
+        "stay_not_honoured"
+      ],
+      "survey_digest_indeterminate": {},
+      "main": "refused_tu.cpp",
+      "outcome": "refused",
+      "cause": "stay_not_honoured"
+    },
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [],
+      "survey_digest_indeterminate": {},
+      "main": "unchanged_tu.cpp",
+      "outcome": "unchanged",
+      "cause": null
+    },
+    {
+      "observer": "<id>",
+      "round_evidence": [],
+      "final_map_failed": false,
+      "frozen": false,
+      "final_refusal_reasons": [],
+      "survey_digest_indeterminate": {},
+      "main": "verify_rejected_tu.cpp",
+      "outcome": "verify_rejected",
+      "cause": "mismatch:changed vr_call"
+    }
+  ],
+  "judge": {
+    "build": "ok",
+    "link": "ok",
+    "met": true,
+    "targets": [
+      "A",
+      "B",
+      "T1"
+    ],
+    "build_errors": [],
+    "undefined_symbols": [],
+    "wall_s": "*",
+    "cpu_s": "*"
+  },
+  "met": true
+}
+== history
+{
+  "target": "mini-all.child",
+  "rounds": 2,
+  "stop_reason": "refusal_free",
+  "plan_state": "complete",
+  "clang_failed": 1,
+  "s8_units": 0,
+  "line_directives": null,
+  "line_shifting_edits": null,
+  "ft1_unbound_pattern_fallback": 3,
+  "status": "ok",
+  "blocked_by_fold": 0,
+  "totals": {
+    "total": 6,
+    "wrong": 0,
+    "broken": 0,
+    "frozen": 0,
+    "verified": 1,
+    "verified_by_outcome": 0,
+    "refused": 1,
+    "verify_rejected": 1,
+    "clang_rejected": 1,
+    "unchanged": 1,
+    "indeterminate": 1
+  },
+  "judged": 3,
+  "judged_by_outcome": 0,
+  "wrong_by_outcome": 0,
+  "top_causes": [
+    {
+      "outcome": "clang_rejected",
+      "cause": "error: use of undeclared identifier 'legacy'",
+      "count": 1
+    },
+    {
+      "outcome": "indeterminate",
+      "cause": "unverifiable:incomplete verify evidence",
+      "count": 1
+    },
+    {
+      "outcome": "refused",
+      "cause": "stay_not_honoured",
+      "count": 1
+    },
+    {
+      "outcome": "verify_rejected",
+      "cause": "mismatch:changed vr_call",
+      "count": 1
+    }
+  ],
+  "wall_ns": "*",
+  "peak_rss": "*",
+  "peak_rss_max": "*",
+  "peak_rss_sum": "*",
+  "unobserved_count": 0,
+  "unread_owned_headers_count": 0,
+  "movers": 95,
+  "stayers": 5,
+  "moved_pct": 95.0,
+  "stay_seeds_by_rule": {
+    "S2": 2,
+    "S6": 3
+  },
+  "pins_added": 3,
+  "pin_budget": 1,
+  "pins_over_budget": true,
+  "movers_round1": 40,
+  "movers_final": 95,
+  "loss": 0,
+  "stay_seeds_round1": {
+    "S2": 2
+  },
+  "sites_round1": {
+    "macro_body": 2,
+    "stay_not_honoured": 1
+  },
+  "floor": {},
+  "floor_sites": 0,
+  "floor_files": 0,
+  "pins_per_use": [
+    1,
+    0
+  ],
+  "pins_hf_only": [
+    2,
+    0
+  ],
+  "hf_roots": [
+    1,
+    0
+  ],
+  "macro_held": 2,
+  "macro_pin_none": 1,
+  "macro_pin_none_by_reason": {
+    "pasted": 1
+  },
+  "macro_edited_t1": 3,
+  "macro_edited_t2": 4,
+  "kept_held": 0,
+  "kept_via": 0,
+  "kept_held_0": 0,
+  "verify_causes": {
+    "causes": [],
+    "not_waived": []
+  },
+  "verify_blame": {
+    "classes": [],
+    "overlay_read": []
+  },
+  "date": "*",
+  "closed_world": false,
+  "commit": "*",
+  "kiln_pin": "*",
+  "from": "legacy",
+  "to": "acme",
+  "slip_digest": "*",
+  "selection": {
+    "owned": [
+      "src"
+    ],
+    "readonly": [
+      "src/dep"
+    ],
+    "rebuilt": [
+      "build"
+    ],
+    "only": [],
+    "max_rounds": 8,
+    "closed_world": false,
+    "policy": "bench/policies/keep.policy",
+    "target_tests": [],
+    "excluded": []
+  },
+  "judge": {
+    "build": "ok",
+    "link": "ok",
+    "met": true,
+    "targets": [
+      "A",
+      "B",
+      "T1"
+    ],
+    "build_errors": [],
+    "undefined_symbols": [],
+    "wall_s": "*",
+    "cpu_s": "*"
+  },
+  "met": true
+}
+== end line
+target commit kiln_pin units verified vbo unchanged indet verify_rejected refused frozen broken wrong status stop_reason rounds movers moved moved_owned unobserved unread_headers pins wraps policy witnesses kept survey plan apply coord clang verify build link tests met wall rss_sum rss_max closed_world
