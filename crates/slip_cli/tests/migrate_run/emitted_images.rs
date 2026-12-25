@@ -590,26 +590,29 @@ inline int which(legacy::v1::S *) { return 13; }
 inline int which(void *) { return 11; }
 int main() { struct legacy::S *p = nullptr; return which(p); }
 ";
-    let dep = "namespace acme { namespace { typedef int S; } }\n";
+    let dep = OTHER_TYPE;
     let sum = SUMMED.replace("bool any(other::It a) { return a != other::Any(a); }\n", "");
     assert_ne!(sum, SUMMED);
     let sum = format!("{sum}int main() {{ return legacy::run(); }}\n");
     let gccs = gccs("a function that only the image calls");
     let clang = [clang()];
-    // Clang does not compile the first and reads the second otherwise, g++ the
-    // other way round.
+    // Clang does not compile the first two and reads the third otherwise, g++
+    // the other way round.
+    let alike = format!("{ALIKE}{OTHER_TYPE}");
+    let one = "cannot be compared: the symbol is in one text only";
+    let no = "cannot be compared: the front end has no name for the symbol";
     let programs = [
-        (Program { tag: "only-image", dep, main: which }, &gccs[..]),
-        (Program { tag: "only-image-for", dep: RANGE, main: &sum }, &clang[..]),
+        (Program { tag: "only-image", dep, main: which }, &gccs[..], one),
+        (Program { tag: "only-image-alike", dep: &alike, main: ALIKE_MAIN }, &gccs[..], no),
+        (Program { tag: "only-image-for", dep: RANGE, main: &sum }, &clang[..], one),
     ];
-    for (program, compilers) in programs {
+    for (program, compilers, reason) in programs {
         for compiler in compilers {
             for standard in STANDARDS {
                 let ran = program.run_with(compiler, standard, LADDERS[0], &["-O0"]);
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let why = get_str(reader, "reason").unwrap();
-                let one = "cannot be compared: the symbol is in one text only";
-                assert!(why.contains(one), "{}: {why}", ran.at);
+                assert!(why.contains(reason), "{}: {why}", ran.at);
                 assert_eq!(ran.patch, "", "{}", ran.at);
             }
         }
@@ -747,6 +750,52 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
                 for call in [" _Z5whichPN4acme2v11SE` became `", " _Z5whichPv`"] {
                     assert!(why.contains(call), "{}: {why}", ran.at);
                 }
+            }
+            // KNOWN WRONG: a run without ladders has no comparison.
+            program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
+        }
+    }
+}
+
+/// Two templates that a demangler prints alike, both `int f<int>(int)`. The
+/// first gives 7 and the second 50.
+const ALIKE: &str = "template <class T> __attribute__((noipa)) int f(T) { return 7; }
+template <class T> __attribute__((noipa)) int f(int) { return 50; }
+";
+const ALIKE_MAIN: &str = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+char kind(legacy::v1::S *);
+long kind(void *);
+int main() {
+  struct legacy::S *p = nullptr;
+  if constexpr (sizeof(kind(p)) == 1) return f(1);
+  else return f<int>(1);
+}
+";
+const OTHER_TYPE: &str = "namespace acme { namespace { typedef int S; } }\n";
+
+/// §2: a symbol is its bytes. The image calls the other of two functions that
+/// a demangler prints alike, and is refused for that call. Without the other
+/// type the image is right and is published.
+#[test]
+fn wp713_a_call_of_a_template_that_prints_alike_is_refused() {
+    let main = format!("int any(int n) {{ return f(n) + f<int>(n); }}\n{ALIKE_MAIN}");
+    let (wrong, right) = (format!("{ALIKE}{OTHER_TYPE}"), ALIKE);
+    for compiler in gccs("two templates that print alike") {
+        for standard in STANDARDS {
+            let program = Program { tag: "alike", dep: &wrong, main: &main };
+            for mode in LADDERS {
+                let ran = program.run(&compiler, standard, mode);
+                ran.refused(mode, "verified");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                for call in [" _Z1fIiEiT_` became `", " _Z1fIiEii`"] {
+                    assert!(why.contains(call), "{}: {why}", ran.at);
+                }
+                let twin = Program { tag: "alike-twin", dep: right, main: &main };
+                twin.run(&compiler, standard, mode).published(&compiler, standard, [7, 7]);
             }
             // KNOWN WRONG: a run without ladders has no comparison.
             program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
