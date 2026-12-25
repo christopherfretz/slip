@@ -1,16 +1,17 @@
-//! KNOWN WRONG, not wanted results. After the move the call `f(t, 0)` meets
-//! one more candidate and instantiates `g`, so one image alone defines what
-//! `g` causes to be defined, or defines it under another name or in another
-//! section. The program sees that and returns another value. No row of verify
-//! says so, and every mode publishes the image: the ordinary one, the site
-//! ladders and the judged engine, at C++17, C++20 and C++23. One form has a row
-//! and only the ordinary mode publishes it.
+//! KNOWN WRONG in the ordinary mode, not wanted results. After the move the
+//! call `f(t, 0)` meets one more candidate and instantiates `g`, so one image
+//! alone defines what `g` causes to be defined, or defines it under another
+//! name or in another section. The program sees that and returns another
+//! value. No row of verify says so, and the ordinary mode publishes the image,
+//! at C++17, C++20 and C++23. The site ladders and the judged engine compile
+//! it, see that the compiler emits something else, and publish nothing
+//! (WP-713). One form has a row and needs no comparison to be refused there.
 //!
-//! Owner: WP-711, which compares the definitions of both images. The programs
-//! are wrong with Clang 19. GCC 13 and GCC 14 join no such declaration with
-//! the definition: there the value stays, or the program does not link before
-//! the move either.
+//! The programs are wrong with Clang 19. GCC 13 and GCC 14 join no such
+//! declaration with the definition: there the value stays, or the program does
+//! not link before the move either.
 use super::super::built::{gcc, with_linker};
+use super::super::emitted_ends::refused;
 use super::super::wp571_split::migrate_values;
 use super::super::wp584_compilers::{code_at, published};
 use super::*;
@@ -27,24 +28,33 @@ struct Program {
     clang: [i32; 2],
     /// That of GCC, where the program links.
     gcc: Option<[i32; 2]>,
+    /// What the comparison names.
+    names: &'static [&'static str],
 }
 
 const HOOK: &str = "__attribute__((weak)) int hook(int) { return 7; }\n";
 
-/// The program is published in each of `modes`, no reader is rejected and none
-/// is named as not verified.
-fn is_published(p: &Program, modes: &[(&str, &[&str])], standards: &[&str]) {
+/// The ordinary mode publishes the program: it rejects no reader and names
+/// none as not verified. The two other modes publish nothing.
+fn is_published_by_the_ordinary_mode_alone(p: &Program, standards: &[&str]) {
     let second = p.gcc.and_then(|values| Some((values, gcc(&p.tag)?)));
     // `m.cpp` is linked last.
     let (file, main) = if p.two { ("a.cpp", HOOK) } else { ("m.cpp", &p.main[..]) };
     let mut extra = vec![("dep/d.h", &p.dep[..])];
     extra.extend(p.two.then_some(("a.cpp", &p.main[..])));
     for standard in standards {
-        for (mode, options) in modes {
+        for (mode, options) in ALL_MODES {
             let tag = format!("wp609-no-row-{}-{mode}-{standard}", p.tag);
             let (run, values) = migrate_values(standard, &tag, main, &extra, "", options, None);
+            let values = values.map(|value| value.0);
+            if mode != "ordinary" {
+                refused(&tag, &run.summary, &run.patch, options, p.names);
+                // Both are of the sources.
+                assert_eq!(values, [p.clang[0]; 2], "{tag}");
+                continue;
+            }
             assert!(!run.patch.is_empty(), "{tag}: nothing is published");
-            assert_eq!(values.map(|value| value.0), p.clang, "{tag}");
+            assert_eq!(values, p.clang, "{tag}");
             let rounds = run.summary.get("rounds").unwrap().as_array().unwrap();
             for gate in rounds.iter().filter_map(|round| round.get("publication")) {
                 for key in ["rejected", "published_not_verified"] {
@@ -120,6 +130,7 @@ fn friends(goes: bool, two: bool) -> Vec<Program> {
                 two,
                 clang: if goes { [50, 7] } else { [7, 50] },
                 gcc: two.then_some([7, 7]),
+                names: &["hook(int)"],
             }
         })
         .collect()
@@ -130,34 +141,36 @@ fn standards(p: &Program) -> &'static [&'static str] {
     if p.tag.starts_with("auto-parameter") { &STANDARDS[1..] } else { &STANDARDS }
 }
 
+/// 7 before and 50 after, with Clang 19. GCC does not link the program.
 #[test]
-fn known_wrong_a_friend_that_a_templated_body_names_is_published_in_every_mode() {
+fn known_wrong_a_friend_that_a_templated_body_names_is_published_by_the_ordinary_mode() {
     for p in friends(false, false) {
-        is_published(&p, &ALL_MODES, standards(&p));
+        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
     }
 }
 
-/// Only the image before the move has the friend.
+/// Only the image before the move has the friend: 50 before and 7 after.
 #[test]
-fn known_wrong_a_friend_that_goes_and_a_templated_body_names_is_published_in_every_mode() {
+fn known_wrong_a_friend_that_goes_and_a_templated_body_names_is_published_by_the_ordinary_mode() {
     for p in friends(true, false) {
-        is_published(&p, &ALL_MODES, standards(&p));
+        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
     }
 }
 
 /// The same without a weak reference: the other definition is in a second
 /// file. This form links with GCC as well.
 #[test]
-fn known_wrong_a_friend_beside_a_definition_in_another_file_is_published_in_every_mode() {
+fn known_wrong_a_friend_beside_a_definition_in_another_file_is_published_by_the_ordinary_mode() {
     for p in friends(false, true) {
-        is_published(&p, &ALL_MODES, standards(&p));
+        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
     }
 }
 
 #[test]
-fn known_wrong_a_friend_that_goes_beside_a_definition_in_another_file_is_published_in_every_mode() {
+fn known_wrong_a_friend_that_goes_beside_a_definition_in_another_file_is_published_by_the_ordinary_mode()
+ {
     for p in friends(true, true) {
-        is_published(&p, &ALL_MODES, standards(&p));
+        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
     }
 }
 
@@ -208,10 +221,10 @@ fn known_wrong_such_a_friend_that_is_not_recorded_is_published_by_the_ordinary_m
 }
 
 /// A definition that follows takes the assembler label or the section over from
-/// a declaration at block scope, where `g` is instantiated before it. Main
-/// publishes each of them in the three modes too.
+/// a declaration at block scope, where `g` is instantiated before it. Each
+/// returns 7 before and 50 after with Clang 19.
 #[test]
-fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_mode() {
+fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_ordinary_mode() {
     let label = "extern \"C\" __attribute__((weak)) int hook;\n@MAIN@return &hook ? hook : 7; }";
     let constant = label.replace(") int hook", ") const int hook");
     let old = "extern \"C\" __attribute__((weak)) int old __asm__(\"_ZN4acme1kE\");\n\
@@ -253,7 +266,8 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_in_every_
             clang: [7, 50],
             // GCC does not compile a section of a variable at block scope.
             gcc: (name != "section-variable").then_some([7, 7]),
+            names: &["acme::k"],
         };
-        is_published(&p, &ALL_MODES, &STANDARDS);
+        is_published_by_the_ordinary_mode_alone(&p, &STANDARDS);
     }
 }

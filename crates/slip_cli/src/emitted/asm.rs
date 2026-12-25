@@ -1,0 +1,829 @@
+//! What an assembly text emits: per entity its sections, lines and strings
+//! (`spec/landed/migrate/WP-713.md` §3).
+//!
+//! Two texts of one compiler with one set of flags are compared, so only
+//! the form of the text has to be understood, not what it says. A
+//! directive this module does not know is a line like any other: it can
+//! cause a refusal and cannot hide a difference.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use super::names::word;
+
+/// Directives that say something about a symbol: compared as a multiset.
+const ATTRIBUTES: [&str; 11] = [
+    ".globl",
+    ".weak",
+    ".local",
+    ".hidden",
+    ".protected",
+    ".internal",
+    ".type",
+    ".comm",
+    ".lcomm",
+    ".set",
+    ".addrsig_sym",
+];
+/// Directives that are left out: they say where the source text is, or what
+/// the compared contents say too. The list is closed
+/// (`spec/landed/migrate/WP-713.md` §3).
+pub(super) const LEFT_OUT: [&str; 5] = [".file", ".ident", ".size", ".addrsig", ".loc"];
+const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
+
+/// Marks around the text of a string constant, which no assembly text has.
+const OPEN: char = '\u{1}';
+const CLOSE: char = '\u{2}';
+
+fn label_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')
+}
+
+fn symbol_char(c: char) -> bool {
+    word(c) || matches!(c, '.' | '$')
+}
+
+/// The length of the label that the compiler made and `s` begins with.
+/// Such a label is compared by what it stands for, never by its own name.
+fn made(s: &str) -> Option<usize> {
+    if let Some(rest) = s.strip_prefix(".L") {
+        let n = rest.bytes().take_while(|b| label_byte(*b)).count();
+        return (n > 0).then_some(n + 2);
+    }
+    let rest = s.strip_prefix("__cxx_global_")?;
+    let mut end = s.len() - rest.len() + rest.find(|c| !word(c)).unwrap_or(rest.len());
+    if end == s.len() - rest.len() {
+        return None;
+    }
+    while let Some(number) = s[end..].strip_prefix('.') {
+        let n = number.bytes().take_while(u8::is_ascii_digit).count();
+        if n == 0 {
+            break;
+        }
+        end += n + 1;
+    }
+    Some(end)
+}
+
+fn is_made(s: &str) -> bool {
+    made(s) == Some(s.len())
+}
+
+/// The mangled names in `s`.
+fn symbols(s: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let at = from + s[from..].find("_Z")?;
+            let rest = &s[at + 2..];
+            let n = rest.find(|c| !symbol_char(c)).unwrap_or(rest.len());
+            from = at + 2 + n;
+            if n > 0 {
+                return Some((at, &s[at..from]));
+            }
+        }
+    })
+}
+
+/// The symbols that `text` defines and does not show to other files. One
+/// without a value of its own has no label, only `.local` and `.comm`.
+pub(super) fn locals(text: &str) -> BTreeSet<&str> {
+    let (mut defined, mut shown) = (BTreeSet::new(), BTreeSet::new());
+    let mut local = BTreeSet::new();
+    for line in text.lines() {
+        if let Some(label) = line.strip_suffix(':') {
+            defined.insert(label);
+        } else if let Some((name, symbol)) = line.trim().split_once(char::is_whitespace)
+            && matches!(name, ".globl" | ".global" | ".weak" | ".comm" | ".local" | ".lcomm")
+        {
+            let symbol = symbol.split(',').next().map(str::trim);
+            if matches!(name, ".local" | ".lcomm") { &mut local } else { &mut shown }
+                .extend(symbol);
+        }
+    }
+    defined.difference(&shown).copied().chain(local).collect()
+}
+
+/// Every mangled name of a text and what a demangler makes of it.
+#[derive(Debug, Default)]
+pub(super) struct Demangled(pub BTreeMap<String, String>);
+
+/// A name without its number among those a demangler gives one text.
+pub(super) fn unnumbered(name: &str) -> &str {
+    let number = name.strip_suffix('}').and_then(|n| n.rsplit_once('{'));
+    match number.and_then(|(name, n)| Some((name, n.split_once(" of ")?))) {
+        Some((name, (i, n))) if i.parse::<u32>().is_ok() && n.parse::<u32>().is_ok() => name,
+        _ => name,
+    }
+}
+
+impl Demangled {
+    /// `demangle` answers one line for each name. It is given the names
+    /// without clang's mark of a second label.
+    pub(super) fn of(
+        text: &str,
+        demangle: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
+    ) -> Result<Self, String> {
+        let names: BTreeSet<&str> = symbols(text).map(|(_, s)| s).collect();
+        let names: Vec<&str> = names.into_iter().collect();
+        let plain: Vec<&str> =
+            names.iter().map(|n| n.strip_suffix("$local").unwrap_or(n)).collect();
+        if names.is_empty() {
+            return Ok(Self::default());
+        }
+        let read = demangle(&plain)?;
+        if read.len() != names.len() {
+            return Err("the demangler left out a name".to_owned());
+        }
+        let mut same: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for ((name, plain), mut read) in names.iter().zip(&plain).zip(read) {
+            read.push_str(&name[plain.len()..]);
+            // Two constructors or destructors of one class print the same.
+            for pair in name.as_bytes().windows(3) {
+                if let [kind @ (b'C' | b'D'), number @ b'0'..=b'5', b'E' | b'I'] = pair {
+                    read.extend(['{', char::from(*kind), char::from(*number), '}']);
+                }
+            }
+            same.entry(read).or_default().push(name);
+        }
+        let mut out = BTreeMap::new();
+        for (read, mut names) in same {
+            if let [one] = names[..] {
+                out.insert(one.to_owned(), read);
+                continue;
+            }
+            // Two local variables of one name in one function, for example:
+            // told apart by the order of their symbols.
+            names.sort_by_key(|n| (n.len(), *n));
+            for (i, name) in names.iter().enumerate() {
+                out.insert((*name).to_owned(), format!("{read}{{{} of {}}}", i + 1, names.len()));
+            }
+        }
+        Ok(Self(out))
+    }
+}
+
+/// A symbol of a text as the image writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Name {
+    Kept(String),
+    /// Another name than the source has.
+    Changed(String),
+    /// A local symbol whose name does not say what it is: compared by what
+    /// it points to, like a label of the compiler.
+    Local,
+}
+
+pub(super) type Names = HashMap<String, Name>;
+
+/// A symbol compared by what it points to, where its name is written.
+const LOCAL: &str = "(local)";
+
+#[derive(Debug)]
+struct Block<'a> {
+    /// What stands behind `.section`, or `.text` and the like as a whole.
+    section: &'a str,
+    /// `None`: lines before any label of their section.
+    label: Option<&'a str>,
+    lines: Vec<String>,
+}
+
+fn directive(line: &str) -> &str {
+    line.split_whitespace().next().unwrap_or("")
+}
+
+/// `<name> , <value>` of `.set`, when the name is a label of the compiler.
+fn second_name(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix(".set")?;
+    let name = rest.trim_start();
+    if name.len() == rest.len() {
+        return None;
+    }
+    let n = made(name)?;
+    let value = name[n..].trim_start().strip_prefix(',')?.trim_start();
+    (!value.is_empty()).then_some((&name[..n], value))
+}
+
+/// The value of a string directive and whether a zero follows it.
+fn string(line: &str) -> Option<(&str, bool)> {
+    let (name, rest) = line.split_once(char::is_whitespace)?;
+    let ends = match name {
+        ".ascii" => false,
+        ".string" | ".asciz" => true,
+        _ => return None,
+    };
+    Some((rest.trim_start().strip_prefix('"')?.strip_suffix('"')?, ends))
+}
+
+fn is_string(line: &str) -> bool {
+    line.starts_with(".string") || line.starts_with(".ascii")
+}
+
+/// The lines with the pieces of one string constant as one.
+fn joined(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut open: Option<String> = None;
+    for line in lines {
+        if let Some((piece, ends)) = string(&line) {
+            let value = open.get_or_insert_default();
+            value.push_str(piece);
+            if ends {
+                out.push(format!(".string \"{value}\""));
+                open = None;
+            }
+            continue;
+        }
+        if let Some(value) = open.take() {
+            out.push(format!(".ascii \"{value}\""));
+        }
+        out.push(line);
+    }
+    if let Some(value) = open {
+        out.push(format!(".ascii \"{value}\""));
+    }
+    out
+}
+
+fn is_code(section: &str) -> bool {
+    section.trim_start_matches('"').starts_with(".text")
+}
+
+/// The name of a section and its flags with all that follows them, of what
+/// stands behind `.section`.
+fn named_section(section: &str) -> (&str, Option<&str>) {
+    let (name, rest) = match section.split_once(',') {
+        Some((name, rest)) => (name, Some(rest.trim_start()).filter(|r| r.starts_with('"'))),
+        None => (section, None),
+    };
+    (name.trim().trim_matches('"'), rest)
+}
+
+/// Whether there may be other sections of the same name: those of a group,
+/// and those that are kept or ordered by another. A compiler writes them in
+/// full each time.
+fn one_of_several(flags: &str) -> bool {
+    let mut words = flags.split(',').map(str::trim);
+    words.next().is_some_and(|f| f.contains(['G', '?', 'R', 'o'])) || words.any(|w| w == "unique")
+}
+
+fn is_start_up(section: &str) -> bool {
+    ["init_array", "fini_array", "preinit_array", ".ctors", ".dtors"]
+        .iter()
+        .any(|s| section.contains(s))
+}
+
+fn single_spaces(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if !c.is_whitespace() {
+            out.push(c);
+        } else if !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// The text without a comment at its end. A string constant is left alone.
+fn uncommented(line: &str) -> &str {
+    if line.contains(".string") || line.contains(".asci") {
+        return line;
+    }
+    let comment = line
+        .match_indices("# ")
+        .map(|(at, _)| at)
+        .find(|&at| line[..at].ends_with(char::is_whitespace));
+    comment.map_or(line, |at| line[..at].trim_end())
+}
+
+struct Reader<'a> {
+    blocks: Vec<Block<'a>>,
+    attributes: BTreeMap<String, u64>,
+    current: Option<usize>,
+    /// The last block of each section.
+    last_of: HashMap<&'a str, usize>,
+    /// Each section as it was first written with its flags, by its name.
+    in_full: HashMap<&'a str, &'a str>,
+    section: &'a str,
+    before: &'a str,
+    stack: Vec<&'a str>,
+    padding: Vec<&'a str>,
+}
+
+impl<'a> Reader<'a> {
+    fn open(&mut self, section: &'a str, label: Option<&'a str>, lines: Vec<String>) {
+        self.last_of.insert(section, self.blocks.len());
+        self.current = Some(self.blocks.len());
+        self.blocks.push(Block { section, label, lines });
+    }
+
+    /// Alignment before a line inside a block: padding in code, else data.
+    fn push(&mut self, line: String) {
+        let at = self.current.expect("a line has a block");
+        let padding = std::mem::take(&mut self.padding);
+        if !is_code(self.section) {
+            self.blocks[at].lines.extend(padding.into_iter().map(str::to_owned));
+        }
+        self.blocks[at].lines.push(line);
+    }
+
+    fn label(&mut self, label: &'a str) {
+        let here = self.current.filter(|&i| self.blocks[i].section == self.section);
+        // A numbered label of inline assembly.
+        if here.is_some() && label.bytes().all(|b| b.is_ascii_digit()) {
+            self.push(format!("{label}:"));
+            return;
+        }
+        // In code and in an exception table a label is a place; elsewhere
+        // (constants, jump tables) it begins something of its own.
+        let places = self.section.contains(".text") || self.section.contains(".gcc_except_table");
+        let begins = !places
+            || label.starts_with(".LC")
+            || label.starts_with("__")
+            || !is_made(label)
+            || here.is_none_or(|i| self.blocks[i].label.is_none());
+        if begins {
+            let padding = std::mem::take(&mut self.padding);
+            let lines = padding.into_iter().map(str::to_owned).collect();
+            self.open(self.section, Some(label), lines);
+        } else {
+            self.push(format!("{label}:"));
+        }
+    }
+
+    /// The section that `written` names. g++ gives its flags only the first
+    /// time and the name alone when it comes back, as the assembler takes
+    /// it. Which of the two an entity gets depends on what stands before it.
+    fn named(&mut self, written: &'a str) -> &'a str {
+        match named_section(written) {
+            (name, Some(flags)) if !one_of_several(flags) => {
+                self.in_full.entry(name).or_insert(written);
+                written
+            }
+            (name, None) if !written.contains(',') => {
+                self.in_full.get(name).copied().unwrap_or(written)
+            }
+            _ => written,
+        }
+    }
+
+    fn enter(&mut self, line: &'a str, directive: &str) {
+        if directive == ".pushsection" {
+            self.stack.push(self.section);
+        }
+        if line.contains("note.GNU-stack") {
+            *self.attributes.entry(single_spaces(&line.replace('"', " "))).or_default() += 1;
+        }
+        let next = match directive {
+            ".popsection" => self.stack.pop().unwrap_or(line),
+            ".previous" => self.before,
+            ".section" | ".pushsection" => self.named(line[directive.len()..].trim_start()),
+            _ => line,
+        };
+        self.before = std::mem::replace(&mut self.section, next);
+        self.padding.clear();
+        if is_start_up(next) {
+            self.open(next, Some(".init_array"), Vec::new());
+        } else {
+            self.current = self.last_of.get(next).copied();
+        }
+    }
+
+    fn line(&mut self, line: &'a str) {
+        let line = uncommented(line);
+        let text = line.trim();
+        if text.is_empty() || text.starts_with('#') {
+            return;
+        }
+        if let Some(label) = line.strip_suffix(':')
+            && !label.is_empty()
+            && !label.contains(|c: char| c.is_whitespace() || c == ':')
+        {
+            self.label(label);
+            return;
+        }
+        let directive = directive(text);
+        if matches!(
+            directive,
+            ".section" | ".text" | ".data" | ".bss" | ".pushsection" | ".popsection" | ".previous"
+        ) {
+            self.enter(text, directive);
+        } else if let Some((name, value)) = second_name(text) {
+            // A second name for a constant, or for a place in one or in
+            // this section (g++ on AArch64: `.set .LANCHOR0, . + 0`).
+            self.blocks.push(Block {
+                section: if value.starts_with(". ") { self.section } else { "" },
+                label: Some(name),
+                lines: vec![format!("= {value}")],
+            });
+        } else if ATTRIBUTES.contains(&directive) {
+            *self.attributes.entry(text.to_owned()).or_default() += 1;
+        } else if ALIGNMENT.contains(&directive) {
+            self.padding.push(text);
+        } else if !LEFT_OUT.contains(&directive) {
+            if self.current.is_none() {
+                self.open(self.section, None, Vec::new());
+            }
+            self.push(text.to_owned());
+        }
+    }
+}
+
+/// One definition of an entity: its section and its lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Part {
+    pub section: String,
+    pub lines: Vec<String>,
+    /// What the lines show by its contents only and can be written to, or is
+    /// a local symbol: by its own label, in the order of use.
+    pub locals: Vec<String>,
+}
+
+/// What a text emits, by entity, with every name as `Names` gives it.
+#[derive(Debug, Default)]
+pub(super) struct Emitted {
+    pub entities: BTreeMap<String, Vec<Part>>,
+    pub attributes: BTreeMap<String, u64>,
+    /// In the order the entries run in.
+    pub start_up: Vec<Part>,
+    /// Entities whose name or body has a name that `Names` changed.
+    pub moved: BTreeSet<String>,
+    /// Labels of the compiler that nothing in the text defines.
+    pub lost: BTreeSet<String>,
+}
+
+struct Writer<'t> {
+    blocks: Vec<Block<'t>>,
+    /// The block of a label of the compiler that begins one.
+    own: HashMap<String, usize>,
+    /// The place of a label inside a block.
+    inside: HashMap<String, (usize, usize)>,
+    names: &'t Names,
+    changed: bool,
+    lost: BTreeSet<String>,
+    /// The blocks written where their label is used.
+    used: HashSet<usize>,
+    /// [`Part::locals`] of what is written.
+    locals: Vec<String>,
+}
+
+/// The places met while one entity is written, and the blocks open in it.
+struct Places {
+    numbers: HashMap<String, usize>,
+    open: Vec<usize>,
+}
+
+impl Writer<'_> {
+    fn name(&mut self, s: &str) -> String {
+        self.named(s, None)
+    }
+
+    /// `s` with its symbols as `names` gives them. A local one is written
+    /// as what it points to, inside an entity (`places`).
+    fn named(&mut self, s: &str, mut places: Option<&mut Places>) -> String {
+        let names = self.names;
+        let (mut out, mut done) = (String::with_capacity(s.len()), 0);
+        for (at, symbol) in symbols(s) {
+            out.push_str(&s[done..at]);
+            match (names.get(symbol), &mut places) {
+                (Some(Name::Kept(name)), _) => out.push_str(name),
+                (Some(Name::Changed(name)), _) => {
+                    self.changed = true;
+                    out.push_str(name);
+                }
+                (Some(Name::Local), Some(places)) => out.push_str(&self.label(symbol, places)),
+                (Some(Name::Local), None) => out.push_str(LOCAL),
+                (None, _) => out.push_str(symbol),
+            }
+            done = at + symbol.len();
+        }
+        out + &s[done..]
+    }
+
+    fn section(&mut self, s: &str) -> String {
+        pooled(self.name(&single_spaces(s)))
+    }
+
+    /// The lines of a string constant without a name of its own. Its
+    /// alignment depends on its length, so it is left out.
+    fn text(&self, block: usize) -> Option<Vec<String>> {
+        let b = &self.blocks[block];
+        let rest = || b.lines.iter().filter(|l| !ALIGNMENT.iter().any(|a| l.starts_with(a)));
+        let constant =
+            b.label.is_some_and(is_made) && rest().next().is_some() && rest().all(|l| is_string(l));
+        constant.then(|| rest().cloned().collect())
+    }
+
+    fn contents(&self, block: usize) -> Vec<String> {
+        self.text(block).unwrap_or_else(|| self.blocks[block].lines.clone())
+    }
+
+    /// Whether `line` says that such a constant is an object. Two uses of
+    /// one text share the constant, so the count follows the texts.
+    fn types_text(&self, line: &str) -> bool {
+        let label = line.strip_prefix(".type").and_then(|l| l.strip_suffix(",@object"));
+        let block = label.and_then(|l| self.own.get(l.trim()));
+        block.is_some_and(|&block| self.text(block).is_some())
+    }
+
+    /// Whether what `block` defines is another thing than a second one with
+    /// the same contents: one can be written to, or has a name.
+    fn has_identity(&self, block: usize) -> bool {
+        let Block { section, label, lines } = &self.blocks[block];
+        label.is_some_and(|l| self.names.get(l) == Some(&Name::Local))
+            || lines.first().is_some_and(|l| l.starts_with(".comm") || l.starts_with(".lcomm"))
+            || can_be_written(section)
+    }
+
+    /// The names of what stands behind the place that block `i` names, as
+    /// far as the next such place in the section.
+    fn behind(&mut self, i: usize, places: &mut Places) -> String {
+        let section = self.blocks[i].section;
+        let mut out = String::new();
+        for next in i + 1..self.blocks.len() {
+            let block = &self.blocks[next];
+            if block.section != section {
+                continue;
+            }
+            if is_place(block) {
+                break;
+            }
+            out.push_str(" ; ");
+            match block.label {
+                Some(l) if self.own.contains_key(l) => out.push_str(&self.label(l, places)),
+                Some(l) => out.push_str(&self.name(l)),
+                None => {}
+            }
+        }
+        out
+    }
+
+    fn label(&mut self, label: &str, places: &mut Places) -> String {
+        if let Some(&block) = self.own.get(label) {
+            if self.has_identity(block) {
+                self.locals.push(label.to_owned());
+            }
+            if is_place(&self.blocks[block]) {
+                let n = places.numbers.len();
+                if let Some(n) = places.numbers.get(label) {
+                    return format!(".L{n}");
+                }
+                places.numbers.insert(label.to_owned(), n);
+                self.used.insert(block);
+                let line = self.blocks[block].lines[0].clone();
+                return format!("<.L{n} {line}{}>", self.behind(block, places));
+            }
+            if let Some(at) = places.open.iter().position(|&b| b == block) {
+                return format!("<the one {} up>", places.open.len() - at);
+            }
+            places.open.push(block);
+            self.used.insert(block);
+            let mut text = format!("<{}", self.section(self.blocks[block].section));
+            for line in self.contents(block) {
+                text.push_str(" ; ");
+                text.push_str(&self.line(&line, places));
+            }
+            places.open.pop();
+            text.push('>');
+            return text;
+        }
+        match self.inside.get(label) {
+            None => {
+                self.lost.insert(label.to_owned());
+            }
+            Some(&(block, line)) if !places.open.contains(&block) => {
+                let owner = self.blocks[block].label.unwrap_or("(no label)");
+                let owner = self.name(owner);
+                return format!("<line {line} of {owner}>");
+            }
+            Some(_) => {}
+        }
+        let next = places.numbers.len();
+        format!(".L{}", places.numbers.entry(label.to_owned()).or_insert(next))
+    }
+
+    fn line(&mut self, line: &str, places: &mut Places) -> String {
+        if is_string(line) {
+            return format!("{OPEN}{line}{CLOSE}");
+        }
+        let (mut out, mut done, mut at) = (String::with_capacity(line.len()), 0, 0);
+        while let Some(i) = line[at..].find(['.', '_']).map(|i| i + at) {
+            let Some(n) = made(&line[i..]) else {
+                at = i + 1;
+                continue;
+            };
+            out.push_str(&self.named(&line[done..i], Some(places)));
+            out.push_str(&self.label(&line[i..i + n], places));
+            at = i + n;
+            done = at;
+        }
+        out + &self.named(&line[done..], Some(places))
+    }
+
+    /// Writes the entity that block `i` defines.
+    fn entity(&mut self, i: usize, out: &mut Emitted) {
+        self.changed = false;
+        self.locals.clear();
+        let label = self.blocks[i].label;
+        let section = self.section(self.blocks[i].section);
+        let mut places = Places { numbers: HashMap::new(), open: vec![i] };
+        let mut lines = self.contents(i);
+        if label == Some(".init_array") {
+            let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+            let locals = std::mem::take(&mut self.locals);
+            out.start_up.push(Part { section, lines, locals });
+            return;
+        }
+        let key = match label {
+            None => format!("(no label) {section}"),
+            Some(l) if self.names.get(l) == Some(&Name::Local) => LOCAL.to_owned(),
+            Some(l) if is_made(l) => "(made by the compiler)".to_owned(),
+            Some(l) => self.name(l),
+        };
+        if key.starts_with("typeinfo name for ") {
+            // Says the same as its symbol.
+            lines = vec!["(the mangled name of the type in the symbol)".to_owned()];
+        }
+        let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+        if self.changed {
+            out.moved.insert(key.clone());
+        }
+        let locals = std::mem::take(&mut self.locals);
+        out.entities.entry(key).or_default().push(Part { section, lines, locals });
+    }
+
+    /// An attribute, where a label of the compiler is only that.
+    fn attribute(&mut self, line: &str) -> String {
+        let (mut out, mut done, mut at) = (String::new(), 0, 0);
+        while let Some(i) = line[at..].find(['.', '_']).map(|i| i + at) {
+            let Some(n) = made(&line[i..]) else {
+                at = i + 1;
+                continue;
+            };
+            out.push_str(&line[done..i]);
+            out.push_str(".L");
+            at = i + n;
+            done = at;
+        }
+        out.push_str(&line[done..]);
+        self.name(&out)
+    }
+}
+
+/// A section without the pool of its string constants, which depends on
+/// the length of a string: `.rodata.str1.8,"aMS",@progbits,1`.
+fn pooled(section: String) -> String {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    if !section.trim_start_matches('"').starts_with(".rodata.") {
+        return section;
+    }
+    for (at, _) in section.match_indices("str") {
+        let width = at + 3 + digits(&section[at + 3..]);
+        let Some(pool) = section[width..].strip_prefix('.') else { continue };
+        let n = digits(pool);
+        if width == at + 3 || n == 0 {
+            continue;
+        }
+        let flags = &pool[n..];
+        let rest = flags.strip_prefix(']').unwrap_or(flags);
+        let rest = rest.strip_prefix('"').unwrap_or(rest);
+        let mut words = rest.split(',');
+        let known = words.next() == Some("")
+            && words.next().is_some_and(|w| w.len() > 1 && w.starts_with('"') && w.ends_with('"'))
+            && words.next().is_some_and(|w| w.starts_with('@'))
+            && words.next().is_some_and(|w| !w.is_empty() && digits(w) == w.len())
+            && words.next().is_none();
+        if known && let Some((flags, _)) = flags.rsplit_once(',') {
+            return format!("{}{flags}", &section[..width]);
+        }
+    }
+    section
+}
+
+/// Whether `block` names a place in its section and nothing it defines.
+fn is_place(block: &Block<'_>) -> bool {
+    block.lines.first().is_some_and(|l| l.starts_with("= . "))
+}
+
+fn can_be_written(section: &str) -> bool {
+    let (name, flags) = named_section(section);
+    let flags = flags.and_then(|f| f.split('"').nth(1)).unwrap_or("");
+    // What `.data.rel.ro` holds is written by the loader only.
+    matches!(directive(name), ".data" | ".bss")
+        || !name.starts_with(".data.rel.ro") && flags.contains('w')
+}
+
+/// The object that `.comm` or `.lcomm` makes, as a block of its own, if its
+/// symbol is compared by what it points to.
+fn common<'t>(line: &'t str, names: &Names) -> Option<Block<'t>> {
+    let (directive, rest) = line.split_once(char::is_whitespace)?;
+    let (symbol, size) = rest.split_once(',')?;
+    let label = symbol.trim();
+    let found = matches!(directive, ".comm" | ".lcomm")
+        && (is_made(label) || names.get(label) == Some(&Name::Local));
+    let lines = vec![format!("{directive} {size}")];
+    found.then_some(Block { section: "", label: Some(label), lines })
+}
+
+/// What `text` emits, with every name as `names` gives it.
+pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
+    let mut read = Reader {
+        blocks: Vec::new(),
+        attributes: BTreeMap::new(),
+        current: None,
+        last_of: HashMap::new(),
+        in_full: HashMap::new(),
+        section: "",
+        before: "",
+        stack: Vec::new(),
+        padding: Vec::new(),
+    };
+    for line in text.lines() {
+        read.line(line);
+    }
+    let Reader { mut blocks, mut attributes, .. } = read;
+    attributes.retain(|line, _| common(line, names).is_none());
+    blocks.extend(text.lines().filter_map(|line| common(uncommented(line).trim(), names)));
+    let (mut own, mut inside) = (HashMap::new(), HashMap::new());
+    for (i, block) in blocks.iter_mut().enumerate() {
+        block.lines = joined(std::mem::take(&mut block.lines));
+        let points = |l: &&str| is_made(l) || names.get(*l) == Some(&Name::Local);
+        if let Some(label) = block.label.filter(points) {
+            own.insert(label.to_owned(), i);
+        }
+        for (k, line) in block.lines.iter().enumerate() {
+            if let Some(label) =
+                line.strip_suffix(':').filter(|l| l.starts_with(".L") && is_made(l))
+            {
+                inside.insert(label.to_owned(), (i, k));
+            }
+        }
+    }
+    let mut w = Writer {
+        blocks,
+        own,
+        inside,
+        names,
+        changed: false,
+        lost: BTreeSet::new(),
+        used: HashSet::new(),
+        locals: Vec::new(),
+    };
+    let mut out = Emitted::default();
+    // Last what is compared by what it points to: such a block is written
+    // where it is used, and on its own only if nothing uses it.
+    let (last, first): (Vec<_>, Vec<_>) = (0..w.blocks.len())
+        .partition(|&i| w.blocks[i].label.is_some_and(|l| w.own.contains_key(l)));
+    for i in first {
+        w.entity(i, &mut out);
+    }
+    for i in last {
+        let constant = w.blocks[i].label.is_some_and(|l| l.starts_with(".LC"));
+        if !constant && !w.used.contains(&i) {
+            w.entity(i, &mut out);
+        }
+    }
+    for parts in out.entities.values_mut() {
+        // Parts that are equal so far stay in the order of the text.
+        parts.sort_by(|a, b| (&a.section, &a.lines).cmp(&(&b.section, &b.lines)));
+    }
+    for (line, count) in attributes {
+        if w.types_text(&line) {
+            continue;
+        }
+        let line = w.attribute(&line);
+        // What is said of a constant's own label is said by its use.
+        if line.split_whitespace().next_back() != Some(".L") || line.contains(',') {
+            *out.attributes.entry(line).or_default() += count;
+        }
+    }
+    out.lost = w.lost;
+    out
+}
+
+/// Whether two lines are equal apart from the text of string constants; if
+/// so the constants that differ, without the directives.
+pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+    let (mut a, mut b) = (a, b);
+    let mut out = Vec::new();
+    loop {
+        match (a.split_once(OPEN), b.split_once(OPEN)) {
+            (None, None) => return (a == b).then_some(out),
+            (Some((left, in_a)), Some((right, in_b))) if left == right => {
+                let (x, rest_a) = in_a.split_once(CLOSE)?;
+                let (y, rest_b) = in_b.split_once(CLOSE)?;
+                if x != y {
+                    let ((x, ends_x), (y, ends_y)) = (string(x)?, string(y)?);
+                    if ends_x != ends_y {
+                        return None;
+                    }
+                    out.push((x, y));
+                }
+                (a, b) = (rest_a, rest_b);
+            }
+            _ => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,10 +4,12 @@
 //! reads it through a second variable template `D`.
 //!
 //! Every program returns another value once all its names are moved, with GCC 13, GCC 14
-//! and Clang. The judged engine and the site ladders publish nothing for any of them but
-//! one, and `slip verify` refuses the image that a person would write. The one that is
-//! published is `wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`.
+//! and Clang. The judged engine and the site ladders publish nothing for any of them, and
+//! `slip verify` refuses the image that a person would write, but for one. That one the
+//! comparison of the emitted code refuses (WP-713):
+//! `wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused`.
 use super::built::with_linker;
+use super::emitted_ends::{ORDER, refused};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
@@ -307,26 +309,24 @@ fn failing_deduction(class: &str) -> String {
     )
 }
 
-/// Known wrong, at Kiln `93c1f65b6` as well. The attempt instantiates `K<int>`, and with
-/// it the static member `St<int>::v`, whose initializer writes `n`. Without the attempt
-/// `St<long>::v` is instantiated first, so the two are initialized in the other order.
-/// The program returns 50 and the published image 7, with GCC 13, GCC 14 and Clang.
+/// The attempt instantiates `K<int>`, and with it the static member `St<int>::v`, whose
+/// initializer writes `n`. Without the attempt `St<long>::v` is instantiated first, so the
+/// two are initialized in the other order. The program returns 50 and the image would
+/// return 7, with GCC 13, GCC 14 and Clang.
 ///
 /// `slip verify` does not compare the order of start-up. Of the template it misses the
 /// failed deduction, one row that the run accepts by its outcome, because the call is the
-/// same. Of the function there is no record, and the image is `verified`.
-///
-/// Owner: the start-up order comparison (WP-631, second part). It is to refuse both
-/// images, and this test turns with it. A later front-end record of the candidates that
-/// a call's lookup found will show the lost candidate (WP-695), but not what the trial
-/// instantiated.
+/// same. Of the function there is no record, and it calls the image `verified`. The
+/// comparison of the emitted code sees the order (WP-713), and nothing is published. A
+/// later front-end record of the candidates that a call's lookup found will show the lost
+/// candidate (WP-695), but not what the trial instantiated.
 #[test]
-fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
+fn wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused() {
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
-    for (candidate, declaration, verdict, findings) in [
-        ("template", failing_deduction("K"), "verified_by_outcome", 1),
-        ("function", "int touch(const K<int> &);".to_owned(), "verified", 0),
+    for (candidate, declaration) in [
+        ("template", failing_deduction("K")),
+        ("function", "int touch(const K<int> &);".to_owned()),
     ] {
         let (source, dependency) = lost_attempt(
             "inline int n = 7;\ntemplate <class T> struct St { static int v; };\n\
@@ -339,19 +339,10 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
         for standard in ["c++17", "c++20", "c++23"] {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("start-up-{candidate}-{mode}-{standard}");
-                let (patch, report, summary, values) =
+                let (patch, _, summary, values) =
                     migrated_with(&gcc, &tag, standard, options, &source, &dependency);
-                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-                for line in ["namespace acme {", "static_assert(sizeof(touch(acme::Info{})) == 4"] {
-                    assert!(patch.contains(&format!("+{line}")), "{tag}: {line}: {patch}");
-                }
-                assert_eq!(values, [row(50), row(7)], "{tag}");
-                let units = get_field(&report, "migration_verdicts").and_then(Value::as_array);
-                let units: Vec<_> =
-                    units.unwrap().iter().map(|unit| get_str(unit, "verdict").unwrap()).collect();
-                assert_eq!(units, [verdict], "{tag}: {report:?}");
-                let found = get_field(&report, "findings").unwrap();
-                assert_eq!(get_u64(found, "total"), Some(findings), "{tag}: {report:?}");
+                refused(&tag, &summary, &patch, options, ORDER);
+                assert_eq!(values, [row(50), row(50)], "{tag}");
             }
         }
     }
