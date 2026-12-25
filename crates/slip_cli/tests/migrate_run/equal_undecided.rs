@@ -494,7 +494,9 @@ int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
 
 /// §5, KNOWN WRONG: the image calls another template, whose symbol reads as
 /// the same text (`_ZN4acme3canI1FciEEiT1_` for `_ZN4acme3canI1FciEEii`). Each
-/// side has one symbol of that text, and its name moves.
+/// side has one symbol of that text, and its name moves. The symbols do not
+/// settle it: where the two roots become one, a symbol of a right image has
+/// other abbreviations too (`_ZN6legacy1fEN4acme1XE`, `_ZN4acme1fENS_1XE`).
 #[test]
 fn known_wrong_wp794_another_template_of_the_same_text() {
     let header = "#pragma once

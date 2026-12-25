@@ -393,7 +393,7 @@ impl Second {
             let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
             let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
             let open = match covered {
-                Some(Ok(_)) if !basis.plan.closed_world => Some(
+                Some(Ok(_)) if !every_build_is_seen(basis) => Some(
                     "the plan is not of a closed world, and another build may use what no \
                      command here emits"
                         .to_owned(),
@@ -482,6 +482,15 @@ impl Second {
         dirs.extend(real_path(&path(&observer.command.directory)).ok());
         dirs
     }
+}
+
+/// Whether the commands of the run are all that will ever compile what it
+/// changes. Only then may this comparison accept what verify cannot decide:
+/// it does not see what no command emits (`spec/landed/migrate/WP-794.md`
+/// §6). The one place that asks. WP-710 answers it from the plan's world,
+/// which also wants no command left out and none unselected.
+fn every_build_is_seen(basis: &Basis<'_>) -> bool {
+    basis.plan.closed_world
 }
 
 impl Images {
