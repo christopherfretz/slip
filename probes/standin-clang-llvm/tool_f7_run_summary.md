@@ -9,7 +9,7 @@
 - **Stop:** stopped cleanly via `SIGTERM` during `jr=15` (`mr=6`, after `jr=14` completed); `killed 53 child process(es), returned 52 jobserver token(s)`; 0 orphans; job pool clean (`over=0, lost=0`).
 - **Resources:** wall `31:21.85` (`21:28:04` -> `21:59:26` ET), coordinator peak RSS `1,301,896 KB` (`1.24 GiB`), published: `nothing`.
 
-## 2. Per-Plan Table (Plans 1–6)
+## 2. Per-Plan Table (Plans 1–7)
 
 | Plan (`mr`) | Declared hash | Movers of 772 | Kept | Pins total | Pins by reason | Other stays (followers) | `unverifiable` / `inputs` |
 |---:|---|---:|---:|---:|---|---:|---|
@@ -19,7 +19,7 @@
 | 4 | `44e13c933934` | 686 (88.9%) | 86 | 48 | `binding`: 2, `diagnostic`: 2, `file`: 44 | 38 | 0 / 0 |
 | 5 | `e46681f092f0` | 685 (88.7%) | 87 | 49 | `binding`: 2, `diagnostic`: 3, `file`: 44 | 38 | 0 / 0 |
 | 6 | `ef17e1dfd8c7` | 680 (88.1%) | 92 | 54 | `binding`: 2, `diagnostic`: 3, `file`: 44, `refused_name`: 5 | 38 | 0 / 0 |
-| 7 | `7b994e53a4e1` | 679 (88.0%) | 93 | 0 | none | 93 | 0 / 0 |
+| 7 | `7b994e53a4e1` | 679 (88.0%) | 93 | *(stopped during `jr=15`)* | *(stopped before `site-ladders` written)* | — | — |
 
 - **Plan 1 (`mr=1`):** `clang::DiagnosticsEngine` is NOT on any stay list (`0` stays); `SRC/src/clang/include/clang/Basic/Diagnostic.h` line 45 (`namespace clang {`, bytes `1274..1279`) is **written** (`clang` -> `llvm`) across all 14 judgments; `TokenKinds.def` had **0** edited spans across all 14 judgments.
 
