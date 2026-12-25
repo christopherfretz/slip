@@ -3426,12 +3426,12 @@ mod wp630_kept_root;
 mod wp630_kiln_pin;
 #[path = "migrate_run/wp630_known_base.rs"]
 mod wp630_known_base;
-#[path = "migrate_run/wp802_macro_root.rs"]
-mod wp802_macro_root;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
 #[path = "migrate_run/wp734_block_class.rs"]
 mod wp734_block_class;
+#[path = "migrate_run/wp802_macro_root.rs"]
+mod wp802_macro_root;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
