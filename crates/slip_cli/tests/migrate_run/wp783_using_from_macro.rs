@@ -163,3 +163,44 @@ namespace acme { inline int z(int) { return 9; } }\ninline int z(long) { return 
     let main = "#include \"l.h\"\nusing namespace legacy;\nint main() { return z(1) + s(); }\n";
     refused("directive", main, &[("dep/d.h", dep), ("l.h", header)], 3);
 }
+
+const KEPT: &str =
+    "#include \"l.h\"\nusing namespace legacy;\nint main() { return old() + mv(); }\n";
+const KEPT_HEADER: &str = "#pragma once\n#include \"dep/d.h\"\n\
+                           namespace legacy { inline int mv() { return 1; } }\n";
+
+/// The dependency has a part of `legacy`, so `using namespace legacy;` is kept and one
+/// for `acme` is written beside it. The names found through them are the same entities
+/// after the move, and the image is published (WP-492).
+#[test]
+fn wp783_a_kept_directive_is_published() {
+    let dep = "#pragma once
+namespace legacy { inline int old() { return 4; } }\nnamespace acme { struct Z {}; }\n";
+    for standard in ["c++17", "c++23"] {
+        for mode in 0..MODES.len() {
+            let run =
+                migrate("kept", mode, standard, KEPT, &[("dep/d.h", dep), ("l.h", KEPT_HEADER)]);
+            let both = "+using namespace legacy; using namespace ::acme;\n";
+            assert!(run.patch.contains(both), "{mode} {standard}: {} {}", run.stop(), run.patch);
+            same_value(standard, &run.root, &run.summary, 5);
+        }
+    }
+}
+
+/// LIMIT, older than this package: the dependency opens `legacy` with nothing in it.
+/// That keeps the file with `using namespace legacy;` from moving.
+#[test]
+fn wp783_limit_an_empty_opening_of_the_dependency_stops_a_directive() {
+    let dep = "#pragma once\nnamespace legacy {}\nnamespace acme { struct Z {}; }\n";
+    let main = KEPT.replace("old() + ", "");
+    for standard in ["c++17", "c++23"] {
+        for mode in 0..MODES.len() {
+            let files = [("dep/d.h", dep), ("l.h", KEPT_HEADER)];
+            let run = migrate("opened", mode, standard, &main, &files);
+            assert_eq!(run.stop(), "base_verified", "{mode} {standard}: {:?}", run.summary);
+            assert_eq!(run.side("movers").len(), 0, "{mode} {standard}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{mode} {standard}: {}", run.patch);
+            same_value(standard, &run.root, &run.summary, 1);
+        }
+    }
+}
