@@ -210,21 +210,23 @@ fn wp474_ordinary_gate_withdraws_the_unverified_reader_after_rollback() {
 }
 
 /// Links `a.cpp` in `dir` with what it calls, and returns what `user` gives with
-/// clang 19 and with g++ 13.
-fn values(dir: &Path, standard: &str) -> [Option<i32>; 2] {
+/// clang 19 and with each of GCC 13 and 14 that the host has.
+fn values(dir: &Path, standard: &str) -> Vec<Option<i32>> {
     let main = "namespace legacy { int dep_anchor() { return 2; } \
                 namespace yaml { int stays_yaml() { return 4; } } }\n\
                 void log_call(const char *, int) {}\nint user();\nint main() { return user(); }\n";
     fs::write(dir.join("value.cpp"), main).unwrap();
-    let gcc = oracle::find_subject(&["g++-13"]).unwrap();
-    [oracle::oracle().link(), gcc.command()].map(|mut compiler| {
+    let gcc = super::wp630_known_base::both_gcc();
+    let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(|c| c.command()));
+    let value = |mut compiler: std::process::Command| {
         compiler.env("PATH", std::env::var_os("PATH").unwrap());
         compiler.arg(format!("-std={standard}")).arg("-w");
         compiler.args([dir.join("a.cpp"), dir.join("value.cpp")]);
         let output = compiler.arg("-o").arg(dir.join("value")).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         proc::program(dir.join("value")).status().unwrap().code()
-    })
+    };
+    compilers.map(value).collect()
 }
 
 /// The gate has nothing against the reader whose row is written: it is
@@ -265,7 +267,8 @@ fn wp802_a_reader_whose_arrow_has_its_row_is_published_after_a_rollback() {
         let image = fs::read_to_string(patched.join("a.cpp")).unwrap();
         assert!(image.contains("TRACE(acme::owned_fn())"), "{image}");
         for dir in [&src, &patched] {
-            assert_eq!(values(dir, standard), [Some(7); 2], "{standard}");
+            let values = values(dir, standard);
+            assert!(values.iter().all(|v| *v == Some(7)), "{standard}: {values:?}");
         }
     }
 }
