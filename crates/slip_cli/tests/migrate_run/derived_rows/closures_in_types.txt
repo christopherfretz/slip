@@ -78,7 +78,7 @@ namespace llvm::msys { namespace closure_member_23 { struct Dep { int v; }; cons
 constexpr int g(int) { return 7; }
 namespace llvm::sys { namespace closure_member_23 { struct D { decltype([] { return g(0); }) m; }; } }
 int main() { return llvm::sys::closure_member_23::D{}.m(); }
-//== closure_argument_23 c++23 7 - derived_changed llvm::sys::closure_argument_23::L::local(0)
+//== closure_argument_23 c++23 7 -/-/-+7 derived_changed llvm::sys::closure_argument_23::L::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace closure_argument_23 { struct Dep { int v; }; constexpr int g(int) { return 1; } } }
 //-- m.cpp
@@ -86,7 +86,7 @@ namespace llvm::msys { namespace closure_argument_23 { struct Dep { int v; }; co
 constexpr int g(int) { return 7; }
 namespace llvm::sys { namespace closure_argument_23 { template <class F> struct S { static int r() { return F{}(); } }; using L = S<decltype([] { return g(0); })>; } }
 int main() { return llvm::sys::closure_argument_23::L::r(); }
-//== closure_value_23 c++23 7 - derived_changed llvm::sys::closure_value_23::k()::local(0)
+//== closure_value_23 c++23 7 -/-/-+7 derived_changed llvm::sys::closure_value_23::k()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace closure_value_23 { struct Dep { int v; }; constexpr int g(int) { return 1; } } }
 //-- m.cpp
@@ -94,7 +94,7 @@ namespace llvm::msys { namespace closure_value_23 { struct Dep { int v; }; const
 constexpr int g(int) { return 7; }
 namespace llvm::sys { namespace closure_value_23 { template <auto F> int h() { return F(); } inline int k() { return h<[] { return g(0); }>(); } } }
 int main() { return llvm::sys::closure_value_23::k(); }
-//== closure_pointer_23 c++23 7 - derived_changed llvm::sys::closure_pointer_23::k()::local(0)
+//== closure_pointer_23 c++23 7 -/-/-+7 derived_changed llvm::sys::closure_pointer_23::k()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace closure_pointer_23 { struct Dep { int v; }; constexpr int g(int) { return 1; } } }
 //-- m.cpp
