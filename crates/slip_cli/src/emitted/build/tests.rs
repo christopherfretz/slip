@@ -211,7 +211,7 @@ impl Question {
         Self { source, own: scratch(&format!("question-{tag}-own")) }
     }
 
-    /// The answer by file names, or why there is none. The directory of the
+    /// The names of the files of ours that it reads, or why there is none. The directory of the
     /// command is the same before and after, and nothing is left in ours.
     fn asked(&self, compiler: &Compiler, words: &[&str]) -> (u64, Result<Vec<String>, String>) {
         let before = listing(&self.source);
@@ -220,8 +220,12 @@ impl Question {
         let (runs, said) = builder.asked(&command(&self.source, &argv), compiler);
         assert_eq!(listing(&self.source), before, "{}: {words:?}", compiler.version);
         assert_eq!(listing(&self.own), BTreeMap::new(), "{}: {words:?}", compiler.version);
-        let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
-        (runs, said.map(|files| files.into_iter().map(name).collect()))
+        // Without those of the system.
+        let name = |path: PathBuf| {
+            let name = path.starts_with(&*self.source).then(|| path.file_name());
+            name.map(|name| name.unwrap().to_str().unwrap().to_owned())
+        };
+        (runs, said.map(|files| files.into_iter().filter_map(name).collect()))
     }
 }
 

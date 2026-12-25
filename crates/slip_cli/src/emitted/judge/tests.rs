@@ -167,7 +167,7 @@ fn wp713_another_compiler_is_of_the_same_family() {
         ("/no/clang++-18", &[], &[]),
         ("/no/clang++", &[], &["clang"]),
         ("/no/g++-13", &["gcc 13"], &[]),
-        ("/no/x86_64-linux-gnu-g++-13.3", &[], &[]),
+        ("/no/x86_64-linux-gnu-g++-13.3", &["gcc 13"], &[]),
         ("/no/gcc-19", &["gcc 19"], &[]),
         ("/no/g++", &[], &["gcc 19", "gcc 13"]),
         ("/no/c++", &[], &["clang", "gcc 19", "gcc 13"]),
@@ -205,7 +205,7 @@ fn wp713_a_compile_that_takes_a_precompiled_header_is_refused() {
             let text = "namespace legacy { inline int f() { return 1; } }\n";
             let changed = write(&dir, "all.h", &format!("#pragma once\n{text}"));
             let kept = write(&dir, "kept.h", "#pragma once\ninline int k() { return 1; }\n");
-            let main = "#include PCH\n#include \"all.h\"\nint g() { return legacy::f(); }\n";
+            let main = "#include PCH\n#ifdef OWN\n#include \"all.h\"\n#endif\nint g() { return legacy::f(); }\n";
             let main = write(&dir, "a.cpp", main);
             for name in ["all.h", "kept.h"] {
                 fs::create_dir_all(dir.join("pch")).unwrap();
@@ -214,9 +214,9 @@ fn wp713_a_compile_that_takes_a_precompiled_header_is_refused() {
                 build.arg(dir.join(format!("pch/{name}.gch"))).arg(dir.join(name));
                 assert!(build.status().unwrap().success(), "{at}");
             }
-            let answer = |header: &str, value: u8| {
+            let answer = |header: &str, own: &str, value: u8| {
                 let define = format!("-DPCH=<{header}>");
-                let argv = [compiler, standard, "-O1", &define, "-Ipch", "-I.", "a.cpp"];
+                let argv = [compiler, standard, "-O1", &define, own, "-Ipch", "-I.", "a.cpp"];
                 let reader = observer(1, &dir, &argv);
                 let judge = Judge::new(
                     dir.join("run"),
@@ -242,15 +242,15 @@ fn wp713_a_compile_that_takes_a_precompiled_header_is_refused() {
                 said[&reader.id].clone()
             };
             for value in [1, 2] {
-                let said = answer("all.h", value);
+                let said = answer("all.h", "-UOWN", value);
                 let why = why(&said);
                 let begin = format!("the compile of the image did not read {}", changed.display());
                 assert!(why.starts_with(&begin), "{at}: {why}");
                 assert!(why.contains("precompiled header pch/all.h.gch instead"), "{at}: {why}");
             }
-            let same = answer("kept.h", 1);
+            let same = answer("kept.h", "-DOWN", 1);
             assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
-            let said = answer("kept.h", 2);
+            let said = answer("kept.h", "-DOWN", 2);
             assert!(why(&said).starts_with("the compiler emits something else"), "{at}: {said:?}");
         }
     }
