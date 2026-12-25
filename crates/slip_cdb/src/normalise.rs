@@ -363,13 +363,14 @@ fn linked(input: &str) -> bool {
             .is_some_and(|(_, version)| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
 
-/// §5 step 5: a command of the compiler `kind` that only links or archives.
-/// The first word of an archiver names its operation (`ar qc`).
+/// §5 step 5: a command of the compiler `kind`, with two `inputs` or more,
+/// that only links or archives. The first word of an archiver names its
+/// operation (`ar qc`).
 fn links(kind: &str, inputs: &[&str]) -> bool {
     let kind = kind.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
     let archiver = kind == "ar" || kind.ends_with("-ar");
     let files = if archiver && !linked(inputs[0]) { &inputs[1..] } else { inputs };
-    !files.is_empty() && files.iter().all(|input| linked(input))
+    files.iter().all(|input| linked(input))
 }
 
 fn exclude(reason: Reason, detail: String) -> Exclusion {
