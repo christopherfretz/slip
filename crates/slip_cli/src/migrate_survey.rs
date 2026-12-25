@@ -31,6 +31,7 @@ use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_c
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
+use crate::skipped_includes::closed_world_holds;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards, MapGateError, Memo, Stale};
 
@@ -116,6 +117,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let mut fold_opts =
         FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
+    fold_opts.closed_world = closed_world_holds(&plan, selected.len());
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 
