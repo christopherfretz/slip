@@ -260,7 +260,10 @@ fn wp794_records_only_leaves_undecided_rows_refused() {
             let case = array(name);
             let ran = case.run(&clang(), "c++23", &[mode, "--closed-world", "--records-only"]);
             assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
-            assert_eq!(counted(&ran, WHOSE), [Some(1), Some(0), Some(0), Some(0)], "{}", ran.at);
+            // The engine goes on: `g` stays, and the image after that changes no file.
+            let open = u64::from(mode == LADDERS);
+            let counts = [Some(open), Some(1 - open), Some(0), Some(0)];
+            assert_eq!(counted(&ran, WHOSE), counts, "{}", ran.at);
         }
     }
     let ran = array("other").run(&clang(), "c++23", &[ENGINE, "--closed-world"]);

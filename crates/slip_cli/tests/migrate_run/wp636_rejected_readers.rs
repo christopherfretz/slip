@@ -13,6 +13,16 @@ fn run(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32
     within("40", tag, standard, main, extra, value)
 }
 
+/// The same in the closed world.
+fn run_closed(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32) -> Run {
+    let tag = format!("wp636-readers-{tag}-{standard}-closed");
+    let flags = [&*format!("-std={standard}")];
+    let options = ["--judged-control", "--closed-world"];
+    let run = migrate_limited("40", &flags, &tag, main, extra, "", &options);
+    same_value(standard, &run.root, &run.summary, value);
+    run
+}
+
 fn within(
     budget: &str,
     tag: &str,
@@ -100,7 +110,8 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
     let apart = m("int h(...) { return 50; }\n", "h");
     let twin = m("", "legacy::h");
     let first = ["a.cpp: unverified: Indeterminate"];
-    let kept = "unsupported local/closure-owner: all that a.cpp reads: legacy::h(int)";
+    let kept = "unsupported local/closure-owner; the plan is not of a closed world, and another \
+                build may use what no command here emits: all that a.cpp reads: legacy::h(int)";
     let rest = "finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h(...)";
     let gcc = gcc("the image that has the overloads apart");
     for standard in ["c++20", "c++23"] {
@@ -109,6 +120,14 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             ("twin", &twin, a(""), "refusal_free", &[kept]),
             ("asm", &twin, a("asm(\".globl unused_label\");\n"), "rejected", &[kept]),
         ] {
+            let closed =
+                run_closed(&format!("unchanged-{name}"), standard, main, &[("a.cpp", &a)], 7);
+            eprintln!(
+                "PROBE {name} {standard} {} {:?} movers {}",
+                closed.stop(),
+                causes(&closed.root, &closed.summary),
+                closed.side("movers").len()
+            );
             let run = run(&format!("unchanged-{name}"), standard, main, &[("a.cpp", &a)], 7);
             let control = control(&run.summary);
             let overruled: Vec<_> =

@@ -63,6 +63,28 @@ impl Said {
             accepted.filter(by_compiler).count(),
         ]
     }
+
+    /// The same for the summary, with the readers that nothing accepts, and as
+    /// a line of the output. There the readers that the records accept, those
+    /// of the compiler and the refused ones add up to all.
+    fn whose(&self) -> ([(&'static str, usize); 5], String) {
+        let [decided, accepted_undecided, by_compiler] = self.accepted();
+        let own = accepted_undecided - by_compiler;
+        let refused = self.readers - decided - accepted_undecided;
+        let line = format!(
+            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison; {refused} refused",
+            self.readers,
+            decided + own,
+        );
+        let counts = [
+            ("undecided", self.undecided.len()),
+            ("decided_by_records", decided),
+            ("accepted_undecided", accepted_undecided),
+            ("decided_by_compiler", by_compiler),
+            ("refused", refused),
+        ];
+        (counts, line)
+    }
 }
 
 /// A reader that only equal undecided rows speak against (WP-794).
@@ -763,28 +785,16 @@ impl Images {
         if records_only {
             return self.records(image);
         }
-        let Some(counts) = image.and_then(|image| self.counts(image)) else {
+        let said = image.and_then(|image| Some((self.counts(image)?, self.said.get(&image)?)));
+        let Some((counts, said)) = said else {
             return (Value::Null, None);
         };
         let [readers, compared, unread, unaccepted, missing] = counts.map(|(_, n)| n);
+        let (more, whose) = said.whose();
         let line = format!(
-            "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
+            "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled\n{whose}"
         );
-        let undecided = image.into_iter().flat_map(|image| self.undecided(image)).count();
-        let said = image.and_then(|image| self.said.get(&image));
-        let [decided, accepted_undecided, accepted] = said.map_or([0; 3], Said::accepted);
-        let more = [
-            ("undecided", undecided),
-            ("decided_by_records", decided),
-            ("accepted_undecided", accepted_undecided),
-            ("decided_by_compiler", accepted),
-        ];
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
-        let line = if accepted == 0 {
-            line
-        } else {
-            format!("{line}; it decides {accepted} that verify cannot decide")
-        };
         (json_obj(fields.collect()), (unread < readers).then_some(line))
     }
 
@@ -794,20 +804,11 @@ impl Images {
         let Some(said) = image.and_then(|image| self.said.get(&image)) else {
             return (Value::Null, Some(off.to_owned()));
         };
-        let (readers, undecided) = (said.readers, said.undecided.len());
-        let [decided, accepted_undecided, _] = said.accepted();
-        let counts = [
-            ("readers", readers),
-            ("not_accepted_by_verify", readers - said.asked.len()),
-            ("undecided", undecided),
-            ("decided_by_records", decided),
-            ("accepted_undecided", accepted_undecided),
-            ("decided_by_compiler", 0),
-        ];
-        let line = format!(
-            "{off}; the records decide {decided} of {readers} reader(s) and leave {undecided} open"
-        );
-        (json_obj(counts.map(|(name, n)| (name, json_u64(n as u64))).into()), Some(line))
+        let (more, whose) = said.whose();
+        let refused = said.readers - said.asked.len();
+        let counts = [("readers", said.readers), ("not_accepted_by_verify", refused)];
+        let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
+        (json_obj(fields.collect()), Some(format!("{off}\n{whose}")))
     }
 
     /// What the comparison said of `image`, for the summary.
@@ -970,7 +971,8 @@ pub(super) mod tests {
             assert!(lines.iter().all(|line| line.contains("so no option releases them")));
             let (counts, line) = images.readers(Some(image), false);
             assert_eq!(counts.get("accepted_undecided"), Some(&json_u64(1)));
-            assert!(line.unwrap().ends_with("; it decides 1 that verify cannot decide"));
+            let whose = "\n1 reader(s): 0 decided by the records, 0 of them although a row stayed undecided; 1 accepted by the compiled comparison; 0 refused";
+            assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
         }
     }
 
@@ -1011,6 +1013,42 @@ pub(super) mod tests {
         images.add(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
         assert_eq!(images.not_compiled(image), ["NOT COMPILED: 2 commands, /no/c++"]);
         assert!(images.not_compiled(Digest([8; 32])).is_empty());
+    }
+
+    /// §7: every reader is accepted on somebody's word or refused, and the
+    /// numbers add up, of the summary as of the sentence.
+    #[test]
+    fn wp794_the_words_that_readers_are_accepted_on_add_up() {
+        let image = Digest([9; 32]);
+        let id = |n| Digest([n; 32]);
+        let mut images = Images::default();
+        // Verify accepts 1 to 4, of which 2 and 3 have an undecided row and the
+        // compiler refuses 3. It cannot decide 5 and 6, and refuses 7.
+        decide(&mut images, image, id(5), same(1, None));
+        decide(&mut images, image, id(6), said("no"));
+        images.add(image, 7, (1..=4).map(id), [(id(3), said("no"))].into());
+        let readers = images.said.get_mut(&image).unwrap();
+        readers.with_undecided_rows = [2, 3, 5, 6].map(id).into();
+        let (counts, line) = images.readers(Some(image), false);
+        let names = [
+            "decided_by_records",
+            "accepted_undecided",
+            "decided_by_compiler",
+            "refused",
+            "readers",
+        ];
+        let [decided, undecided, by_compiler, refused, all] =
+            names.map(|name| counts.get(name).and_then(Value::as_u64).unwrap());
+        assert_eq!([decided, undecided, by_compiler, refused, all], [2, 2, 1, 3, 7]);
+        assert_eq!(decided + undecided + refused, all);
+        let whose = "\n7 reader(s): 3 decided by the records, 1 of them although a row stayed undecided; 1 accepted by the compiled comparison; 3 refused";
+        assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
+        // With `--records-only` no reader is the compiler's.
+        images.said.get_mut(&image).unwrap().undecided.get_mut(&id(5)).unwrap().open =
+            Some("off".into());
+        let (_, line) = images.readers(Some(image), true);
+        let whose = "7 reader(s): 3 decided by the records, 1 of them although a row stayed undecided; 0 accepted by the compiled comparison; 4 refused";
+        assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
     }
 
     /// WP-713 §9: every reader of the run is in one part, also one that was
