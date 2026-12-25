@@ -392,7 +392,7 @@ pub(super) fn compare(
     }
     let marked = |plain, of_image| marked(plain, &verbose(of_image)?);
     match marked(source, false).and_then(|p| Ok(p.zip(marked(image, true)?))) {
-        Ok(Some((p, q))) => return compare::compared(&p, &q, moved, demangle),
+        Ok(Some((p, q))) => return compare::compared(&p, &q, moved, true, demangle),
         Ok(None) => {}
         Err(unread) => {
             if let Verdict::Differs { why, .. } = &mut found.verdict {

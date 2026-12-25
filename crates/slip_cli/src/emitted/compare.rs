@@ -129,10 +129,15 @@ fn number_differences(a: &str, b: &str) -> Option<Vec<(u64, u64)>> {
 struct Rest {
     strings: Vec<Pair>,
     numbers: Vec<Numbers>,
-    slots: Exchanged,
+    /// `None` for texts that `slots` did not mark.
+    slots: Option<Exchanged>,
 }
 
 impl Rest {
+    fn of(marked: bool) -> Self {
+        Self { slots: marked.then(Exchanged::default), ..Self::default() }
+    }
+
     /// `false`: something else differs.
     fn add(&mut self, a: &[Part], b: &[Part]) -> bool {
         a.len() == b.len()
@@ -144,7 +149,7 @@ impl Rest {
     }
 
     fn line(&mut self, a: &str, b: &str) -> bool {
-        match self.slots.lines(a, b) {
+        match self.slots.as_mut().and_then(|slots| slots.lines(a, b)) {
             Some((a, b)) => self.unmarked(&a, &b),
             None => self.unmarked(a, b),
         }
@@ -255,18 +260,20 @@ pub(crate) fn compare(
     moved: &Moved,
     demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
 ) -> Result<Comparison, String> {
-    let mut found = compared(source, image, moved, demangle)?;
+    let mut found = compared(source, image, moved, false, demangle)?;
     if let Some(why) = asm::marked(source, image) {
         found.verdict = Verdict::NoAnswer { first: "(characters)".to_owned(), why };
     }
     Ok(found)
 }
 
-/// The same for texts that may have marks.
+/// The same for texts that `slots` may have marked. Only if it did are the
+/// marks read.
 pub(super) fn compared(
     source: &str,
     image: &str,
     moved: &Moved,
+    marked: bool,
     mut demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
 ) -> Result<Comparison, String> {
     let before = Demangled::of(source, &mut demangle)?;
@@ -330,9 +337,9 @@ pub(super) fn compared(
         let why = "two entities of the source have this name in the image".to_owned();
         let movers = moved.named(&first);
         out.verdict = Verdict::Differs { first, why, movers };
-    } else if let Some((first, why)) = differs(&p, &q, moved, &mut out) {
+    } else if let Some((first, why)) = differs(&p, &q, moved, marked, &mut out) {
         let mut movers = moved.named(&first);
-        movers.extend(differing(&p, &q).into_iter().flat_map(|name| moved.named(name)));
+        movers.extend(differing(&p, &q, marked).into_iter().flat_map(|name| moved.named(name)));
         out.verdict = Verdict::Differs { first, why, movers };
     } else if !out.unexplained.is_empty() {
         out.verdict = Verdict::Strings;
@@ -404,13 +411,13 @@ fn lengths(
 
 /// The names of all entities that differ by more than texts and their
 /// lengths.
-fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
+fn differing<'a>(p: &'a Emitted, q: &'a Emitted, marked: bool) -> BTreeSet<&'a str> {
     let (mut names, mut rests) = (BTreeSet::new(), BTreeMap::new());
     let mut slots = Vec::new();
     for (entity, a, b) in entities(p, q) {
-        let mut rest = Rest::default();
+        let mut rest = Rest::of(marked);
         let same = a.zip(b).is_some_and(|(a, b)| rest.add(a, b));
-        slots.push((entity, std::mem::take(&mut rest.slots)));
+        slots.extend(rest.slots.take().map(|slots| (entity, slots)));
         if same {
             rests.insert(entity, rest);
         } else {
@@ -428,21 +435,22 @@ fn differs(
     p: &Emitted,
     q: &Emitted,
     moved: &Moved,
+    marked: bool,
     out: &mut Comparison,
 ) -> Option<(String, String)> {
     let mut rests: BTreeMap<&str, Rest> = BTreeMap::new();
     let mut slots = Vec::new();
     for (entity, a, b) in entities(p, q) {
-        let mut rest = Rest::default();
+        let mut rest = Rest::of(marked);
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }
-        slots.push((entity, std::mem::take(&mut rest.slots)));
+        slots.extend(rest.slots.take().map(|slots| (entity, slots)));
         if !rest.strings.is_empty() || !rest.numbers.is_empty() {
             rests.insert(entity, rest);
         }
     }
-    let mut start_up = Rest::default();
+    let mut start_up = Rest::of(marked);
     if !start_up.add(&p.start_up, &q.start_up) || !start_up.numbers.is_empty() {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));

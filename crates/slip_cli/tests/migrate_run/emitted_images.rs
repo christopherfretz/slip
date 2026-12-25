@@ -1086,3 +1086,46 @@ int main() {
         }
     }
 }
+
+/// §3: `at` is the element 7 of `row` in the source and the element 50, a zero,
+/// in the image. The character of the stack slots in the label of `row` hid it,
+/// and the image was published. The right twin has one text for both.
+#[test]
+fn wp713_a_label_with_a_mark_hides_no_difference() {
+    let main = format!(
+        "{WHICH}{}",
+        r#"struct Row { int of[60]; };
+extern Row row asm("\"MARKrow\"");
+Row row = {{0, 0, 0, 0, 0, 0, 0, 7}};
+int f() {
+  struct legacy::S *p = nullptr;
+  static int *const volatile at = row.of + sizeof(which(p));
+  return *at;
+}
+int main() { return f(); }
+"#
+    );
+    for compiler in gccs("a mark in a label") {
+        for (mark, said) in
+            [("", SAID), ("\\1", "U+0001"), ("\\2", "U+0002"), ("\\3", "U+0003"), ("\\4", "U+0004")]
+        {
+            let main = main.replace("MARK", mark);
+            for (image, dep) in [("wrong", OTHER), ("right", "")] {
+                let tag = &format!("mark{}-{image}", mark.replace('\\', ""));
+                let program = Program { tag, dep, main: &main };
+                if image == "wrong" {
+                    // KNOWN WRONG: a run without ladders has no comparison.
+                    program.run(&compiler, "c++20", "").published(&compiler, "c++20", [7, 0]);
+                }
+                for mode in LADDERS {
+                    let ran = program.run(&compiler, "c++20", mode);
+                    if image == "wrong" {
+                        ran.refused_for(said);
+                    } else {
+                        ran.published(&compiler, "c++20", [7, 7]);
+                    }
+                }
+            }
+        }
+    }
+}

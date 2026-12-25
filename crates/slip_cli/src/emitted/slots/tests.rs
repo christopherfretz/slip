@@ -383,6 +383,23 @@ fn wp713_names_come_from_the_compiler_only() {
     assert_eq!(marked(&plain, &source), marked(&plain, &verbose));
 }
 
+/// §3: the marks of a slot are read only in a text that got them here. In any
+/// other one they are characters like all others and hide nothing.
+#[test]
+fn wp713_marks_that_the_text_had_before_are_not_read() {
+    let text = |at: u32| format!("at:\n\t.quad\t8\u{3}0,0,0\u{4}+{at}\n");
+    let moved = Moved::new("legacy", "acme", std::iter::empty());
+    let read = |names: &[&str]| Ok(names.iter().map(|n| (*n).to_owned()).collect());
+    let found = |marked: bool, a: &str, b: &str| {
+        compare::compared(a, b, &moved, marked, read).unwrap().verdict
+    };
+    assert_eq!(found(false, &text(28), &text(28)), Verdict::Equal);
+    // Another place of the same slot, which only marks explain.
+    let other = text(28).replace('8', "9").replace("29", "28");
+    assert_eq!(found(true, &text(28), &other), Verdict::Equal);
+    assert!(matches!(found(false, &text(28), &other), Verdict::Differs { .. }));
+}
+
 /// §3 with g++ itself. On `AArch64` it names the slots in other operands,
 /// which are not read.
 #[cfg(target_arch = "x86_64")]
