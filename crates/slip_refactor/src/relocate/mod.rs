@@ -1078,6 +1078,8 @@ pub(super) fn friend_ties(
         }
         let written_target = ast.decls.friend_target(d);
         let written_member = written_friend_member(unit, d, class, written_target);
+        // This line is itself a declaration under `--from`, where the class is. So its
+        // entity has a side, and the question that `tie_to` asks is answered.
         if let Some((member, definition)) = written_member {
             let member = ast.described_template(member).unwrap_or(member);
             let member_ent = holder::unit_or_closure(ast, keys, &mut holders, member);
@@ -1125,9 +1127,11 @@ pub(super) fn friend_ties(
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
-            // Only a unit under `--from` has a side that the class can share. Any
-            // other one never moves, and no members row lists it.
-            if !ns_cache.under_from(ast, friend_ent) {
+            // Only a unit with a declaration under `--from` has a side that the class
+            // can share. Any other one never moves, and no members row lists it. One
+            // C function has declarations in more than one namespace.
+            let mut declarations = ast.redecls_of(ast.entity_key(friend_ent));
+            if !declarations.any(|d| ns_cache.under_from(ast, d)) {
                 return;
             }
             record_friend_unit(

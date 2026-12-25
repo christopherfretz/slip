@@ -131,14 +131,25 @@ fn ends(p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
 fn ends_at(standards: &[&str], p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
     let files = files(p, body);
     let files: Vec<_> = files.iter().map(|(path, text)| (*path, &**text)).collect();
-    let held = if body.is_empty() { "moves" } else { "stays" };
+    let tag = format!("{}-{}", p.name, if body.is_empty() { "moves" } else { "stays" });
+    run_all(standards, &tag, &main_of(p), &files, ends, value)
+}
+
+fn run_all(
+    standards: &[&str],
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    ends: [&str; 2],
+    value: i32,
+) -> Vec<Run> {
     let mut runs = Vec::new();
     for &standard in standards {
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
-            let at = format!("wp791-{}-{held}-{mode}-{standard}", p.name);
+            let at = format!("wp791-{tag}-{mode}-{standard}");
             let options = ["--closed-world", option];
             let flags = [&*format!("-std={standard}")];
-            let run = migrate_limited(rounds, &flags, &at, &main_of(p), &files, "", &options);
+            let run = migrate_limited(rounds, &flags, &at, main, files, "", &options);
             assert_eq!(run.stop(), end, "{at}: {}\n{:?}", run.patch, run.summary);
             same_value(standard, &run.root, &run.summary, value);
             runs.push(run);
@@ -147,9 +158,9 @@ fn ends_at(standards: &[&str], p: &Program, body: &str, ends: [&str; 2], value: 
     runs
 }
 
-/// The namespace that `what` is written in, in the header that [`same_value`] built.
-fn home(run: &Run, what: &str) -> String {
-    let text = fs::read_to_string(run.root.join("image/a.h")).unwrap();
+/// The namespace that `what` is written in, in the file that [`same_value`] built.
+fn home(run: &Run, file: &str, what: &str) -> String {
+    let text = fs::read_to_string(run.root.join("image").join(file)).unwrap();
     let before = &text[..text.find(what).unwrap()];
     let (_, opened) = before.rsplit_once("namespace ").unwrap();
     opened.split(' ').next().unwrap().to_owned()
@@ -160,7 +171,7 @@ fn home(run: &Run, what: &str) -> String {
 fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
         for run in ends_at(&["c++17", "c++20", "c++23"], p, STAYS, PUBLISHED, 12) {
-            assert_eq!(home(&run, p.head), "legacy", "{}: {}", p.name, run.patch);
+            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}: {}", p.name, run.patch);
         }
     }
 }
@@ -170,7 +181,7 @@ fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
 fn wp791_a_class_moves_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
         for run in ends(p, MOVES, PUBLISHED, 12) {
-            assert_eq!(home(&run, p.head), "acme", "{}: {}", p.name, run.patch);
+            assert_eq!(home(&run, "a.h", p.head), "acme", "{}: {}", p.name, run.patch);
         }
     }
 }
@@ -238,7 +249,7 @@ fn wp791_a_friend_class_line_still_ties_the_class_that_it_declares() {
     };
     for body in [STAYS, MOVES] {
         for run in ends(&p, body, PUBLISHED, 22) {
-            assert_eq!(home(&run, p.head), "legacy", "{}", run.patch);
+            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}", run.patch);
         }
     }
 }
@@ -257,7 +268,44 @@ fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
     };
     for body in [STAYS, MOVES] {
         for run in ends(&p, body, PUBLISHED, 12) {
-            assert_eq!(home(&run, p.head), "legacy", "{}", run.patch);
+            assert_eq!(home(&run, "a.h", p.head), "legacy", "{}", run.patch);
+        }
+    }
+}
+
+/// One C function has declarations in more than one scope, and the friend
+/// declares it once more. One of them is under `--from`, so the function has a
+/// side: the class stays with it, and `Other` moves. The answer may not depend
+/// on which declaration comes first.
+///
+/// Without the tie the function moves alone. Clang takes the friend of the old
+/// class for the function of the new namespace, and the value is the same. GCC
+/// does not: `'int legacy::A::v' is private within this context`. So the image
+/// is wrong under GCC, and verify accepts it. A comparison that compiles the
+/// image with the compiler of the database (WP-713) would refuse it there.
+#[test]
+fn wp791_a_c_function_with_a_name_in_two_scopes_still_holds_the_class() {
+    let here = "namespace legacy { extern \"C\" int cf(int); }\n";
+    let file = "extern \"C\" int cf(int);\n";
+    let third = "namespace third { extern \"C\" int cf(int); }\n";
+    let main = "#include \"dep/shape.h\"
+namespace legacy { class A { friend int cf(int); int v = 7; }; }
+namespace legacy { extern \"C\" int cf(int) { return A{}.v; } }
+namespace legacy { struct Other { int v = 7; }; }
+int other() { return legacy::Other{}.v; }
+int main() { return sizeof(legacy::A) ? legacy::cf(7) : 0; }\n";
+    for (tag, dep) in [
+        ("c-file", format!("{file}{here}")),
+        ("c-third", format!("{third}{here}")),
+        ("c-file-after", format!("{here}{file}")),
+    ] {
+        let files = [("dep/shape.h", &*dep)];
+        for run in run_all(&["c++17", "c++20", "c++23"], tag, main, &files, PUBLISHED, 7) {
+            for (what, side) in
+                [("class A", "legacy"), ("int cf(int) {", "legacy"), ("struct Other", "acme")]
+            {
+                assert_eq!(home(&run, "m.cpp", what), side, "{tag}: {}", run.patch);
+            }
         }
     }
 }
@@ -276,8 +324,8 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
     };
     for (body, side) in [(STAYS, "legacy"), (MOVES, "acme")] {
         for run in ends(&p, body, PUBLISHED, 12) {
-            assert_eq!(home(&run, p.head), side, "{}", run.patch);
-            assert_eq!(home(&run, "struct Mine"), side, "{}", run.patch);
+            assert_eq!(home(&run, "a.h", p.head), side, "{}", run.patch);
+            assert_eq!(home(&run, "a.h", "struct Mine"), side, "{}", run.patch);
         }
     }
 }
