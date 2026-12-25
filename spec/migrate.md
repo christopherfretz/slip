@@ -3003,7 +3003,10 @@ not recorded of it does not matter, for all of it is new. The row names either
 `recorded_part_differs`, apart from the changed kinds, because what changed is
 not known by name. The relaxed comparison of step 2r is no way out of it: it
 accepts a changed string (`strings_changed`), and beside an unrecorded part
-nothing else speaks for the reader.
+nothing else speaks for the reader. For 48 wrong programs of the tests this is
+the only reason that refuses them
+(`wrong_programs_that_only_the_recorded_part_refuses`): a change that lets it
+pass has to show that they are still refused.
 
 Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
 only that something was not recorded. They are report evidence and do not

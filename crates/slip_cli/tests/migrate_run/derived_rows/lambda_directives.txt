@@ -5,6 +5,7 @@ after the move, and `z` in its twin, which then means the same.
 A `_same_` twin moves, with a directive as with a using-declaration: what the
 directive names has a digest for each key of the merged namespace (WP-785). In
 a `control_` program the header has its part elsewhere, and it moves.
+The values of `open_requires_` are those of clang++ (`what_gcc_makes_of_a_lambda_in_a_type`).
 No owned file here may open the destination: a directive for a nested moved
 namespace then stops the whole ordinary run (`unattributed_spelling`), as it
 did before WP-611.
@@ -44,7 +45,7 @@ namespace llvm::sys { namespace open_declaration_same_23 { constexpr int k(int) 
 using L = decltype([] { using llvm::sys::open_declaration_same_23::k; return k('a'); });
 int g() { return L{}(); }
 int main() { return g(); }
-//== open_argument_other_20 c++20 7 - changed g()::<using_directive 0>
+//== open_argument_other_20 c++20 7 - derived_changed g()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_argument_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -64,7 +65,7 @@ constexpr int k(int) { return 7; }
 template<class F> struct Z { int v = F{}(); };
 int g() { return Z<decltype([] { using namespace llvm::sys::open_argument_same_20; return k('a'); })>().v; }
 int main() { return g(); }
-//== open_argument_other_23 c++23 7 - changed g()::<using_directive 0>
+//== open_argument_other_23 c++23 7 - derived_changed g()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_argument_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -84,7 +85,7 @@ constexpr int k(int) { return 7; }
 template<class F> struct Z { int v = F{}(); };
 int g() { return Z<decltype([] { using namespace llvm::sys::open_argument_same_23; return k('a'); })>().v; }
 int main() { return g(); }
-//== open_initialised_other_20 c++20 7 - changed S::m::<using_directive 0>
+//== open_initialised_other_20 c++20 7 - derived_changed S::m::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_initialised_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -104,7 +105,7 @@ constexpr int k(int) { return 7; }
 struct S { decltype([] { using namespace llvm::sys::open_initialised_same_20; return k('a'); }) m = {}; };
 int g() { return S().m(); }
 int main() { return g(); }
-//== open_initialised_other_23 c++23 7 - changed S::m::<using_directive 0>
+//== open_initialised_other_23 c++23 7 - derived_changed S::m::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_initialised_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -200,7 +201,7 @@ namespace llvm::sys { namespace open_requires_same_23 { inline int other() { ret
 constexpr int k(int) { return 7; }
 int g() { return requires { requires decltype([] { using namespace llvm::sys::open_requires_same_23; return k('a'); }){}() == 7; } ? 7 : 50; }
 int main() { return g(); }
-//== open_return_other_20 c++20 7 - changed r()::<using_directive 0>
+//== open_return_other_20 c++20 7 - derived_changed r()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_return_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -220,7 +221,7 @@ constexpr int k(int) { return 7; }
 inline decltype([] { using namespace llvm::sys::open_return_same_20; return k('a'); }) r() { return {}; }
 int g() { return r()(); }
 int main() { return g(); }
-//== open_return_other_23 c++23 7 - changed r()::<using_directive 0>
+//== open_return_other_23 c++23 7 - derived_changed r()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace open_return_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -240,7 +241,7 @@ constexpr int k(int) { return 7; }
 inline decltype([] { using namespace llvm::sys::open_return_same_23; return k('a'); }) r() { return {}; }
 int g() { return r()(); }
 int main() { return g(); }
-//== open_alias_template_other_20 c++20 7 - changed L::<using_directive 0>
+//== open_alias_template_other_20 c++20 7 - recorded_part_differs L
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -250,7 +251,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_20; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_alias_template_same_20 c++20 7 7
+//== open_alias_template_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -260,7 +261,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_same_20; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_alias_template_other_23 c++23 7 - changed L::<using_directive 0>
+//== open_alias_template_other_23 c++23 7 - recorded_part_differs L
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -270,7 +271,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_23; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_alias_template_same_23 c++23 7 7
+//== open_alias_template_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -280,7 +281,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_same_23; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_base_other_20 c++20 7 - changed D::<using_directive 0>
+//== open_base_other_20 c++20 7 - recorded_part_differs D
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -290,7 +291,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_20; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_base_same_20 c++20 7 7
+//== open_base_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -300,7 +301,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_same_20; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_base_other_23 c++23 7 - changed D::<using_directive 0>
+//== open_base_other_23 c++23 7 - recorded_part_differs D
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -310,7 +311,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_23; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_base_same_23 c++23 7 7
+//== open_base_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -320,7 +321,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_same_23; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_constraint_other_20 c++20 7 - changed template <class> requires (decltype(...){}() == 7) int r(type-parameter-0-0)::<using_directive 0>
+//== open_constraint_other_20 c++20 7 - recorded_part_differs g()
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -331,7 +332,7 @@ template<class T> requires (decltype([] { using namespace llvm::sys::open_constr
 template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
-//== open_constraint_same_20 c++20 7 7
+//== open_constraint_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -342,7 +343,7 @@ template<class T> requires (decltype([] { using namespace llvm::sys::open_constr
 template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
-//== open_constraint_other_23 c++23 7 - changed template <class> requires (decltype(...){}() == 7) int r(type-parameter-0-0)::<using_directive 0>
+//== open_constraint_other_23 c++23 7 - recorded_part_differs g()
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
 //-- m.cpp
@@ -353,7 +354,7 @@ template<class T> requires (decltype([] { using namespace llvm::sys::open_constr
 template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
-//== open_constraint_same_23 c++23 7 7
+//== open_constraint_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp

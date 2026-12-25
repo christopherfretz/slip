@@ -3,7 +3,7 @@
 # and the files that are published in the end, by name.
 added 7 argument_variable_same_23.cpp constructor_array_same_23.cpp constructor_inline_same_23.cpp constructor_static_same_23.cpp constructor_thread_local_same_23.cpp constructor_variable_same_23.cpp member_variable_same_23.cpp
 argument 2 decl_same_23_m.cpp member_same_23_m.cpp
-bounds 26 alias_directive_before_same_23_m.cpp argument_directive_before_same_23_m.cpp initialised_directive_before_same_23_m.cpp nested_directive_before_same_23_m.cpp nested_using_before_same_23_m.cpp return_directive_before_same_23_m.cpp
+bounds 16 alias_directive_before_same_23_m.cpp argument_directive_before_same_23_m.cpp control_bounds.cpp initialised_directive_before_same_23_m.cpp nested_directive_before_same_23_m.cpp nested_using_before_same_23_m.cpp return_directive_before_same_23_m.cpp
 c-linkage 6
 class-template 4 control_class_dependent_20_m.cpp control_class_dependent_23_m.cpp control_class_member_20_m.cpp control_class_member_23_m.cpp
 closures 7 closure_argument_23_m.cpp closure_pointer_23_m.cpp closure_value_23_m.cpp control_closures_in_types.cpp
@@ -40,5 +40,6 @@ places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_
 recorded 34 control_recorded.cpp
 statement 22 control_plain_23.cpp
 strings 5 plain_alias_23_m.cpp plain_decltype_23_m.cpp plain_trailing_23_m.cpp plain_variable_23_m.cpp
-same-defaulted 0
-same-directives 0
+same-defaulted 6 alias_in_class_same_23_m.cpp alias_local_same_23_m.cpp alias_same_23_m.cpp control_alias_23_m.cpp field_same_23_m.cpp nested_alias_same_23_m.cpp nested_field_same_23_m.cpp return_type_same_23_m.cpp static_field_same_23_m.cpp type_argument_alias_same_23_m.cpp type_argument_same_23_m.cpp value_argument_same_23_m.cpp variable_local_same_23_m.cpp variable_same_23_m.cpp
+same-directives 3 control_argument_23_m.cpp open_argument_same_23_m.cpp open_declaration_same_23_m.cpp open_initialised_same_23_m.cpp open_noexcept_same_23_m.cpp open_requires_same_23_m.cpp open_return_same_23_m.cpp
+wrong-bounds 10 control_bounds.cpp

@@ -40,12 +40,14 @@
 //! program that is there at several standards the line of C++23 is compared,
 //! and the ends that its other lines have for these two modes are not.
 
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use slip_model::Shard;
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
+use slip_verify::run::migration::RECORDED_PART_DIFFERS;
 
 use super::*;
 
@@ -843,25 +845,54 @@ fn is_same(p: &Program<'_>) -> bool {
 
 /// The same programs without the better match. A dependency opens the
 /// destination already, and what the directive names has a digest for each key
-/// of the merged namespace (WP-785).
+/// of the merged namespace (WP-785). Where what holds the lambda has no
+/// decided digest in either image, site ladders and the engine hold the reader,
+/// as they do where the dependency's part is elsewhere.
 #[test]
 fn a_right_directive_into_an_opened_namespace_moves() {
-    check_some("same-directives", LAMBDA_DIRECTIVES, is_same, moved);
-    check_some("same-defaulted", DEFAULTED_IN_TYPES, is_same, moved);
+    check_some("same-directives", LAMBDA_DIRECTIVES, is_same, passed);
 }
 
-/// The array bound beside the directive is a constant in one image only, so the
-/// lambda's own row is incomplete and rejects nothing. The row of what the
-/// directive names does.
 #[test]
-fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
-    let fixture = include_str!("derived_rows/directives_beside_bounds.txt");
-    check("bounds", fixture, |p| {
-        let unpublished = |after: &After| matches!(after, After::Kept | After::Held);
-        if p.name.contains("_same_") {
-            return passed(p);
+fn a_right_directive_beside_a_defaulted_comparison_moves() {
+    check_some("same-defaulted", DEFAULTED_IN_TYPES, is_same, passed);
+}
+
+const DIRECTIVES_BESIDE_BOUNDS: &str = include_str!("derived_rows/directives_beside_bounds.txt");
+
+fn unpublished(after: &After) -> bool {
+    matches!(after, After::Kept | After::Held)
+}
+
+fn is_directive_of_a_wrong_twin(p: &Program<'_>) -> bool {
+    p.name.contains("_directive_") && !is_same(p)
+}
+
+/// The array bound beside the using-declaration is a constant in one image
+/// only, so the lambda's own row is incomplete and rejects nothing. The row of
+/// what the declaration names does. The right twins, with a directive or a
+/// using-declaration, move.
+#[test]
+fn a_using_declaration_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
+    let wanted = |p: &Program<'_>| !is_directive_of_a_wrong_twin(p);
+    check_some("bounds", DIRECTIVES_BESIDE_BOUNDS, wanted, |p| {
+        if is_same(p) {
+            passed(p)
+        } else {
+            p.after[0] == After::Kept && p.after.iter().all(unpublished)
         }
-        p.after[0] == After::Kept && p.after.iter().all(unpublished)
+    });
+}
+
+/// KNOWN WRONG in the ordinary mode: the image returns 50. It names the same
+/// namespace, so the directive's row does not change, and the lambda is
+/// undecided in one image, which the ordinary mode does not refuse. Site
+/// ladders and the engine publish nothing. `block_scope_names::nominees` has
+/// the same in a function, and without a directive.
+#[test]
+fn known_wrong_a_directive_beside_an_array_bound_in_the_ordinary_mode() {
+    check_some("wrong-bounds", DIRECTIVES_BESIDE_BOUNDS, is_directive_of_a_wrong_twin, |p| {
+        p.after[0] == After::Published(Some(50)) && p.after[1..].iter().all(unpublished)
     });
 }
 
@@ -884,8 +915,8 @@ fn an_expression_without_an_extent_in_a_signature_rejects() {
     check("extents", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
 }
 
-/// What such a lambda declares: a comparison that is defaulted. The directive's
-/// row comes first; `verify_wrong_images` has the row of the comparison's body.
+/// What such a lambda declares: a comparison that is defaulted. The row of the
+/// comparison's body rejects, or the recorded part of what holds the lambda.
 #[test]
 fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
     check_some("defaulted", DEFAULTED_IN_TYPES, |p| !is_same(p), kept);
@@ -990,12 +1021,174 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
-/// The row of the lambda's directive rejects, which names a namespace that a
-/// dependency has opened (WP-602), or the recorded part of the type that holds
-/// the lambda, where the directive is outside it.
+/// The recorded part of what holds the lambda rejects, or the row of the lambda
+/// itself. The directive's row does not change: it names the same namespace,
+/// which a dependency has opened (WP-785).
 #[test]
 fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
-    check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
+    check("comparisons", COMPARISONS_IN_TEMPLATES, kept);
+}
+
+/// 48 wrong programs are refused because their recorded part differs, and for
+/// no other reason: what holds the lambda is undecided in both images. Before
+/// WP-785 the directive's row refused 46 of them. A change that lets this
+/// reason pass (`spec/migrate.md` §8) must show that all of them are still
+/// refused. [`a_directive_in_a_lambda_in_a_type_rejects`],
+/// [`a_defaulted_comparison_in_a_lambda_in_a_type_rejects`] and
+/// [`a_directive_beside_a_defaulted_comparison_in_a_template_rejects`] run them.
+#[test]
+fn wrong_programs_that_only_the_recorded_part_refuses() {
+    let only = |fixture: &'static str| {
+        let programs = programs(fixture);
+        let only = programs.iter().filter(|p| p.why[0].starts_with(RECORDED_PART_DIFFERS));
+        only.inspect(|p| assert!(kept(p), "{}", p.name)).count()
+    };
+    let fixtures = [LAMBDA_DIRECTIVES, DEFAULTED_IN_TYPES, COMPARISONS_IN_TEMPLATES];
+    assert_eq!(fixtures.map(only), [6, 12, 30]);
+}
+
+const COMPARISONS_IN_TEMPLATES: &str = include_str!("derived_rows/comparisons_in_templates.txt");
+
+/// What GCC makes of a source.
+#[derive(Debug, PartialEq)]
+enum ByGcc {
+    Exit(i32),
+    /// The program crashes.
+    Trap,
+    /// It does not compile, with this error.
+    Refused(&'static str),
+}
+
+/// What GCC 13 or 14 makes of a source with a lambda in a type, where that is
+/// not what Clang makes of it.
+fn by_gcc(version: u32, fixture: &str, name: &str) -> Option<ByGcc> {
+    const IN_DECLTYPE: ByGcc = ByGcc::Refused("types may not be defined in 'decltype' expressions");
+    let (base, _) = name.rsplit_once('_').unwrap();
+    let base = base.trim_end_matches("_same").trim_end_matches("_other");
+    match (fixture, base) {
+        // The class of the comparison is in a lambda in a `decltype`.
+        (
+            "defaulted",
+            "alias"
+            | "alias_in_class"
+            | "alias_local"
+            | "base"
+            | "control_alias"
+            | "field"
+            | "nested_alias"
+            | "nested_base"
+            | "nested_field"
+            | "parameter"
+            | "return_type"
+            | "static_field"
+            | "type_argument"
+            | "type_argument_alias"
+            | "variable"
+            | "variable_local",
+        )
+        | (
+            "comparisons",
+            "alias_template"
+            | "control_alias"
+            | "field_in_template"
+            | "generic_alias_template"
+            | "generic_base"
+            | "generic_variable_template"
+            | "member_alias_template"
+            | "member_field_in_template"
+            | "member_variable_template"
+            | "outer_alias_template"
+            | "variable_template",
+        ) => Some(IN_DECLTYPE),
+        ("defaulted", "lambda_in_requires") => {
+            Some(ByGcc::Refused("call of overloaded 'h(int)' is ambiguous"))
+        }
+        ("comparisons", "generic_bound") if version == 13 => {
+            Some(ByGcc::Refused("has incomplete type"))
+        }
+        // `requires { requires decltype([] { return 7; }){}() == 7; }`: GCC 13
+        // and 14 compile the function that has it to a trap (`ud2`). GCC 16 and
+        // Clang 19 and 22 do not.
+        ("directives", "open_requires") => Some(ByGcc::Trap),
+        _ => None,
+    }
+}
+
+/// Where GCC does not compile a source, or compiles it to a trap, the values
+/// that the fixtures state come from Clang alone. A GCC that takes one of them
+/// fails here.
+#[test]
+fn what_gcc_makes_of_a_lambda_in_a_type() {
+    let root = test_root("wp785-by-gcc");
+    let fixtures = [
+        ("lambdas", include_str!("derived_rows/unevaluated_lambdas.txt")),
+        ("directives", LAMBDA_DIRECTIVES),
+        ("defaulted", DEFAULTED_IN_TYPES),
+        ("comparisons", COMPARISONS_IN_TEMPLATES),
+        ("bounds", DIRECTIVES_BESIDE_BOUNDS),
+    ];
+    let versions: Vec<u32> = gccs()
+        .map(|mut gcc| {
+            let out = gcc.arg("-dumpversion").output().unwrap();
+            let version = String::from_utf8(out.stdout).unwrap();
+            version.trim().split('.').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    let mut all = Vec::new();
+    for (fixture, text) in fixtures {
+        let dir = root.join(fixture);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        for p in programs(text) {
+            for (file, text) in &p.files {
+                fs::write(dir.join("src").join(file), text).unwrap();
+            }
+            all.extend((0..versions.len()).map(|gcc| (fixture, p.clone(), gcc)));
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut wrong = Vec::new();
+        while let Some((fixture, p, gcc)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let version = versions[*gcc];
+            let is = compiled_by_gcc(gccs().nth(*gcc).unwrap(), &root.join(fixture), version, p);
+            let want = by_gcc(version, fixture, p.name);
+            let want = want.unwrap_or_else(|| ByGcc::Exit(p.before.unwrap()));
+            let as_said = match (&is, &want) {
+                (Err(said), ByGcc::Refused(error)) => said.contains(error),
+                (Ok(is), want) => is == want,
+                (Err(_), _) => false,
+            };
+            if !as_said {
+                wrong.push(format!("{fixture} {} GCC {version}: {want:?}, not {is:?}", p.name));
+            }
+        }
+        wrong
+    };
+    let wrong: Vec<_> = thread::scope(|s| {
+        let workers: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Compiles the program's source and runs it, or says what GCC said.
+fn compiled_by_gcc(
+    mut gcc: Command,
+    root: &Path,
+    version: u32,
+    program: &Program<'_>,
+) -> Result<ByGcc, String> {
+    let executable = root.join(format!("{}-{version}", program.name));
+    gcc.arg(format!("-std={}", program.standard)).arg("-w").env("LC_ALL", "C");
+    let units = program.files.iter().map(|(file, _)| file).filter(|file| is_source(file));
+    gcc.args(units.map(|file| root.join("src").join(file)));
+    let out = gcc.arg("-o").arg(&executable).output().unwrap();
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    let code = proc::program(&executable).status().unwrap().code();
+    fs::remove_file(executable).unwrap();
+    Ok(code.map_or(ByGcc::Trap, ByGcc::Exit))
 }
 
 /// Images that no row stops: the ten strings, in any of the three modes and at
