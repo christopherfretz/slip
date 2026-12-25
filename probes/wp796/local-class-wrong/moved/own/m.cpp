@@ -1,0 +1,2 @@
+#include "own/t.h"
+int main() { int k = acme::combine(acme::Code(3)) * 100 + acme::combine(acme::Raw{}) * 10; acme::Token t{7}; return k + acme::combine(t); }
