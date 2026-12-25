@@ -2195,6 +2195,8 @@ read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (A
 read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (B) main.cpp:17:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (A) main.cpp:14:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (B) main.cpp:14:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/reflected-c-linkage (A) main.cpp:35:29 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/reflected-c-linkage (B) main.cpp:35:29 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/satisfaction-definition-time-member-binding (A) main.cpp:11:49 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (A) main.cpp:11:24 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (B) main.cpp:11:24 UnresolvedLookupExpr

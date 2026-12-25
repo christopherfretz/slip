@@ -28,6 +28,8 @@ struct End {
     rejected: Vec<Counts>,
     /// The causes of their indeterminate findings, in the same order.
     causes: Vec<Counts>,
+    /// What the engine left in place.
+    stays: Stays,
     /// Why each reader that the run gave up was given up.
     frozen: Vec<String>,
     /// How many names were pinned by each class.
@@ -116,7 +118,8 @@ fn migrate_and(
     let pinned = members(summary.get("stayer_census").unwrap(), "pinned_by_class");
     let held = get_str(&summary, "stop_reason") == Some("reader_not_accepted");
     let exits = (exit(&root, None), after);
-    End { exits, gate, rejected, causes, frozen, pinned, held, out, patch }
+    let stays = stays(rounds);
+    End { exits, gate, rejected, causes, stays, frozen, pinned, held, out, patch }
 }
 
 impl End {
@@ -133,6 +136,46 @@ impl End {
 }
 
 type Counts = Vec<(String, u64)>;
+
+/// What the engine leaves in the old namespace because a reader refuses the
+/// image (`judged_control.stays`), and the evidence of the refusals.
+struct Stays {
+    /// The names of the units, sorted.
+    units: Vec<String>,
+    /// The kind of a finding and what each image has there, or a diagnostic.
+    evidence: Vec<String>,
+}
+
+impl Stays {
+    fn has(&self, kind: &str) -> bool {
+        self.evidence.iter().any(|row| row.starts_with(kind))
+    }
+}
+
+fn stays(rounds: &[Value]) -> Stays {
+    let array = |value: &Value, key: &str| value.get(key).unwrap().as_array().unwrap().to_vec();
+    let kept = (rounds.iter().filter_map(|round| round.get("site_ladders")))
+        .filter_map(|ladders| ladders.get("judged_control"))
+        .flat_map(|control| array(control, "stays"));
+    let (mut units, mut evidence) = (Vec::new(), Vec::new());
+    for stay in kept {
+        let named = array(&stay, "units");
+        units.extend(named.iter().map(|unit| get_str(unit, "name").unwrap().to_owned()));
+        for reader in array(stay.get("unpublished").unwrap(), "readers") {
+            for row in array(&reader, "rows") {
+                let found = row.get("evidence").unwrap();
+                if let Some(kind) = get_str(found, "kind") {
+                    let what = |image| get_str(found.get(image)?, "what");
+                    evidence.push(format!("{kind} {:?} {:?}", what("pre"), what("post")));
+                } else if let Some(message) = get_str(found, "message") {
+                    evidence.push(format!("diagnostic {message}"));
+                }
+            }
+        }
+    }
+    units.sort();
+    Stays { units, evidence }
+}
 
 /// The findings and causes of the one reader the summary names under `key`.
 fn named(gate: &Value, key: &str) -> (Counts, Counts) {
@@ -454,8 +497,9 @@ const REFLECTED: [(&str, &str, &str); 2] = [
 /// The digest of a template argument says what is reflected (WP-772), so the
 /// function that moves has a `changed` row, and no mode publishes the image,
 /// which returns 50 for 7 with GCC 16. Before that the ordinary mode published
-/// both. No row is undecided. The ladders plan the stay themselves, so their
-/// gate has no reader to reject.
+/// both. No row is undecided. The engine leaves the function in place, and then
+/// nothing moves. The ladders plan the stay themselves, so their gate has no
+/// reader to reject.
 #[test]
 fn a_reflection_says_which_specialisation_a_program_uses() {
     const NOT_RUN: i32 = -1;
@@ -476,7 +520,11 @@ fn a_reflection_says_which_specialisation_a_program_uses() {
             assert_eq!((end.exits.1, end.patch.as_str()), (None, ""), "{at}");
             let changed = |rows: &Counts| rows.iter().any(|(kind, _)| kind == "changed");
             let rejects = end.rejected.iter().any(changed);
-            assert_eq!(rejects, mode != "ladders", "{at}: {:?}", end.rejected);
+            assert_eq!(rejects, mode == "ordinary", "{at}: {:?}", end.rejected);
+            let stays: &[&str] = if mode == "judged" { &["legacy::h()"] } else { &[] };
+            assert_eq!(end.stays.units, stays, "{at}");
+            assert_eq!(end.stays.has("Changed "), mode == "judged", "{at}");
+            assert!(!end.stays.has("Indeterminate "), "{at}: {:?}", end.stays.evidence);
             assert!(end.causes.iter().all(Vec::is_empty), "{at}: {:?}", end.causes);
         }
     }

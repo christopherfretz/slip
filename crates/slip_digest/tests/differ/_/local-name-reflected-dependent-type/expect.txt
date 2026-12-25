@@ -1,1 +1,1 @@
-changed f<T>()
+changed template <class> int f()
