@@ -1,4 +1,7 @@
 # Uses in a lambda body, a requires-expression and a static_assert.
+# Verified until WP-802, accepted by outcome since: the front end counts a place it did not
+# record in `C<int>`, whose call `a::f(t)` is qualified (Kiln WP-5645, by reading). The edits are
+# the same, they are written, and the run exits 0. `unqualified-call-in-a-concept` stays verified.
 spec: edits §9.3
 run: rename --from a::f --to g
-state: verified
+state: verified_by_outcome

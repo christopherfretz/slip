@@ -1,3 +1,18 @@
 disallowed-methods = [
+    # Kiln's lookup sets carry marks that say when they are not whole; `slip_kiln::whole_sets`
+    # reads them, and no reader may pass them over.
+    { path = "kiln_ast::written_refs::AdlSet::found", reason = "read the set through slip_kiln::whole_sets::WholeSets" },
+    { path = "kiln_ast::written_refs::WrittenRefs::adl_set", reason = "use WholeSets::whole_adl_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::adl_set_of", reason = "use WholeSets::whole_adl (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::spec_adl_set", reason = "use WholeSets::whole_spec_adl_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::subst_adl_set", reason = "use WholeSets::whole_subst_adl_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::token_less_adl_set", reason = "use WholeSets::whole_token_less_adl_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::Ast::token_less_adl_set", reason = "use WholeSets::whole_token_less_adl_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::found_set", reason = "use WholeSets::whole_found_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::found_at_definition", reason = "use WholeSets::whole_definition_set (slip_kiln::whole_sets)" },
+    { path = "kiln_ast::written_refs::WrittenRefs::call_candidates", reason = "has no reader yet: add one to slip_kiln::whole_sets" },
+    { path = "kiln_ast::written_refs::WrittenRefs::spec_call_candidates", reason = "has no reader yet: add one to slip_kiln::whole_sets" },
+    { path = "kiln_ast::written_refs::WrittenRefs::subst_call_candidates", reason = "has no reader yet: add one to slip_kiln::whole_sets" },
+    { path = "kiln_ast::written_refs::WrittenRefs::token_less_call_candidates", reason = "has no reader yet: add one to slip_kiln::whole_sets" },
     { path = "std::process::Command::new", reason = "test crates start processes through tests/common/proc.rs and tests/common/oracle.rs (spec/harness.md §3.2)" },
 ]

@@ -1,3 +1,5 @@
 indeterminate r
 indeterminate r::<value>
 indeterminate std::meta::info::<operands>
+# WP-802: `optional`'s constructor compares with a class that is not closed (Kiln WP-5645, closed types): one count.
+indeterminate bindings in the satisfaction of template <class> requires (!__is_same(__remove_cvref(U), optional<T>)) std::optional<std::meta::data_member_options::name_type>::optional(type-parameter-0-0 &&)<const char (&)[2]>

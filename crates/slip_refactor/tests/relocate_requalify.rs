@@ -4,6 +4,7 @@
 
 mod common;
 
+use slip_kiln::whole_sets::WholeSets as _;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -976,8 +977,8 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
         })
         .collect();
     let def: Vec<String> = wr
-        .found_at_definition(id)
-        .map(|set| set.decls.iter().map(|f| name(Some(f.found))).collect())
+        .whole_definition_set(id)
+        .map(|set| set.unwrap().decls.iter().map(|f| name(Some(f.found))).collect())
         .unwrap_or_default();
     let sel: String =
         wr.routes(id).iter().map(|rt| if wr.route_selected(id, rt) { '*' } else { '.' }).collect();

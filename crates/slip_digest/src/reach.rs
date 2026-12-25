@@ -1072,6 +1072,11 @@ impl ExprOwnerMap {
         {
             self.walk_expr(ast, d, cold_e);
         }
+        for l in ast.eval_loops(d).into_iter().flatten() {
+            for e in [l.begin, l.end, l.cond, l.inc, l.elem] {
+                self.walk_expr(ast, d, e);
+            }
+        }
         if let FriendFormAnswer::Row(v) = ast.friend_form(d) {
             for h in v.heads() {
                 self.walk_head(ast, d, h, 0);
@@ -1360,6 +1365,9 @@ impl ExprOwnerMap {
                 stack.push(data.body);
                 stack.extend(ast.lists.iter::<StmtId>(data.prelude));
                 stack.extend(ast.lists.iter::<StmtId>(data.expansions));
+                for e in ast.lists.iter::<ExprId>(data.count) {
+                    self.walk_expr(ast, d, e);
+                }
             }
             StmtKind::CoroutineBodyStmt => {
                 let data = ast.stmts.coroutine_body(st);
@@ -1707,6 +1715,20 @@ impl SemaLookupCtx<'_> {
         !in_fn && self.locator.unit_at(self.w, n.loc()) == Some((owner_decl, owner_idx))
     }
 
+    /// Whether `r_id` is what a loop that Kiln made to evaluate a call
+    /// selected (`Ast::eval_loops`, Kiln WP-5619), for a specialisation of
+    /// the template in the unit `owner`: its name is looked up at the range
+    /// parameter, inside the pattern's text, and only the specialisation
+    /// keeps the result.
+    fn eval_loop_of(&self, r_id: ExprId, owner: Option<(DeclId, usize)>) -> bool {
+        let ast = self.w.ast;
+        owner.is_some()
+            && self.expr_owners.owners(r_id).any(|d| {
+                ast.eval_loops(d).is_some()
+                    && self.locator.unit_at(self.w, ast.decls.get(d).loc()) == owner
+            })
+    }
+
     /// Whether no stream reads the syntax that owns `r_id`: it is unowned
     /// in [`ExprOwnerMap`], or each of its owners is a parameter Kiln
     /// adopts onto an explicit instantiation's written declaration (Kiln
@@ -1778,7 +1800,8 @@ impl SemaLookupCtx<'_> {
 ///    resolved node or widened same-kind lookup (`r_id > e`) owned by the same
 ///    declaration, or replaced in a known non-templated evaluated constant
 ///    expression (`UnitStatus::NonTemplated`) by a non-dependent `DeclRefExpr`
-///    (`r_id > e`) owned by the same declaration;
+///    (`r_id > e`) owned by the same declaration, or replaced by what a loop
+///    made to evaluate a call selected ([`SemaLookupCtx::eval_loop_of`]);
 /// 2. an orphan-wrapped `(f)` or `&f` replaced in-place by sema within the same
 ///    owning declaration; or
 /// 3. a non-orphan lookup replaced by a reached resolved node with the same
@@ -1809,7 +1832,8 @@ fn is_sema_resolved_lookup(
                 let is_widened =
                     r_kind == ExprKind::UnresolvedLookupExpr && r_id.index() > e.index();
                 if is_orphan {
-                    (is_resolved_kind || is_widened) && ctx.same_exact_owner(r_id, owner)
+                    (is_resolved_kind || is_widened)
+                        && (ctx.same_exact_owner(r_id, owner) || ctx.eval_loop_of(r_id, owner))
                 } else {
                     is_resolved_kind
                         && ctx.same_exact_owner(r_id, owner)

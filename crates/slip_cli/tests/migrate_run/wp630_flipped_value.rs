@@ -17,7 +17,7 @@ use super::*;
 
 /// `slip verify` of the program with every `legacy` replaced by `acme`: the verdict, the
 /// findings as `kind name`, and what the image returns with each compiler, Clang last.
-fn hand_image(
+pub(super) fn hand_image(
     others: &[oracle::Subject],
     tag: &str,
     standard: &str,
@@ -366,6 +366,9 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
 /// file has an undecided row in every image, also the unedited one, because verify cannot
 /// place the instantiation of that friend. No edit reaches the file, so it is `unchanged`
 /// (WP-623).
+///
+/// The derived row that changes is `flag(Tag<int>)`. The deduction of `seen<int>` was a
+/// second one until Kiln WP-5745: its failure has no account now, so its row is undecided.
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
     let (source, dependency) = lost_attempt(
@@ -386,7 +389,7 @@ fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
         let expected = [
             "a.cpp: binding",
             "a.cpp: finding: Changed",
-            "a.cpp: finding: DerivedChanged x2",
+            "a.cpp: finding: DerivedChanged",
             "a.cpp: finding: SideEffectUnplaced",
         ];
         assert_eq!(first, expected);

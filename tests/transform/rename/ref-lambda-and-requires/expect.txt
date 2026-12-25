@@ -15,11 +15,12 @@ edit 4 in 1 file(s); shared 0; most observers 1; nested 0
 kept 0; unresolved 0
 declared <id>: rules 1, exempt 0
 overlay <id>: files 1, spellings 3
-verify: verified 1, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
-tier strict: strict 1, by_outcome 0, not_accepted 0
+verify: verified 0, unchanged 0, mismatch 1, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
+tier by_outcome: strict 0, by_outcome 1, not_accepted 0
 agreement: stale 0, unused rules 0
 spellings: passed 3, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
-state verified
+state verified_by_outcome
 written 1 file(s)
+finding derived_indeterminate bindings in the satisfaction of C<int>: 1 observer(s), first a.cpp: a.cpp:3:28

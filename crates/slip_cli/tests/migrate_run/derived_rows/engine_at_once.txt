@@ -8,7 +8,7 @@ c-linkage 6
 class-template 4 control_class_dependent_20_m.cpp control_class_dependent_23_m.cpp control_class_member_20_m.cpp control_class_member_23_m.cpp
 closures 7 closure_argument_23_m.cpp closure_pointer_23_m.cpp closure_value_23_m.cpp control_closures_in_types.cpp
 comparisons 18 control_alias_23_m.cpp
-defaulted 19 control_alias_23_m.cpp
+defaulted 18 control_alias_23_m.cpp
 directives 9 control_argument_23_m.cpp
 documented 0 documented_const_pointer_20.cpp documented_const_pointer_23.cpp documented_declared_class_17_m.cpp documented_declared_class_20_m.cpp documented_declared_class_23_m.cpp documented_pointer_20.cpp documented_pointer_23.cpp documented_string_17_m.cpp documented_string_20_m.cpp documented_string_23_m.cpp
 dropped 2 array_same_23.cpp concept_same_23.cpp noexcept_array_same_23.cpp optional_same_23.cpp then_used_same_23.cpp used_later_same_23.cpp
@@ -26,7 +26,7 @@ local-bodies 22 control_local_bodies.cpp
 local-right 0 control_right_bodies.cpp type_alias_23.cpp type_alias_local_23.cpp type_field_23.cpp type_nttp_call_23.cpp type_nttp_class_23.cpp type_ret_23.cpp type_static_field_23.cpp type_targ_alias_23.cpp type_targ_class_23.cpp type_targ_type_23.cpp type_var_23.cpp type_var_local_23.cpp
 local-templates 9 gain_adl_local_dependent_same_23.cpp gain_adl_local_plain_same_23.cpp pure_expl_lambda_dependent_same_23.cpp pure_expl_lambda_plain_same_23.cpp pure_expl_local_dependent_same_23.cpp pure_expl_local_plain_same_23.cpp
 lookup 5 w_independent_a.cpp
-lost-defaulted 19 control_alias_23_m.cpp
+lost-defaulted 18 control_alias_23_m.cpp
 lost-directives 8 control_argument_23_m.cpp open_declaration_same_23_m.cpp
 lost-lookup 40 constraint_klass_23_m.cpp control_lost_lookup_records.cpp
 lost-recorded 44 control_call_23_m.cpp control_member_23_m.cpp control_operand_23_m.cpp control_tdefault_23_m.cpp

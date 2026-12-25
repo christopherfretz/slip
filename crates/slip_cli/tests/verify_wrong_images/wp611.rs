@@ -939,8 +939,8 @@ int global() {
 
 /// `constexpr` elements of a local `constexpr` tuple-like object, C++26: the
 /// front end first binds them by a `static` reference, which such an object
-/// does not allow, and the `__u` variables of that attempt stay, declared by no
-/// statement (Kiln WP-5619, WP-617). Of an object at namespace scope the first
+/// does not allow, and the `__u` variables of that attempt were declared by no
+/// statement until Kiln WP-5619. Of an object at namespace scope the first
 /// attempt is the declaration. g++ 16.1 wants `static` here, and then the
 /// program is accepted (`fixed` in [`EXPANDED`]).
 const LOCAL_TUPLE: &str = "\
@@ -954,9 +954,8 @@ int local() {
 
 /// An expansion statement over a range has two variables that no statement
 /// declares: `__end`, and where the elements are counted one by one the last
-/// `__iter`, made only to count. They are bodies in no unit, so the right
-/// program is refused too. Kiln WP-5619 has the cause; WP-617 has the
-/// evidence of an expansion statement.
+/// `__iter`, made only to count. They were bodies in no unit until Kiln
+/// WP-5619, so the right program was refused too.
 const RANGE: &str = "\
 struct A {
     int v[4];
@@ -978,20 +977,24 @@ fn wp611_expansion_statements() {
     refused(&expanded("expansion", &all, "f"), &rows);
 }
 
+/// Both right images were lost until WP-802: a variable of the expansion was a
+/// body in no unit. Kiln WP-5619 keeps the count's loop instead, which is a unit.
 #[test]
-fn wp611_known_loss_an_expansion_statement_with_a_variable_in_no_statement() {
-    lost(&expanded("expansion-local", &format!("{EXPANDED}{LOCAL_TUPLE}"), "k"));
-    lost(&expanded("expansion-range", RANGE, "k"));
+fn wp611_an_expansion_statement_with_a_variable_in_no_statement() {
+    let uses = format!("{EXPANDED}{LOCAL_TUPLE}");
+    accepted("expansion-local", &expanded("expansion-local", &uses, "k"));
+    accepted("expansion-range", &expanded("expansion-range", RANGE, "k"));
 }
 
 /// A `std::meta` function that reads a range by iterating it (C++26): the front
 /// end builds a body for its own evaluation, which collects the elements into a
-/// `std::vector`, and no declaration has it. Its five variables are bodies in no
-/// unit. This costs no program that main accepts: `^^` in the type of
-/// `std::meta::info` is refused by itself, as the array shows, which is read by
-/// layout. Kiln WP-5619 has the body; WP-617 the evidence of reflection.
+/// `std::vector`, and no declaration has it. Its five variables were bodies in
+/// no unit until WP-802; Kiln WP-5619 has the body now, and the range has no
+/// cause that the array lacks, which is read by layout. Both images are refused
+/// still: `^^` in the type of `std::meta::info` is refused by itself. WP-617 has
+/// the evidence of reflection.
 #[test]
-fn wp611_known_loss_a_range_that_a_reflection_function_iterates() {
+fn wp611_a_range_that_a_reflection_function_iterates() {
     let library = "\
 namespace std {
 using size_t = decltype(sizeof 0);
@@ -1046,9 +1049,7 @@ int g() { return first; }";
     let layout = causes(&run("meta-layout", "v", "k"));
     assert!(layout.iter().all(|c| c.contains("CXXReflectExpr")), "{layout:?}");
     let iterated = causes(&run("meta-iterated", "R{}", "k"));
-    let more: Vec<&String> = iterated.difference(&layout).collect();
-    assert!(layout.is_subset(&iterated), "{iterated:?}");
-    assert!(more.len() == 1 && more[0].contains("body-unheld"), "{more:?}");
+    assert_eq!(iterated, layout);
     let wrong = run("meta-iterated", "R{}", "f");
     causes(&wrong);
     let row = ("derived_changed".to_owned(), "first::<value>".to_owned());
@@ -1148,10 +1149,15 @@ fn wp611_a_lambda_in_another_place_is_its_users() {
     for standard in NEWER {
         let wrong = moved(standard, "in-a-place", &uses, "f", (7, 50));
         refused(&wrong, &rows);
-        assert!(
-            wrong.findings.iter().all(|(kind, _)| !kind.contains("indeterminate")),
-            "{wrong:?}"
-        );
+        // At Kiln's pin of WP-802 the check of a concept that calls a lambda
+        // given as its argument has no certificate any more.
+        let undecided: Vec<_> = wrong
+            .findings
+            .iter()
+            .filter(|(kind, _)| kind.contains("indeterminate"))
+            .map(|(_, name)| name.as_str())
+            .collect();
+        assert_eq!(undecided, ["bindings in the satisfaction of C<int, (lambda){}>"], "{wrong:?}");
         accepted("in-a-place", &moved(standard, "in-a-place", &uses, "k", (7, 7)));
     }
 }

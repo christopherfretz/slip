@@ -1033,11 +1033,14 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
     let other = Some("may take another GCC");
     for standard in ["c++20", "c++23"] {
         for (program, read, why) in [
-            // What the front end finds: the installation of the program, a
-            // newer one of the same prefix, and one of another prefix.
+            // The installation of the program itself, also beside a newer one of
+            // the same prefix and with the sysroot of another prefix. It is what
+            // g++ 14 takes too: with `--sysroot=<empty directory>` it keeps
+            // `/usr/include/c++/14`. Until WP-802 the front end took the newer one
+            // and the one of the sysroot, with a warning (Kiln WP-5681, by reading).
             (format!("{first} {}", sysroot(0)), headers(0, version), None),
-            (format!("{second} {}", sysroot(1)), headers(1, "99"), other),
-            (format!("{second} {}", sysroot(0)), headers(0, version), other),
+            (format!("{second} {}", sysroot(1)), headers(1, version), None),
+            (format!("{second} {}", sysroot(0)), headers(1, version), None),
             (format!("{script} {}", sysroot(0)), headers(0, version), Some("not known as a GCC")),
             (format!("/no/g++ {}", sysroot(0)), headers(0, version), Some("no such program")),
             // A clang takes the GCC that the front end takes.

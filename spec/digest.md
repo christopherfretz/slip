@@ -159,6 +159,17 @@ it, nor its order against the initialization of variables, nor whether a
 compiler may instantiate it later. Images that agree there can still differ in
 value, so the friend's presence refuses.
 
+**Known limit.** The rule needs the friend in Kiln's record. A variable
+template specialisation, or a static data member of a class template, that
+is no constant and is only named (`template <int I> struct N { static
+inline int m = Inj<I>{}.v; };` and a default member initializer `int h =
+N<1>::m;` that nothing uses) is instantiated by g++ where it is named. Clang
+and Kiln wait for its use (Kiln WP-5674), so the friend has no unit. An image
+that moves the mention behind a reader of the friend then changes the value
+with g++ and not with clang, and the records alone accept it by outcome. The
+objects that g++ makes of the two texts differ, so a comparison of what the
+database's g++ compiles tells them apart.
+
 So each such friend has one more unit (kind `injected_friend`, in the `tu`
 group). Its parent is the friend's own unit, so there is one unit for a
 friend however many specialisations declare it. It is always
@@ -514,6 +525,7 @@ the unit uses.
 | A deduced return type of a template member | `resolved` unit `definition` of the instantiation |
 | A variable's evaluated constant value (`eval`), default-argument immediate values. At Kiln `4a83f6e3c` `eval` is written when Kiln checks the declaration's initialiser: with the declaration, or, for one made by instantiation, when a use instantiates it (`digest-kinds.md` §11.3) | `resolved` unit |
 | A class's key function; `dtor_delete`, `dtor_delete_this` (set when a virtual destructor is defined, which for an implicit or defaulted one is on use), `inheriting_ctor`, `inherited_ctor` (set when Kiln declares the inheriting constructor, on use) cold maps | `resolved` unit of the class or function |
+| The operators that the loops over a range argument of a metafunction selected (`eval_loops`), kept when Kiln made a body to evaluate the call | `resolved` unit of the specialisation |
 | The values of the temporaries a variable's initialiser extends | with the variable's value, in its `resolved` unit |
 | "vtable used" marks | not in the AST: nothing to digest |
 | "A complete definition was required" marks; the lists of classes completed and of function definitions instantiated; the tables that record which specialisations exist and in what order they were made | not digested |
@@ -3592,7 +3604,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  15; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  21; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4115,6 +4127,15 @@ that the image holds already, and does not say so. `slip declare` reads the list
 for an `enumerate` line, so with the older list a right image was not verified.
 The list carries `scheme`, and a reader refuses the older number
 (`slip_cli` `enumerate::wp783_an_older_store_is_refused`).
+
+WP-802 moves `scheme` to **21** (the numbers between are taken by changes made
+beside it), because the front end records more and the digest writes it
+(`spec/digest-kinds.md`): what the element count of an expansion statement was
+computed from (`ExpansionData`), whether a functional cast `T{y}` keeps its
+element as the object itself, and the alignment that an `alignof` keeps. So the
+digest of every such expression and statement changes. The operators that the
+loops over a range argument of a metafunction selected are the new resolved
+property 9 (`spec/digest-kinds.md` §11.1).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

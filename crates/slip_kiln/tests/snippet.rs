@@ -391,3 +391,23 @@ fn wp021_same_diagnostics_as_kiln() {
         }
     }
 }
+
+/// A known limit of Kiln (WP-802): in the signature of a template,
+/// `Agg{Agg{1}}` and `Agg(Agg{1})` of an aggregate are two expressions, so
+/// these are two templates, as with clang++ 19 and 22 and g++ 13 and 14. Kiln
+/// gives both casts one spelling and refuses the second as a redefinition. For
+/// other types it keeps them apart (Kiln WP-6087).
+#[test]
+fn known_limit_a_cast_of_an_aggregate_does_not_say_its_braces() {
+    const TEXT: &str = "struct Agg { int n; };\ntemplate <int N> struct A {};\n\
+        template <class T> int f(A<Agg{Agg{1}}.n + sizeof(T)>) { return 1; }\n\
+        template <class T> int f(A<Agg(Agg{1}).n + sizeof(T)>) { return 2; }\n";
+    let files = [("main.cpp", TEXT)];
+    for std in ["c++17", "c++20", "c++23"] {
+        parse(&Snippet { files: &files, main: "main.cpp", include: &[], std }, |p| {
+            assert_eq!(p.errors, 1, "{std}: {}", p.diagnostics);
+            assert!(p.diagnostics.contains("redefinition of 'f'"), "{std}: {}", p.diagnostics);
+        })
+        .expect("parses");
+    }
+}

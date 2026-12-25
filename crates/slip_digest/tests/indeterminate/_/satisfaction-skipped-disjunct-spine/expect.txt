@@ -1,0 +1,3 @@
+# One count each: the skipped `sizeof(T) == 999`, and `add_it` through `Combined`.
+indeterminate bindings in the satisfaction of Combined<N::S>
+indeterminate bindings in the satisfaction of template <class> requires ((Combined<T>) && (requires (T x) { x + x; })) int add_it(type-parameter-0-0)<N::S>

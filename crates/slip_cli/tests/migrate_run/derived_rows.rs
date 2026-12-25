@@ -789,30 +789,55 @@ fn front_end_error(form: &str, error: &str) {
     assert_eq!(programs.len(), 2, "C++20 and C++23");
     for p in programs {
         let root = test_root(&format!("wp611-front-end-{}", p.name));
-        let src = root.join("src");
-        fs::create_dir(&src).unwrap();
-        let (file, text) = &p.files[0];
-        fs::write(src.join(file), text).unwrap();
+        write_files(&root, p, str::to_owned);
         assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
-        let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &[file], p.standard);
-        let patch = root.join("patch");
-        let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
-        for (flag, path) in [
-            ("--db", &db),
-            ("--owned", &src),
-            ("--store", &root.join("store")),
-            ("--patch", &patch),
-            ("--declared", &root.join("declared")),
-            ("--summary", &root.join("summary.json")),
-        ] {
-            args.extend([flag.into(), path.into()]);
-        }
-        let (code, out, err) = run_slip_env(&args, Some("1"));
-        assert_eq!(code, 1, "{}: {out}\n{err}", p.name);
-        assert!(err.contains(error), "{}: {err}", p.name);
-        let text = fs::read_to_string(&patch).unwrap_or_default();
-        assert!(text.is_empty(), "{}: {text}", p.name);
+        stops(&root, p, "ordinary", &[], error);
     }
+}
+
+/// Writes the files of `p`, those of its owned tree after `edit`.
+fn write_files(root: &Path, p: &Program<'_>, edit: impl Fn(&str) -> String) {
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (file, text) in &p.files {
+        let text = if file.starts_with("../") { text.clone() } else { edit(text) };
+        fs::write(src.join(file), text).unwrap();
+    }
+}
+
+/// The run of everything in `root` with `flags` stops with `error` and
+/// publishes nothing.
+fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) {
+    let src = root.join("src");
+    let mut sources: Vec<_> = fs::read_dir(&src)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|file| is_source(file))
+        .collect();
+    sources.sort();
+    let sources: Vec<_> = sources.iter().map(String::as_str).collect();
+    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &sources, p.standard);
+    let patch = root.join(format!("{mode}.patch"));
+    let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+    args.extend(os(flags));
+    for (flag, path) in [
+        ("--db", &db),
+        ("--owned", &src),
+        ("--store", &root.join(format!("{mode}-store"))),
+        ("--patch", &patch),
+        ("--declared", &root.join("declared")),
+        ("--summary", &root.join(format!("{mode}.json"))),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    for (file, _) in p.files.iter().filter(|(file, _)| file.starts_with("../")) {
+        args.extend(["--readonly".into(), src.join(file).into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
+    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
+    let text = fs::read_to_string(&patch).unwrap_or_default();
+    assert!(text.is_empty(), "{}, {mode}: {text}", p.name);
 }
 
 #[test]
@@ -826,6 +851,48 @@ fn known_front_end_error_of_a_defaulted_unequal() {
         "unequal_of_a_base",
         "cannot be compared because its 'operator!=' is implicitly deleted",
     );
+}
+
+const MARKED: &str = include_str!("derived_rows/marked_lookup_sets.txt");
+const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not-searched;";
+
+/// KNOWN LIMIT: a lookup that the front end marks as not whole stops the run
+/// (`marked_lookup_sets.txt`; WP-807 is to hold the file alone). What the run
+/// would publish without the mark is wrong for each `_other_` program.
+#[test]
+fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
+    let programs = programs(MARKED);
+    assert_eq!(programs.len(), 20);
+    for p in &programs {
+        let root = test_root(&format!("wp802-marked-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        let moved = root.join("moved");
+        write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
+        let by_hand = if is_same(p) { p.before } else { Some(50) };
+        assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
+        for (mode, flags) in [
+            ("ordinary", &[][..]),
+            ("ladders", &["--site-ladders"]),
+            ("engine", &["--judged-control"]),
+        ] {
+            stops(&root, p, mode, flags, NOT_WHOLE);
+        }
+    }
+}
+
+/// The cost of the limit: a file beside it that moves alone stays too.
+#[test]
+fn known_limit_a_lookup_that_is_not_whole_stops_the_files_beside_it() {
+    let programs = programs(MARKED);
+    for p in programs.iter().filter(|p| p.name.starts_with("called_same_")) {
+        let root = test_root(&format!("wp802-marked-beside-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        let beside = "namespace llvm::sys { inline int other() { return 0; } }\n\
+                      int use() { return llvm::sys::other(); }\n";
+        fs::write(root.join("src/beside.cpp"), beside).unwrap();
+        stops(&root, p, "ordinary", &[], NOT_WHOLE);
+    }
 }
 
 const LAMBDA_DIRECTIVES: &str = include_str!("derived_rows/lambda_directives.txt");

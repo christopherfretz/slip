@@ -12,11 +12,19 @@ const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy 
 const CLEAR: &str = "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
     namespace legacy { int owned_fn() { return 1; } }\n\
     int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
-// WP-350's discarded partial match leaves an operand row miss. R2
+// An attempt that makes a closure commits no key, so the row of
+// `missing` that it cannot write is missed (WP-350). R2
 // can waive it unless this reader also used a relaxed pair. Moving
 // the function changes its stringized name, providing that pair until
 // the rollback restores the call. Neither condition alone blocks R2.
-const DISCARDED: &str = "template<class...> using void_t = void;\n\
+const DISCARDED: &str = "struct Agg { using X = Agg; };\n\
+    template<class T, int N = [] { return 1; }()> auto miss(int) -> typename T::missing;\n\
+    template<class T> long miss(...);\n\
+    int m = sizeof(miss<Agg>(0));\n";
+/// `DISCARDED` until WP-802. The row that its match missed, that of the `->`,
+/// is written now: shown by builds to come between Kiln `3c6aabacdc` and
+/// `7692dd3a57`, and WP-5603 there by reading.
+const ARROW: &str = "template<class...> using void_t = void;\n\
     template<class T> T &&dv();\n\
     struct Agg { using X = Agg; };\n\
     template<class T, class = void> struct P { static constexpr int v = 0; };\n\
@@ -49,7 +57,10 @@ const IMPL: &str =
 const U: &str = "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n";
 
 fn run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
-    let root = test_root(tag);
+    run_in(&test_root(tag), files, tus)
+}
+
+fn run_in(root: &Path, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -72,7 +83,7 @@ fn run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
         args.extend([flag.into(), path.into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    assert_eq!(code, 0, "{out}\n{err}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     (patch, summary)
@@ -82,6 +93,22 @@ fn nomination_only(summary: &Value) {
     let gate = get_field(rounds_of(summary).last().unwrap(), "publication").unwrap();
     assert!(get_u64(gate, "nomination_only").unwrap() > 0, "{gate:?}");
     assert!(get_u64(gate, "unverified").unwrap() > 0, "{gate:?}");
+}
+
+/// Whether the first gate that checked `a.cpp` found a row of it missed.
+fn a_row_is_missed(root: &Path, summary: &Value) -> bool {
+    use slip_model::Shard;
+
+    let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
+    let observer = Digest::from_hex(get_str(unit(summary, "/a.cpp"), "observer").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let gate = rounds_of(summary).iter().find_map(|r| get_field(r, "publication")).unwrap();
+    let round = get_u64(gate, "verify_round").unwrap();
+    let bytes = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+    let findings = Shard::from_bytes(&bytes).unwrap().verdict.unwrap().findings;
+    findings.iter().filter_map(|f| f.location.as_ref()).any(|at| {
+        [&at.pre, &at.post].iter().any(|site| site.what == "unaccounted kiln/spec-row-miss")
+    })
 }
 
 const MOVED: &str = "+namespace acme { int owned_fn() { return 1; }";
@@ -123,8 +150,9 @@ fn wp492_clear_contest_after_one_retry() {
 /// dropped nomination reported (the gate publishes it unverified).
 #[test]
 fn wp474_nomination_only_publishes_without_a_prior_repair() {
-    let (patch, summary) = run(
-        "wp474-gate-control",
+    let root = test_root("wp474-gate-control");
+    let (patch, summary) = run_in(
+        &root,
         &[
             ("dep/keep.h", DEP),
             ("own.h", OWN_YAML),
@@ -135,6 +163,7 @@ fn wp474_nomination_only_publishes_without_a_prior_repair() {
         &["a.cpp", "b.cpp"],
     );
     nomination_only(&summary);
+    assert!(a_row_is_missed(&root, &summary));
     assert!(get_str(&summary, "overlay").is_some(), "{summary:?}");
     assert!(patch.contains(MOVED), "{patch}");
 }
@@ -144,8 +173,9 @@ fn wp474_nomination_only_publishes_without_a_prior_repair() {
 /// (unverified) reader, which an ordinary image may publish.
 #[test]
 fn wp474_gate_freeze_then_nomination_only_still_publishes() {
-    let (patch, summary) = run(
-        "wp474-gate-attack",
+    let root = test_root("wp474-gate-attack");
+    let (patch, summary) = run_in(
+        &root,
         &[
             ("dep/keep.h", DEP),
             ("own.h", OWN_YAML),
@@ -162,6 +192,7 @@ fn wp474_gate_freeze_then_nomination_only_still_publishes() {
     let first = rounds_of(&summary).iter().find_map(|r| get_field(r, "publication")).unwrap();
     assert_eq!(get_u64(first, "frozen_added"), Some(1), "{first:?}");
     nomination_only(&summary);
+    assert!(a_row_is_missed(&root, &summary));
     assert!(get_str(&summary, "overlay").is_some(), "{summary:?}");
     assert!(patch.contains(MOVED), "{patch}");
 }
@@ -176,6 +207,71 @@ fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
 #[test]
 fn wp474_ordinary_gate_withdraws_the_unverified_reader_after_rollback() {
     nominated_after_rollback("wp474-ordinary-after-rollback", "0");
+}
+
+/// Links `a.cpp` in `dir` with what it calls, and returns what `user` gives with
+/// clang 19 and with each of GCC 13 and 14 that the host has.
+fn values(dir: &Path, standard: &str) -> Vec<Option<i32>> {
+    let main = "namespace legacy { int dep_anchor() { return 2; } \
+                namespace yaml { int stays_yaml() { return 4; } } }\n\
+                void log_call(const char *, int) {}\nint user();\nint main() { return user(); }\n";
+    fs::write(dir.join("value.cpp"), main).unwrap();
+    let gcc = wp630_known_base::both_gcc();
+    let compilers =
+        std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(oracle::Subject::command));
+    let value = |mut compiler: std::process::Command| {
+        compiler.env("PATH", std::env::var_os("PATH").unwrap());
+        compiler.arg(format!("-std={standard}")).arg("-w");
+        compiler.args([dir.join("a.cpp"), dir.join("value.cpp")]);
+        let output = compiler.arg("-o").arg(dir.join("value")).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        proc::program(dir.join("value")).status().unwrap().code()
+    };
+    compilers.map(value).collect()
+}
+
+/// The gate has nothing against the reader whose row is written: it is
+/// published and keeps its value.
+#[test]
+fn wp802_a_reader_whose_arrow_has_its_row_is_published_after_a_rollback() {
+    for (standard, judge) in ["c++20", "c++23"].iter().flat_map(|s| [(*s, "4"), (*s, "0")]) {
+        let root = test_root(&format!("wp802-arrow-{standard}-{judge}"));
+        let reader = format!("{CLEAR}{ARROW}{}", logged("owned_fn"));
+        let files = strict_files(&reader, (DEP, "using namespace yaml;\n"), Q);
+        let summary = wp438_judge::run_with_standard(
+            &root,
+            judge,
+            wp438_judge::SOURCE,
+            "stay legacy::s()\n",
+            &files,
+            &["--max-rounds", "20"],
+            standard,
+        );
+        only_q_frozen(&summary);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+        assert_eq!(changed, ["a.cpp", "m.cpp", "own.h"]);
+
+        let (src, patched) = (root.join("src"), root.join("patched"));
+        fs::create_dir_all(patched.join("dep")).unwrap();
+        for (path, text) in &files {
+            fs::write(patched.join(path), text).unwrap();
+        }
+        let vfs = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
+        for dir in wp463_ladders::rows(&vfs, "roots") {
+            for file in wp463_ladders::rows(dir, "contents") {
+                let blob = get_str(file, "external-contents").unwrap();
+                fs::copy(blob, patched.join(get_str(file, "name").unwrap())).unwrap();
+            }
+        }
+        let image = fs::read_to_string(patched.join("a.cpp")).unwrap();
+        assert!(image.contains("TRACE(acme::owned_fn())"), "{image}");
+        for dir in [&src, &patched] {
+            let values = values(dir, standard);
+            assert!(values.iter().all(|v| *v == Some(7)), "{standard}: {values:?}");
+        }
+    }
 }
 
 const Q: &str = "#include \"h.h\"\n#define CALL_S s()\nnamespace legacy {\n\
@@ -195,18 +291,26 @@ fn strict_run(
         judge,
         main,
         "stay legacy::s()\n",
-        &[
-            ("dep/keep.h", dep),
-            ("own.h", OWN_YAML),
-            ("uses.h", uses),
-            ("a.cpp", reader),
-            ("dep/observe.h", wp492_pending::SKIPPED),
-            ("b.cpp", B),
-            ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
-            ("q.cpp", q),
-        ],
+        &strict_files(reader, (dep, uses), q),
         options,
     )
+}
+
+fn strict_files<'a>(
+    reader: &'a str,
+    (dep, uses): (&'a str, &'a str),
+    q: &'a str,
+) -> [(&'static str, &'a str); 8] {
+    [
+        ("dep/keep.h", dep),
+        ("own.h", OWN_YAML),
+        ("uses.h", uses),
+        ("a.cpp", reader),
+        ("dep/observe.h", wp492_pending::SKIPPED),
+        ("b.cpp", B),
+        ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
+        ("q.cpp", q),
+    ]
 }
 
 fn nominated_after_rollback(tag: &str, judge: &str) {
@@ -221,6 +325,7 @@ fn nominated_after_rollback(tag: &str, judge: &str) {
         &["--max-rounds", "20"],
     );
     check_withdrawal(&summary, judge);
+    assert!(a_row_is_missed(&root, &summary));
     published_remainder(&root, &summary, "+namespace acme::detail");
 }
 
@@ -320,6 +425,7 @@ fn shared_retry(root: &Path, options: &[&str]) -> Value {
         options,
     );
     check_shared_retry(&summary);
+    assert!(a_row_is_missed(root, &summary));
     summary
 }
 
@@ -723,6 +829,7 @@ fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
 fn wp492_strict_judged_ownership_repair_still_withholds_the_nominated_reader() {
     let root = test_root("wp492-strict-merge");
     let summary = judged_merge(&root, &nominated(), 1);
+    assert!(a_row_is_missed(&root, &summary));
     let rounds = rounds_of(&summary);
     assert_eq!(rounds.len(), 7);
     let gate = rounds[5].get("publication").unwrap();

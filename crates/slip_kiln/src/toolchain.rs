@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kiln_driver::args::{Args, DEFAULT_CLANG_COMPAT, Lang};
 use kiln_driver::compiler_identity::{CompilerFamily, CompilerIdentity, identify_compiler};
 use kiln_driver::env::Environment;
+use kiln_driver::gcc_selection::GccOrigin;
 use kiln_driver::toolchain::{DEFAULT_GCC, GccSearch, StdLib, Target, Tool, Toolchain, gcc_major};
 use kiln_pp::SearchDirOrigin;
 use kiln_source::WorkDir;
@@ -250,7 +251,8 @@ impl DefaultGcc<'_> {
         let name = |program: &str| Path::new(program).file_name().map(ToOwned::to_owned);
         let own =
             identify_compiler(self.program, &WorkDir::process(), &Environment::process(), None);
-        let gave = self.toolchain.gcc.as_ref().filter(|_| self.toolchain.gcc_from_driver);
+        let built_in = self.toolchain.gcc_origin == GccOrigin::BuildDefault;
+        let gave = self.toolchain.gcc.as_ref().filter(|_| built_in);
         gave.is_some_and(|gcc| Some(gcc.path.as_str()) == read)
             && own.driver_real.value().is_some()
             && own.driver_real == identity.driver_real
@@ -631,7 +633,7 @@ mod tests {
         let default = |gave: bool, other: bool| {
             let mut toolchain =
                 Toolchain::new_in(Target::host(), None, None, None, &Environment::process());
-            toolchain.gcc_from_driver = gave;
+            toolchain.gcc_origin = if gave { GccOrigin::BuildDefault } else { GccOrigin::Search };
             if other {
                 toolchain.gcc.as_mut().unwrap().path = "/other/lib/gcc/t/14".to_owned();
             }

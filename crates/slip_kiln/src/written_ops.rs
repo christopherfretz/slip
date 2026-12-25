@@ -75,9 +75,10 @@ use crate::kiln::ast::written_refs::{
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
 use crate::ranges::unit_order;
+use crate::whole_sets::WholeSets as _;
 use crate::written::{
-    AssocSet, AssocSetResult, AssocUnknown, DirectivePath, FoundScope, Lookup, UsingShadow,
-    found_scope_of, is_builtin_operator_entry, scope_of_decl, using_shadow_of,
+    AssocSetResult, AssocUnknown, DirectivePath, FoundScope, Lookup, UsingShadow, found_scope_of,
+    is_builtin_operator_entry, scope_of_decl, using_shadow_of,
 };
 #[cfg(test)]
 use crate::written::{DetailedRef, all_written_refs};
@@ -304,7 +305,7 @@ struct KilnOpRow {
     udir_path: DirectivePath,
     found_in: FoundScope,
     using_shadow: Option<UsingShadow>,
-    adl: Option<AssocSet>,
+    adl: Option<AssocSetResult>,
     rewritten: bool,
     reversed: bool,
 }
@@ -329,7 +330,7 @@ impl KilnOpRow {
 struct KilnBuiltinRow {
     spec_id: Option<SpecRefId>,
     range: Span,
-    adl: Option<AssocSet>,
+    adl: Option<AssocSetResult>,
 }
 
 /// A Phase 1 fold-expression (WP-191 fix round 2 MF-C): its operator
@@ -350,6 +351,9 @@ fn is_alloc_operator(ast: &Ast, decl: DeclId) -> bool {
 /// Cross-checks Kiln's KM1 associated set (when present on the operator row)
 /// against Slip's canonical operand-type walk in release builds (WP-191 item 3).
 ///
+/// When Kiln supplies an ADL set it marks as not whole ([`crate::whole_sets`]):
+/// [`AssocSetResult::Unknown`]`(`[`AssocUnknown::KilnSetIncomplete`]`)`.
+///
 /// When Kiln supplies an ADL set:
 /// - If Slip's walk agrees on the exact element sets (namespaces, classes,
 ///   enums), Kiln's row is returned as the primary source.
@@ -368,12 +372,13 @@ fn is_alloc_operator(ast: &Ast, decl: DeclId) -> bool {
 ///   walk alone is not trusted:
 ///   [`AssocSetResult::Unknown`]`(`[`AssocUnknown::NoKilnSet`]`)`.
 fn cross_check_assoc(
-    kiln_adl: Option<&AssocSet>,
+    kiln_adl: Option<&AssocSetResult>,
     walk_assoc: AssocSetResult,
     member_only: bool,
 ) -> AssocSetResult {
     match kiln_adl {
-        Some(kiln_set) => match walk_assoc {
+        Some(AssocSetResult::Unknown(cause)) => AssocSetResult::Unknown(*cause),
+        Some(AssocSetResult::Known(kiln_set)) => match walk_assoc {
             AssocSetResult::Known(ref walk_set) if kiln_set.same_elements(walk_set) => {
                 AssocSetResult::Known(kiln_set.clone())
             }
@@ -584,7 +589,7 @@ fn index_main_op_entry(
             let row = KilnBuiltinRow {
                 spec_id: None,
                 range: e.range,
-                adl: table.adl_set(id).map(AssocSet::from_kiln),
+                adl: table.whole_adl_set(id).map(AssocSetResult::from_kiln),
             };
             index.builtins.entry(e.range.lo).or_default().push(row);
         } else {
@@ -606,7 +611,7 @@ fn index_main_op_entry(
         udir_path: DirectivePath::from_kiln(ast.udir_path_status(id)),
         found_in: found_scope_of(ast, table, id, e, entity),
         using_shadow: using_shadow_of(ast, e.found),
-        adl: table.adl_set(id).map(AssocSet::from_kiln),
+        adl: table.whole_adl_set(id).map(AssocSetResult::from_kiln),
         rewritten: e.flags & REF_REWRITTEN != 0,
         reversed: e.flags & REF_REVERSED != 0,
     };
@@ -646,7 +651,7 @@ fn index_spec_op_entry(
         index.spec_decls.insert(r.spec);
         return;
     }
-    let adl = r.adl.map(|a| AssocSet::from_kiln(table.adl_set_of(a)));
+    let adl = r.adl.map(|a| AssocSetResult::from_kiln(table.whole_adl(a)));
     if r.flags & SPEC_BUILTIN != 0 {
         if r.entity.is_none() && r.how == Lookup::Builtin {
             index.builtins.entry(key).or_default().push(KilnBuiltinRow {
@@ -3923,14 +3928,14 @@ int f(n::S a, n::S b, n::E e) {
             let mut walker = OpWalker::new(u);
             for rows in walker.kiln_ops.values_mut() {
                 for r in rows {
-                    if let Some(adl) = r.adl.as_mut() {
+                    if let Some(AssocSetResult::Known(adl)) = r.adl.as_mut() {
                         adl.namespaces.clear();
                     }
                 }
             }
             for rows in walker.kiln_builtin_ops.values_mut() {
                 for r in rows {
-                    if let Some(adl) = r.adl.as_mut() {
+                    if let Some(AssocSetResult::Known(adl)) = r.adl.as_mut() {
                         adl.namespaces.clear();
                     }
                 }

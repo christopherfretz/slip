@@ -12,6 +12,7 @@ pub enum Expected {
     /// A `State` of `spec/edits.md` §8.5.
     Verified,
     VerifiedWithResidue,
+    VerifiedByOutcome,
     NotVerified,
     Incomplete,
     Refused,
@@ -25,9 +26,10 @@ pub enum Expected {
 
 impl Expected {
     /// Every value, by its name in `test.txt`.
-    pub const ALL: [(&'static str, Expected); 8] = [
+    pub const ALL: [(&'static str, Expected); 9] = [
         ("verified", Expected::Verified),
         ("verified_with_residue", Expected::VerifiedWithResidue),
+        ("verified_by_outcome", Expected::VerifiedByOutcome),
         ("not_verified", Expected::NotVerified),
         ("incomplete", Expected::Incomplete),
         ("refused", Expected::Refused),
@@ -41,10 +43,11 @@ impl Expected {
         Expected::ALL.iter().find(|(_, e)| *e == self).map_or("", |(n, _)| n)
     }
 
-    /// The default `exit` (§6.2).
+    /// The default `exit` (§6.2): for `verified_by_outcome` that of a result
+    /// without a reason; one with a reason ends 1.
     pub fn default_exit(self) -> i32 {
         match self {
-            Expected::Verified | Expected::Survey => 0,
+            Expected::Verified | Expected::VerifiedByOutcome | Expected::Survey => 0,
             Expected::Usage => 2,
             Expected::Input => 3,
             Expected::Incomplete => 4,
@@ -60,7 +63,10 @@ impl Expected {
     /// A state that may permit `--write` (`spec/edits.md` §8.5); see
     /// [`Test::may_write`].
     pub fn may_write(self) -> bool {
-        matches!(self, Expected::Verified | Expected::VerifiedWithResidue)
+        matches!(
+            self,
+            Expected::Verified | Expected::VerifiedWithResidue | Expected::VerifiedByOutcome
+        )
     }
 }
 
@@ -214,14 +220,15 @@ impl Test {
     }
 
     /// Whether a result of the expected state can permit `--write` under
-    /// the test's `allow` lines: `verified`, or `verified_with_residue`
+    /// the test's `allow` lines: `verified` or `verified_by_outcome` (which
+    /// needs an `allow` line only if it has a reason), or `verified_with_residue`
     /// with `allow: residue` or `allow: errors` (a `verified_with_residue`
     /// has at least one reason, and each needs one of them,
     /// `spec/edits.md` §8.5). Whether the run's own result permits it is
     /// `slip_verify::conclude::permits` over its record, after the run.
     pub fn may_write(&self) -> bool {
         match self.state {
-            Expected::Verified => true,
+            Expected::Verified | Expected::VerifiedByOutcome => true,
             Expected::VerifiedWithResidue => {
                 self.allows(Allow::Residue) || self.allows(Allow::Errors)
             }
@@ -636,7 +643,7 @@ impl Directives {
                 let Some((_, s)) = Expected::ALL.iter().find(|(n, _)| *n == value) else {
                     return Err(format!(
                         "state: `{value}` is not a state (verified, verified_with_residue, \
-                         not_verified, incomplete, refused) nor `usage`, `input` or `survey`"
+                         verified_by_outcome, not_verified, incomplete, refused) nor `usage`, `input` or `survey`"
                     ));
                 };
                 once(&mut self.state, "state", *s)?;

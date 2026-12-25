@@ -10,7 +10,7 @@
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, Program, UNRESOLVED, VERIFIED};
+use super::failed_lookup_programs::{self as programs, Program, ROW, UNRESOLVED, VERIFIED};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -124,12 +124,75 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): every mode publishes
-/// them. Clang 19 keeps 7. GCC 13 and GCC 14 change the value.
+/// 8 of the 17. Clang 19 keeps 7. GCC 13 and GCC 14 change the value.
+///
+/// The other 9 are not published since Kiln WP-5745: an operand behind the one
+/// that failed has no account any more. That refuses right images too
+/// (`wp802_an_unrelated_function_in_the_destination_is_published`).
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
-    let programs = programs::known_wrong();
+    let (held, programs): (Vec<_>, Vec<_>) =
+        programs::known_wrong().into_iter().partition(|p| HELD.contains(&&*p.name));
+    assert_eq!((held.len(), programs.len()), (9, 8));
     check("known-wrong", &programs);
     check_at("c++20", &MODES[2..], "known-wrong", &programs);
+    let held: Vec<_> = held.into_iter().map(|p| Program { said: ROW, ..p }).collect();
+    check_at("c++20", &MODES, "known-wrong", &held);
+}
+
+/// The programs of [`programs::known_wrong`] whose failed attempt has no account.
+const HELD: [&str; 9] = [
+    "later_class",
+    "later_alias",
+    "alias",
+    "alias_and_call",
+    "class_default",
+    "return_type",
+    "array_bound",
+    "template_default",
+    "noexcept",
+];
+
+/// The right twins of `alias` and `later_class`. A read-only header already opens
+/// the destination, and declares a function there that the lookup does not ask
+/// for. Every compiler returns 7 before and after.
+#[test]
+fn wp802_an_unrelated_function_in_the_destination_is_published() {
+    let mut lost = Vec::new();
+    for mut p in programs::known_wrong() {
+        if !["alias", "later_class"].contains(&&*p.name) {
+            continue;
+        }
+        let dep: Vec<_> = p
+            .dep
+            .lines()
+            .map(|l| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() })
+            .collect();
+        p.dep = dep.join("\n") + "\n";
+        assert!(p.dep.contains("int hat("), "{}", p.dep);
+        for standard in ["c++17", "c++20", "c++23"] {
+            for (mode, options) in &MODES[..2] {
+                let at = format!("failed-lookup-unrelated-{}-{mode}-{standard}", p.name);
+                let root = test_root(&at);
+                let main = p.main.replace("HEADER", "dep/dep.h");
+                let dep = [("dep/dep.h", &*p.dep)];
+                let summary = run_with_standard(&root, "40", &main, "", &dep, options, standard);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                if get_str(&summary, "stop_reason") != Some("refusal_free") || patch.is_empty() {
+                    lost.push(at);
+                    continue;
+                }
+                let mut compilers = vec![oracle::oracle().link()];
+                let gcc = gcc("the programs with a failed lookup");
+                compilers.extend(gcc.map(|gcc| with_linker(&gcc)));
+                for compiler in compilers {
+                    let value = code_at(standard, &root, compiler, &published(&root));
+                    assert_eq!(value, Some(7), "{at}");
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "nothing is published for {lost:?}");
 }
 
 /// Every compiler would go from 7 to 50 (`ordinary_lookup_start`) or from 50 to

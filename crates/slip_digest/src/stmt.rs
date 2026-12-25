@@ -27,7 +27,7 @@ use slip_kiln::kiln::ast::{DeclId, ExprId, ListId, RawId, StmtId, StringLitId};
 use crate::Cause;
 use crate::expr;
 use crate::stream::{FlagWord, Stream};
-use crate::tables::{contract_kind, expansion_form, if_kind, stmt_kind, walk_row};
+use crate::tables::{contract_kind, expansion_count, expansion_form, if_kind, stmt_kind, walk_row};
 use crate::walk::{NodeRef, TOO_DEEP, Walk, WorkStack};
 
 /// `child`: the statement `st`, walked here (§6).
@@ -391,8 +391,18 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
     s.tag(expansion_form::row(&ExpansionForm::from_aux(aux)));
     s.flags(FlagWord::new().bit(aux & ExpansionForm::EXPANDED != 0));
     s.uv(u64::from(b));
-    let &ExpansionData { init, decl, exprs, range_init, body, prelude, expansions, colon: _ } =
-        w.ast.stmts.expansion_data(st);
+    let &ExpansionData {
+        init,
+        decl,
+        exprs,
+        range_init,
+        body,
+        prelude,
+        expansions,
+        count,
+        count_form,
+        colon: _,
+    } = w.ast.stmts.expansion_data(st);
     child_opt(w, s, init);
     crate::local::write_decl(w, s, decl);
     let es: Vec<ExprId> = list_of(w, s, exprs, Cause::Unaccounted("ExpansionData/exprs"));
@@ -403,6 +413,11 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
     children(w, s, &pre);
     let exp = stmt_list_of(w, s, expansions, Cause::Unaccounted("ExpansionData/expansions"));
     children(w, s, &exp);
+    // What the statement's count was made of (Kiln WP-5619): only these
+    // name the `end`, `-`, `++`, `!=` and `+` that it selected.
+    s.tag(expansion_count::row(&count_form));
+    let probes: Vec<ExprId> = list_of(w, s, count, Cause::Unaccounted("ExpansionData/count"));
+    expr::children(w, s, &probes);
 }
 
 /// `CoroutineBodyStmt.a`: `record CoroutineBodyData`. `promise_stmt` is
@@ -514,8 +529,12 @@ fn contract(w: &mut Walk<'_>, s: &mut Stream, aux: u16, a: u32, b: u32) {
 mod tests {
     use std::cell::Cell;
 
-    use slip_kiln::kiln::ast::stmt::{ContractKind, ExpansionForm, StmtKind, asm_bits};
-    use slip_kiln::kiln::ast::{Ast, StmtId};
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::stmt::{
+        ContractKind, ExpansionCount, ExpansionForm, StmtKind, asm_bits,
+    };
+    use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId};
     use slip_model::keys::RuleTable;
 
     use super::{ASM_BITS, child, node};
@@ -593,6 +612,73 @@ mod tests {
                 assert_ne!(got, other, "{k:?}: {what} is written");
             }
         });
+    }
+
+    /// The mark of a retired variable (`0-retired`) is not written, so its
+    /// references have to say it. Only the entries that count an iterating
+    /// expansion statement (and the loops of `eval_loops`) name one. The same
+    /// entry names `__iter`, which a statement declares, for two elements, and
+    /// a retired variable for one: a reference to a declared variable has the
+    /// ordinal its declaration took, and one to a retired variable has an
+    /// ordinal that no declaration of the unit has. So the two never read alike,
+    /// in either direction.
+    /// Two retired ones do not read alike when they are exchanged either: only
+    /// entries that Kiln makes name one, in the fixed order of `count_form`, and
+    /// no entry is the first to name two of them
+    /// (`tests/differ/_/expansion-count-ends-exchanged`).
+    #[test]
+    fn a_retired_variable_is_told_from_a_declared_one_by_its_reference() {
+        const RANGE: &str = "struct It { const int *p; constexpr const int &operator*() const { return *p; } \
+             constexpr It &operator++() { ++p; return *this; } };\n\
+             constexpr It operator+(It i, long n) { return {i.p + n}; }\n\
+             constexpr long operator-(It a, It b) { return a.p - b.p; }\n\
+             constexpr bool operator!=(It a, It b) { return a.p != b.p; }\n\
+             struct R { int d[2]; constexpr It begin() const { return {d}; } \
+             constexpr It end() const { return {d + N}; } };\n\
+             constexpr R r{{1, 2}};\nvoid f() { template for (constexpr int e : r) ; }\n";
+        let mut whole = Vec::new();
+        for (elements, iter_declared) in [("1", false), ("2", true)] {
+            parse(&RANGE.replace('N', elements), "c++26", |p| {
+                let ast = p.ast;
+                let st = *of_kind(ast, StmtKind::CXXExpansionStmt).last().expect("the statement");
+                let count = ast.stmts.expansion_data(st).count;
+                let entries: Vec<ExprId> = ast.lists.iter::<ExprId>(count).collect();
+                assert_eq!(
+                    ast.stmts.expansion_data(st).count_form,
+                    ExpansionCount::ComparedIter,
+                    "{elements}"
+                );
+                let mut named: Vec<Vec<DeclId>> = Vec::new();
+                for e in [None, Some(entries[4])] {
+                    let mut v = Vec::new();
+                    let mut todo = e.map_or(entries.clone(), |e| vec![e]);
+                    while let Some(x) = todo.pop() {
+                        ast.exprs.children_into(x, &ast.lists, &mut todo);
+                        if ast.exprs.get(x).kind() == ExprKind::DeclRefExpr
+                            && let Some(d) = DeclId::try_new(ast.exprs.get(x).a())
+                            && ast.decls.get(d).kind() == DeclKind::Var
+                            && !v.contains(&d)
+                        {
+                            v.push(d);
+                        }
+                    }
+                    named.push(v);
+                }
+                let retired = |d: &DeclId| ast.decls.var_is_retired(*d);
+                assert!(named[0].iter().any(retired), "{elements}: an entry names a retired one");
+                assert_eq!(named[1].iter().any(|d| !retired(d)), iter_declared, "{elements}");
+                whole.push(bytes(p, |w, s| {
+                    node(w, s, st);
+                    let declared = w.unit.next_local;
+                    let mut seen = std::collections::BTreeSet::new();
+                    for &d in &named[0] {
+                        assert!(seen.insert(crate::local::ordinal(w, d)), "{elements}: {d:?}");
+                    }
+                    assert_eq!(w.unit.next_local, declared, "each has its ordinal by now");
+                }));
+            });
+        }
+        assert_ne!(whole[0], whole[1]);
     }
 
     // GCCAsmStmt.aux-*: the constants are Kiln's `asm_bits`, in row order.

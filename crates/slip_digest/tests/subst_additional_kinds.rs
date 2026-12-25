@@ -647,26 +647,33 @@ fn satisfaction_distinguishes_unreached_failed_and_evaluated_false() {
          template<class T> concept HasS = T::gate && (ATOM);\n\
          static_assert(!HasS<X>);";
     const SAT: &str = "bindings in the satisfaction of HasS<X>";
-    for (atom, reached) in [
-        ("sizeof(T)==0", RootTag::Expr),
-        ("sizeof(int[(sizeof(T)==1) ? -1 : 1])==0", RootTag::Failed),
+    // Kiln WP-5745: a conjunct behind an unsatisfied one counts, and so does a
+    // failure that is not on Kiln's list (an array of negative size). The slot
+    // is what the pair is about, and it is compared all the same.
+    let not_judged = |i: &Image| {
+        assert_eq!(i.output.causes.len(), 1, "{:?}", i.output.causes);
+        assert_eq!(i.output.causes[0].1, Cause::Unaccounted("substitution/unaccounted"));
+    };
+    for (atom, reached, count) in [
+        ("sizeof(T)==0", RootTag::Expr, 0),
+        ("sizeof(int[(sizeof(T)==1) ? -1 : 1])==0", RootTag::Failed, 1),
     ] {
         let text = PREFIX.replace("ATOM", atom);
         let rules = RuleTable::empty();
         let pre = image(&text.replace("GATE", "false"), &rules, true);
         let post = image(&text.replace("GATE", "true"), &rules, true);
-        for (i, tag) in [(&pre, RootTag::NotReached), (&post, reached)] {
-            assert_eq!(
-                i.facts,
-                [fact(
-                    SubstKind::Satisfaction,
-                    None,
-                    1,
-                    SubstOutcome::Unsatisfied,
-                    &[RootTag::Expr, tag]
-                )]
-            );
-            i.assert_read("satisfaction", 1, 1, 0);
+        for (i, tag, account) in [(&pre, RootTag::NotReached, 1), (&post, reached, count)] {
+            let slots = [RootTag::Expr, tag];
+            let mut want =
+                fact(SubstKind::Satisfaction, None, 1, SubstOutcome::Unsatisfied, &slots);
+            want.account = Some(account);
+            assert_eq!(i.facts, [want]);
+        }
+        not_judged(&pre);
+        if count == 0 {
+            post.assert_read("satisfaction", 1, 1, 0);
+        } else {
+            not_judged(&post);
         }
         assert_verdict(
             &pre,
@@ -674,8 +681,8 @@ fn satisfaction_distinguishes_unreached_failed_and_evaluated_false() {
             VerdictKind::Mismatch,
             &[
                 (FindingKind::Changed, "X::gate"),
-                (FindingKind::DerivedChanged, SAT),
                 (FindingKind::DerivedChanged, "X::gate::<value>"),
+                (FindingKind::DerivedIndeterminate, SAT),
             ],
         );
         assert_eq!(changes(&pre, &post), [(SAT, "slots")]);

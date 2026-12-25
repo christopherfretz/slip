@@ -1115,7 +1115,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_abbrev_other_23 { int probe(const msys::satisfied_abbrev_other_23::E&, int); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_other_23::E{}); } } }
 void llvm::sys::satisfied_abbrev_other_23::keep() { }
 int main() { return llvm::sys::satisfied_abbrev_other_23::g(); }
-//== satisfied_klass_other_20 c++20 7 - derived_changed bindings in the match of template <llvm::sys::satisfied_klass_other_20::C> llvm::sys::satisfied_klass_other_20::S<type-parameter-0-0> for <llvm::msys::satisfied_klass_other_20::E>
+//== satisfied_klass_other_20 c++20 7 - derived_changed llvm::sys::satisfied_klass_other_20::C::<operands>
 //stay llvm::sys::satisfied_klass_other_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_other_20 { struct E { }; } }
@@ -1128,7 +1128,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_klass_other_20 { int probe(const msys::satisfied_klass_other_20::E&, int); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_other_20::E>::v(); } } }
 void llvm::sys::satisfied_klass_other_20::keep() { }
 int main() { return llvm::sys::satisfied_klass_other_20::g(); }
-//== satisfied_klass_other_23 c++23 7 - derived_changed bindings in the match of template <llvm::sys::satisfied_klass_other_23::C> llvm::sys::satisfied_klass_other_23::S<type-parameter-0-0> for <llvm::msys::satisfied_klass_other_23::E>
+//== satisfied_klass_other_23 c++23 7 - derived_changed llvm::sys::satisfied_klass_other_23::C::<operands>
 //stay llvm::sys::satisfied_klass_other_23::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_other_23 { struct E { }; } }

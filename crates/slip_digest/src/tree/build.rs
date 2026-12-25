@@ -64,11 +64,12 @@ use crate::stream::{FlagWord, Stream};
 use crate::tables::{
     Decision, Row, access, binary_op, capture_default, capture_kind, cast_kind, char_kind,
     constexpr_kind, construction_kind, contract_kind, ctor_init_kind, decl_kind, defaulted,
-    designator, expansion_form, expr_kind, fn_storage, fp_round, friend_kind, friend_target,
-    generic_control, if_kind, init_style, linkage_lang, new_init_style, non_odr_use, object_kind,
-    offsetof_component, offsetof_node, offsetof_step, overloaded_operator, predefined_kind,
-    requirement, source_loc_kind, stmt_kind, storage_duration, string_kind, suspend_kind, tag_kind,
-    tls_kind, trait_kind, type_trait, typeid_operand, unary_op, value_category, var_storage,
+    designator, expansion_count, expansion_form, expr_kind, fn_storage, fp_round, friend_kind,
+    friend_target, generic_control, if_kind, init_style, linkage_lang, new_init_style, non_odr_use,
+    object_kind, offsetof_component, offsetof_node, offsetof_step, overloaded_operator,
+    predefined_kind, requirement, source_loc_kind, stmt_kind, storage_duration, string_kind,
+    suspend_kind, tag_kind, tls_kind, trait_kind, type_trait, typeid_operand, unary_op,
+    value_category, var_storage,
 };
 use crate::units::UnitClass;
 use crate::walk::Walk;
@@ -735,7 +736,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 | Fact::Round(..)
                 | Fact::Conversion(..)
                 | Fact::Owner(_)
-                | Fact::MemberFound(_) => {}
+                | Fact::MemberFound(_)
+                | Fact::Align(_) => {}
             }
         }
     }
@@ -2797,6 +2799,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     body,
                     prelude,
                     expansions,
+                    count,
+                    count_form,
                     colon: _,
                 } = ast.stmts.expansion_data(st);
                 let es = expr_list_raw(
@@ -2817,8 +2821,15 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     expansions.raw(),
                     Cause::Unaccounted("ExpansionData/expansions"),
                 );
+                s.tag(expansion_count::row(&count_form));
+                let probes = expr_list_raw(
+                    ast,
+                    &mut s,
+                    count.raw(),
+                    Cause::Unaccounted("ExpansionData/count"),
+                );
                 s.flags(FlagWord::new().bit(init.is_some()).bit(range_init.is_some()));
-                s.count(es.len()).count(pre.len()).count(exp.len());
+                s.count(es.len()).count(pre.len()).count(exp.len()).count(probes.len());
                 if let Some(x) = init {
                     children.push(BuildTask::Stmt(x));
                 }
@@ -2840,6 +2851,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 }
                 for ex in exp {
                     children.push(BuildTask::Stmt(ex));
+                }
+                for e in probes {
+                    push_expr(&mut children, e);
                 }
             }
             StmtKind::CXXTryStmt => {
@@ -3429,6 +3443,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             | ExprKind::CXXDynamicCastExpr
             | ExprKind::BuiltinBitCastExpr => {
                 tail = ColdTail::ExplicitCast;
+                if kind == ExprKind::CXXFunctionalCastExpr {
+                    s.flags(FlagWord::new().bit(has_flag(ExprFlags::ELIDED_LIST)));
+                }
                 if let Some(k) = CastKind::from_u8(aux) {
                     s.tag(cast_kind::row(&k));
                 } else {
@@ -4082,6 +4099,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     s.uv(0)
                         .indeterminate(Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.aux"));
                 }
+                s.uv(u64::from(b));
                 if is_type {
                     if let Some(q) = QualType::from_raw(a) {
                         self.w.write_type(&mut s, q);

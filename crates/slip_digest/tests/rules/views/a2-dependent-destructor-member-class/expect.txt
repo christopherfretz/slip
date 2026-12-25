@@ -1,0 +1,5 @@
+# The member class `Obj::acme` answers the renamed qualifier (WP-802, Kiln WP-5792): the images differ, in the instantiation alone.
+derived-changed f<Obj>(Obj *)::<definition>
+derived-changed f<Obj>(Obj *)::<definition>::<operands>
+derived-changed f<Obj>(Obj *)::<operands>
+use 1 via 1 direct 0

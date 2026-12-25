@@ -26,6 +26,8 @@
 # the form's copy alone.
 # TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
 # packages (Kiln WP-3766); not read here.
+# ColdDeclData/eval_loops: the only call that has a row is a metafunction's, whose
+# units are not determinate yet, so the pairs are tests/resolved/eval_loops.
 ArgView/Null
 ArgView/TemplateExpansion.num_expansions
 Ast/contract_sites
@@ -48,6 +50,7 @@ CastKind/ToUnion
 ColdDeclData/conversion_spec_target
 ColdDeclData/decl_qualifier
 ColdDeclData/deprecation
+ColdDeclData/eval_loops
 ColdDeclData/gnu_lib_twin
 ColdDeclData/written_decl_type
 ColdExprData/member_extra-record

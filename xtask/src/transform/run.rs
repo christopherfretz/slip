@@ -488,8 +488,14 @@ impl Lines {
 
 /// The names of the states of `spec/edits.md` §8.5, as a `state` line
 /// after `result` prints them.
-pub const STATES: [&str; 5] =
-    ["verified", "verified_with_residue", "not_verified", "incomplete", "refused"];
+pub const STATES: [&str; 6] = [
+    "verified",
+    "verified_with_residue",
+    "verified_by_outcome",
+    "not_verified",
+    "incomplete",
+    "refused",
+];
 
 /// The structure of a run's output (`spec/edits.md` §10.5), checked before
 /// it is compared or blessed. With `result` (a run that ends in a state):

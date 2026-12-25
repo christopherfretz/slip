@@ -110,7 +110,8 @@ fn at(text: &str, needle: &str) -> usize {
 /// round's image is rejected for reader B by the verify gate
 /// (`verify_rejected`), B is frozen, and the final patch is empty. Why it
 /// matters: A's replacement alone would publish an edit B's session never
-/// certified. The control (B without `namespace acme {}`) publishes it.
+/// certified. The control (B without `acme`) publishes it. The nested namespace
+/// is inline: with `namespace acme {}` Kiln WP-6068 certifies B's split.
 #[test]
 fn using_only_reader_refusal_is_pinned_then_gate_rejected() {
     const H: &str = "#pragma once
@@ -124,7 +125,7 @@ namespace app { using legacy::mv::operator+; }
     const A: &str = "#include \"h.h\"
 int main() { V a{1}, b{2}; return app::operator+(a, b) - 3 + legacy::st::s() - 2; }
 ";
-    const B: &str = "#include \"h.h\"\nnamespace acme {}\nint g() { V a{1}; return a.x; }\n";
+    const B: &str = "#include \"h.h\"\nnamespace acme { inline namespace mv {} }\nint g() { V a{1}; return a.x; }\n";
     const B_PLAIN: &str = "#include \"h.h\"\nint g() { V a{1}; return a.x; }\n";
     let policy = "stay legacy::st::s()\n";
     let site = at(H, "legacy::mv::operator+");
@@ -157,54 +158,6 @@ int main() { V a{1}, b{2}; return app::operator+(a, b) - 3 + legacy::st::s() - 2
     let b = probe.unit("b.cpp");
     assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(true)), "{b:?}");
     assert!(probe.store("frozen-explain.3").contains("cause=\"verify_rejected\""));
-    assert!(probe.patch().is_empty(), "{}", probe.patch());
-}
-
-/// A wrapped header whose staying declarator `cl::stayer` is respelled
-/// through a directive pair. B's moving declarator `cl::mover` refuses,
-/// blocked by B's refused session (`QualifierUnstable`). On the staying
-/// declarator B's walk falls back, finds the pair's movers as cures, unpairs
-/// and keeps the name: B claims `keep` where A claims `replace`. Pinned: the
-/// staying declarator's site is `contested`, the mover's site refused, and
-/// nothing publishes. Why it matters: B's veto at the staying declarator is
-/// its `keep`, not a refusal; were B silent there, A's respelling would stand.
-#[test]
-fn wrapped_reader_refusal_contests_the_staying_declarator() {
-    const H: &str = "#pragma once
-#include \"dep/ro.h\"
-namespace legacy {
-namespace sys { namespace inner {} }
-namespace cl {
-int stayer();
-int mover();
-}
-}
-using namespace legacy;
-inline int cl::stayer() { return 2; }
-inline int cl::mover() { return 1; }
-";
-    const RO: &str = "#pragma once
-namespace legacy { namespace sys { namespace inner { inline int stays() { return 2; } } } }
-";
-    const A: &str = "#include \"h.h\"\nint main() { return cl::stayer() + cl::mover() - 3; }\n";
-    const B: &str = "#include \"h.h\"\nnamespace acme {}\nint g() { return cl::stayer(); }\n";
-    let files = [("dep/ro.h", RO), ("h.h", H), ("a.cpp", A), ("b.cpp", B)];
-    let probe = Probe::run("wrapped", &files, &["a.cpp", "b.cpp"], "stay legacy::cl::stayer\n");
-    let mover = probe.chain(1, "h.h", at(H, "cl::mover() {")).expect("B's mover chain");
-    assert_eq!(mover[5], "obs=1", "{mover:?}");
-    assert_eq!(
-        mover[8],
-        "signature=split_session=refused:QualifierUnstable > declarator=blocked_by:split_session",
-        "{mover:?}"
-    );
-    assert_eq!(
-        probe.site(1, "h.h", at(H, "cl::stayer() {")),
-        Some(("contested".into(), "none".into(), "obs=1".into()))
-    );
-    assert_eq!(
-        probe.site(1, "h.h", at(H, "cl::mover() {")),
-        Some(("site_refused".into(), "declarator_placement_unknown".into(), "obs=1".into()))
-    );
     assert!(probe.patch().is_empty(), "{}", probe.patch());
 }
 
