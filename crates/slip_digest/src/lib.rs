@@ -214,6 +214,7 @@ use slip_model::digests::{GroupClass, GroupSum};
 pub(crate) mod tables;
 
 mod attempts;
+mod sites_probe;
 mod attrs;
 mod bodies;
 mod c_homes;

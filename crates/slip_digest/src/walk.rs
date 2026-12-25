@@ -2319,6 +2319,7 @@ fn run_decided<R>(
     );
     output.relaxed = relaxed;
     output.attempts = crate::attempts::feeds(&w, &written);
+    crate::sites_probe::print(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
     f(&mut w, &written, output)

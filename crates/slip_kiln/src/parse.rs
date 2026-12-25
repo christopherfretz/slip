@@ -1690,7 +1690,7 @@ fn fe_options(
     // the migrated codebase's command line cannot flip discard marks.
     fe.discard_marks = Some(options.discard_marks);
     fe.decl_extents = rec.decl_extents;
-    fe.odr_uses = rec.odr_uses;
+    fe.odr_uses = rec.odr_uses || std::env::var_os("SLIP_SITE_KEYS").is_some();
     fe.record_lookups = rec.lookups;
     fe.static_init_facts = options.start_up;
     fe.working_directory = Some(working_directory);
