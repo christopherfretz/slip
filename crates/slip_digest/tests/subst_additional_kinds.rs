@@ -673,8 +673,8 @@ fn satisfaction_distinguishes_unreached_failed_and_evaluated_false() {
             VerdictKind::Mismatch,
             &[
                 (FindingKind::Changed, "X::gate"),
-                (FindingKind::DerivedChanged, SAT),
                 (FindingKind::DerivedChanged, "X::gate::<value>"),
+                (FindingKind::DerivedIndeterminate, SAT),
             ],
         );
         assert_eq!(changes(&pre, &post), [(SAT, "slots")]);

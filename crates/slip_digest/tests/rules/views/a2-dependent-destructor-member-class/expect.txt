@@ -1,11 +1,5 @@
-# The member class `Obj::acme` answers the renamed qualifier (WP-802, Kiln WP-5792): the images differ.
-added Other::~Other()
-added Other::~Other()::<exception_spec>
-added f<Obj>(Obj *)::<definition>::<operands>
-added f<Obj>(Obj *)::<operands>
-changed f<Obj>(Obj *)::<definition>
-changed legacy
-changed legacy::Q
-removed legacy::Q::~Q()
-removed legacy::Q::~Q()::<exception_spec>
+# The member class `Obj::acme` answers the renamed qualifier (WP-802, Kiln WP-5792): the images differ, in the instantiation alone.
+derived-changed f<Obj>(Obj *)::<definition>
+derived-changed f<Obj>(Obj *)::<definition>::<operands>
+derived-changed f<Obj>(Obj *)::<operands>
 use 1 via 1 direct 0
