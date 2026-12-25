@@ -179,6 +179,7 @@ fn wp766_explicit_qualified_operator_forms_publish_without_forwarder() {
                     "{tag}: engine must not reopen legacy for a forwarder:\n{patch}"
                 );
                 assert!(patch.contains("acme::operator+(a, b)"), "{tag}:\n{patch}");
+                assert!(patch.contains("using ::acme::operator+;"), "{tag}:\n{patch}");
                 assert!(patch.contains("acme::operator<<(s, 6)"), "{tag}:\n{patch}");
                 assert!(patch.contains("::acme::operator==(a, a)"), "{tag}:\n{patch}");
                 assert!(patch.contains("&acme::operator+"), "{tag}:\n{patch}");
@@ -376,34 +377,50 @@ int main() {
     return r1 + r2;
 }
 "#;
-    let tag = "wp766-ro-stay-and-mover";
-    let root = test_root(tag);
-    let summary = run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], JUDGED, "c++20");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("acme::operator+(acme::Own{4}, acme::Own{1})"), "{patch}");
-    assert!(!patch.contains("acme::operator+(legacy::Ro"), "{patch}");
-    assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{patch}");
-    check_values_all_compilers(
-        &root,
-        "c++20",
-        &root.join("src/m.cpp"),
-        &root.join("src"),
-        46,
-        "wp766-ro-pre",
-    );
-    check_values_all_compilers(
-        &root,
-        "c++20",
-        &published(&root),
-        &root.join("src"),
-        46,
-        "wp766-ro-post",
-    );
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
+        {
+            let tag = format!("wp766-ro-stay-{standard}-{mode_name}");
+            let root = test_root(&tag);
+            let summary =
+                run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, standard);
+            assert_eq!(
+                get_str(&summary, "stop_reason"),
+                Some("refusal_free"),
+                "{tag}: {summary:?}"
+            );
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!(
+                patch.contains("acme::operator+(acme::Own{4}, acme::Own{1})"),
+                "{tag}:\n{patch}"
+            );
+            assert!(!patch.contains("acme::operator+(legacy::Ro"), "{tag}:\n{patch}");
+            if mode_name == "engine" {
+                assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{tag}:\n{patch}");
+            }
+            check_values_all_compilers(
+                &root,
+                standard,
+                &root.join("src/m.cpp"),
+                &root.join("src"),
+                46,
+                &format!("{tag}-pre"),
+            );
+            check_values_all_compilers(
+                &root,
+                standard,
+                &published(&root),
+                &root.join("src"),
+                46,
+                &format!("{tag}-post"),
+            );
+        }
+    }
 }
 
-/// Trivia inside a qualified operator expression refuses cleanly instead of
-/// dropping the comment.
+/// Trivia inside a qualified operator expression is not rewritten (comment is
+/// never dropped): the engine refuses the unedited spelling, holds the file,
+/// and publishes nothing (`base_verified`, empty patch).
 #[test]
 fn wp766_qualified_operator_expr_with_trivia_refuses() {
     let src = r"namespace legacy {
@@ -415,7 +432,7 @@ int main() { return legacy::operator /*keep*/ +(legacy::C{3}, legacy::C{4}); }
     let tag = "wp766-expr-trivia";
     let root = test_root(tag);
     let summary = run_with_standard(&root, "40", src, "", &[], JUDGED, "c++20");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     assert!(patch.is_empty(), "{patch}");
 }
