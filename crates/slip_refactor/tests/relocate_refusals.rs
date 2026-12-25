@@ -701,6 +701,8 @@ fn returned(dir: &std::path::Path, file: &str) -> Vec<Option<i32>> {
     compilers
         .map(|mut compiler| {
             let exe = dir.join("program");
+            // GCC looks for its linker there.
+            compiler.env("PATH", std::env::var_os("PATH").unwrap());
             let out = compiler.arg("-std=c++20").arg(dir.join(file)).arg("-o").arg(&exe);
             let out = out.output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

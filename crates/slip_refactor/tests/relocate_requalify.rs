@@ -7261,18 +7261,20 @@ fn rq_t1_claim_site_guard_beside_own_refusal_counted() {
 }
 
 /// The two programs above where all of `legacy::inner` moves. The alias names
-/// `::acme::inner`, and the landing in `other`, behind `__VA_OPT__`, keeps its text. The
-/// site's own guard still refuses it, and is the only cause that is noted and counted.
+/// `::acme::inner`, so the landing in `other` keeps its text, and the one beside `##` wants
+/// `acme::v`. One argument cannot be both: the site refuses because its uses disagree, before
+/// either guard is a cause.
 #[test]
 fn rq_t1_claim_site_guard_beside_a_landing_that_a_respelled_alias_keeps() {
     let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
     let s = one("rq-t1-site-alias", &[("m.cpp", src)], None, "");
     let c = s.claim("m.cpp", "legacy::v");
-    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
-    assert_eq!(c.pins, ["legacy::v"], "{c:?}");
-    assert_eq!(c.notes, ["cause paste_edge"], "{c:?}");
     let counters = s.claim_counters();
-    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::UsesDisagree, 2), "{c:?}");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    assert_eq!(c.notes, [""; 0], "{c:?}");
+    assert_eq!(counters["m4.rq.refused.uses_disagree"], 1, "{counters:?}");
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), None, "{counters:?}");
     assert_eq!(counters.get("m4.rq.t1.va_opt"), None, "{counters:?}");
 }
 

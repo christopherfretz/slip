@@ -701,6 +701,37 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     }
 }
 
+/// A STATED LIMIT, not wanted behaviour. `b.cpp` sees the alias and what stays, and only an
+/// empty opening of what moves. For it the alias names a namespace without anything it named,
+/// as in `one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest`, and the
+/// image is refused although nothing uses the alias there. With a member that moves in that
+/// opening the same program is published. C++17, C++20 and C++23.
+#[test]
+fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
+    let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
+                int main() { return L::f() == 7 ? t() : 1; }\n";
+    let more = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
+    for (tag, member, movers) in [("empty", "", 0), ("class", "struct Z {};", 2)] {
+        let header = format!(
+            "#pragma once\nnamespace legacy::in {{ inline int st() {{ return 7; }} }}\n\
+             namespace legacy::in {{ {member} }}\nnamespace L = legacy::in;\n"
+        );
+        let unit = "#include \"al.h\"\nint t() { return 7; }\n";
+        let files = [("al.h", &*header), ("m.h", more), ("b.cpp", unit)];
+        for options in [JUDGED, LADDERS, &[]] {
+            for standard in ["c++17", "c++20", "c++23"] {
+                let tag = format!("alias-unseen-{tag}-{standard}{}", options.concat());
+                let policy = "stay legacy::in::st()\n";
+                let run = migrate_at(standard, &tag, main, &files, policy, options, None);
+                assert_eq!(run.code, 7, "{tag}");
+                let census = run.summary.get("stayer_census").unwrap();
+                assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {}", run.patch);
+                assert_eq!(run.patch.is_empty(), movers == 0, "{tag}");
+            }
+        }
+    }
+}
+
 /// A STATED LIMIT, not wanted behaviour. The new namespace is not declared before the
 /// alias. The site ladders keep one unit, so that the alias still has its old target. The
 /// judged control never keeps a unit, and publishes nothing.

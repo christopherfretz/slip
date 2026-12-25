@@ -1473,9 +1473,11 @@ fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate
     let id = w.ns_alias_key(ns)?;
     // What `ns` had of the owned part is all in namespaces that the alias does not name:
     // it named what stays, and nothing has arrived, so the alias keeps its finding.
-    let holders = w.ns_by_key().map.get(&id).cloned().unwrap_or_default();
-    if !holders.contains(&ns) && holders.iter().any(|&n| w.ns_holds_res(n, true).0) {
-        return Some(crate::AliasOccurrence { whole: u.digest, site });
+    if w.ns_rules() {
+        let holders = w.ns_by_key().map.get(&id).cloned().unwrap_or_default();
+        if !holders.contains(&ns) && holders.iter().any(|&n| w.ns_holds_res(n, true).0) {
+            return Some(crate::AliasOccurrence { whole: u.digest, site });
+        }
     }
     // A reading can be whole for the part of a dependency that opens `ns` too, so
     // the mapped one is asked for also there. This accepts an alias that nothing uses
