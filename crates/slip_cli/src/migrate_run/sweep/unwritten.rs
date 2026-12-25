@@ -85,6 +85,14 @@ impl Refusals {
         }
     }
 
+    /// The movers that a refused name at this place would keep back. Its text is
+    /// left as it is, so it finds them only if they stay.
+    pub(super) fn named(&self, at: &Site) -> impl Iterator<Item = Digest> + '_ {
+        let (path, lo, ..) = coordinates(at);
+        let refused = self.0.get(path).and_then(|file| file.get(&lo));
+        refused.into_iter().flat_map(|refused| refused.named.iter().copied())
+    }
+
     /// The refusals of an opening. They are at its first token. The fold keeps
     /// the units of an opening whose name cannot be written, so none is at the
     /// name.
