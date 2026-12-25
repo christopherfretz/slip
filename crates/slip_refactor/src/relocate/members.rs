@@ -2193,9 +2193,9 @@ fn merge_macro_shared_spans(st: &mut OpeningState) {
 /// MF-H1) at that unit's spans, to a fixed point: a tied entity's own ties are recorded
 /// there as well. `O((M + T) log M)` for `M` members and `T` added rows.
 fn expand_ties(members: &mut BTreeSet<MemberUnit>, ties: &FriendTies) {
-    let tied: Vec<MemberUnit> =
+    let rows: Vec<MemberUnit> =
         members.iter().filter(|m| ties.by_class.contains_key(&m.key)).cloned().collect();
-    for m in tied {
+    for m in rows {
         ties.visit_tied(m.key, |key| members.insert(MemberUnit { lo: m.lo, hi: m.hi, key }));
     }
 }

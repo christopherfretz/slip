@@ -22,7 +22,8 @@ const MODES: [&[&str]; 3] = [&[], &["--site-ladders"], &["--judged-control"]];
 fn a_body_that_declares_a_function_that_stays_does_not_move() {
     // The definition stays by the policy, is in a file that the run may not edit,
     // or is in no file that it reads.
-    let cases: [(&str, &str, &[(&str, &str)]); 3] = [
+    type Files = [(&'static str, &'static str)];
+    let cases: [(&str, &str, &Files); 3] = [
         ("policy", "stay legacy::g\n", &[("other.cpp", OTHER), ("g.cpp", DEFINITION)]),
         (
             "read-only",

@@ -2174,16 +2174,16 @@ fn tied_movers<L: BasisPartLoader>(
     k: Digest,
     seen: &mut BTreeSet<Digest>,
 ) -> Result<Vec<(Digest, String)>, String> {
-    let mut tied = Vec::new();
+    let mut found = Vec::new();
     ties.visit_tied(k, |t| {
         let new = seen.insert(t);
         if new {
-            tied.push(t);
+            found.push(t);
         }
         new
     });
     let mut movers = Vec::new();
-    for t in tied {
+    for t in found {
         if !basis.is_stay(&t)? {
             let disp = match ties.at_block_scope.get(&t) {
                 Some(&d) => mover_display(ast, keys, ns_cache, rule, d, t),
