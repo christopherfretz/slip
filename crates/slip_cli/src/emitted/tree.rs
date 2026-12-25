@@ -180,7 +180,7 @@ pub(super) struct Line {
 
 /// Options that say what to write and where, with the number of words that
 /// belong to each.
-const OUTPUT: [(&[u8], usize); 15] = [
+const OUTPUT: [(&[u8], usize); 16] = [
     (b"-c", 1),
     (b"-S", 1),
     (b"-E", 1),
@@ -193,6 +193,7 @@ const OUTPUT: [(&[u8], usize); 15] = [
     (b"-MQ", 2),
     (b"-MJ", 2),
     (b"--serialize-diagnostics", 2),
+    (b"-serialize-diagnostics", 2),
     (b"-dumpdir", 2),
     (b"-dumpbase", 2),
     (b"-dumpbase-ext", 2),

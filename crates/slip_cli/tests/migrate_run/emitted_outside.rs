@@ -59,11 +59,6 @@ fn nothing(_: &Path) -> Vec<String> {
     Vec::new()
 }
 
-/// The option for owned files that no unit reads.
-fn unread<'a>(names: &'a [&'a str]) -> impl Fn(&Path) -> Vec<String> + 'a {
-    |src| names.iter().map(|n| format!("--unobserved={}", src.join(n).display())).collect()
-}
-
 /// The directory of a test, and what its messages begin with.
 fn place(tag: &str, compiler: &Compiler, standard: &str, mode: &str) -> case_scratch::Scratch {
     test_root(&format!("wp713-{tag}-{}-{standard}{mode}", compiler.name))
@@ -171,13 +166,14 @@ fn wp713_a_command_outside_the_front_end_holds_what_it_reads() {
 }
 
 /// §8, the right twin: a command that reads no changed file holds nothing, in
-/// assembler as in C++, and the run ends as if it were not there.
+/// assembler as in C++, and the run ends as if it were not there. The C++ file
+/// is read-only: the run refuses an owned one that no other command reads.
 #[test]
 fn wp713_a_command_outside_the_front_end_that_reads_no_change_is_harmless() {
     let extra = [
         ("fast.S", "#include \"fast.h\"\n"),
         ("fast.h", "#define FAST 1\n"),
-        ("other.cpp", "#include \"fast.h\"\nint other() { return FAST; }\n"),
+        ("dep/other.cpp", "#include \"../fast.h\"\nint other() { return FAST; }\n"),
     ];
     let mut compilers = gccs("an assembler file");
     compilers.push(clang());
@@ -189,14 +185,13 @@ fn wp713_a_command_outside_the_front_end_that_reads_no_change_is_harmless() {
             commands: &[
                 (path, &["-O2"], "m.cpp"),
                 (path, &["-O2"], "fast.S"),
-                (path, &["-O2", "-fprofile-generate"], "other.cpp"),
+                (path, &["-O2", "-fprofile-generate"], "dep/other.cpp"),
             ],
         };
         for standard in STANDARDS {
             for mode in LADDERS {
                 let root = place("outside-harmless", compiler, standard, mode);
-                // No unit reads that file, which an owned file must not be.
-                let left = program.run(&root, (mode, standard), unread(&["other.cpp"]), |_| {});
+                let left = program.run(&root, (mode, standard), nothing, |_| {});
                 assert_eq!(left.code, 0, "{}", left.said);
                 assert!(left.patch.starts_with("---"), "{}", left.patch);
                 let line = "the front end does not take 2 command(s) of the database: the \
@@ -287,24 +282,21 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
     let path = clang().path;
     let path = path.to_str().unwrap();
     let other = [
-        ("other.cpp", "namespace legacy { int other() { return 0; } }\n"),
-        ("third.cpp", "int third() { return 0; }\n"),
+        ("dep/other.cpp", "int other() { return 0; }\n"),
+        ("dep/third.cpp", "int third() { return 0; }\n"),
     ];
     let program = Program {
         main: RIGHT,
         extra: &other,
         commands: &[
             (path, &["-O2"], "m.cpp"),
-            (path, &["-O2"], "other.cpp"),
-            (path, &["-O2", "-fprofile-generate"], "third.cpp"),
+            (path, &["-O2"], "dep/other.cpp"),
+            (path, &["-O2", "-fprofile-generate"], "dep/third.cpp"),
         ],
     };
     for (tag, only, count) in [("some", Some("--only=m.cpp"), 2), ("all", None, 0)] {
         let root = place(&format!("only-{tag}"), &clang(), "c++20", "");
-        let only = |src: &Path| {
-            let unread = unread(&["other.cpp", "third.cpp"])(src);
-            unread.into_iter().chain(only.map(str::to_owned)).collect()
-        };
+        let only = |_: &Path| only.map(str::to_owned).into_iter().collect();
         let left = program.run(&root, (LADDERS[1], "c++20"), only, |_| {});
         assert_eq!(left.code, 0, "{}", left.said);
         assert!(left.patch.contains("namespace acme"), "{}", left.said);
@@ -314,7 +306,7 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
             Some(Value::Array(listed)) => listed.clone(),
             _ => Vec::new(),
         };
-        let names = ["other.cpp", "third.cpp"].iter().take(count);
+        let names = ["dep/other.cpp", "dep/third.cpp"].iter().take(count);
         let names = names.map(|n| Value::Str(root.join("src").join(n).display().to_string()));
         assert_eq!(listed, names.collect::<Vec<_>>(), "{}", left.said);
     }
@@ -423,7 +415,10 @@ int main() { return legacy::E{X}.v; }
                         extra: &[],
                         commands: &[(path, &[option, "-Wp,-DX=7"], "m.cpp")],
                     };
-                    let own = unread(&["user.d"]);
+                    let own = |src: &Path| {
+                        // No unit reads that owned file.
+                        vec![format!("--unobserved={}", src.join("user.d").display())]
+                    };
                     let left = program.run(&root, (mode, standard), own, |src| {
                         fs::write(src.join("user.d"), "of the build\n").unwrap();
                     });
