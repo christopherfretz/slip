@@ -9,6 +9,8 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::too_many_lines, reason = "end-to-end corpus fixture setup and assertions")]
 
+#[path = "corpus_migrate/accepted_sites.rs"]
+mod accepted_sites;
 #[path = "common/ci_support.rs"]
 mod ci_support;
 mod common;
@@ -2017,7 +2019,16 @@ fn parse_fixture_verdicts(
     report: &Value,
     edited: &[&migrate::SummaryUnit],
 ) -> Option<BTreeMap<String, VerifyVerdict>> {
-    migrate::parse_verify_verdicts(report, edited, TEST_VERIFY_PLAN, 1, TEST_VERIFY_OVERLAY).ok()
+    let accepted = |_: &str| Err("the fixture has no shard".to_owned());
+    migrate::parse_verify_verdicts(
+        report,
+        edited,
+        TEST_VERIFY_PLAN,
+        1,
+        TEST_VERIFY_OVERLAY,
+        &accepted,
+    )
+    .ok()
 }
 
 fn summary_unit(observer: &str) -> migrate::SummaryUnit {
@@ -5124,7 +5135,8 @@ fn wp492_zero_findings_cannot_clear_a_strict_notes_mismatch() {
 /// The row of a reader with a clear pair and one waived pending default,
 /// with the counts `slip verify` reports for it. The default counts as
 /// indeterminate, so the pair accounts for every direct finding. A finding
-/// accepted at a declared site is direct as well and no pair covers it.
+/// accepted at a declared site is direct as well. No pair covers it, and this
+/// row does not list its waiver.
 #[test]
 fn wp492_pair_beside_a_pending_default_classifies_and_beside_a_site_fails() {
     let a = summary_unit("a");

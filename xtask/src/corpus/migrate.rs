@@ -36,6 +36,7 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
+use crate::corpus::accepted_sites::{self, AcceptedSites, VerifyShards};
 use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, WitnessResult};
 use crate::corpus::generated::{GeneratedRun, Owned};
 use crate::corpus::iteration::{
@@ -1637,8 +1638,24 @@ fn execute_run(
                 &selected_obs,
             )
             .map_err(ExecuteFailure::UnlistedFiles)?;
-            let verdicts = parse_verify_verdicts(&report, &all_units, plan_id, verify_round, ov_id)
+            let (_, run) = iteration::tool_judge_run(migrate_store_dir, plan_id, verify_round)
                 .map_err(ExecuteFailure::UnlistedFiles)?;
+            let shards = VerifyShards {
+                store: migrate_store_dir,
+                plan: plan_id,
+                round: verify_round,
+                last: accepted_sites::last_shards(&run),
+            };
+            let verdicts = parse_verify_verdicts(
+                &report,
+                &all_units,
+                plan_id,
+                verify_round,
+                ov_id,
+                &|observer| shards.accepted_sites(observer),
+            )
+            .inspect_err(|_| say(out, &no_verdict_line(&all_units)))
+            .map_err(ExecuteFailure::UnlistedFiles)?;
             verify_verdicts = verdicts;
             let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
             verify_verdicts
@@ -1808,21 +1825,38 @@ fn execute_run(
                 &verify_selected,
             )?;
             verify_rss = verify_rss.across(checked_verify.rss);
-            let report_bytes = fs::read(&verify_report_path)
-                .map_err(|error| format!("cannot read slip verify report: {error}"))?;
-            let report = json::parse(&report_bytes)
-                .map_err(|e| format!("malformed slip verify report: {e}"))?;
-            let verdicts =
-                parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
-            check_verify_report_binding(
-                &report,
-                &checked_verify.reported_path,
-                decl_id,
-                parsed_plan.observers.len() as u64,
-            )?;
-            if verify_status(&report) != v_out.status.code() {
-                return Err("slip verify report disagrees with process status".to_owned().into());
-            }
+            let shards = VerifyShards {
+                store: &verify_store_dir,
+                plan: verify_plan,
+                round: verify_round,
+                last: checked_verify.shards,
+            };
+            let grade = || -> Result<_, String> {
+                let report_bytes = fs::read(&verify_report_path)
+                    .map_err(|error| format!("cannot read slip verify report: {error}"))?;
+                let report = json::parse(&report_bytes)
+                    .map_err(|e| format!("malformed slip verify report: {e}"))?;
+                let verdicts = parse_verify_verdicts(
+                    &report,
+                    &verify_units,
+                    verify_plan,
+                    verify_round,
+                    ov_id,
+                    &|observer| shards.accepted_sites(observer),
+                )?;
+                check_verify_report_binding(
+                    &report,
+                    &checked_verify.reported_path,
+                    decl_id,
+                    parsed_plan.observers.len() as u64,
+                )?;
+                if verify_status(&report) != v_out.status.code() {
+                    return Err("slip verify report disagrees with process status".to_owned());
+                }
+                Ok((report, verdicts))
+            };
+            let (report, verdicts) =
+                grade().inspect_err(|_| say(out, &no_verdict_line(&verify_units)))?;
             verify_verdicts = verdicts;
             if verify_round == 1
                 && has_judge_sites
@@ -3088,13 +3122,21 @@ fn members(value: &Value) -> Option<&[Value]> {
 }
 
 /// Reads the exact observer selection and reconciles the report's positive
-/// state count with its exhaustive list of non-accepting states.
+/// state count with its exhaustive list of non-accepting states. `accepted`
+/// gives the findings Rule S accepted in an observer (WP-562). It is only
+/// asked about a row with a declared-site waiver.
+///
+/// # Errors
+///
+/// A report that is not of this plan, round and overlay, or one whose rows
+/// cannot be classified. The error names the unit and the row.
 pub fn parse_verify_verdicts(
     report: &Value,
     edited_units: &[&SummaryUnit],
     expected_plan: Digest,
     expected_round: u64,
     expected_overlay: Digest,
+    accepted: &AcceptedIn<'_>,
 ) -> Result<BTreeMap<String, VerifyVerdict>, String> {
     if !matches!(report, Value::Object(_)) {
         return Err("slip verify report is not an object".to_owned());
@@ -3111,8 +3153,26 @@ pub fn parse_verify_verdicts(
     ] {
         check_report_field(field, get_field(report, field), &expected)?;
     }
-    parse_report_outcomes(report, edited_units)
-        .ok_or_else(|| "slip verify report has inconsistent observer outcomes".to_owned())
+    let units =
+        Units(edited_units.iter().map(|u| (u.observer.as_str(), u.main_path.as_str())).collect());
+    parse_report_outcomes(report, &units, edited_units.len() as u64, accepted)
+        .map_err(|why| format!("slip verify report has inconsistent observer outcomes: {why}"))
+}
+
+/// What Rule S accepted in one observer, by the observer's id.
+pub type AcceptedIn<'a> = dyn Fn(&str) -> Result<AcceptedSites, String> + 'a;
+
+/// The transcript line of a report the run stops on: the units that are left
+/// without a verdict (WP-562).
+fn no_verdict_line(units: &[&SummaryUnit]) -> String {
+    let named: Vec<_> = units.iter().take(20).map(|u| u.main_path.as_str()).collect();
+    let more = units.len() - named.len();
+    let more = if more == 0 { String::new() } else { format!(" and {more} more") };
+    format!(
+        "step verify: report refused, no verdict for {} unit(s): {}{more}",
+        units.len(),
+        named.join(", ")
+    )
 }
 
 fn check_report_field(field: &str, actual: Option<&Value>, expected: &Value) -> Result<(), String> {
@@ -3157,50 +3217,142 @@ fn check_verify_report_binding(
     Ok(())
 }
 
-fn parse_report_outcomes(
-    report: &Value,
-    edited_units: &[&SummaryUnit],
-) -> Option<BTreeMap<String, VerifyVerdict>> {
-    let status = verify_status(report)?;
-    let edited: BTreeSet<_> = edited_units.iter().map(|unit| unit.observer.as_str()).collect();
-    let selection = members(get_field(report, "selected_observers")?)?;
-    let selected: BTreeSet<_> = selection.iter().map(Value::as_str).collect::<Option<_>>()?;
-    let counts = get_field(report, "observers")?;
-    if selected != edited
-        || selection.len() != edited_units.len()
-        || get_u64(counts, "selected")? != edited_units.len() as u64
-    {
-        return None;
+/// The judged units by observer, with their main files.
+struct Units<'a>(BTreeMap<&'a str, &'a str>);
+
+impl Units<'_> {
+    fn has(&self, observer: &str) -> bool {
+        self.0.contains_key(observer)
     }
 
-    let Value::Bool(run_wide_failure) = get_field(report, "run_wide_failure")? else {
-        return None;
-    };
-    let accepting = members(get_field(report, "accepting_observers")?)?;
-    let accepting_ids: BTreeSet<_> = accepting.iter().map(Value::as_str).collect::<Option<_>>()?;
-    if accepting_ids.len() != accepting.len() || !accepting_ids.is_subset(&edited) {
-        return None;
-    }
-    let residue = pattern_residue(report, &selected)?;
-    let by_outcome = parse_by_outcome(report, counts, &accepting_ids, &residue)?;
-    let mut verdicts = BTreeMap::new();
-    let mut has_rejection = false;
-    for item in members(get_field(report, "not_verified")?)? {
-        let observer = get_str(item, "observer")?;
-        let (verdict, rejects_run) = parse_not_verified(item, by_outcome.contains(observer))?;
-        has_rejection |= rejects_run;
-        if !edited.contains(observer)
-            || accepting_ids.contains(observer)
-            || verdicts.insert(observer.to_owned(), verdict).is_some()
-        {
-            return None;
+    fn name(&self, observer: &str) -> String {
+        match self.0.get(observer) {
+            Some(main) => format!("{main} ({observer})"),
+            None => format!("{observer}, which is not a judged unit"),
         }
     }
-    let accepted = get_u64(counts, "verified")?.checked_add(get_u64(counts, "unchanged")?)?;
-    if accepted != accepting.len() as u64
-        || accepted.checked_add(verdicts.len() as u64)? != edited_units.len() as u64
+
+    /// Reads each row of a report list with its observer. An error names the
+    /// list, the row and the unit.
+    fn rows<'v>(
+        &self,
+        list: &str,
+        rows: &'v Value,
+        mut read: impl FnMut(&'v str, &'v Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let rows = members(rows).ok_or_else(|| format!("`{list}` is not an array"))?;
+        for (i, row) in rows.iter().enumerate() {
+            let observer = row_str(row, "observer").map_err(|why| format!("{list}[{i}]: {why}"))?;
+            read(observer, row)
+                .map_err(|why| format!("{list}[{i}], {}: {why}", self.name(observer)))?;
+        }
+        Ok(())
+    }
+}
+
+fn row_field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    get_field(v, key).ok_or_else(|| format!("no `{key}`"))
+}
+
+fn row_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    get_str(v, key).ok_or_else(|| format!("no text `{key}`"))
+}
+
+fn row_u64(v: &Value, key: &str) -> Result<u64, String> {
+    get_u64(v, key).ok_or_else(|| format!("no count `{key}`"))
+}
+
+fn row_list<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], String> {
+    get_field(v, key).and_then(members).ok_or_else(|| format!("no array `{key}`"))
+}
+
+fn row_strs<'a>(v: &'a Value, key: &str) -> Result<Vec<&'a str>, String> {
+    let items = row_list(v, key)?.iter().map(Value::as_str).collect::<Option<_>>();
+    items.ok_or_else(|| format!("`{key}` is not an array of texts"))
+}
+
+fn ensure(holds: bool, why: impl FnOnce() -> String) -> Result<(), String> {
+    if holds { Ok(()) } else { Err(why()) }
+}
+
+/// The report has to be of exactly the judged units, each once.
+fn check_selection(
+    report: &Value,
+    counts: &Value,
+    units: &Units<'_>,
+    edited: u64,
+) -> Result<(), String> {
+    let selection = row_strs(report, "selected_observers")?;
+    let selected: BTreeSet<_> = selection.iter().copied().collect();
+    if let Some(unit) = units.0.keys().find(|unit| !selected.contains(*unit)) {
+        return Err(format!("`selected_observers` has no {}", units.name(unit)));
+    }
+    if let Some(other) = selected.iter().find(|observer| !units.has(observer)) {
+        return Err(format!("`selected_observers` has {}", units.name(other)));
+    }
+    let claimed = row_u64(counts, "selected")?;
+    let lens = [selection.len() as u64, selected.len() as u64, claimed];
+    ensure(lens == [edited; 3], || {
+        format!(
+            "{edited} unit(s) were judged, `selected_observers` has {} row(s) of {} unit(s) and \
+             `observers.selected` is {claimed}",
+            lens[0], lens[1]
+        )
+    })
+}
+
+fn parse_report_outcomes(
+    report: &Value,
+    units: &Units<'_>,
+    edited: u64,
+    accepted: &AcceptedIn<'_>,
+) -> Result<BTreeMap<String, VerifyVerdict>, String> {
+    let status = verify_status(report).ok_or_else(|| {
+        format!("unknown run verdict {:?}", get_field(report, "verdict").unwrap_or(&Value::Null))
+    })?;
+    let counts = row_field(report, "observers")?;
+    check_selection(report, counts, units, edited)?;
+
+    let Value::Bool(run_wide_failure) = row_field(report, "run_wide_failure")? else {
+        return Err("`run_wide_failure` is not a boolean".to_owned());
+    };
+    let accepting = row_strs(report, "accepting_observers")?;
+    let mut accepting_ids = BTreeSet::new();
+    for &observer in &accepting {
+        ensure(units.has(observer), || {
+            format!("`accepting_observers` has {}", units.name(observer))
+        })?;
+        ensure(accepting_ids.insert(observer), || {
+            format!("`accepting_observers` has {} twice", units.name(observer))
+        })?;
+    }
+    let residue = pattern_residue(report, units)?;
+    let by_outcome = parse_by_outcome(report, counts, units, &accepting_ids, &residue, accepted)?;
+    let mut verdicts = BTreeMap::new();
+    let mut has_rejection = false;
+    units.rows("not_verified", row_field(report, "not_verified")?, |observer, item| {
+        let (verdict, rejects_run) = parse_not_verified(item, by_outcome.contains(observer))?;
+        has_rejection |= rejects_run;
+        ensure(units.has(observer), || "it was not selected".to_owned())?;
+        ensure(!accepting_ids.contains(observer), || {
+            "it is also in `accepting_observers`".to_owned()
+        })?;
+        ensure(verdicts.insert(observer.to_owned(), verdict).is_none(), || {
+            "it is listed twice".to_owned()
+        })
+    })?;
+    let (verified, unchanged) = (row_u64(counts, "verified")?, row_u64(counts, "unchanged")?);
+    ensure(verified.checked_add(unchanged) == Some(accepting.len() as u64), || {
+        format!(
+            "{verified} verified and {unchanged} unchanged observer(s) are counted and \
+             `accepting_observers` has {}",
+            accepting.len()
+        )
+    })?;
+    if let Some(lost) =
+        units.0.keys().find(|unit| !accepting_ids.contains(*unit) && !verdicts.contains_key(**unit))
     {
-        return None;
+        return Err(format!("no row grades {}", units.name(lost)));
     }
     // An unwitnessed site is residue even when the observer's comparison
     // was clean or the shard's substitution findings could be waived.
@@ -3212,45 +3364,30 @@ fn parse_report_outcomes(
     }
 
     if let Some(agreement) = get_field(report, "agreement") {
-        if !matches!(agreement, Value::Object(_)) {
-            return None;
-        }
+        ensure(matches!(agreement, Value::Object(_)), || {
+            "`agreement` is not an object".to_owned()
+        })?;
         for name in ["stale", "ownership_pending"] {
-            if let Some(entries) = get_field(agreement, name) {
-                for entry in members(entries)? {
-                    let observer = get_str(entry, "observer")?;
-                    if !edited.contains(observer) {
-                        return None;
-                    }
-                    has_rejection = true;
-                    if !verdicts.get(observer).is_some_and(VerifyVerdict::is_residue) {
-                        verdicts.insert(
-                            observer.to_owned(),
-                            VerifyVerdict::Rejected { cause: name.to_owned() },
-                        );
-                    }
+            let Some(entries) = get_field(agreement, name) else { continue };
+            units.rows(&format!("agreement.{name}"), entries, |observer, _| {
+                ensure(units.has(observer), || "it was not selected".to_owned())?;
+                has_rejection = true;
+                if !verdicts.get(observer).is_some_and(VerifyVerdict::is_residue) {
+                    verdicts.insert(
+                        observer.to_owned(),
+                        VerifyVerdict::Rejected { cause: name.to_owned() },
+                    );
                 }
-            }
+                Ok(())
+            })?;
         }
     }
 
-    match status {
-        0 if !verdicts.is_empty() || *run_wide_failure => return None,
-        1 if !has_rejection && !*run_wide_failure => return None,
-        4 if has_rejection || *run_wide_failure => return None,
-        _ => {}
-    }
+    check_run_verdict(status, &verdicts, has_rejection, *run_wide_failure, units)?;
     let residue_incomplete = residue_only_incomplete(&verdicts);
     if let Some(rows) = get_field(report, "migration_verdicts") {
-        return parse_migration_verdicts(
-            rows,
-            &selected,
-            &accepting_ids,
-            &by_outcome,
-            verdicts,
-            status,
-            residue_incomplete,
-        );
+        let tiers = Tiers { units, accepting: &accepting_ids, by_outcome: &by_outcome };
+        return parse_migration_verdicts(rows, &tiers, verdicts, status, residue_incomplete);
     }
     if (status != 4 || residue_incomplete) && !run_wide_failure {
         for observer in accepting_ids {
@@ -3259,13 +3396,39 @@ fn parse_report_outcomes(
         // The outcome tier (WP-342) accepts a `mismatch` the report lists in
         // `verified_by_outcome`, unless the agreement check rejected it.
         for observer in by_outcome {
-            let verdict = verdicts.get_mut(observer)?;
+            let verdict = verdicts.get_mut(observer).ok_or_else(|| {
+                format!("`verified_by_outcome` has {} and no row does", units.name(observer))
+            })?;
             if let VerifyVerdict::Indeterminate { cause } = verdict {
                 *verdict = VerifyVerdict::AcceptedByOutcome { cause: std::mem::take(cause) };
             }
         }
     }
-    Some(verdicts)
+    Ok(verdicts)
+}
+
+/// The run's own verdict has to follow from its rows.
+fn check_run_verdict(
+    status: i32,
+    verdicts: &BTreeMap<String, VerifyVerdict>,
+    has_rejection: bool,
+    run_wide_failure: bool,
+    units: &Units<'_>,
+) -> Result<(), String> {
+    match status {
+        0 if run_wide_failure => Err("a `verified` run has a run-wide failure".to_owned()),
+        0 => match verdicts.keys().next() {
+            Some(unit) => Err(format!("a `verified` run does not accept {}", units.name(unit))),
+            None => Ok(()),
+        },
+        1 if !has_rejection && !run_wide_failure => {
+            Err("a `not_verified` run rejects no unit".to_owned())
+        }
+        4 if has_rejection || run_wide_failure => {
+            Err("an `incomplete` run has a rejection".to_owned())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn residue_only_incomplete(verdicts: &BTreeMap<String, VerifyVerdict>) -> bool {
@@ -3276,79 +3439,26 @@ fn residue_only_incomplete(verdicts: &BTreeMap<String, VerifyVerdict>) -> bool {
         })
 }
 
+/// The observers of a report by the tier its lists give them.
+struct Tiers<'a> {
+    units: &'a Units<'a>,
+    accepting: &'a BTreeSet<&'a str>,
+    by_outcome: &'a BTreeSet<&'a str>,
+}
+
 /// Reads the per-observer verdicts for this exact migration image. The
 /// aggregate failure flag does not give or revoke a scoped grade.
 fn parse_migration_verdicts(
     rows: &Value,
-    selected: &BTreeSet<&str>,
-    accepting: &BTreeSet<&str>,
-    by_outcome: &BTreeSet<&str>,
+    tiers: &Tiers<'_>,
     mut comparisons: BTreeMap<String, VerifyVerdict>,
     status: i32,
     residue_incomplete: bool,
-) -> Option<BTreeMap<String, VerifyVerdict>> {
+) -> Result<BTreeMap<String, VerifyVerdict>, String> {
     let mut verdicts = BTreeMap::new();
-    for row in members(rows)? {
-        let observer = get_str(row, "observer")?;
-        if !selected.contains(observer) {
-            return None;
-        }
-        let reasons: Vec<_> = members(get_field(row, "reasons")?)?
-            .iter()
-            .map(Value::as_str)
-            .collect::<Option<_>>()?;
-        if reasons.iter().any(|reason| reason.is_empty()) {
-            return None;
-        }
-        let sites = members(get_field(row, "sites")?)?;
-        for site in sites {
-            let path = get_field(site, "path")?;
-            let valid_path = match path {
-                Value::Str(path) => !path.is_empty(),
-                _ => get_str(path, "hex").is_some_and(|hex| {
-                    !hex.is_empty()
-                        && hex.len().is_multiple_of(2)
-                        && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                }),
-            };
-            if !valid_path || get_u64(site, "lo")? >= get_u64(site, "hi")? {
-                return None;
-            }
-        }
-
-        let prior = comparisons.remove(observer);
-        let residue = reasons.contains(&"residue");
-        if prior.as_ref().is_some_and(VerifyVerdict::is_residue) && !residue {
-            return None;
-        }
-        let verdict = match get_str(row, "verdict")? {
-            "verified" | "unchanged"
-                if accepting.contains(observer)
-                    && prior.is_none()
-                    && reasons.is_empty()
-                    && sites.is_empty() =>
-            {
-                VerifyVerdict::Accepted
-            }
-            "verified_by_outcome"
-                if by_outcome.contains(observer) && reasons.is_empty() && sites.is_empty() =>
-            {
-                let Some(VerifyVerdict::Indeterminate { cause }) = prior else { return None };
-                VerifyVerdict::AcceptedByOutcome { cause }
-            }
-            "unverified" if residue => match prior {
-                Some(v @ VerifyVerdict::UnverifiedResidue { .. }) => v,
-                _ => return None,
-            },
-            "unverified" if !reasons.is_empty() => match prior {
-                Some(v @ VerifyVerdict::Rejected { .. }) => v,
-                _ if reasons.contains(&"site_refuted") => {
-                    VerifyVerdict::Rejected { cause: reasons.join(",") }
-                }
-                _ => VerifyVerdict::Indeterminate { cause: reasons.join(",") },
-            },
-            _ => return None,
-        };
+    tiers.units.rows("migration_verdicts", rows, |observer, row| {
+        ensure(tiers.units.has(observer), || "it was not selected".to_owned())?;
+        let verdict = migration_verdict(observer, row, tiers, comparisons.remove(observer))?;
         let consistent = match status {
             0 => matches!(verdict, VerifyVerdict::Accepted),
             4 if !residue_incomplete => !matches!(
@@ -3357,23 +3467,86 @@ fn parse_migration_verdicts(
             ),
             _ => true,
         };
-        if !consistent || verdicts.insert(observer.to_owned(), verdict).is_some() {
-            return None;
-        }
+        ensure(consistent, || "its verdict disagrees with the run's".to_owned())?;
+        ensure(verdicts.insert(observer.to_owned(), verdict).is_none(), || {
+            "it is listed twice".to_owned()
+        })
+    })?;
+    match tiers.units.0.keys().find(|unit| !verdicts.contains_key(**unit)) {
+        Some(lost) => Err(format!("`migration_verdicts` has no {}", tiers.units.name(lost))),
+        None => Ok(verdicts),
     }
-    (verdicts.len() == selected.len()).then_some(verdicts)
 }
 
-fn parse_not_verified(item: &Value, waived: bool) -> Option<(VerifyVerdict, bool)> {
-    let state = get_str(item, "state")?;
-    let message = get_str(item, "message")?;
-    let findings = get_u64(item, "findings")?;
-    let indeterminate = get_u64(item, "indeterminate")?;
+fn migration_verdict(
+    observer: &str,
+    row: &Value,
+    tiers: &Tiers<'_>,
+    prior: Option<VerifyVerdict>,
+) -> Result<VerifyVerdict, String> {
+    let reasons = row_strs(row, "reasons")?;
+    ensure(!reasons.contains(&""), || "an empty reason".to_owned())?;
+    let sites = row_list(row, "sites")?;
+    for site in sites {
+        let path = row_field(site, "path")?;
+        let valid_path = match path {
+            Value::Str(path) => !path.is_empty(),
+            _ => get_str(path, "hex").is_some_and(|hex| {
+                !hex.is_empty()
+                    && hex.len().is_multiple_of(2)
+                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            }),
+        };
+        ensure(valid_path, || "a site without a valid `path`".to_owned())?;
+        ensure(row_u64(site, "lo")? < row_u64(site, "hi")?, || "an empty site".to_owned())?;
+    }
+
+    let residue = reasons.contains(&"residue");
+    ensure(residue || !prior.as_ref().is_some_and(VerifyVerdict::is_residue), || {
+        "the reason `residue` is missing".to_owned()
+    })?;
+    let clean = reasons.is_empty() && sites.is_empty();
+    let explained = !residue && !reasons.is_empty();
+    let grade = row_str(row, "verdict")?;
+    Ok(match (grade, prior) {
+        ("verified" | "unchanged", None) if clean && tiers.accepting.contains(observer) => {
+            VerifyVerdict::Accepted
+        }
+        ("verified_by_outcome", Some(VerifyVerdict::Indeterminate { cause }))
+            if clean && tiers.by_outcome.contains(observer) =>
+        {
+            VerifyVerdict::AcceptedByOutcome { cause }
+        }
+        ("unverified", Some(v @ VerifyVerdict::UnverifiedResidue { .. })) if residue => v,
+        ("unverified", Some(v @ VerifyVerdict::Rejected { .. })) if explained => v,
+        ("unverified", _) if explained => {
+            let cause = reasons.join(",");
+            if reasons.contains(&"site_refuted") {
+                VerifyVerdict::Rejected { cause }
+            } else {
+                VerifyVerdict::Indeterminate { cause }
+            }
+        }
+        _ => {
+            return Err(format!(
+                "the verdict {grade:?} with the reasons {reasons:?} and {} site(s) does not \
+                 follow from the report's lists",
+                sites.len()
+            ));
+        }
+    })
+}
+
+fn parse_not_verified(item: &Value, waived: bool) -> Result<(VerifyVerdict, bool), String> {
+    let state = row_str(item, "state")?;
+    let message = row_str(item, "message")?;
+    let findings = row_u64(item, "findings")?;
+    let indeterminate = row_u64(item, "indeterminate")?;
     if state == "unverifiable" && message == "residue" {
         let independent = if let Some(independent) = get_field(item, "independent") {
             Some(IndependentVerify {
-                state: get_str(independent, "state")?.to_owned(),
-                message: get_str(independent, "message")?.to_owned(),
+                state: row_str(independent, "state")?.to_owned(),
+                message: row_str(independent, "message")?.to_owned(),
                 findings,
                 indeterminate,
             })
@@ -3383,127 +3556,157 @@ fn parse_not_verified(item: &Value, waived: bool) -> Option<(VerifyVerdict, bool
         let rejects_run = independent
             .as_ref()
             .is_some_and(|v| matches!(v.state.as_str(), "mismatch" | "not_parsed"));
-        return Some((VerifyVerdict::UnverifiedResidue { independent }, rejects_run));
+        return Ok((VerifyVerdict::UnverifiedResidue { independent }, rejects_run));
     }
     let cause = if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
     match state {
         // A tier entry has already accounted for all direct findings. Leave
         // it eligible until the agreement and migration verdicts have run.
         "mismatch" if waived || findings > 0 && findings == indeterminate => {
-            Some((VerifyVerdict::Indeterminate { cause }, true))
+            Ok((VerifyVerdict::Indeterminate { cause }, true))
         }
-        "mismatch" | "not_parsed" => Some((VerifyVerdict::Rejected { cause }, true)),
+        "mismatch" | "not_parsed" => Ok((VerifyVerdict::Rejected { cause }, true)),
         "failed" | "unverifiable" | "never_parsed" => {
-            Some((VerifyVerdict::Indeterminate { cause }, false))
+            Ok((VerifyVerdict::Indeterminate { cause }, false))
         }
-        _ => None,
+        _ => Err(format!("unknown state {state:?}")),
     }
 }
 
 /// Cross-observer pattern residue, before the outcome tier's waiver.
 fn pattern_residue<'a>(
     report: &'a Value,
-    selected: &BTreeSet<&str>,
-) -> Option<BTreeMap<&'a str, u64>> {
+    units: &Units<'_>,
+) -> Result<BTreeMap<&'a str, u64>, String> {
     let mut residue = BTreeMap::new();
-    if let Some(list) =
-        get_field(report, "patterns").and_then(|patterns| get_field(patterns, "residue_observers"))
-    {
-        for entry in members(list)? {
-            let observer = get_str(entry, "observer")?;
-            let sites = get_u64(entry, "sites")?;
-            if sites == 0
-                || !selected.contains(observer)
-                || residue.insert(observer, sites).is_some()
-            {
-                return None;
-            }
-        }
-    }
-    Some(residue)
+    let Some(patterns) = get_field(report, "patterns") else { return Ok(residue) };
+    ensure(matches!(patterns, Value::Object(_)), || "`patterns` is not an object".to_owned())?;
+    let Some(list) = get_field(patterns, "residue_observers") else { return Ok(residue) };
+    units.rows("patterns.residue_observers", list, |observer, entry| {
+        let sites = row_u64(entry, "sites")?;
+        ensure(sites != 0, || "it has no site".to_owned())?;
+        ensure(units.has(observer), || "it was not selected".to_owned())?;
+        ensure(residue.insert(observer, sites).is_none(), || "it is listed twice".to_owned())
+    })?;
+    Ok(residue)
+}
+
+/// Every finding of a waived mismatch has one source: it is indeterminate,
+/// a key of a cleared nomination pair, or accepted at a declared site
+/// (WP-562). A sum that differs leaves a finding nothing waives.
+fn check_waived_findings(entry: &Value, item: &Value, sites: u64) -> Result<(), String> {
+    let findings = row_u64(item, "findings")?;
+    let indeterminate = row_u64(item, "indeterminate")?;
+    let keys = row_u64(entry, "keys")?;
+    ensure(findings != 0, || "it has no finding to waive".to_owned())?;
+    ensure(keys == findings, || format!("it waives {keys} of {findings} finding(s)"))?;
+    let paired = cleared_pairs(entry, item)?;
+    let sum = indeterminate.checked_add(paired).and_then(|n| n.checked_add(sites));
+    ensure(sum == Some(findings), || {
+        format!(
+            "{findings} finding(s) are not the sum of {indeterminate} indeterminate, {paired} \
+             in cleared nomination pairs and {sites} accepted at declared sites"
+        )
+    })
 }
 
 /// The report lists each written site, but only one removed and one
-/// added finding per pair of keys. Every direct finding must belong to
-/// one of those pairs, even when there are no indeterminate findings.
-fn check_waived_findings(entry: &Value, item: &Value) -> Option<()> {
-    let findings = get_u64(item, "findings")?;
-    let direct = findings.checked_sub(get_u64(item, "indeterminate")?)?;
-    if findings == 0 || get_u64(entry, "keys")? != findings {
-        return None;
-    }
-    let Some(sites) = get_field(entry, "nominations") else {
-        return (direct == 0).then_some(());
-    };
-    if direct == 0
-        || get_u64(item, "nominations")? != direct
-        || get_u64(item, "nominations_clear")? != direct
-    {
-        return None;
+/// added finding per pair of keys. The number of those keys, 0 without
+/// `nominations`.
+fn cleared_pairs(entry: &Value, item: &Value) -> Result<u64, String> {
+    if get_field(entry, "nominations").is_none() {
+        return Ok(0);
     }
     let mut pairs = BTreeSet::new();
     let mut keys = BTreeSet::new();
-    for site in members(sites)? {
-        let removed = Digest::from_hex(get_str(site, "removed")?)?;
-        let added = Digest::from_hex(get_str(site, "added")?)?;
-        if get_u64(site, "witnesses")? != 0 {
-            return None;
-        }
-        if pairs.insert((removed, added)) && !(keys.insert(removed) && keys.insert(added)) {
-            return None;
-        }
+    for site in row_list(entry, "nominations")? {
+        let key = |name: &str| {
+            Digest::from_hex(row_str(site, name)?)
+                .ok_or_else(|| format!("the nomination key `{name}` is not an id"))
+        };
+        let (removed, added) = (key("removed")?, key("added")?);
+        let witnesses = row_u64(site, "witnesses")?;
+        ensure(witnesses == 0, || format!("a cleared nomination has {witnesses} witness(es)"))?;
+        ensure(
+            !pairs.insert((removed, added)) || (keys.insert(removed) && keys.insert(added)),
+            || "two nomination pairs share a key".to_owned(),
+        )?;
     }
-    (keys.len() as u64 == direct).then_some(())
+    let paired = keys.len() as u64;
+    let nominations = row_u64(item, "nominations")?;
+    let clear = row_u64(item, "nominations_clear")?;
+    ensure(paired != 0 && nominations == paired && clear == paired, || {
+        format!(
+            "its nomination pairs have {paired} key(s), `nominations` is {nominations} and \
+             `nominations_clear` is {clear}"
+        )
+    })?;
+    Ok(paired)
 }
 
 /// Reads the outcome tier of the report. A new pattern waiver must match
-/// its residue record and a complete closed-world report.
+/// its residue record and a complete closed-world report. A declared-site
+/// waiver must match what `accepted` has for the observer.
 fn parse_by_outcome<'a>(
     report: &'a Value,
     counts: &Value,
+    units: &Units<'_>,
     accepting: &BTreeSet<&str>,
     residue: &BTreeMap<&str, u64>,
-) -> Option<BTreeSet<&'a str>> {
+    accepted: &AcceptedIn<'_>,
+) -> Result<BTreeSet<&'a str>, String> {
     let mut tier = BTreeSet::new();
     if let Some(list) = get_field(report, "verified_by_outcome") {
         let mut mismatches = BTreeMap::new();
-        for item in members(get_field(report, "not_verified")?)? {
-            if get_str(item, "state")? == "mismatch" {
-                mismatches.insert(get_str(item, "observer")?, item);
+        units.rows("not_verified", row_field(report, "not_verified")?, |observer, item| {
+            if row_str(item, "state")? == "mismatch" {
+                mismatches.insert(observer, item);
             }
-        }
-        for entry in members(list)? {
-            let observer = get_str(entry, "observer")?;
+            Ok(())
+        })?;
+        units.rows("verified_by_outcome", list, |observer, entry| {
+            ensure(units.has(observer), || "it was not selected".to_owned())?;
             let sites = match get_field(entry, "pattern_sites") {
-                Some(_) => Some(get_u64(entry, "pattern_sites")?),
+                Some(_) => Some(row_u64(entry, "pattern_sites")?),
                 None => None,
             };
-            if sites != residue.get(observer).copied() {
-                return None;
-            }
-            if sites.is_some()
-                && (get_field(report, "closed_world_effective") != Some(&Value::Bool(true))
-                    || get_field(report, "strict_patterns") != Some(&Value::Bool(false)))
-            {
-                return None;
-            }
-            if sites.is_some() && get_u64(entry, "keys")? == 0 {
-                if !accepting.contains(observer) || get_field(entry, "nominations").is_some() {
-                    return None;
-                }
+            let left = residue.get(observer).copied();
+            ensure(sites == left, || {
+                format!("it waives the pattern sites {sites:?} and the residue is {left:?}")
+            })?;
+            ensure(
+                sites.is_none()
+                    || (get_field(report, "closed_world_effective") == Some(&Value::Bool(true))
+                        && get_field(report, "strict_patterns") == Some(&Value::Bool(false))),
+                || "a pattern waiver without the closed world".to_owned(),
+            )?;
+            let declared = accepted_sites::waived_findings(entry, || accepted(observer))?;
+            if sites.is_some() && row_u64(entry, "keys")? == 0 {
+                ensure(
+                    accepting.contains(observer)
+                        && get_field(entry, "nominations").is_none()
+                        && declared == 0,
+                    || "a waiver of pattern sites alone has other evidence".to_owned(),
+                )?;
             } else {
-                check_waived_findings(entry, mismatches.get(observer)?)?;
+                let item =
+                    mismatches.get(observer).ok_or("`not_verified` has no mismatch of it")?;
+                check_waived_findings(entry, item, declared)?;
             }
-            if !tier.insert(observer) {
-                return None;
-            }
-        }
+            ensure(tier.insert(observer), || "it is listed twice".to_owned())
+        })?;
     }
     let claimed = match get_field(counts, "verified_by_outcome") {
-        Some(_) => get_u64(counts, "verified_by_outcome")?,
+        Some(_) => row_u64(counts, "verified_by_outcome")?,
         None => 0,
     };
-    (claimed == tier.len() as u64).then_some(tier)
+    ensure(claimed == tier.len() as u64, || {
+        format!(
+            "`observers.verified_by_outcome` is {claimed} and `verified_by_outcome` has {}",
+            tier.len()
+        )
+    })?;
+    Ok(tier)
 }
 
 // ---------------------------------------------------------------------------
@@ -4414,6 +4617,8 @@ fn parse_judge_plan(stdout: &[u8]) -> Result<Digest, String> {
 struct JudgedRun {
     rss: RssPeaks,
     reported_path: PathBuf,
+    /// The shard of each observer's last attempt.
+    shards: BTreeMap<Digest, Option<Digest>>,
 }
 
 fn judged_run(
@@ -4484,7 +4689,7 @@ fn judged_run(
     }
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
     let rss = RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum);
-    Ok(JudgedRun { rss, reported_path })
+    Ok(JudgedRun { rss, reported_path, shards: accepted_sites::last_shards(&run) })
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
