@@ -2141,3 +2141,53 @@ fn wp482_different_worker_binary_is_refused_with_diagnostic() {
         "expected image mismatch detail, got:\n{stderr}"
     );
 }
+
+/// The survey of a closed plan gives the stay set that `migrate run` acts on:
+/// a class that is only placed is no S2 seed if the run sees every unit, and it is
+/// one in an open world and with `--only`.
+#[test]
+fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_placed() {
+    let root = test_root("wp780-closed-survey");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("h.h"),
+        "#pragma once\nnamespace legacy {\nstruct Rec { char buf[64]; };\nstruct Ent { int k; Ent(int v) : k(v) {}\n\
+         void *operator new(decltype(sizeof 0), Rec &r) noexcept { return r.buf; }\n\
+         void operator delete(void *, Rec &) noexcept {}\n\
+         private: void *operator new(decltype(sizeof 0)); void operator delete(void *); };\n}\n",
+    )
+    .unwrap();
+    for (file, name) in [("u.cpp", "u"), ("w.cpp", "w")] {
+        let text = format!(
+            "#include \"h.h\"\nvoid {name}(legacy::Rec &r) {{ new (r) legacy::Ent(1); }}\n"
+        );
+        fs::write(src.join(file), text).unwrap();
+    }
+    let db = write_cdb(&src, &["u.cpp", "w.cpp"]);
+    for (world, only, seeds) in [
+        (&["--closed-world"][..], &[][..], 0),
+        (&["--closed-world"], &["--only", "u.cpp"], 1),
+        (&[], &[], 1),
+    ] {
+        let store = root.join(format!("store{}{}", world.len(), only.len()));
+        let mut args: Vec<OsString> = vec!["plan".into(), "--db".into(), db.clone().into()];
+        args.extend(world.iter().map(OsString::from));
+        args.extend(["--store".into(), store.clone().into()]);
+        let (code, out, err) = run_slip(&args);
+        assert_eq!(code, 0, "{out}{err}");
+        let id = out
+            .split(|c: char| !c.is_ascii_hexdigit())
+            .find(|word| word.len() == 64)
+            .unwrap_or_else(|| panic!("no plan id: {out}"));
+        let mut args: Vec<OsString> =
+            ["migrate", "survey", "--plan", id, "--from", "legacy", "--to", "acme"]
+                .map(OsString::from)
+                .to_vec();
+        args.extend(["--owned".into(), src.clone().into(), "--store".into(), store.into()]);
+        args.extend(only.iter().map(OsString::from));
+        let (code, out, err) = run_slip(&args);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(out.contains(&format!("S2 declared_only: {seeds}\n")), "{world:?} {only:?}: {out}");
+    }
+}

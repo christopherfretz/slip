@@ -9025,8 +9025,9 @@ fn a_class_allocation_function_with_another_use_holds_its_class() {
     }
 }
 
-/// A unit whose evidence is unknown may use the functions in any way. The front end
-/// says so of a unit with a precompiled prefix; here its row is written by hand.
+/// A unit whose evidence is unknown may use the functions in any way. Its row is
+/// written by hand here, for Slip refuses a unit with a precompiled header, and
+/// the front end answers `Used` for a defined constructor even in such a unit.
 #[test]
 fn a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class() {
     let h = placed_only("Ent() : k(1) {}", "#ifdef V\nstruct V_;\n#endif\n");
@@ -9036,9 +9037,11 @@ fn a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class
     let stays = |fx: &Fixture| {
         let mut opts = fx.opts();
         opts.closed_world = true;
-        fx.fold_with(&mut opts).expect("fold succeeds").stay_set.get(&ent).map(<[_]>::to_vec)
+        let out = fx.fold_with(&mut opts).expect("fold succeeds");
+        let why = out.stay_why.iter().find(|why| why.key == ent).map(|why| why.arm.clone());
+        (out.stay_set.get(&ent).map(<[_]>::to_vec), why)
     };
-    assert_eq!(stays(&fx), None);
+    assert_eq!(stays(&fx), (None, None));
     let header = fx.path("h.h");
     let mut facts = fx.extracted[1].clone();
     let (known, _) = facts.blobs.iter().find(|(_, (blob, _))| blob.file == header).unwrap();
@@ -9054,7 +9057,8 @@ fn a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class
     let mut shard = Shard::from_bytes(&fx.shards.items[1].2).unwrap();
     shard.facts = Some(publish_facts(&facts, &mut fx.store).unwrap());
     fx.shards.items[1].2 = shard.to_bytes();
-    assert_eq!(stays(&fx), Some(vec![StayReason::S2DeclaredOnly]));
+    let why = "member[virtual=0,used=0,incomplete=2]";
+    assert_eq!(stays(&fx), (Some(vec![StayReason::S2DeclaredOnly]), Some(why.to_owned())));
 }
 
 /// The front end records the kind `Pattern` beside the constructor's use.
@@ -9064,6 +9068,29 @@ fn a_new_expression_in_a_template_never_instantiated_holds_its_class() {
         placed_only("Ent() : k(1) {}", "template <class T> void *never(T) { return new Ent; }\n");
     let files = [("h.h", never.as_str()), ("u.cpp", PLACES)];
     assert_eq!(ent_stays("wp780-never", &files, &[DELETE, NEW]), [true, true]);
+}
+
+/// STATED LIMIT: the front end sees another use in code for which no object
+/// needs the functions, so the class stays without need.
+#[test]
+fn wp780_limit_a_use_that_no_object_needs_holds_the_class() {
+    let ent = "Ent() : k(1) {}";
+    let deletes = "template <class T> void never(T, Ent *e) { delete e; }\n";
+    let branch = "constexpr int pick(bool b) { if (b) delete new Ent; return 1; }\nstatic_assert(pick(false));\n";
+    for (tag, body, tail) in [
+        ("template-delete", ent, deletes),
+        ("inline", ent, "inline void *never() { return new Ent; }\n"),
+        ("friend", "Ent() : k(1) {}\n  friend void *never(Ent *) { return new Ent; }", ""),
+        ("virtual", "Ent();\n  virtual void key();\n  virtual ~Ent() {}", ""),
+        ("if-false", ent, "void *never() { if (false) return new Ent; return nullptr; }\n"),
+        ("generic-lambda", ent, "inline auto never = [](auto) { return new Ent; };\n"),
+        ("branch", ent, branch),
+    ] {
+        let h = placed_only(body, tail);
+        let files = [("h.h", h.as_str()), ("u.cpp", PLACES)];
+        let stays = ent_stays(&format!("wp780-limit-{tag}"), &files, &[DELETE, NEW]);
+        assert_eq!(stays, [true, true], "{tag}");
+    }
 }
 
 /// The members of each specialization are judged by themselves, and one of them
