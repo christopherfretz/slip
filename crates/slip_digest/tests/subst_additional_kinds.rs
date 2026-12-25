@@ -655,19 +655,18 @@ fn satisfaction_distinguishes_unreached_failed_and_evaluated_false() {
         let rules = RuleTable::empty();
         let pre = image(&text.replace("GATE", "false"), &rules, true);
         let post = image(&text.replace("GATE", "true"), &rules, true);
-        for (i, tag) in [(&pre, RootTag::NotReached), (&post, reached)] {
-            assert_eq!(
-                i.facts,
-                [fact(
-                    SubstKind::Satisfaction,
-                    None,
-                    1,
-                    SubstOutcome::Unsatisfied,
-                    &[RootTag::Expr, tag]
-                )]
-            );
-            i.assert_read("satisfaction", 1, 1, 0);
+        // Kiln WP-5745: a conjunct behind an unsatisfied one counts. The slot
+        // is what the pair is about, and it is compared all the same.
+        for (i, tag, account) in [(&pre, RootTag::NotReached, 1), (&post, reached, 0)] {
+            let slots = [RootTag::Expr, tag];
+            let mut want =
+                fact(SubstKind::Satisfaction, None, 1, SubstOutcome::Unsatisfied, &slots);
+            want.account = Some(account);
+            assert_eq!(i.facts, [want]);
         }
+        assert_eq!(pre.output.causes.len(), 1, "{:?}", pre.output.causes);
+        assert_eq!(pre.output.causes[0].1, Cause::Unaccounted("substitution/unaccounted"));
+        post.assert_read("satisfaction", 1, 1, 0);
         assert_verdict(
             &pre,
             &post,

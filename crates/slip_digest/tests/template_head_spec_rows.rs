@@ -1528,7 +1528,7 @@ const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
 /// substitution. Until WP-802 this was `ARROW_DESTRUCTOR_SRC`.
 const DISCARDED_SRC: &str = "\
 struct Agg { using X = Agg; };
-template <class T, class L = decltype([] {})> auto miss(int) -> typename T::missing;
+template <class T, int N = [] { return 1; }()> auto miss(int) -> typename T::missing;
 template <class T> long miss(...);
 int m = sizeof(miss<Agg>(0));
 ";

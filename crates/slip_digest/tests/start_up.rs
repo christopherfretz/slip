@@ -985,7 +985,8 @@ fn known_limit_an_array_named_where_nothing_evaluates_it() {
 }
 
 /// One too many with g++, the safe side: clang++ 19 and 22 start `X<int>::m`, g++ 13 and 14 do
-/// not. It was one too few with clang until WP-802: Kiln WP-5674 instantiates a variable where its use counts.
+/// not. It was one too few with clang until WP-802: Kiln WP-5674 instantiates a variable where
+/// its use counts.
 #[test]
 fn known_limit_a_member_named_by_a_default_template_argument() {
     let user = "template<class T> constexpr int g(){ return &X<T>::m!=nullptr; } \
