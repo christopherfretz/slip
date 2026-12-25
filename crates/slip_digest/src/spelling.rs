@@ -527,6 +527,20 @@ fn carriers(
                 if let Some(w) = pp.body_tokens(sm, def, tok, tok) {
                     push(w.file, w.hi, Tie::Exp(exp));
                 }
+                if std::env::var_os("T788B").is_some()
+                    && let Some(t) = pp.def(def).def.body().nth(tok as usize)
+                {
+                    for (_, fate) in pp.fates(sm, t.span.lo) {
+                        if let slip_kiln::kiln::pp::Fate::Pasted { made } = fate
+                            && let Origin::Made { exp: Some(e), body: Some((f, l)), .. } =
+                                pp.origin(sm, made)
+                            && pp.exp(e).def == def
+                            && let Some(w) = pp.body_tokens(sm, def, f, l)
+                        {
+                            push(w.file, w.hi, Tie::Exp(exp));
+                        }
+                    }
+                }
                 break;
             }
             _ => break,
