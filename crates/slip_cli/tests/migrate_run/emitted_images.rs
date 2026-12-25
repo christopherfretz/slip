@@ -246,12 +246,12 @@ int main() { return n; }
     }
 }
 
-/// §3: the text that a macro makes of its argument gets shorter by the move
-/// and goes to the pool of short strings, where g++ puts the constants before
-/// and after it. So g++ does not come back to that pool, and does not write
-/// its short form as it does in the source. The code is the same.
+/// §4, a limit: the text that a macro makes of its argument follows the move,
+/// and the image is right. The code of g++ does not show which text of the
+/// source a constant is, so with g++ the reader is held. With clang the
+/// recorded pair explains the text, and the image is published.
 #[test]
-fn wp713_a_text_that_changes_its_pool_is_published() {
+fn wp713_known_loss_a_text_that_a_macro_makes_with_gcc() {
     let main = "const char *volatile last;
 namespace legacy { inline int f(int, int, int) { return 7; } }
 #define TRY(x) said(#x, x)
@@ -264,14 +264,24 @@ __attribute__((noinline)) static int said(const char *text, int value) {
 int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
 ";
     let program = Program { tag: "pool", dep: "", main };
-    for compiler in gccs("the pools of short and of long strings") {
+    let mut compilers = gccs("the texts that a macro makes");
+    compilers.push(clang());
+    for compiler in &compilers {
         for standard in ["c++17", "c++20", "c++23"] {
             for flags in [&["-O2"][..], &["-O2", "-ffunction-sections"]] {
                 for mode in LADDERS {
-                    let ran = program.run_with(&compiler, standard, mode, flags);
-                    ran.published(&compiler, standard, [7, 7]);
-                    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
-                    assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
+                    let ran = program.run_with(compiler, standard, mode, flags);
+                    if compiler.name == "clang" {
+                        ran.published(compiler, standard, [7, 7]);
+                        continue;
+                    }
+                    assert_eq!(ran.patch, "", "{}", ran.at);
+                    let [reader] = rows(&ran.summary, "unconfirmed") else {
+                        panic!("{}", ran.said)
+                    };
+                    let why = get_str(reader, "reason").unwrap();
+                    let part = "does not show which text of the source it is";
+                    assert!(why.contains(part), "{}: {why}", ran.at);
                 }
             }
         }
