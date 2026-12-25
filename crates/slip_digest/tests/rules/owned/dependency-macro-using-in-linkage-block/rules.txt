@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. The same in a linkage specification, which is no scope of its own.
+relocate legacy => :: acme
