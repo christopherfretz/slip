@@ -289,16 +289,31 @@ pub const EQUAL_ROWS: &str = "equal-rows";
 /// THROWAWAY. Its waived cause that counts the direct findings.
 pub const EQUAL_DIRECT: &str = "equal-rows direct";
 
+/// THROWAWAY. Its waived cause that counts the derived findings set aside,
+/// by [`aside_name`].
+pub const EQUAL_ASIDE: &str = "equal-rows set aside";
+
+/// THROWAWAY. A derived finding kind as [`EQUAL_ASIDE`] counts it.
+pub fn aside_name(kind: FindingKind) -> Option<&'static str> {
+    match kind {
+        FindingKind::DerivedChanged => Some("derived_changed"),
+        FindingKind::DerivedOnlyPre => Some("derived_only_pre"),
+        FindingKind::DerivedOnlyPost => Some("derived_only_post"),
+        FindingKind::DerivedIndeterminate => Some("derived_indeterminate"),
+        _ => None,
+    }
+}
+
 /// THROWAWAY. The one rule of this tool: a reader that rules R1 to R5
 /// refuse is accepted when every finding is an indeterminate row that is
 /// equal in both images: undecided in both, the same unit kinds, the same
 /// causes in the same order, and the same units (digests, flags, count).
-/// Any other finding refuses it: a direct or derived difference, a row of
-/// one image only. R5's counters still have to be 0.
+/// Any other direct finding refuses it. A derived one does not: it is set
+/// aside and counted, whatever it says. R5's counters still have to be 0.
 ///
 /// The two sides of a pair of `nominations` are set aside first, as in R1:
 /// a kept using-directive that Kiln cleared. Every pair needs both of its
-/// findings, and at least one undecided row has to remain.
+/// findings, and at least one other row has to remain.
 fn equal_rows(
     findings: &[Finding],
     pre: &Image<'_>,
@@ -327,18 +342,25 @@ fn equal_rows(
         }
         let direct = match f.kind {
             FindingKind::Indeterminate => true,
-            FindingKind::DerivedIndeterminate => false,
+            _ if aside_name(f.kind).is_some() => false,
             _ => return None,
         };
-        let key = f.key.filter(|&k| keys.insert(k))?;
-        let (p, q) = (facts_of(pre.keys, &key)?, facts_of(post.keys, &key)?);
-        let same = p.kinds == q.kinds
-            && p.causes == q.causes
-            && p.subst_kind == q.subst_kind
-            && p.pending_defaults == q.pending_defaults;
-        if !same || q.causes.is_empty() || !same_units(&key, pre.groups, post.groups) {
-            return None;
-        }
+        let new = f.key.is_some_and(|k| keys.insert(k));
+        let undecided = direct || f.kind == FindingKind::DerivedIndeterminate;
+        let facts = f.key.filter(|_| new && undecided).and_then(|key| {
+            let (p, q) = (facts_of(pre.keys, &key)?, facts_of(post.keys, &key)?);
+            let same = p.kinds == q.kinds
+                && p.causes == q.causes
+                && p.subst_kind == q.subst_kind
+                && p.pending_defaults == q.pending_defaults;
+            (same && !q.causes.is_empty() && same_units(&key, pre.groups, post.groups)).then_some(q)
+        });
+        let Some(q) = facts else {
+            let kind = aside_name(f.kind)?;
+            *census.entry((EQUAL_ASIDE.into(), kind.into())).or_insert(0) += 1;
+            *templates.entry(clip(&f.name)).or_insert(0) += 1;
+            continue;
+        };
         let kind = if q.subst_kind.is_empty() {
             q.kinds.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join("+")
         } else {
@@ -354,7 +376,7 @@ fn equal_rows(
         }
         *templates.entry(clip(&q.template)).or_insert(0) += 1;
     }
-    if !sides.is_empty() || keys.is_empty() {
+    if !sides.is_empty() || census.is_empty() {
         return None;
     }
     if !nominations.is_empty() {

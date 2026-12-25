@@ -358,6 +358,10 @@ fn rowless(shard: &Shard, rule: u64) -> u64 {
 /// or is emitted without a call starts or stops. No derived unit is left
 /// out: an operand or a substitution names what an answer was made of.
 ///
+/// THROWAWAY, in this trial tool only: a derived finding is counted and
+/// listed and rejects nothing, nor does an undecided one whose recorded part
+/// differs.
+///
 /// A `side_effect_unplaced` finding (WP-631) is definite too: nothing in the
 /// image places its effect on the program. No tier waives it.
 ///
@@ -394,8 +398,7 @@ impl<'a> Definite<'a> {
             .into_iter()
             .filter(|&(kind, _)| definite.holds(kind))
             .map(|(kind, _)| counts[kind_index(kind)])
-            .sum::<u64>()
-            + definite.recorded;
+            .sum::<u64>();
         definite
     }
 
@@ -407,9 +410,7 @@ impl<'a> Definite<'a> {
     /// stands for several such units in each image. That can list a unit too
     /// many, and rejects nothing, for `count` decides that.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        let equal = |f: &Finding| f.pre.is_some() && f.pre == f.post;
-        let differs = move |f: &Finding| self.recorded > 0 && f.kind.has_cause() && !equal(f);
-        self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
+        self.findings.iter().filter(move |f| self.holds(f.kind))
     }
 
     fn holds(&self, kind: FindingKind) -> bool {
@@ -420,7 +421,7 @@ impl<'a> Definite<'a> {
             | FindingKind::SideEffectUnplaced => true,
             FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
-            | FindingKind::DerivedOnlyPost => !self.waived,
+            | FindingKind::DerivedOnlyPost => false,
             FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => false,
         }
     }
@@ -487,7 +488,18 @@ fn by_outcome_agrees(
         })
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
+    // THROWAWAY: the derived findings that were set aside, by their kind.
+    let (mut counts, mut total) = (*counts, verdict.total);
+    for w in b.waived.iter().filter(|w| w.cause == crate::outcome::EQUAL_ASIDE) {
+        let kind = BY_KIND.iter().map(|&(kind, _)| kind);
+        let kind = kind.filter(|&k| k != FindingKind::DerivedIndeterminate);
+        for kind in kind.filter(|&k| crate::outcome::aside_name(k) == Some(w.kind.as_str())) {
+            let n = &mut counts[kind_index(kind)];
+            *n = n.saturating_sub(w.keys);
+            total = total.saturating_sub(w.keys);
+        }
+    }
+    if !waiver_counts_agree(&counts, defaults, sites, pairs, total) {
         return Err("the shard's by_outcome section disagrees with its findings by kind".into());
     }
     if pairs > 0 {
@@ -544,6 +556,17 @@ impl MapShard {
     fn is_ok(self) -> bool {
         matches!(self, MapShard::Read { status: Status::Ok, .. })
     }
+}
+
+/// THROWAWAY. The readers of a run ([`Report::trial_counts`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TrialCounts {
+    /// `verified`, `unchanged`, or by outcome.
+    pub accepted: u64,
+    /// A `mismatch` outside the outcome tier.
+    pub refused: u64,
+    pub not_parsed: u64,
+    pub no_answer: u64,
 }
 
 /// What [`state`] knows of a shard.
@@ -3812,6 +3835,23 @@ impl Report {
             .values()
             .map(|row| (row.observer, row.section.waived.as_slice()))
             .filter(|(_, w)| w.iter().any(|w| w.cause.starts_with(crate::outcome::EQUAL_ROWS)))
+    }
+
+    /// THROWAWAY. How many readers verify accepts, each by itself.
+    pub fn trial_counts(&self) -> TrialCounts {
+        let mut out = TrialCounts {
+            accepted: (self.accepted.len() + self.by_outcome.len()) as u64,
+            ..TrialCounts::default()
+        };
+        for (_, entry) in self.not_verified.iter().filter(|(p, _)| !self.by_outcome.contains_key(p))
+        {
+            *match entry.state {
+                State::Mismatch => &mut out.refused,
+                State::NotParsed => &mut out.not_parsed,
+                _ => &mut out.no_answer,
+            } += 1;
+        }
+        out
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {

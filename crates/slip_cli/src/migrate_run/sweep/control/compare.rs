@@ -313,7 +313,12 @@ impl Engine<'_, '_> {
         }
         if only.is_none() {
             record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
-            self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
+            let mut judgment = judged.blame.json(round, &overlay_id, &checked, &report);
+            let aside = self.set_aside(&compared, &readers)?;
+            if let Value::Object(fields) = &mut judgment {
+                fields.push(("accepted_readers".into(), aside));
+            }
+            self.p.blame.push(judgment);
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
@@ -489,6 +494,82 @@ impl Engine<'_, '_> {
             answers.insert(id.0, reader);
         }
         answers
+    }
+
+    /// THROWAWAY. The readers of this judgment that verify accepts, by its
+    /// own word on each, and those of them whose derived rows differ, with
+    /// those rows by place and kind. The engine passes none for its outcome
+    /// while a reader does not parse, so its number is given beside it.
+    fn set_aside(
+        &mut self,
+        &gate::Compared { report, round, .. }: &gate::Compared<'_>,
+        readers: &Answers,
+    ) -> Result<Value> {
+        let counts = report.trial_counts();
+        let passed = readers.values().filter(|r| r.accepted).count();
+        let mut places = BTreeMap::<(String, &str), (u64, BTreeSet<Digest>)>::new();
+        let mut listed = Vec::new();
+        for (id, waived) in report.equal_rows() {
+            let counted = |w: &&slip_model::verdict::Waived| {
+                w.cause == slip_verify::outcome::EQUAL_ASIDE
+            };
+            let counted: u64 = waived.iter().filter(counted).map(|w| w.keys).sum();
+            if counted == 0 {
+                continue;
+            }
+            for f in self.basis.findings(round, id)? {
+                let Some(kind) = slip_verify::outcome::aside_name(f.kind) else { continue };
+                if f.pre.is_some() && f.pre == f.post {
+                    continue;
+                }
+                let at = f.location.as_ref();
+                let at = at.map(|w| if w.post.line > 0 { &w.post } else { &w.pre });
+                let place = at.filter(|at| at.line > 0).map_or_else(
+                    || format!("{}:?", String::from_utf8_lossy(&f.file)),
+                    |at| format!("{}:{}", String::from_utf8_lossy(&at.file), at.line),
+                );
+                let row = places.entry((place, kind)).or_default();
+                row.0 += 1;
+                row.1.insert(id);
+            }
+            listed.push(json_obj(vec![
+                ("main", main_of(self.basis.tracks, id)),
+                ("rows", json_u64(counted)),
+            ]));
+        }
+        let _ = writeln!(
+            self.err,
+            "round {round}: accepted {} of {} ({} of them with derived rows set aside, at {} \
+             place(s)), refused {}, not parsed {}, no answer {}; the engine passes {passed}",
+            counts.accepted,
+            readers.len(),
+            listed.len(),
+            places.len(),
+            counts.refused,
+            counts.not_parsed,
+            counts.no_answer
+        );
+        let mut rows = Vec::new();
+        for ((place, kind), (n, by)) in places {
+            let _ = writeln!(self.err, "  {place} {kind} x{n} in {} reader(s)", by.len());
+            rows.push(json_obj(vec![
+                ("at", Value::Str(place)),
+                ("kind", Value::Str(kind.into())),
+                ("rows", json_u64(n)),
+                ("readers", json_u64(by.len() as u64)),
+            ]));
+        }
+        Ok(json_obj(vec![
+            ("readers", json_u64(readers.len() as u64)),
+            ("accepted", json_u64(counts.accepted)),
+            ("accepted_with_derived_rows", json_u64(listed.len() as u64)),
+            ("refused", json_u64(counts.refused)),
+            ("not_parsed", json_u64(counts.not_parsed)),
+            ("no_answer", json_u64(counts.no_answer)),
+            ("passed_by_the_engine", json_u64(passed as u64)),
+            ("by_place", Value::Array(rows)),
+            ("by_reader", Value::Array(listed)),
+        ]))
     }
 
     /// Reject the readers that every rule above lets pass and verify does
