@@ -97,6 +97,8 @@ mod proc;
 
 #[path = "verify_wrong_images/block_scope_names.rs"]
 mod block_scope_names;
+#[path = "verify_wrong_images/reflections.rs"]
+mod reflections;
 #[path = "verify_wrong_images/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "verify_wrong_images/wp284.rs"]

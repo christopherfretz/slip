@@ -3720,6 +3720,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
 
 #[path = "migrate_run/guide_constraint_rows.rs"]
 mod guide_constraint_rows;
+#[path = "migrate_run/qualified_operators.rs"]
+mod qualified_operators;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]
@@ -3733,3 +3735,6 @@ mod wp783_using_from_macro;
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
+
+#[path = "migrate_run/wp791_friend_outside.rs"]
+mod wp791_friend_outside;

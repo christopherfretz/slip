@@ -791,35 +791,38 @@ int g() { return legacy::f(); }
     }
 }
 
-/// STATED LIMIT, not wanted behaviour (WP-686). The fold refuses each plan in
-/// which a class stays that befriends a global class. The run then ends with
-/// the answer it had, and names what the fold said. It is no error of the run.
+/// Until WP-791 the fold refused each plan in which a class stays that
+/// befriends a global class: the run ended `rejected` and published nothing,
+/// and the run without the engine ended `fold_error`. `F` stays, and all else
+/// moves. The value is a private member of `F` that `::Gl` alone can read, so
+/// the image builds only if the friend line still names `::Gl`.
 #[test]
-fn wp636_limit_a_stay_that_the_fold_refuses_ends_the_run() {
+fn wp636_a_class_with_a_friend_of_the_global_namespace_stays() {
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
+namespace acme { struct Gl {}; }
 #define DEPK() B::k()
 ";
     let main = "#include \"dep/dep.h\"
-struct Gl {};
-namespace legacy { struct F { friend Gl; int a = DEPK(); }; }
-int main() { return legacy::F{}.a; }
+struct Gl { template <class T> static int read(const T &t) { return t.a; } };
+namespace legacy { class F { friend Gl; int a = DEPK(); }; }
+int main() { return Gl::read(legacy::F{}); }
 ";
     for standard in STANDARDS {
-        let run = run("no-plan", standard, main, &[("dep/dep.h", dep), B], "");
-        assert_eq!(run.stop(), "rejected", "{:?}", run.summary);
-        assert_eq!(run.code, 4);
-        assert!(run.patch.is_empty() && stays(&run.summary).is_empty(), "{:?}", run.summary);
-        let control = control(&run.summary);
-        assert_eq!(get_u64(control, "judgments"), Some(1));
-        assert!(control.get("unpublished").is_some(), "{control:?}");
-        let refused = control.get("refused_stay").unwrap();
-        let [unit] = rows(refused, "units") else { panic!("{refused:?}") };
-        assert_eq!(get_str(unit, "name"), Some("legacy::F"));
-        let why = get_str(refused, "why").unwrap();
-        assert!(why.starts_with("fold: unit_unknown: "), "{why}");
-        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
-        assert!(text.contains(&format!("cannot stay legacy::F: {why}\n")), "{text}");
+        let extra = [("dep/dep.h", dep), B];
+        let run = run("global-friend", standard, main, &extra, "");
+        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
+        assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
+        let tag = format!("wp636-global-friend-ordinary-{standard}");
+        let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);
+        for run in [run, ordinary] {
+            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+            assert_eq!(run.code, 4);
+            assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
+            one_is_kept(&run);
+            assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
+            assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
+        }
     }
 }
 

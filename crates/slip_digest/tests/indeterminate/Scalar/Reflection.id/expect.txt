@@ -1,2 +1,0 @@
-indeterminate x
-indeterminate x::<operands>
