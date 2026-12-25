@@ -86,3 +86,28 @@ WHERE: {'standard library': '48462 (94.1 %)', 'llvm': '1792 (3.5 %)', 'gtest': '
 places in all: 430
 ROW'S NAME: {'none': '39485 (76.6 %)', 'name of the migrated project in it': '12042 (23.4 %)'}
 ```
+
+## The two rows without a place (`unkeyed/sentinel`)
+
+**What the row carries: nothing that leads to a place.** Slip writes one summed row per translation unit and kind (`alias`, `default_arg`), without an entity, a holder or a file. That is Slip's writing, not the front end's: its table of written references marks single specialisations as unkeyed, and each mark has a place, a holder and the name that was read.
+
+The marks behind the two rows, listed with a copy of the pinned front end that also prints the mark (C++23, GCC 13 headers):
+
+| source | `alias` marks | `default` marks | places |
+|---|---|---|---|
+| `#include <chrono>` alone | 34 | 38 | the first two places below, and 4 of `default` at `<format>` |
+| `lib/IR/PassTimingInfo.cpp` | 33 | 24 | `bits/chrono.h` 24 and 24, `llvm/ADT/FunctionExtras.h` 9 `alias` |
+
+`<memory>`, `<string>`, `<vector>`, `<algorithm>`, `<functional>`, `<map>`, `<ranges>`, `<tuple>`, `<optional>`, `<ostream>`: no mark.
+
+Three examples (place of the name, name, holder):
+
+1. `default`: `bits/chrono.h:548:44`, `num` -> `std::ratio<1, 1000000000>::num` (`ratio:273`), holder `std::chrono::duration<long double, std::ratio<1, 1000000000>>::__divide` (`bits/chrono.h:550:10`). It stands in the default argument of a member alias template: `template<..., intmax_t __gcd1 = _S_gcd(_R1::num, _R2::num), ...> using __divide = ...`. The same at `:549`.
+2. `alias`: `bits/chrono.h:550:55`, `den` -> `std::ratio<1, 1000000000>::den` (`ratio:276`), the same holder. It stands in the body of that alias, `ratio<(_R1::num / __gcd1) * (_R2::den / __gcd2), ...>`. The same at `:551`.
+3. `alias`: `llvm/ADT/FunctionExtras.h:71:58`, `declval` -> `std::declval<const llvm::PreservedAnalyses &>`, holder `llvm::detail::EnableIfCallable` (`:69:7`), an alias template whose body has `decltype(std::declval<CallableT>()(...))`. The same at `:74` and `:77`.
+
+A fourth form, only in `<chrono>` through `<format>`: `default` at `format:2292:37` (`formatter_type`) and `format:2294:55` (`char_type`), default arguments of the concept `std::__format::__formattable_with`.
+
+**So the marks of these two sources come from few places:** `__divide` in `bits/chrono.h`, `__formattable_with` in `<format>`, `EnableIfCallable` in `FunctionExtras.h`. The other 22 readers of the table were not listed one by one.
+
+**Could Slip write single rows?** Read in the code, not built: a row per marked specialisation would add rows to the digest, about 57 for this reader, and so need a new digest scheme. Naming the first marked specialisation in the row's text, or all of them in the report, changes no digest.
