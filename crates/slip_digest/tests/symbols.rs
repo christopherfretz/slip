@@ -405,3 +405,183 @@ fn the_image_has_the_names_that_the_destination_holds() {
         assert_eq!((counter(&out, "rows"), counter(&out, "untouched")), (1, 1));
     }
 }
+
+/// Classes whose special members nobody declares: a plain one, one that a
+/// template makes, and one with a virtual base (`mid`, `below`). `each` uses
+/// all of theirs, those of `root` and `mid` through the classes above them.
+const IMPLICIT: &str = "\
+namespace legacy {
+struct part {
+    part();
+    part(const part &);
+    part(part &&);
+    ~part();
+    part &operator=(const part &);
+    part &operator=(part &&);
+};
+struct whole { part p; };
+template <class T> struct box { part p; T t; };
+struct root { part p; };
+struct mid : virtual root { part q; };
+struct below : mid {};
+}
+template <class T> void each() {
+    T a, b(a), c(static_cast<T &&>(b));
+    a = b;
+    a = static_cast<T &&>(c);
+}
+void use() {
+    each<legacy::whole>();
+    each<legacy::box<int>>();
+    each<legacy::below>();
+}
+";
+
+/// The names of all special members of `IMPLICIT`'s class `class`; `own` is
+/// the class in its own parameters.
+fn special_members(class: &str, own: &str) -> Vec<(R, String)> {
+    let parameters = [format!("RK{own}"), format!("O{own}")];
+    let mut names = Vec::new();
+    let variants = [("1", R::CompleteStructor), ("2", R::BaseStructor), ("5", R::StructorComdat)];
+    for (n, role) in variants {
+        names.push((role, format!("_ZN6legacy{class}C{n}Ev")));
+        names.push((role, format!("_ZN6legacy{class}D{n}Ev")));
+        for p in &parameters {
+            names.push((role, format!("_ZN6legacy{class}C{n}E{p}")));
+        }
+    }
+    names.push((R::DeletingStructor, format!("_ZN6legacy{class}D0Ev")));
+    for p in &parameters {
+        names.push((R::Declaration, format!("_ZN6legacy{class}aSE{p}")));
+    }
+    names.sort();
+    names
+}
+
+/// The name in the object of the same unit has a row. clang++ 19 and g++ 13
+/// write no name of these classes that is not here, at each of the three
+/// standards (`nm`). Of `whole`, `box<int>` and `root` clang++ writes the base
+/// variants and the assignments, g++ the complete variants and the comdats
+/// besides; of `mid` both write the base variants and the assignments; of
+/// `below` the complete variants and the assignments, clang++ `D2` besides.
+/// The other rows join nothing.
+#[test]
+fn a_used_implicit_special_member_has_its_names() {
+    let classes = [
+        ("5whole", "S0_"),
+        ("3boxIiE", "S1_"),
+        ("4root", "S0_"),
+        ("3mid", "S0_"),
+        ("5below", "S0_"),
+    ];
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(IMPLICIT, &[compiler, &format!("-std={standard}")], None, true);
+            assert!(
+                out.symbols
+                    .iter()
+                    .filter(|s| s.row.symbol.starts_with(b"_ZN6legacy"))
+                    .all(|s| s.always)
+            );
+            let rows = named(&out);
+            for (class, own) in classes {
+                let prefix = format!("_ZN6legacy{class}");
+                let ours: Vec<_> =
+                    rows.iter().filter(|(_, n)| n.starts_with(&prefix)).cloned().collect();
+                assert_eq!(ours, special_members(class, own), "{compiler} {standard}");
+            }
+        }
+    }
+}
+
+/// The name in the object of the same unit has a row, also when only another
+/// implicit member (`inner`) or a `delete` in a template (`held`) uses the
+/// member. What the unit declares and never uses has no key and no row, and
+/// no compiler writes a name for it.
+#[test]
+fn a_special_member_has_its_row_when_the_unit_uses_it() {
+    let text = "\
+namespace legacy {
+struct part {
+    part();
+    part(const part &);
+    part(part &&);
+    ~part();
+    part &operator=(const part &);
+    part &operator=(part &&);
+};
+template <class T> struct counted {
+    void release() const { delete static_cast<const T *>(this); }
+};
+struct held : counted<held> { part p; };
+struct inner { part p; };
+struct outer { inner i; };
+}
+void drop(const legacy::held *h) { h->release(); }
+void copy(const legacy::outer &o) { legacy::outer c(o); c = o; }
+";
+    // `nm` of g++ 13 at each of the three standards. clang++ 19 writes the
+    // base variants and the assignments alone.
+    let written = [
+        "_ZN6legacy4heldD1Ev",
+        "_ZN6legacy4heldD2Ev",
+        "_ZN6legacy4heldD5Ev",
+        "_ZN6legacy5innerC1ERKS0_",
+        "_ZN6legacy5innerC2ERKS0_",
+        "_ZN6legacy5innerC5ERKS0_",
+        "_ZN6legacy5innerD1Ev",
+        "_ZN6legacy5innerD2Ev",
+        "_ZN6legacy5innerD5Ev",
+        "_ZN6legacy5inneraSERKS0_",
+        "_ZN6legacy5outerC1ERKS0_",
+        "_ZN6legacy5outerC2ERKS0_",
+        "_ZN6legacy5outerC5ERKS0_",
+        "_ZN6legacy5outerD1Ev",
+        "_ZN6legacy5outerD2Ev",
+        "_ZN6legacy5outerD5Ev",
+        "_ZN6legacy5outeraSERKS0_",
+    ];
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+            let always: BTreeSet<_> = out
+                .symbols
+                .iter()
+                .filter(|s| s.always)
+                .map(|s| std::str::from_utf8(&s.row.symbol).unwrap())
+                .collect();
+            for name in written {
+                assert!(always.contains(name), "{name} {compiler} {standard}");
+            }
+            let unused = ["4heldC", "4heldaS", "5innerC1EO", "5inneraSEO", "5outerC1Ev"];
+            for part in unused {
+                assert!(!always.iter().any(|n| n.contains(part)), "{part} {compiler} {standard}");
+            }
+        }
+    }
+}
+
+/// The name in the object of the same unit has a row on both sides of a
+/// change of the class's name, with one key and one role.
+#[test]
+fn used_implicit_special_members_join_by_key_and_role() {
+    let image = IMPLICIT.replace("legacy", "acme");
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let argv = [compiler, &format!("-std={standard}")];
+            let pre = walk(IMPLICIT, &argv, None, true);
+            let post = walk(&image, &argv, Some(("acme", "legacy")), true);
+            assert_eq!(pre.symbols.len(), post.symbols.len());
+            let mut moved = 0;
+            for (a, b) in pre.symbols.iter().zip(&post.symbols) {
+                assert_eq!((a.row.key, a.row.role), (b.row.key, b.row.role));
+                let name = |s: &[u8]| String::from_utf8(s.to_vec()).unwrap();
+                let (a, b) = (name(&a.row.symbol), name(&b.row.symbol));
+                assert_eq!(a.replace("6legacy", "4acme"), b, "{compiler} {standard}");
+                moved += usize::from(a != b);
+            }
+            // 15 of each of the five classes, and those of `part` and `each`.
+            assert!(moved > 75, "{moved}");
+        }
+    }
+}
