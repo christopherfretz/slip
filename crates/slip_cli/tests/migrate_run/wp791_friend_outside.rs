@@ -433,3 +433,85 @@ fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value
         }
     }
 }
+
+/// PROBE: with the base, `friend class Plain;` names the injected name, so
+/// `acme::Plain` has access: 12, not 22. Both compilers agree.
+#[test]
+fn zz_wp791_a_friend_class_line_names_the_injected_name_of_the_base() {
+    let plain = Program {
+        name: "friend-class-base",
+        before: "",
+        head: "class Args : acme::Plain",
+        friend: "friend class Plain;",
+        named: ["acme::Plain", "other::Resident"],
+        ..RESIDENT
+    };
+    for (body, side) in [(STAYS, "legacy"), (MOVES, "acme")] {
+        for run in ends_at(&["c++17", "c++20", "c++23"], &plain, body, PUBLISHED, 12) {
+            assert_eq!(home(&run, "a.h", "class Args"), side, "{}", run.patch);
+        }
+    }
+}
+
+/// PROBE: the friend line inside a class template. A policy holds the class.
+#[test]
+fn zz_wp791_the_friend_inside_a_class_template() {
+    let forms = [
+        Program {
+            name: "in-template-injected",
+            before: "",
+            head: "template <class X> class Args : acme::Trailing<Token, Token>",
+            friend: "friend Trailing;",
+            named: ["acme::Trailing<Token, Token>", "acme::Plain"],
+            ..RESIDENT
+        },
+        Program { name: "in-template-using", head: "template <class X> class Args", ..RESIDENT },
+    ];
+    for p in forms {
+        let main = main_of(&p).replace("Args a(4)", "Args<int> a(4)");
+        for (policy, side) in [("stay legacy::Args\n", "legacy"), ("", "acme")] {
+            for standard in ["c++17", "c++20", "c++23"] {
+                for (mode, option, rounds) in MODES {
+                    let tag = format!("zz791-{}-{side}-{mode}-{standard}", p.name);
+                    let files = files(&p, MOVES);
+                    let files: Vec<_> = files.iter().map(|(at, text)| (*at, &**text)).collect();
+                    let (flag, options) = (format!("-std={standard}"), ["--closed-world", option]);
+                    let run =
+                        migrate_limited(rounds, &[&flag], &tag, &main, &files, policy, &options);
+                    assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                    same_value(standard, &run.root, &run.summary, 12);
+                    assert_eq!(home(&run, "a.h", "class Args"), side, "{tag}: {}", run.patch);
+                }
+            }
+        }
+    }
+}
+
+/// PROBE: the last declaration of the C function is outside `--from`. With only
+/// the latest one asked, the function moves without its class, verify accepts
+/// the image, and g++ rejects it.
+#[test]
+fn zz_wp791_a_c_function_declared_last_outside_the_old_namespace_holds_the_class() {
+    let dep = "namespace legacy { extern \"C\" int cf(int); }\n";
+    for (tag, last) in [
+        ("c-file-last", "extern \"C\" int cf(int);\n"),
+        ("c-third-last", "namespace third { extern \"C\" int cf(int); }\n"),
+    ] {
+        let main = format!(
+            "#include \"dep/shape.h\"
+namespace legacy {{ class A {{ friend int cf(int); int v = 7; }}; }}
+namespace legacy {{ extern \"C\" int cf(int) {{ return A{{}}.v; }} }}
+{last}namespace legacy {{ struct Other {{ int v = 7; }}; }}
+int other() {{ return legacy::Other{{}}.v; }}
+int main() {{ return sizeof(legacy::A) ? legacy::cf(7) : 0; }}\n"
+        );
+        let files = [("dep/shape.h", dep)];
+        for run in run_all(&["c++17", "c++20", "c++23"], tag, &main, &files, PUBLISHED, 7) {
+            for (what, side) in
+                [("class A", "legacy"), ("int cf(int) {", "legacy"), ("struct Other", "acme")]
+            {
+                assert_eq!(home(&run, "m.cpp", what), side, "{tag}: {}", run.patch);
+            }
+        }
+    }
+}
