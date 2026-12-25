@@ -238,17 +238,21 @@ fn wp713_a_text_that_the_compiler_made_of_a_function_name_is_told_apart() {
         let body = format!("leaq\t{label}(%rip), %rdi");
         format!("{}{}", literal(label, text), function(f, &[&body, "ret"]))
     };
-    let of_function = |labels: [&str; 2], new: &str| {
-        let source = program("_ZN6legacy1fEv", labels[0], "void legacy::f()");
+    let of = |labels: [&str; 2], old: &str, new: &str| {
+        let source = program("_ZN6legacy1fEv", labels[0], old);
         let found = said(&source, &program("_ZN4acme1fEv", labels[1], new), &map);
         assert_eq!(found.verdict, Verdict::Strings, "{found:?}");
         let all: Vec<bool> =
             found.texts.values().flatten().map(|(text, _)| text.of_function).collect();
         all == [true]
     };
+    let of_function = |labels, new: &str| of(labels, "void legacy::f()", new);
     let clang = [".L__PRETTY_FUNCTION__._ZN6legacy1fEv", ".L__PRETTY_FUNCTION__._ZN4acme1fEv"];
     assert!(of_function(clang, "void acme::f()"));
     assert!(!of_function(clang, "void acme::g()"));
+    // The map does not say where `legacy::A` went.
+    let [old, new] = ["legacy", "acme"].map(|f| format!("void {f}::f() [T = legacy::A]"));
+    assert!(!of(clang, &old, &new));
     assert!(!of_function([clang[0], ".L.str"], "void acme::f()"));
     assert!(!of_function([".L.str", clang[1]], "void acme::f()"));
     assert!(!of_function([".LC0", ".LC0"], "void acme::f()"));
@@ -752,6 +756,15 @@ fn wp713_each_condition_sees_its_own_difference() {
             ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.previous|.long 3",
             ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.long 3|.previous",
         ),
+        // The section to which the text comes back.
+        (
+            "f:|ret|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
+            "f:|ret|.data|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
+        ),
+        (
+            "f:|ret|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
+            "f:|ret|.data|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
+        ),
         // Objects that point back to one of those they are reached from.
         (
             ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L1",
@@ -767,10 +780,20 @@ fn wp713_each_condition_sees_its_own_difference() {
             ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
             ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
         ),
-        // The same between a function and the start-up code.
+        // The other object is gone.
+        (
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+            ".data|.L1:|.long 1|.text|f:|incl .L1|incl .L1",
+        ),
+        // The same between a function and the start-up code, where one object
+        // has no use there, and where both have one.
         (
             ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|.section .init_array,\"aw\"|.quad .L1",
             ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L2|.section .init_array,\"aw\"|.quad .L1",
+        ),
+        (
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L1",
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L2",
         ),
         // The function that sets up one variable, by its number.
         (
@@ -795,13 +818,19 @@ fn wp713_each_condition_sees_its_own_difference() {
             assert!(matches!(found.verdict, Verdict::Differs { .. }), "{a}\n{b}\n{found:?}");
         }
     }
-    // What the compiler counts may be counted otherwise.
+    // What the compiler counts may be counted otherwise, and constants among
+    // the code may stand in another order.
+    let last = table[table.len() - 1].0;
     let numbers = [
         ("f:|jmp .L2|g:|nop|.L2:|ret", "f:|jmp .L9|g:|nop|.L9:|ret"),
-        (table[15].0, &table[15].0.replace(".1", ".7")),
+        (last, &last.replace(".1", ".7")),
         (
             "f:|lea .LC0, %rax|.section .rodata.str1.1,\"aMS\",@progbits,1|.LC0:|.string \"x\"",
             "f:|lea .LC3, %rax|.section .rodata.str1.8,\"aMS\",@progbits,1|.align 8|.LC3:|.string \"x\"",
+        ),
+        (
+            "f:|lea .LC0, %rax|lea .LC1, %rbx|ret|.LC0:|.quad 1|.LC1:|.quad 2",
+            "f:|lea .LC0, %rax|lea .LC1, %rbx|ret|.LC1:|.quad 2|.LC0:|.quad 1",
         ),
     ];
     for (before, after) in numbers {

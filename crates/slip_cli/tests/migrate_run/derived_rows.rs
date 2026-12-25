@@ -1004,15 +1004,19 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the ten strings, in any of the three modes and at
-/// their own standard with the engine too, are a stated limit of verify; the
+/// Images that no row stops: the ten strings, at their own standard with the
+/// engine too, are a stated limit of verify. Eight are published in any of the
+/// three modes, and the two in a constant pointer only without ladders. The
 /// default argument of a second declaration with C linkage is in no unit
 /// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 10);
-    check_with("documented", &strings, &strings, changed);
+    check_with("documented", &strings, &strings, |p| {
+        let constant = p.name.contains("_const_pointer_");
+        if constant { changed_without_ladders(p) } else { changed(p) }
+    });
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
