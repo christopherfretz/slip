@@ -3356,10 +3356,20 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
         assert_eq!(states[3..], [0, 0, 0, 0], "parsed: {out:?}");
         assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
         let [(o, _)] = f.observers(&plan).try_into().expect("one observer");
-        let hidden = ["map", "verify"].map(|phase| hidden_causes(&f.shard(&plan, phase, 0, &o).0));
-        (out, report, hidden)
+        let shards = ["map", "verify"].map(|phase| f.shard(&plan, phase, 0, &o).0);
+        let hidden = shards.each_ref().map(hidden_causes);
+        // A cause of the whole file, whatever its name, makes every unit
+        // indeterminate.
+        let units = shards.each_ref().map(|s| {
+            let count = |name| counter(s, name).expect(name);
+            (count("digest.indeterminate"), count("digest.units"))
+        });
+        (out, report, hidden, units)
     };
-    let (out, report, hidden) = run(
+    let not_refused_whole = |units: [(u64, u64); 2]| {
+        assert!(units.iter().all(|&(open, all)| open < all), "refused as a whole: {units:?}");
+    };
+    let (out, report, hidden, units) = run(
         "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
@@ -3367,11 +3377,12 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
     );
     assert_verdict(&out, &report, "verified");
     assert_eq!(hidden, [BTreeMap::new(), BTreeMap::new()]);
+    not_refused_whole(units);
     assert!(
         Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
         "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
     );
-    let (out, _, hidden) = run(
+    let (out, _, hidden, units) = run(
         "wp218-ranges",
         "#include <ranges>\nint main() { return 0; }\n",
         "-std=c++23 -stdlib=libc++",
@@ -3386,6 +3397,7 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
     let want: BTreeMap<String, u64> =
         [("unaccounted.substitution.unaccounted".to_owned(), 2)].into();
     assert_eq!(hidden, [want.clone(), want], "{}", out.stdout);
+    not_refused_whole(units);
 }
 
 /// The causes with a text that a shard's keys have behind their first
