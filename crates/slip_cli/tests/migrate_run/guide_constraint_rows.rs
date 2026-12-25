@@ -14,6 +14,7 @@ use super::trait_builtin_constrained::{assert_gcc13_exits, run_and_check_value};
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp584_compilers::published;
+use super::wp636_stays::control;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -52,8 +53,8 @@ fn forms() -> Vec<(&'static str, String)> {
     vec![
         ("or", with(CONSTRUCTOR, "tuple() requires (dc<E> || ...);")),
         ("initial-operand", with(CONSTRUCTOR, "tuple() requires (true && ... && dc<E>);")),
-        // These two find no name that is recorded for the guide's template, so
-        // nothing was unclaimed here before WP-774 either.
+        // These two find no name that is recorded for the guide's template, at
+        // any Clang level, so nothing was unclaimed here before WP-774 either.
         ("no-pack", with(CONSTRUCTOR, "tuple() requires (dc<int>);")),
         ("sizeof-pack", with(CONSTRUCTOR, "tuple() requires (sizeof...(E) == 0);")),
         (
@@ -61,6 +62,8 @@ fn forms() -> Vec<(&'static str, String)> {
             with(CONSTRUCTOR, "template <class... X> tuple(X...) requires (dc<X> && ...);"),
         ),
         ("written-guide-beside", with(DEDUCED, &format!("tuple(int) -> tuple<int>;\n{DEDUCED}"))),
+        // At Clang level 19 this one has no recorded name either: it changes
+        // with WP-774 at level 22 only (`run_with_gcc`).
         ("aggregate", aggregate),
     ]
 }
@@ -112,17 +115,21 @@ int main() {
 }
 ";
 
-/// The rows the engine reports of the readers it did not accept, as (kind,
-/// cause).
+/// The rows for which the engine keeps units where they are, as (kind, cause).
+/// The cause is that of the image as written.
 fn refusals(summary: &Value) -> Vec<(String, String)> {
-    let round = rows(summary, "rounds").last().unwrap();
-    let control = get_field(get_field(round, "site_ladders").unwrap(), "judged_control").unwrap();
-    rows(get_field(control, "unpublished").unwrap(), "readers")
+    refusals_at("pre", summary)
+}
+
+/// The same with the cause of the image `side`, `pre` or `post`.
+pub(super) fn refusals_at(side: &str, summary: &Value) -> Vec<(String, String)> {
+    rows(control(summary), "stays")
         .iter()
+        .flat_map(|stay| rows(get_field(stay, "unpublished").unwrap(), "readers"))
         .flat_map(|reader| rows(reader, "rows"))
         .map(|row| {
             let evidence = get_field(row, "evidence").unwrap();
-            let what = get_field(evidence, "pre").and_then(|at| get_str(at, "what"));
+            let what = get_field(evidence, side).and_then(|at| get_str(at, "what"));
             (get_str(evidence, "kind").unwrap().to_owned(), what.unwrap_or_default().to_owned())
         })
         .collect()
@@ -176,9 +183,13 @@ fn assert_changes(tag: &str, standard: &str, root: &Path, header: &str, owned: &
 fn a_synthesized_guides_constraint_leaves_only_the_missing_account() {
     let right = format!("{}{USES_TUP}", TUP.replace('@', "%"));
     for standard in STANDARDS {
-        for (name, source, value) in [("small", SMALL, 3), ("right", right.as_str(), 7)] {
+        // The engine keeps `S` where it is in both. The first file is accepted
+        // then. The second, which deduces with `S` itself, still is not.
+        for (name, source, value, kept) in
+            [("small", SMALL, 3, "base_verified"), ("right", right.as_str(), 7, "rejected")]
+        {
             for (mode, options, stop, publishes) in [
-                ("engine", ENGINE, "rejected", false),
+                ("engine", ENGINE, kept, false),
                 ("ladders", LADDERS, "reader_not_accepted", false),
                 ("ordinary", ORDINARY, "refusal_free", true),
             ] {
@@ -195,6 +206,23 @@ fn a_synthesized_guides_constraint_leaves_only_the_missing_account() {
     }
 }
 
+/// A judged run of `source` with g++ 13 as the compiler of the database. Slip
+/// then parses at Clang level 22, and the guide of a constrained class has the
+/// names of its constraint recorded. With Clang 19 as the compiler it parses at
+/// level 19, where the front end records none for it.
+fn run_with_gcc(tag: &str, standard: &str, source: &str) -> (Value, String) {
+    let root = test_root(tag);
+    let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
+    let summary = run_configured(&root, "40", source, "", &[], ENGINE, |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let clang = oracle::oracle().as_command_word().to_str().unwrap();
+        let raw = raw.replace(clang, gcc.path().to_str().unwrap());
+        fs::write(db, raw.replace("\"-std=c++20\"", &format!("\"-std={standard}\""))).unwrap();
+    });
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    (summary, patch)
+}
+
 /// Whatever the constraint looks like, the engine refuses for the account
 /// alone, and the ordinary mode publishes the file.
 #[test]
@@ -202,8 +230,16 @@ fn every_form_of_a_guides_constraint_leaves_only_the_missing_account() {
     for standard in STANDARDS {
         for (name, source) in forms() {
             let tag = format!("guide-rows-form-{name}-engine-{standard}");
-            let (summary, patch) = run_and_check_value(&tag, standard, &source, "", ENGINE, 3);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{tag}: {summary:?}");
+            let (summary, patch) = if name == "aggregate" {
+                run_with_gcc(&tag, standard, &source)
+            } else {
+                run_and_check_value(&tag, standard, &source, "", ENGINE, 3)
+            };
+            assert_eq!(
+                get_str(&summary, "stop_reason"),
+                Some("base_verified"),
+                "{tag}: {summary:?}"
+            );
             assert!(patch.is_empty(), "{tag}: published\n{patch}");
             only_the_account(&tag, &summary);
 
@@ -226,7 +262,7 @@ fn a_synthesized_guides_wrong_twin_is_never_published() {
     for standard in STANDARDS {
         for (name, header, owned) in &twins {
             for (mode, options, stop) in [
-                ("engine", ENGINE, "rejected"),
+                ("engine", ENGINE, "base_verified"),
                 ("ladders", LADDERS, "base_verified"),
                 ("ordinary", ORDINARY, "verify_rejected"),
             ] {
@@ -352,7 +388,7 @@ fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
             for (name, shape, uses) in programs {
                 let (header, owned) = earlier(shape, uses);
                 for (mode, options, stop) in
-                    [("engine", ENGINE, "rejected"), ("ladders", LADDERS, ladders)]
+                    [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, ladders)]
                 {
                     let tag = format!("guide-rows-earlier-{name}-{mode}-{standard}");
                     let (root, summary) = run_with_header(&tag, standard, &header, &owned, options);

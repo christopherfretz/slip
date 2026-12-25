@@ -9,6 +9,7 @@
 //! `using enum`; that one has a twin without it.
 
 use super::built::{gcc, with_linker};
+use super::guide_constraint_rows::refusals_at;
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
@@ -604,11 +605,34 @@ int main() { return n; }
     wrong_value("alignof-function", dep, main, 7, false);
 }
 
+/// Here `W<T>` itself asks `hit`, and g++ completes it for a pointer to its
+/// member.
+const TO_MEMBER: &str = "#pragma once
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+namespace acme { int hit(const K<int> &); }
+int hit(...);
+template <class T> T &&dv();
+template <class T> struct W { char c[sizeof(hit(dv<T>()))]; };
+template <class T, class U>
+concept C = requires (T t, U u) { static_cast<T &&>(t).foo(static_cast<U &&>(u)); };
+";
+const USES_TO_MEMBER: &str = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+bool q = C<legacy::E, int W<legacy::E>::*>;
+int *first = &St<long>::v;
+int *second = &St<int>::v;
+int main() { return n; }
+";
+
 /// KNOWN WRONG in the ordinary mode, not a wanted result. `foo` is no member,
 /// and g++ goes on into the arguments of the call: it completes `K<int>` there,
 /// which instantiates `St<int>::v` first. Clang 19 and the front end stop at
-/// `foo`, so no row says that something changed. g++ 13, 14 and 16 return 50.
-/// The judged engine and the site ladders publish none of the three.
+/// `foo`, so no row says that something changed. After the move g++ 13, 14 and
+/// 16.1 return 50, Clang 19 and 22 return 7.
+/// The judged engine and the site ladders publish none of the four.
 #[test]
 fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode() {
     let main = "#include \"dep/dep.h\"
@@ -619,12 +643,8 @@ int *second = &St<int>::v;
 int main() { return n; }
 ";
     let gcc = gcc("the arguments of a failed member call");
-    for (name, argument, asked) in [
-        ("object", "static_cast<U &&>(u)", "K<int>"),
-        ("reference", "static_cast<U &&>(u)", "K<int> &"),
-        ("sizeof", "sizeof(*u)", "K<int> *"),
-    ] {
-        let dep = format!(
+    let dep = |argument, asked| {
+        format!(
             "#pragma once
 inline int n = 7;
 template <class T> struct St {{ static int v; }};
@@ -637,10 +657,17 @@ constexpr int hit(const B &) {{ return 1; }}
 namespace legacy {{ }}
 namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
 "
-        );
+        )
+    };
+    for (name, dep, main) in [
+        ("object", dep("static_cast<U &&>(u)", "K<int>"), main),
+        ("reference", dep("static_cast<U &&>(u)", "K<int> &"), main),
+        ("sizeof", dep("sizeof(*u)", "K<int> *"), main),
+        ("pointer-to-member", TO_MEMBER.to_owned(), USES_TO_MEMBER),
+    ] {
         for standard in ["c++20", "c++23"] {
             for (mode, stop) in [
-                (&["--judged-control"][..], "rejected"),
+                (&["--judged-control"][..], "base_verified"),
                 (&["--site-ladders"], "reader_not_accepted"),
                 (&[], "refusal_free"),
             ] {
@@ -656,6 +683,18 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 } else {
                     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                     assert!(patch.is_empty(), "{at}: published\n{patch}");
+                }
+                if stop == "base_verified" {
+                    // The engine keeps `E` for rows that nothing decides.
+                    let rows = refusals_at("post", &summary);
+                    let undecided = |(kind, cause): &(String, String)| {
+                        kind == "DerivedIndeterminate"
+                            && cause.starts_with("unaccounted substitution/")
+                    };
+                    assert!(rows.iter().all(undecided), "{at}: {rows:?}");
+                    let unresolved =
+                        |(_, cause): &(String, String)| cause.contains("row-unresolved");
+                    assert!(rows.iter().any(unresolved), "{at}: {rows:?}");
                 }
             }
         }
