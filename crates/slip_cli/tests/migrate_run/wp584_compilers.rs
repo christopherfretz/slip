@@ -7,6 +7,11 @@
 //! does that. Clang 19, and with it the front end, drops the explicit one and
 //! selects the other.
 //!
+//! The ladders and the engine do not publish the third one, and not because of
+//! the overload either: verify cannot decide the lambda. Without a lambda every
+//! mode publishes the image (`explicit_constraint` and `explicit_deduction` of
+//! `common/failed_lookup.rs`).
+//!
 //! No mode publishes the first two now, and not because of the overload: the
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
