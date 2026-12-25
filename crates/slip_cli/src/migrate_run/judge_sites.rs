@@ -1506,6 +1506,29 @@ pub(super) mod tests {
             assert_eq!(project(maps, proposals), reference);
         }
     }
+    /// Makes of a verified reader one with a single row that differs.
+    fn row_differs(shard: &mut Shard) {
+        use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+        use slip_model::verdict::{Finding, FindingKind, VerdictKind};
+        let kind = FindingKind::DerivedChanged;
+        let (key, file, name) = (Digest([9; 32]), b"/src/shared.h".to_vec(), "f<int>".to_owned());
+        let verdict = shard.verdict.as_mut().unwrap();
+        (verdict.kind, verdict.total) = (VerdictKind::Mismatch, 1);
+        let (pre, post) = (Some(Digest([10; 32])), Some(Digest([11; 32])));
+        let (f, n) = (file.clone(), name.clone());
+        verdict.findings =
+            vec![Finding { kind, key: Some(key), file: f, pre, post, name: n, location: None }];
+        for counter in &mut shard.counters {
+            if ["verify.findings", "verify.findings.derived_changed"].contains(&&*counter.name) {
+                counter.value = 1;
+            }
+        }
+        let units = vec![Digest([12; 32])];
+        let place = RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
+        let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
+        shard.differing_rows = Some(vec![DifferingRow { key, kind, file, name, pre, post: None }]);
+    }
+
     #[test]
     fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
         use super::super::{issues, publication};
@@ -1542,12 +1565,23 @@ pub(super) mod tests {
             spelling_roles: vec![],
             residue: vec![],
         };
-        for reason in ["unseen", "denotes_other", "passed"] {
+        // WP-799: the reader is verified, or rejected for a row that differs,
+        // and then the comparison accepts it. The spelling counts all the same.
+        let reasons = ["unseen", "denotes_other", "passed"];
+        for (reason, differs) in reasons.into_iter().flat_map(|r| [(r, false), (r, true)]) {
             let mut report = Report::new(header.clone(), &declared);
             report.enable_migration_verdicts();
             report.overlay(image, &overlay);
-            if reason != "unseen" {
-                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
+            if reason != "unseen" || differs {
+                let mut shard = verified_reader(reader, &header, image, &input, reason == "passed");
+                if differs {
+                    row_differs(&mut shard);
+                }
+                if reason == "unseen"
+                    && let Some(spellings) = &mut shard.spellings
+                {
+                    spellings.failed.clear();
+                }
                 let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
                 report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
             }
@@ -1568,8 +1602,12 @@ pub(super) mod tests {
             }
             let fold = issues::tests::fold_with_movers(&[key]);
             let plan = (&fold, [].as_slice());
-            let verdict =
+            let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), plan);
+            assert_eq!(verdict.rejected.contains_key(&reader), differs);
+            assert_eq!(verdict.undecided.contains_key(&reader), differs);
+            assert!(!differs || !verdict.accepts());
+            verdict.accept(&super::super::second::tests::covered(reader));
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());

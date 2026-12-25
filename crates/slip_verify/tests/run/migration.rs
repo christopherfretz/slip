@@ -494,6 +494,41 @@ fn a_row_that_differs_is_classed_by_all_of_its_places() {
     assert_eq!(judged(nobody(), nobody(), false), None);
 }
 
+/// WP-799: a reader that anything else in the report speaks against is not
+/// listed with its rows. What bars the image and not the reader (a stale row, a
+/// failed spelling, a pending owner) is the gate's.
+#[test]
+fn what_else_speaks_against_a_reader_bars_its_rows() {
+    use slip_model::Counter;
+    use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+    use slip_verify::run::{CONSEQUENCE_COUNTER, STRING_QUALIFIED_COUNTER};
+    let listed = |residue, more: Option<&str>| {
+        let mut report = report(false, residue);
+        for reader in [1, 2] {
+            let kind = FindingKind::DerivedChanged;
+            let mut shard = mismatch(reader, vec![finding(kind, 3, "/s/shared.h", "f<int>")]);
+            let names = ["verify.outcome.refused.r3"].into_iter().chain(more);
+            shard.counters.extend(names.map(|name| Counter { name: name.to_owned(), value: 1 }));
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            let (file, name) = (b"/s/shared.h".to_vec(), "f<int>".to_owned());
+            let units = vec![d(7)];
+            let place =
+                RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
+            let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
+            let row = DifferingRow { key: key(3), kind, file, name, pre, post: None };
+            shard.differing_rows = Some(vec![row]);
+            add_parse(&mut report, u64::from(reader) - 1, shard);
+        }
+        report.migration_undecided().into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(listed(false, None), [d(1), d(2)]);
+    // Both read a file with residue.
+    assert_eq!(listed(true, None), []);
+    for more in [CONSEQUENCE_COUNTER, STRING_QUALIFIED_COUNTER] {
+        assert_eq!(listed(false, Some(more)), [], "{more}");
+    }
+}
+
 /// WP-609: a definition that is not recorded completely and stands in one
 /// image only is listed with its unit's key, by which the run finds the edit
 /// to take back. A unit that is the same in both images is not.

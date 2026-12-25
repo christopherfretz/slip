@@ -376,7 +376,9 @@ pub(super) fn verdict_of(
     });
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
-    issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
+    // A reader that the comparison may still accept repairs nothing.
+    let repairing = rejected.keys().any(|id| !undecided.contains_key(id));
+    issues.extend(super::issues::collect(report, checked, image, repairing));
     Verdict {
         checked: complete,
         missing,

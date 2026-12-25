@@ -424,12 +424,12 @@ pub struct Undecided<'a> {
 ///
 /// An undecided row is equal when both walks have the key indeterminate, with
 /// the same unit kinds, causes, pending defaults and number of choices that
-/// are not recorded, and with the same units ([`same_units`]). Any other
-/// undecided row differs, and so does each `derived_changed` one. Every other
-/// finding has to be a side of a cleared nomination, which R1 waives: each is
-/// used exactly once. A declaration of the observer's own refuses it when what
-/// was recorded of it differs ([`own_differs`]). R5 holds as for the tier: where
-/// a table is not whole or a counter is not 0, a missing row would not show.
+/// are not recorded, and with the same units ([`same_units`]). Any other row
+/// of what a template could find differs, and so does each `derived_changed`
+/// one. An undecided declaration of the observer's own has to be equal, else it
+/// refuses. Every other finding has to be a side of a cleared nomination, which
+/// R1 waives: each is used exactly once. R5 holds as for the tier: where a table
+/// is not whole or a counter is not 0, a missing row would not show.
 pub fn undecided<'a>(
     findings: &'a [Finding],
     pre: &Image<'_>,
@@ -464,12 +464,9 @@ pub fn undecided<'a>(
         let same = match f.kind {
             FindingKind::DerivedChanged => false,
             FindingKind::DerivedIndeterminate => same_undecided(&key, pre, post),
-            FindingKind::Indeterminate => {
-                if own_differs(&key, pre.groups, post.groups) {
-                    return None;
-                }
-                same_undecided(&key, pre, post)
-            }
+            // The comparison of a declaration's units ends at the first open
+            // one, so a difference in another unit does not show here.
+            FindingKind::Indeterminate if same_undecided(&key, pre, post) => true,
             _ => return None,
         };
         if same {
@@ -497,19 +494,6 @@ fn same_undecided(key: &Digest, pre: &Image<'_>, post: &Image<'_>) -> bool {
         && p.pending_defaults == q.pending_defaults
         && p.choices == q.choices
         && same_units(key, pre.groups, post.groups)
-}
-
-/// Whether the declaration `key` of an observer's own differs although a part
-/// of it is not recorded: it stands in one image only, or each image has a unit
-/// with a gap that the other has not. That is a difference and no open question.
-fn own_differs(key: &Digest, pre: &[&Group], post: &[&Group]) -> bool {
-    let (Some(p), Some(q)) = (key_units(key, pre), key_units(key, post)) else { return true };
-    let open = |units: &[(Digest, u64)]| -> Vec<Digest> {
-        units.iter().filter(|(_, f)| f & Unit::INDETERMINATE != 0).map(|(d, _)| *d).collect()
-    };
-    let (open_p, open_q) = (open(&p), open(&q));
-    let lacks = |a: &[Digest], b: &[Digest]| a.iter().any(|d| !b.contains(d));
-    p.is_empty() || q.is_empty() || lacks(&open_p, &open_q) && lacks(&open_q, &open_p)
 }
 
 fn not_whole(cause: &str) -> bool {

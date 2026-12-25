@@ -1304,18 +1304,43 @@ fn rows_of_what_a_template_could_find_may_differ() {
         let keys = keys.iter().map(|&k| d(k)).collect();
         assert_eq!(undecided(edit), Some((equal, keys)), "{what}");
     }
-    let refused: [(&str, Edit); 8] = [
+    // A declaration of its own is undecided in the same way, or it refuses.
+    // Its units are (key, digest); those with a digest from 50 on are closed.
+    fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {
+        c.findings[0].kind = FindingKind::Indeterminate;
+        for (to, units) in [(&mut c.pre_group, pre), (&mut c.post_group, post)] {
+            *to = group(&[units, &[(2, 20), (3, 30)]].concat());
+            for unit in to.units.iter_mut().flatten().filter(|u| u.digest >= d(50)) {
+                unit.flags = 0;
+                to.indeterminate -= 1;
+            }
+        }
+    }
+    let equal: Edit = |c| own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 50)]);
+    assert_eq!(undecided(equal), Some((2, vec![])), "equal in both images");
+    let refused: [(&str, Edit); 14] = [
+        ("its own, open in the source only", |c| {
+            own(c, &[(1, 10)], &[(1, 50)]);
+            c.post.remove(0);
+        }),
+        ("its own, open in the image only", |c| {
+            own(c, &[(1, 50)], &[(1, 10)]);
+            c.pre.remove(0);
+        }),
+        ("its own, another closed unit beside the open one", |c| {
+            own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 51)]);
+        }),
+        ("its own, one more open unit", |c| own(c, &[(1, 10)], &[(1, 10), (1, 11)])),
+        ("its own, one more closed unit", |c| own(c, &[(1, 10), (1, 50)], &[(1, 10)])),
+        ("its own, for another cause", |c| {
+            own(c, &[(1, 10)], &[(1, 10)]);
+            c.post[0].causes = vec![DIVERGED.into()];
+        }),
         ("a direct difference", |c| c.findings.push(finding(FindingKind::Changed, 3))),
         ("a definition removed", |c| c.findings.push(finding(FindingKind::Removed, 3))),
         ("a definition added", |c| c.findings.push(finding(FindingKind::Added, 3))),
-        ("a declaration of its own that differs", |c| {
-            c.findings[0].kind = FindingKind::Indeterminate;
-            c.post_group = group(&[(1, 11), (2, 20), (3, 30)]);
-        }),
-        ("a declaration of its own in one image", |c| {
-            c.findings[0].kind = FindingKind::Indeterminate;
-            c.post_group = group(&[(2, 20), (3, 30)]);
-        }),
+        ("its own, that differs", |c| own(c, &[(1, 10)], &[(1, 11)])),
+        ("its own, in one image", |c| own(c, &[(1, 10)], &[])),
         ("a changed row without a key", |c| {
             c.findings.push(Finding { key: None, ..finding(FindingKind::DerivedChanged, 3) });
         }),

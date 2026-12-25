@@ -193,3 +193,19 @@ int g() { P<int *> s; return sizeof s; }
     let f = |line, name: &str| (HolderKind::Compiled, line, name.to_owned());
     assert_eq!((holders, further, &*why), (vec![f(6, "f(P<int *> &)"), f(7, "g()")], true, ""));
 }
+
+/// The implicit copy constructor of `C<W>` selects one of `A`. The only place
+/// of the attempt against `A(U)` is the base in the class, a row that names no
+/// selected function: the place is known, and there can be further ones.
+#[test]
+fn a_place_that_names_no_selected_function_is_marked() {
+    let text = "struct W {}; int operator+(W, int);
+struct A { A(); A(const A &); template <class U, class = decltype(U() + 1)> A(U); };
+template <class T> struct C : A { T t; };
+int f(C<W> &c) { C<W> d(c); return sizeof d; }
+";
+    let (holders, further, why) = one(text, "deduction of");
+    assert_eq!((further, &*why), (true, ""));
+    let [(HolderKind::Class, 3, name)] = &holders[..] else { panic!("{holders:?}") };
+    assert!(name.starts_with("C<W>"), "{name}");
+}

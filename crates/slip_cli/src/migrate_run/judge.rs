@@ -1033,6 +1033,15 @@ pub(super) mod tests {
         let fold = fold_with_movers(&[left]);
         let found = refused_by_verify(&report, (&fold, &[]), &verdict);
         assert_eq!(found, BTreeSet::from([reader, other, late]));
+        // WP-799: also one that only rows speak against. Without the split it
+        // is asked about, although verify rejects it.
+        verdict.rejected.insert(reader, publication::Rejection::default());
+        verdict.undecided.insert(reader, slip_verify::run::migration::Undecided::default());
+        for (mover, refused) in [(left, vec![reader, other, late]), (other, vec![other, late])] {
+            let fold = fold_with_movers(&[mover]);
+            let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+            assert_eq!(found, refused.into_iter().collect());
+        }
     }
 
     /// WP-713 §1: an image is compared once every reader was asked about,

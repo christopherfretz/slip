@@ -301,6 +301,14 @@ fn a_row_of_code_that_another_reader_compiles_says_so() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
             if value == 0 {
                 assert_eq!(ran.patch, "", "{}", ran.at);
+                // No option lets the file through that compiles the function:
+                // the other one is never released on the ground of a
+                // comparison that said no.
+                let named = "--publish-unconfirmed=MAIN";
+                let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED, named]);
+                assert_eq!(ran.patch, "", "{}", ran.at);
+                let line = "released, compiled_by_another_reader";
+                assert!(!printed(&ran).contains(line), "{}", ran.at);
                 continue;
             }
             moved(&ran, &compiler, "c++23", [value; 2]);
