@@ -97,7 +97,7 @@ namespace legacy { int y() { return p() + k() - 8; } }\n",
     },
     Program {
         name: "read-only-function",
-        main: "#include \"dep/dep.h\"\nnamespace ext { inline int a() { return 4; } }
+        main: "#include \"dep/dep.h\"\nnamespace ext { inline namespace v { inline int a() { return 4; } } }
 namespace legacy { int u() { return ext::a(); } }\n// apart\n// apart
 namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
@@ -109,7 +109,7 @@ int main() { return legacy::u() + legacy::k(); }\n",
     Program {
         name: "read-only-enum",
         main: "#include \"dep/dep.h\"
-namespace ext { enum E { a = 4 }; }
+namespace ext { inline namespace v { enum E { a = 4 }; } }
 namespace legacy { int u() { return static_cast<int>(ext::a); } }\n// apart\n// apart
 namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
@@ -136,6 +136,35 @@ fn wp636_one_unit_stays_and_the_other_files_move() {
             assert_eq!(*units, [p.stays], "{tag}");
             assert_eq!(run.side("movers").len(), p.movers, "{tag}");
             same_value(standard, &run.root, &run.summary, p.value);
+        }
+    }
+}
+
+/// The last two programs above without the inline namespace. The name that the
+/// destination hides has a full name then, so nothing stays.
+#[test]
+fn wp636_nothing_stays_for_a_hidden_name_that_can_be_written_in_full() {
+    for (name, outer, call, written) in [
+        ("function", "inline int a() { return 4; }", "ext::a()", "::ext::a()"),
+        ("enum", "enum E { a = 4 };", "static_cast<int>(ext::a)", "static_cast<int>(::ext::a)"),
+    ] {
+        let main = format!(
+            "#include \"dep/dep.h\"\nnamespace ext {{ {outer} }}
+namespace legacy {{ int u() {{ return {call}; }} }}\n// apart\n// apart
+namespace legacy {{ int k() {{ return 0; }} }}
+int main() {{ return legacy::u() + legacy::k(); }}\n"
+        );
+        for standard in ["c++17", "c++20", "c++23"] {
+            let tag = format!("programs-in-full-{name}");
+            let extra = [("dep/dep.h", EXT)];
+            let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
+            assert_eq!(run.side("movers").len(), 2, "{tag}");
+            assert!(
+                run.patch.contains(&format!("+namespace acme {{ int u() {{ return {written};"))
+            );
+            same_value(standard, &run.root, &run.summary, 4);
         }
     }
 }

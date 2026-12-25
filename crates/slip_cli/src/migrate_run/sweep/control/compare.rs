@@ -16,6 +16,8 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// The moving units that a refuted site named before the edits.
+    pub before: BTreeMap<Digest, &'static str>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -299,7 +301,13 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
+        let named = judged.bindings.iter().flat_map(|(at, readers)| self.offers.named(at, readers));
+        let written = judged.blame.refutations.iter().filter_map(issues::Issue::named);
+        let named = named.chain(written).filter_map(|key| self.p.survey.unit(key));
+        let before = named.filter(|key| self.movers.contains(key)).map(|key| (key, "binding"));
+        let before = before.collect();
         let evidence = Measured {
+            before,
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
@@ -356,10 +364,21 @@ impl Engine<'_, '_> {
                 refused.entry(id).or_default().insert(at);
             }
         }
+        // An error leaves the names behind it without an answer. One that this
+        // run had to write in full before a unit stayed can be its cause.
+        let mut unanswered = BTreeMap::<Digest, BTreeSet<&Site>>::new();
         for (at, candidate) in slots.iter().zip(sites) {
             for (&id, reading) in candidate.readers.iter().flatten() {
                 if *reading == CandidateReading::Answer(SiteAnswer::Refuted) {
                     refused.entry(id).or_default().insert(at);
+                }
+            }
+            if self.p.trace.full_names.contains(at)
+                && self.p.checked_slots.get(at) == Some(&SiteAnswer::Blinded)
+                && self.p.ladders.sites.get(at).is_some_and(|l| l.number() == 0)
+            {
+                for &id in candidate.readers.iter().flat_map(BTreeMap::keys) {
+                    unanswered.entry(id).or_default().insert(at);
                 }
             }
         }
@@ -410,9 +429,12 @@ impl Engine<'_, '_> {
             if verdict.rejected.contains_key(&id) {
                 let unit = evidence.diagnosed.get(&id);
                 for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
-                    let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
+                    let named = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
+                    let known = unanswered.get(&id).into_iter().flatten().copied();
+                    let at: BTreeSet<_> = named.chain(known).collect();
                     let detail = blame::diagnostic_detail(d);
-                    add(rows::diagnostic(d, overlay), "diagnostic", detail, &mut { at });
+                    let row = rows::diagnostic(d, overlay);
+                    add(row, "diagnostic", detail, &mut at.into_iter());
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter();

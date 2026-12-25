@@ -1067,6 +1067,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
+            // An opening without a unit moves also when every unit stays. A full
+            // name behind it would be an edit of a run that moves nothing.
+            if fold_out.mover_units.is_empty() {
+                offers.leave_kept_names();
+            }
             let table = fold_out.physical.as_mut().expect("ladder fold");
             pass.old_spellings(table, !a.no_old_spelling_aliases);
             let table = fold_out.physical.as_ref().expect("ladder fold");

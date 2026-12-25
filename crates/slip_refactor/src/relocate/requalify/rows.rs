@@ -2436,6 +2436,36 @@ impl<'u, 'c> Classifier<'u, 'c> {
         id: WrittenRefId,
         world: &mut World<'_>,
     ) -> Option<(Side, DeclId)> {
+        let (side, found) = self.found_on_one_side(id, world)?;
+        match spell_toward(side, found.iter().map(|&d| holding_namespace(self.ast, d))) {
+            Proposal::Spell { side, view } => Some((side, view)),
+            _ => None,
+        }
+    }
+
+    /// The side and the namespace that every declaration a kept name found is a
+    /// member of, where all of them stay. Unlike in [`Self::found_view`], a
+    /// namespace is a member of the one around it, and the unit counts as one.
+    pub(in crate::relocate) fn staying_view(
+        &self,
+        id: WrittenRefId,
+        world: &mut World<'_>,
+    ) -> Option<(Side, DeclId)> {
+        let (side, found) = self.found_on_one_side(id, world)?;
+        let holder = |d: DeclId| match self.ast.decls.get(d).kind() {
+            DeclKind::Namespace => self.ast.decls.get(d).ctx(),
+            _ => Some(d),
+        };
+        let mut views = found.iter().map(|&d| Some(self.ast.enclosing_namespace(holder(d)?)));
+        let view = views.next()??;
+        (side != Side::M && views.all(|v| v == Some(view))).then_some((side, view))
+    }
+
+    fn found_on_one_side(
+        &self,
+        id: WrittenRefId,
+        world: &mut World<'_>,
+    ) -> Option<(Side, Vec<DeclId>)> {
         let found = self.found(id, self.ast.written_refs.get(id))?;
         let mut side = None;
         for &d in &found {
@@ -2445,10 +2475,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
             side = Some(s);
         }
-        match spell_toward(side?, found.iter().map(|&d| holding_namespace(self.ast, d))) {
-            Proposal::Spell { side, view } => Some((side, view)),
-            _ => None,
-        }
+        Some((side?, found))
     }
 
     /// Whether a written name is rooted by its spelling (§11.3, the macro-body

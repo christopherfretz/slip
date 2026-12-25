@@ -102,6 +102,47 @@ fn wp462_disagreement_is_rank_then_bytes_in_every_observer_order() {
     }
 }
 
+/// Texts after the original: a site where every reader keeps the name starts
+/// with the bytes as they are. One reader that writes there, or a refusal,
+/// gives the site its usual order, in any order of the readers.
+#[test]
+fn texts_after_the_original_come_first_only_where_all_keep_the_name() {
+    let s = site(1, 2);
+    let after = || offer(&s, 7, b"::l::f", 1);
+    let run = |write: bool, refuse: bool, kept_first: bool| {
+        let mut proposals = Proposals::default();
+        if kept_first {
+            proposals.add_after_original(after());
+        }
+        if write {
+            proposals.add(offer(&s, 2, b"d::f", 1));
+        }
+        if refuse {
+            proposals.observe(s.clone(), &[key(1)], Reason::SpellRejected);
+        }
+        if !kept_first {
+            proposals.add_after_original(after());
+        }
+        let mut ladders = proposals.reduce(terminal);
+        let mut chosen = vec![ladders.sites[&s].chosen().clone()];
+        while ladders.advance(&s) {
+            chosen.push(ladders.sites[&s].chosen().clone());
+        }
+        chosen
+    };
+    let [kept, written] = [write(b"::l::f"), write(b"d::f")];
+    for first in [true, false] {
+        assert_eq!(run(false, false, first), [Rung::Base, kept.clone()]);
+        assert_eq!(run(true, false, first), [written.clone(), kept.clone(), Rung::Base]);
+        assert_eq!(run(false, true, first), [kept.clone(), Rung::Base]);
+    }
+    // A proposal without a text says nothing about who writes there.
+    let mut proposals = Proposals::default();
+    proposals.add_after_original(after());
+    proposals.add(Proposal { rungs: vec![], ..after() });
+    assert_eq!(proposals.reduce(terminal).sites[&s].chosen(), &Rung::Base);
+}
+
 #[test]
 fn wp462_pass_can_rank_zero_in_the_middle_and_continue_after_it() {
     let s = site(1, 3);

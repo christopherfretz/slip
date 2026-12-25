@@ -343,6 +343,8 @@ pub(super) struct Trace {
     erred: BTreeSet<Digest>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
+    /// The kept names that a search wrote in full before a unit stayed.
+    full_names: BTreeSet<Site>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,

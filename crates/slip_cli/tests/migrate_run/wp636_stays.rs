@@ -620,8 +620,9 @@ namespace acme { namespace ext { inline int z() { return 9; } } }
 ";
 const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 
-/// The rejection names no moving unit, only a place in one. That unit stays,
-/// and what is beside it moves. The next program is the same one, with a macro
+/// The rejection names no moving unit, only a place in one, and no full name is
+/// offered there (what it names is in an inline namespace). That unit stays, and
+/// what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
 /// and with the unit staying it would call the other one: 5 instead of 9. In
 /// the last two programs `g` moves with that overload, and the value stays 9.
@@ -633,7 +634,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
         .zip(["plain", "using-enum"])
         .map(|(e, name)| {
             let text = format!(
-                "namespace ext {{ {e} }}
+                "namespace ext {{ inline namespace v {{ {e} }} }}
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
@@ -711,6 +712,34 @@ int main() { return legacy::g(); }\n";
             let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
             let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
             is_refused(&wrong, name, &steps, "finding", &file);
+        }
+    }
+}
+
+/// The first two programs above without the inline namespace. `ext::a` has a
+/// full name then, so nothing stays for it. The read-only macro still finds the
+/// overload that moves, since that one moves with its caller.
+#[test]
+fn wp636_nothing_stays_around_a_name_that_has_a_full_name() {
+    for (name, e) in
+        [("plain", "enum E { a = 4 };"), ("using-enum", "enum class E { a = 4 }; using enum E;")]
+    {
+        for (more, value) in [("0", 4), ("PICK()", 9)] {
+            let main = format!(
+                "#include \"dep/dep.h\"\n{PICK}\nnamespace ext {{ {e} }}
+namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + {more}; }} }}
+int main() {{ return legacy::u(); }}
+namespace legacy {{ int unrelated() {{ return 0; }} }}\n"
+            );
+            for standard in STANDARDS {
+                let tag = format!("in-full-{name}-{value}");
+                let run = run(&tag, standard, &main, &[("dep/dep.h", EXT)], "");
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
+                assert_eq!(run.side("movers").len(), 3, "{tag}");
+                assert!(run.patch.contains("static_cast<int>(::ext::a)"), "{tag}: {}", run.patch);
+                same_value(standard, &run.root, &run.summary, value);
+            }
         }
     }
 }

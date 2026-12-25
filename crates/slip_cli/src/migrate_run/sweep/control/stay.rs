@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj, json_u64,
-    protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Rung, Site, Value, compare,
+    json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -45,11 +45,15 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
-        // The units that are named come first, then those around the names,
-        // then whole files.
+        // What a refuted site named before the edits comes first: if it stays,
+        // the site may name it again. Then come the units that are named, those
+        // around the names, and whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if units.is_empty() {
+            units.clone_from(&m.before);
         }
         if units.is_empty() {
             units.clone_from(&m.units);
@@ -103,6 +107,13 @@ impl Projection {
             ("files", files),
             ("unpublished", why),
         ]));
+        // The next search starts from the original texts again.
+        let full = self.ladders.sites.iter().filter(|(at, l)| {
+            let nomination =
+                matches!(at, Site::Range(r) if self.ladders.nominations.contains_key(r));
+            l.rungs()[0].1 == Rung::Base && l.number() != 0 && !nomination
+        });
+        self.trace.full_names.extend(full.map(|(at, _)| at.clone()));
         self.pin_related(&units, round);
         Some(round)
     }

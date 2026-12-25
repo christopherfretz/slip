@@ -93,9 +93,11 @@ impl Projection {
                     let &(a, b, key, guard) = owners.first().unwrap();
                     let at = site(path, a, b);
                     if matches!(&at,Site::Range(r) if self.ladders.nominations.contains_key(r))
-                        || self.ladders.sites.get(&at).is_some_and(|l| {
-                            l.number() != 0 || l.unit.is_some() || l.rungs().len() > 1
-                        })
+                        || self
+                            .ladders
+                            .sites
+                            .get(&at)
+                            .is_some_and(|l| l.unit.is_some() || l.rungs()[0].1 != Rung::Base)
                     {
                         continue;
                     }
@@ -153,6 +155,11 @@ impl Projection {
                     guarded.extend(suffix);
                     rungs.push((2, Rung::replace(vec![Piece::Literal(guarded)])));
                     self.guards.insert(at.clone(), (*key, name.clone()));
+                }
+                // The full names of what a kept name found come after it.
+                if let Some(ladder) = self.ladders.sites.get(at) {
+                    let full = ladder.rungs().iter().filter(|(_, rung)| *rung != Rung::Base);
+                    rungs.extend(full.map(|(rank, rung)| (2 + rank, rung.clone())));
                 }
                 offers.add(Proposal {
                     site: at.clone(),

@@ -29,6 +29,14 @@ pub(super) struct Candidate {
     pub certified: bool,
 }
 
+/// A text of [`NextRung`], without its site.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Next {
+    rung: JudgeRung,
+    kept: bool,
+    text: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Site {
     pub file: FileRef,
@@ -74,6 +82,8 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
             .digest(&rung.file.content)
             .uv(u64::from(rung.lo))
             .uv(u64::from(rung.hi))
+            .u8(rung.rung as u8)
+            .bool(rung.kept)
             .bytes(&rung.text);
     }
     e.into_bytes()
@@ -112,7 +122,7 @@ fn wire_error(error: slip_model::wire::Error) -> String {
 fn decode(
     bytes: &[u8],
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
-    next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: &mut BTreeMap<Site, BTreeSet<Next>>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
@@ -168,11 +178,13 @@ fn decode(
     }
     for _ in 0..d.count().map_err(wire_error)? {
         let site = read_site(&mut d)?;
+        let rung = read_rung(&mut d)?;
+        let kept = d.bool().map_err(wire_error)?;
         let text = d.bytes().map_err(wire_error)?;
         if text.is_empty() {
             return Err("empty judge replacement".into());
         }
-        next.entry(site).or_default().insert(text.to_vec());
+        next.entry(site).or_default().insert(Next { rung, kept, text: text.to_vec() });
     }
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
@@ -213,7 +225,7 @@ pub(super) struct Offers {
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
     /// Spellings to try after a site's claim, with no binding to check.
-    next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: BTreeMap<Site, BTreeSet<Next>>,
 }
 
 impl Offers {
@@ -223,6 +235,14 @@ impl Offers {
                 self.readers.entry(path.clone()).or_default().insert(observer.observer);
             }
         }
+    }
+
+    /// Kept names keep their text: no full name is offered for one.
+    pub fn leave_kept_names(&mut self) {
+        self.next.retain(|_, texts| {
+            texts.retain(|next| !next.kept);
+            !texts.is_empty()
+        });
     }
 
     /// Drops the readers the publication gate froze (`withheld`): reduce
@@ -616,14 +636,24 @@ impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, texts) in &self.next {
-            let rank = 1 + JudgeRung::Rooted as u32;
-            let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
-            proposals.add(Proposal {
-                site: site.physical(),
-                rungs: texts.iter().map(rung).collect(),
-                subjects: Vec::new(),
-                unit: Vec::new(),
-            });
+            let last = 1 + JudgeRung::Rooted as u32;
+            for next in texts {
+                // The full name of what a kept name found comes after all that
+                // is written there.
+                let rank = if next.kept { last + next.rung as u32 } else { last };
+                let text = Rung::replace(vec![Part::Literal(next.text.clone())]);
+                let proposal = Proposal {
+                    site: site.physical(),
+                    rungs: vec![(rank, text)],
+                    subjects: Vec::new(),
+                    unit: Vec::new(),
+                };
+                if next.kept {
+                    proposals.add_after_original(proposal);
+                } else {
+                    proposals.add(proposal);
+                }
+            }
         }
         for (site, readers) in &self.by_site {
             let pasted = self
@@ -763,6 +793,18 @@ impl Offers {
         Ok(None)
     }
 
+    /// What a site named before the edits, by the readers that are asked for.
+    pub(super) fn named<'a>(
+        &'a self,
+        at: &slip_reduce::ladder::Site,
+        readers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let offers = self.by_site.iter().find(|(site, _)| site.physical() == *at);
+        let offers = offers.into_iter().flat_map(|(_, offers)| offers);
+        let offers = offers.filter(|(reader, _)| readers.contains(reader));
+        offers.filter_map(|(_, offer)| Some(offer.candidates.first()?.expected.key))
+    }
+
     /// A retirement consumes a candidate-only slot. Such a slot requires
     /// an offer from that observer at the site. Rechecking definitions
     /// changes expected keys, never the set of offers.
@@ -860,6 +902,49 @@ pub(super) mod tests {
             let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
             assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
         }
+    }
+
+    /// The shard keeps the rung of a later text and whether the name is kept.
+    /// A text for a kept name comes after the original, one for a renamed
+    /// qualifier before it.
+    #[test]
+    fn a_later_text_keeps_its_rung_and_its_place() {
+        use slip_reduce::ladder::{Base, Piece as Part, Proposals, Rung};
+
+        let file = FileRef { path: b"/m.cpp".to_vec(), size: 9, content: Digest([1; 32]) };
+        let later = |lo, rung, kept, text: &str| NextRung {
+            file: file.clone(),
+            lo,
+            hi: lo + 1,
+            rung,
+            kept,
+            text: text.into(),
+        };
+        let wire = encode(
+            &[],
+            &[
+                later(0, JudgeRung::Rooted, true, "::l::f"),
+                later(0, JudgeRung::Full, true, "l::f"),
+                later(4, JudgeRung::Rooted, false, "::d::g"),
+            ],
+        );
+        let mut offers = Offers::default();
+        assert_eq!(decode(&wire, &mut BTreeMap::new(), &mut offers.next).unwrap(), []);
+        let mut proposals = Proposals::default();
+        offers.propose(&mut proposals);
+        let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let sites: Vec<_> = offers.next.keys().map(Site::physical).collect();
+        let [kept, renamed] = &sites[..] else { panic!("{sites:?}") };
+        let mut texts = |at| {
+            let mut texts = vec![ladders.sites[at].chosen().clone()];
+            while ladders.advance(at) {
+                texts.push(ladders.sites[at].chosen().clone());
+            }
+            texts
+        };
+        let text = |text: &str| Rung::replace(vec![Part::Literal(text.into())]);
+        assert_eq!(texts(kept), [Rung::Base, text("l::f"), text("::l::f")]);
+        assert_eq!(texts(renamed), [text("::d::g"), Rung::Base]);
     }
 
     #[test]

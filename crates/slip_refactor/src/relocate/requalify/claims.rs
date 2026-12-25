@@ -85,7 +85,7 @@ use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
 use super::bodies;
-use super::judge::{JudgeSite, NextRung, Offer};
+use super::judge::{JudgeRung, JudgeSite, NextRung, Offer};
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
 use super::rejected::{SPELL_NOTE, SpellRejected, Why};
@@ -135,8 +135,8 @@ struct Landing {
     /// `family_split` (the landings need different heads). The holder is
     /// [`Pins::holders`]: pinned only when no anchor moves.
     family: Option<Pins>,
-    /// The rooted spelling to try after its own `replace` is refuted.
-    next_rung: Option<Vec<u8>>,
+    /// The spellings to try after its own `replace` is refuted.
+    next_rungs: Vec<(JudgeRung, Vec<u8>)>,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -356,8 +356,8 @@ struct Claim {
     notes: BTreeSet<Vec<u8>>,
     /// An exact split query withheld by refused opening(s) in this unit.
     lookup_blockers: Vec<Digest>,
-    /// The rooted spelling the judged search tries after this `replace`.
-    next_rung: Option<Vec<u8>>,
+    /// The spellings the judged search tries after this claim.
+    next_rungs: Vec<(JudgeRung, Vec<u8>)>,
 }
 
 impl Claim {
@@ -371,7 +371,7 @@ impl Claim {
             votes: 1,
             notes: BTreeSet::new(),
             lookup_blockers: Vec::new(),
-            next_rung: None,
+            next_rungs: Vec::new(),
         }
     }
 }
@@ -636,8 +636,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Later D-1 rungs need the recorded view even when P0's keep or
         // reroot did not need one. Ask before the requalifier borrows π.
         let mut judge_views = HashMap::new();
+        // Where a kept name stays, for its full name.
+        let mut staying_views = HashMap::new();
         if builder.judge_sites.is_some() {
             for row in &rows {
+                if builder.judged
+                    && matches!(row.proposal, Proposal::Keep | Proposal::None)
+                    && let Some(view) = classifier.staying_view(row.id, &mut world)
+                {
+                    staying_views.insert(row.id, view);
+                }
                 if (matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
                     || row.definition_only == Some(Proposal::Reroot))
                     && row.head.is_none()
@@ -807,7 +815,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 pins,
                                 guard,
                                 family: None,
-                                next_rung: None,
+                                next_rungs: Vec::new(),
                             });
                             if !census {
                                 continue;
@@ -862,7 +870,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         && !t0_readings.contains_key(&row.id);
                     let mut offer = None;
                     let mut lookup_blockers = Vec::new();
-                    let mut next_rung = None;
+                    let mut next_rungs = Vec::new();
                     let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
                         // 253r2 §2.6: every declaration on the routes read, and
                         // the holder.
@@ -916,6 +924,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         alternatives,
                                     )
                                 });
+                                // A name kept because its entity stays can be
+                                // hidden by what moves beside it.
+                                if let Some(expected) = offer
+                                    .as_ref()
+                                    .and_then(|o| Some(o.candidates.first()?.expected))
+                                    && let Some(&view) = staying_views.get(&row.id)
+                                    && let Some(full) = Offer::from_edit(
+                                        spell::judge_spellings(
+                                            &ask,
+                                            keys,
+                                            spell::Rung::Reroot,
+                                            Some(view),
+                                            Some(expected),
+                                        ),
+                                        expected,
+                                    )
+                                {
+                                    let text = unit.sm().text(file).as_bytes();
+                                    let written = &text[lo as usize..hi as usize];
+                                    next_rungs = full.full_names(written);
+                                }
                             }
                             Stance::Keep
                         }
@@ -1064,7 +1093,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     spell::renamed_qualifier(&ask, keys, spell::argument_writable)
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
-                                next_rung = rooted.and_then(|r| r.bytes());
+                                let rooted = rooted.and_then(|r| r.bytes());
+                                next_rungs.extend(rooted.map(|text| (JudgeRung::Rooted, text)));
                             }
                             if collect {
                                 let judge_target = if rung == spell::Rung::Reroot {
@@ -1283,6 +1313,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                         let mut claim = Claim::one(row.id, at, stance, false);
                         claim.lookup_blockers = lookup_blockers;
+                        claim.next_rungs = next_rungs;
                         claims.push(claim);
                         continue;
                     }
@@ -1442,7 +1473,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         pins,
                         guard,
                         family,
-                        next_rung,
+                        next_rungs,
                     });
                 }
                 RowClass::X => {
@@ -1524,7 +1555,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             pins,
                             guard: None,
                             family: None,
-                            next_rung: None,
+                            next_rungs: Vec::new(),
                         });
                         continue;
                     }
@@ -1563,7 +1594,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             guard: None,
                             family: None,
-                            next_rung: None,
+                            next_rungs: Vec::new(),
                         });
                     }
                 }
@@ -1862,7 +1893,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
                 )
         });
-        let next_rung = c.next_rung.filter(|_| matches!(c.stance, Stance::Replace { .. }));
+        let kept = matches!(c.stance, Stance::Keep);
+        let next_rungs = match c.stance {
+            Stance::Replace { .. } => c.next_rungs,
+            Stance::Keep if !taken => c.next_rungs,
+            _ => Vec::new(),
+        };
         match c.stance {
             Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
@@ -1999,11 +2035,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
-        if let Some(text) = next_rung
+        if !next_rungs.is_empty()
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
-            builder.next_rungs.push(NextRung { file, lo, hi, text });
+            let next = |(rung, text)| NextRung { file: file.clone(), lo, hi, rung, kept, text };
+            builder.next_rungs.extend(next_rungs.into_iter().map(next));
         }
         if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
             && let (Some(file), Ok(lo), Ok(hi)) =
@@ -3705,7 +3742,7 @@ fn combine_landings(
         notes,
         lookup_blockers: Vec::new(),
         // Landings that write the same bytes step to the same bytes.
-        next_rung: first.next_rung.clone(),
+        next_rungs: first.next_rungs.clone(),
     }))
 }
 
@@ -4366,7 +4403,7 @@ using namespace legacy::fs;
                 pins: Pins::default(),
                 guard: None,
                 family: None,
-                next_rung: None,
+                next_rungs: Vec::new(),
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
@@ -4397,7 +4434,7 @@ using namespace legacy::fs;
                 pins: Pins::default(),
                 guard: None,
                 family: None,
-                next_rung: None,
+                next_rungs: Vec::new(),
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
