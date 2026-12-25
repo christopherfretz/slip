@@ -238,6 +238,8 @@ fn wp713_the_question_leaves_the_directory_of_the_command_as_it_is() {
         &["-S"],
         &["-c", "-MD", "-MF", "user.d", "-MT", "x"],
         &["-c", "-MMD"],
+        &["-c", "-Wp,-MD,user.d"],
+        &["-c", "-Wp,-DX=1,-MMD,user.d"],
         &["-c", "-save-temps"],
         &["-c", "--save-temps"],
         &["-c", "-save-temps=obj", "-o", "a.o"],
@@ -259,6 +261,7 @@ fn wp713_the_question_leaves_the_directory_of_the_command_as_it_is() {
         &["-c", "-fmodules-ts"],
         &["-c", "-fsave-optimization-record"],
         &["-c", "-freport-bug"],
+        &["-c", "-Xpreprocessor", "-MD", "-Xpreprocessor", "user.d"],
     ];
     let clang: &[&[&str]] = &[
         &["-c", "-ftime-trace"],
@@ -266,6 +269,18 @@ fn wp713_the_question_leaves_the_directory_of_the_command_as_it_is() {
         &["-c", "-emit-llvm"],
         &["-c", "-fstack-usage"],
         &["-c", "-MJ", "notes.json"],
+        &["-c", "-Xclang", "-dependency-dot", "-Xclang", "notes.dot"],
+        &[
+            "-c",
+            "-Xclang",
+            "-dependency-file",
+            "-Xclang",
+            "user.d",
+            "-Xclang",
+            "-MT",
+            "-Xclang",
+            "x",
+        ],
         &["-c", "-serialize-diagnostics", "notes.dia"],
         &["-c", "--serialize-diagnostics", "notes.dia"],
     ];

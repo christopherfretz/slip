@@ -243,6 +243,40 @@ fn left_out(word: &[u8]) -> usize {
     usize::from(warning || out)
 }
 
+/// How many words of a driver to one of its programs, from this one on, only
+/// make it write a list of files or say where it writes.
+fn left_out_of_passed(word: &[u8]) -> usize {
+    let with_value: [&[u8]; 8] =
+        [b"-MD", b"-MMD", b"-MF", b"-MT", b"-MQ", b"-dependency-file", b"-dependency-dot", b"-o"];
+    let alone: [&[u8]; 5] = [b"-M", b"-MM", b"-MP", b"-MG", b"-MV"];
+    if with_value.contains(&word) {
+        return 2;
+    }
+    let joined: [&[u8]; 3] = [b"-MF", b"-MT", b"-MQ"];
+    usize::from(alone.contains(&word) || joined.iter().any(|j| word.starts_with(j)))
+}
+
+/// `-Wp,<a>,<b>` without the parts that [`left_out_of_passed`] names; `None`
+/// if nothing is left. Any other word stays.
+fn passed(word: &[u8]) -> Option<Vec<u8>> {
+    let Some(parts) = word.strip_prefix(b"-Wp,") else { return Some(word.to_vec()) };
+    let mut parts = parts.split(|b| *b == b',');
+    let mut kept = b"-Wp".to_vec();
+    while let Some(part) = parts.next() {
+        match left_out_of_passed(part) {
+            0 => {
+                kept.push(b',');
+                kept.extend_from_slice(part);
+            }
+            1 => {}
+            _ => {
+                parts.next();
+            }
+        }
+    }
+    (kept.len() > 4).then_some(kept)
+}
+
 impl Line {
     /// The command that writes the assembly text of `command`.
     pub fn of(command: &Command) -> Self {
@@ -284,6 +318,8 @@ impl Line {
         argv.extend(words.next().cloned());
         let mut next = Next::None;
         let mut options = None;
+        // The next word that is passed on is the value of one left out.
+        let mut value_left_out = false;
         while let Some(word) = words.next() {
             // The value of an option is no option itself.
             let value = next != Next::None;
@@ -297,9 +333,21 @@ impl Line {
                 argv.push(word.clone());
                 continue;
             }
+            if word == b"-Xpreprocessor" || word == b"-Xclang" {
+                let value = words.next();
+                let n = value.map_or(0, |value| left_out_of_passed(value));
+                if !std::mem::take(&mut value_left_out) {
+                    value_left_out = n == 2;
+                    if n == 0 {
+                        argv.push(word.clone());
+                        argv.extend(value.cloned());
+                    }
+                }
+                continue;
+            }
             let _ = path_part(word, &mut next);
             match left_out(word) {
-                0 => argv.push(word.clone()),
+                0 => argv.extend(passed(word)),
                 1 => next = Next::None,
                 _ => {
                     next = Next::None;

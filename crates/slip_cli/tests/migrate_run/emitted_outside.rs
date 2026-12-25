@@ -1,6 +1,7 @@
 //! What the comparison of the emitted code cannot take for granted
-//! (`spec/landed/migrate/WP-713.md` §7 and §8): commands that the front
-//! end does not take, and another compiler than the command's own.
+//! (`spec/landed/migrate/WP-713.md` §5, §7 and §8): commands that the front
+//! end does not take, another compiler than the command's own, and options
+//! that write files.
 
 use super::emitted_images::{Compiler, Left, RIGHT, clang, gccs};
 use super::wp438_judge::run_text;
@@ -389,4 +390,42 @@ fn wp713_another_compiler_stands_in_only_with_a_mark() {
     let left = program.run(&root, (LADDERS[0], "c++20"), options, |_| {});
     assert_eq!(left.code, 0, "{}", left.said);
     assert!(left.patch.starts_with("---"), "{}", left.patch);
+}
+
+/// §5: a dependency file that `-Wp,` asks for is not written, and does not take
+/// the place of our own. A definition stays: without it the file does not
+/// compile.
+#[test]
+fn wp713_a_dependency_file_of_the_preprocessor_is_left_out() {
+    let main = "namespace legacy { struct E { int v; }; }
+int main() { return legacy::E{X}.v; }
+";
+    for compiler in &gccs("a dependency file of the preprocessor") {
+        let path = compiler.path.to_str().unwrap();
+        for option in ["-Wp,-MD,user.d", "-Wp,-MMD,user.d"] {
+            for standard in STANDARDS {
+                for mode in LADDERS {
+                    let tag = format!("depends{}", if option.contains("MMD") { "-mm" } else { "" });
+                    let root = place(&tag, compiler, standard, mode);
+                    let program = Program {
+                        main,
+                        extra: &[],
+                        commands: &[(path, &[option, "-Wp,-DX=7"], "m.cpp")],
+                    };
+                    let own = |src: &Path| {
+                        // No unit reads that owned file.
+                        vec![format!("--unobserved={}", src.join("user.d").display())]
+                    };
+                    let left = program.run(&root, (mode, standard), own, |src| {
+                        fs::write(src.join("user.d"), "of the build\n").unwrap();
+                    });
+                    assert_eq!(left.code, 0, "{}", left.said);
+                    assert!(left.patch.contains("namespace acme"), "{}", left.said);
+                    let own = fs::read_to_string(root.join("src/user.d")).unwrap();
+                    assert_eq!(own, "of the build\n");
+                    returns(&root, compiler, standard, Some("-DX=7"), [7, 7]);
+                }
+            }
+        }
+    }
 }
