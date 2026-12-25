@@ -24,6 +24,8 @@
 
 #[path = "common/head231r_cases.rs"]
 mod cases;
+#[path = "head_coverage/guide_constraint_rows.rs"]
+mod guide_constraint_rows;
 #[path = "common/head231r.rs"]
 mod head231r;
 #[path = "head_coverage/k7-partial/cross.rs"]
