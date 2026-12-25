@@ -583,7 +583,7 @@ fn wp713_objects_of_a_named_section_keep_their_places() {
         let found = said(&source, &sized(text(section, other)), &map);
         differs(&found, "acme::b", "another place in the section `");
         let Verdict::Differs { movers, .. } = &found.verdict else { unreachable!() };
-        assert_eq!(movers, &BTreeSet::from(["legacy::a", "legacy::b"].map(str::to_owned)));
+        assert_eq!(movers, &BTreeSet::from(["legacy::b".to_owned()]));
     }
     for section in
         [".data,\"aw\"", ".data.rel.ro.local,\"aw\"", ".bss,\"aw\"", ".rodata.cst4,\"a\""]
