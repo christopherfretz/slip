@@ -251,10 +251,13 @@ pub(crate) fn outcome_facts(w: &Walk<'_>, part: &SubstPart) -> (&'static str, St
     }
 }
 
-/// `OutcomeKey::choices` of one unit: the account of its own key, if it has
+/// Adds to `OutcomeKey::choices` the account of the unit's own key, if it has
 /// one. Each key it delegates to has its own unit.
-pub(crate) fn choices(w: &Walk<'_>, part: &SubstPart) -> Option<Option<u16>> {
-    part.key.map(|id| w.ast.written_refs.subst_key(id).unaccounted())
+pub(crate) fn add_choices(w: &Walk<'_>, part: &SubstPart, choices: &mut Vec<Option<u16>>) {
+    if let Some(id) = part.key {
+        let own = w.ast.written_refs.subst_key(id).unaccounted();
+        choices.insert(choices.partition_point(|c| *c < own), own);
+    }
 }
 
 /// Subjects of unkeyed sentinels. Keep the existing subjects for marked

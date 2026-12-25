@@ -2603,10 +2603,7 @@ fn outcome_keys(
             }
         }
         if let Some(part) = u.substitution() {
-            if let Some(own) = crate::subst::choices(w, part) {
-                let i = o.choices.partition_point(|c| *c < own);
-                o.choices.insert(i, own);
-            }
+            crate::subst::add_choices(w, part, &mut o.choices);
             if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
                 (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
             }

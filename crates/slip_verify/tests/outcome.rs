@@ -1193,6 +1193,7 @@ fn wp492_clear_pair_and_pending_default_each_need_their_own_rule() {
 #[test]
 fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    type Edit = fn(&mut Case);
     let equal = |cause: &str| {
         let mut c = Case::good();
         c.pre = vec![facts(1, &[cause], "vector"), facts(2, &[DIVERGED], "map")];
@@ -1210,7 +1211,6 @@ fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     named.post[0].template = "other".into();
     assert_eq!(named.equal_undecided(&[]), Some(2));
 
-    type Edit = fn(&mut Case);
     let edits: [(&str, Edit); 17] = [
         ("no row", |c| {
             c.findings.clear();
