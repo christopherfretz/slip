@@ -4005,10 +4005,10 @@ fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
 
 /// WA-d1: where the flat walk refuses a whole TU, so does every tree of it,
 /// entity and definition, by the same predicate, before any other cause.
-/// At the Kiln pin `49015a109` (WP-218) the whole-TU refusals are
-/// `walk::refuse_var_ctad_tu`'s (ledger rows 80 and 81): a reference to a
-/// variable template specialization typed with the bare CTAD placeholder,
-/// and a pattern's dependent CTAD in a new-expression recorded undeduced.
+/// An error TU is the only one left. The guards of the former ledger rows 80
+/// and 81 (a reference to a variable template specialization typed with the
+/// bare CTAD placeholder, a pattern's dependent CTAD in a new-expression
+/// recorded undeduced) are gone (WP-784).
 ///
 /// A TU that holds an address space (the former `K9_TU`; re-check d's
 /// `zz_d4` shapes: the address space reaches `g1` by deduction, reaches a
@@ -4117,8 +4117,7 @@ fn fr4_wa_d1_a_refused_tu_refuses_every_tree_and_former_k1_and_k9_tus_do_not() {
 /// Re-check g's shape was a K6 TU (`P z = {1, 2};` with a conditionally
 /// explicit constructor). At the Kiln pin `49015a109` Kiln fixed K6
 /// (WP-3794) and WP-218 deleted `walk::refuse_k6_tu`, so that TU is no
-/// longer refused and its trees are determinate (asserted below); the TU
-/// refused here is ledger row 80's (`walk::refuse_var_ctad_tu`).
+/// longer refused and its trees are determinate (asserted below).
 #[test]
 fn mf_g1_a_refused_tu_refuses_every_definition_tree() {
     on_walk_stack(|| {

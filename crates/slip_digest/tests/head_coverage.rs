@@ -32,6 +32,8 @@ mod k7_partial_cross;
 mod k7_partial_fixtures;
 #[path = "head_coverage/k7-partial/matrix.rs"]
 mod k7_partial_matrix;
+#[path = "head_coverage/placeholder_parameters.rs"]
+mod placeholder_parameters;
 
 use cases::{
     ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS,

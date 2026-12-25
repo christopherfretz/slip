@@ -3322,26 +3322,20 @@ fn wp220_v_declared_lines_are_observed() {
     assert_eq!(get(&report, "agreement.stale").as_array().unwrap().len(), 2, "{out:?}");
 }
 
-/// WP-218 fix round 2, MF-1: ledger row 80's guard (`kiln/var-template-ctad-
-/// undeduced`) no longer refuses a C++23 translation unit that includes
-/// libc++'s `<ranges>`. libc++ 19's `ranges::to` (`__ranges/to.h`,
-/// `_Deducer`) does class template argument deduction through a template
-/// template parameter, which Kiln types with an undeduced placeholder in
-/// the pattern; before the round every unit of such a translation unit was
-/// refused (review b: 22779 of 22779). The guard now reads name
-/// expressions only. Every finding is listed (`--findings`). Requires
+/// WP-218 fix round 2, MF-1: a C++23 translation unit that includes libc++'s
+/// `<ranges>` is not refused as a whole. libc++ 19's `ranges::to`
+/// (`__ranges/to.h`, `_Deducer`) does class template argument deduction
+/// through a template template parameter, which Kiln types with an undeduced
+/// placeholder in the pattern. The guard that once refused every unit for it
+/// is gone (WP-784). Every finding is listed (`--findings`). Requires
 /// libc++ 19 headers (checked by `cargo xtask ci` preflight); panics if absent.
 ///
-/// Control (runs on every host; it needs no libc++): the row-80 shape (a
-/// reference to a variable template specialization declared with a CTAD
-/// placeholder) pins today's behaviour at the Kiln pin `7445c40de`. Kiln
-/// WP-3912 types the reference with the specialization's deduced type, so
-/// ledger row 80's removal trigger is met, its guard is unreachable, and
-/// the translation unit is NOT refused: verify gives `verified` on the
-/// unchanged image. The guard itself is deleted in follow-up WP-236.
+/// The control needs no libc++: a reference to a variable template
+/// specialization declared with a placeholder (the former ledger row 80).
+/// Kiln WP-3912 types it with the deduced type, and `verify` gives `verified`
+/// on the unchanged image.
 #[test]
-fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
-    const CAUSE: &str = "kiln/var-template-ctad-undeduced";
+fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
     let run = |name: &str, src: &str, flags: &str| {
         let f = Fixture::new(name);
         f.both("t.cpp", src);
@@ -3361,33 +3355,27 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
         let states = states(&report);
         assert_eq!(states[3..], [0, 0, 0, 0], "parsed: {out:?}");
         assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
-        let text = std::fs::read_to_string(f.path("report.json")).unwrap();
-        let refused = text.contains(CAUSE) || out.stdout.contains(CAUSE);
         let [(o, _)] = f.observers(&plan).try_into().expect("one observer");
         let hidden = ["map", "verify"].map(|phase| hidden_causes(&f.shard(&plan, phase, 0, &o).0));
-        (out, report, refused, hidden)
+        (out, report, hidden)
     };
-    // Control: Kiln WP-3912 (pin `7445c40de`) deduces `vt2<int>`'s type, so
-    // row 80's guard no longer trips (ledger row 80 met; WP-236 deletes it).
-    let (out, report, refused, hidden) = run(
+    let (out, report, hidden) = run(
         "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
         "-std=c++20",
     );
-    assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
     assert_verdict(&out, &report, "verified");
     assert_eq!(hidden, [BTreeMap::new(), BTreeMap::new()]);
     assert!(
         Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
         "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
     );
-    let (out, _, refused, hidden) = run(
+    let (out, _, hidden) = run(
         "wp218-ranges",
         "#include <ranges>\nint main() { return 0; }\n",
         "-std=c++23 -stdlib=libc++",
     );
-    assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
     // WP-341 masking audit: in libc++, the satisfactions of
     // `__weakly_equality_comparable_with<unsigned long, [const] std::byte *>`
     // keep `substitution/unaccounted` behind `substitution/row-unresolved`.

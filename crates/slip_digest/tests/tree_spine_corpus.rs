@@ -13,9 +13,7 @@
 //!   whose flat unit is indeterminate has an indeterminate entity tree, every
 //!   flat-indeterminate `definition` unit an indeterminate definition tree
 //!   (fix round 5, SF-E1), and in a TU the flat walk refuses whole
-//!   (`VAR_CTAD_UNDEDUCED`, `NEW_CTAD_UNDEDUCED`, an `error` unit) every
-//!   entity and definition tree is
-//!   indeterminate.
+//!   (an `error` unit) every entity and definition tree is indeterminate.
 //!
 //! These are gate tests (WP-185 fix round 6, the audit's ruling 8): none
 //! is `#[ignore]`d, and they read only the repository's fixtures
@@ -135,11 +133,8 @@ const DETERMINACY_EXCEPTIONS: &[(&str, &str, &str)] = &[];
 ///    definition tree has a flat `definition` unit, indeterminate only under
 ///    an indeterminate tree (SF-E1, pinned by
 ///    `indeterminate/_/lambda-in-lambda-requires-clause`);
-/// 2. in a TU whose flat output holds a whole-TU cause
-///    (`kiln/var-template-ctad-undeduced`, `kiln/new-ctad-undeduced`, ledger
-///    rows 80 and 81; `k9-tu` and `k6-tu` before the Kiln pin `49015a109`)
-///    or an `error` cause,
-///    every entity tree and every definition tree is indeterminate (N-d1,
+/// 2. in a TU whose flat output holds an `error` cause (the only whole-TU
+///    cause left, WP-784), every entity tree and every definition tree is indeterminate (N-d1,
 ///    WA-d1: the flat walk refuses the TU, so no tree of it may be trusted).
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -183,11 +178,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                     let (flat, output) = FlatUnits::walk(&input, &options);
                     let units = common::index(&output);
                     let tu_gate: Option<String> =
-                        output.causes.iter().map(|(_, c)| c.to_string()).find(|c| {
-                            c == "error"
-                                || c.ends_with("var-template-ctad-undeduced")
-                                || c.ends_with("new-ctad-undeduced")
-                        });
+                        output.causes.iter().map(|(_, c)| c.to_string()).find(|c| c == "error");
                     let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
                     let mut out =
                         (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some(), 0usize, 0usize);

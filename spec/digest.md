@@ -3880,10 +3880,9 @@ closes and keeps `scheme = 3`
   explicit-specifier evaluated, so `walk::refuse_k6_tu`, `holds_k6` and the
   slip_kiln site lists are gone; the `k6-tu-*` pairs differ as clang
   reads them, except `k6-tu-static-member-template`, whose side A clang
-  19 reads otherwise (Kiln types a reference to a variable template
-  specialization with the bare CTAD placeholder; ledger row 80, and the
-  TU refused for it, `kiln/var-template-ctad-undeduced`, WP-218 fix round
-  1), and a specialisation of a guide
+  19 reads otherwise (Kiln typed a reference to a variable template
+  specialization with the bare CTAD placeholder until Kiln WP-3912),
+  and a specialisation of a guide
   Kiln synthesized, a unit no `Ref` names, is `<order>`'s (§2.4, "A
   specialisation's own rows"). K-f1 (an in-class explicit specialisation,
   CWG727) is fixed by the same Kiln change in a non-template class and in
@@ -3946,17 +3945,18 @@ closes and keeps `scheme = 3`
 - **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 77 above
   (fails closed); the `->*` fold (WP-3842, fails closed); K-f1 in a class
   template (ledger row 79, a wrong answer no record lets Slip refuse;
-  WP-218 fix round 1); a reference to a variable template specialization
-  typed with the bare CTAD placeholder (ledger row 80: the TU is
-  indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
-  `refuse_var_ctad_tu`); a dependent class template argument deduction in
-  a new-expression of a pattern (`new H2(t)`, `new H2{t}`) recorded with
-  an undeduced, not a dependent, placeholder, so a call around it binds at
-  the definition (ledger row 81, WP-218 fix round 3: the TU is
-  indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
-  refuses `new TT(i)` through a template template parameter, which Kiln
-  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 78 (deleted) was a gap in
-  Kiln's record, not a divergence.
+  WP-218 fix round 1); and items 1, 2 and 4 of the `fba458ceb` list.
+  Ledger row 78 (deleted) was a gap in Kiln's record, not a divergence. Two
+  more were guarded by refusing the whole translation unit and are fixed
+  (Kiln WP-3912, WP-3880): the type of a reference to a variable template
+  specialization, and a dependent class template argument deduction in a
+  pattern's new-expression. The guards are deleted (WP-784).
+- **An undeduced placeholder is a type like any other (WP-784):** the
+  parameter `X` of `template <F X> struct W` has the type `F` with nothing
+  deduced, and so has the argument `X` of `W`'s injected class name. Both
+  write the placeholder with its template's key (`digest-kinds.md`, type
+  `DeducedTemplateSpecialization`), so two templates of one name in different
+  scopes differ. An instantiation has the deduced specialisation.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
 WP-3200): every constructor's stream writes, after `ColdDeclData`

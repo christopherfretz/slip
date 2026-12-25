@@ -359,13 +359,8 @@ fn tree_ctor_inits(w: &Walk<'_>, s: &mut Stream, d: DeclId) -> Vec<CtorInit> {
 }
 
 /// The cause every entity and definition tree of the TU takes, before any
-/// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
-/// refusal, the first of [`crate::walk::var_ctad_tu_causes`]
-/// (`VAR_CTAD_UNDEDUCED`, then `NEW_CTAD_UNDEDUCED`; ledger rows 80 and
-/// 81, WP-218), the predicate `walk::refuse_var_ctad_tu` reads (the K9 and
-/// K6 refusals went with Kiln's fixes at the 1.4.0 RC#3 pin);
-/// then
-/// [`Cause::Error`] in an error TU: the AST holds a declaration Kiln found
+/// other (WP-185 fix round 4, WA-d1 and N-d1): [`Cause::Error`] in an error
+/// TU: the AST holds a declaration Kiln found
 /// invalid without a substitution-failure mark (`digest.invalid.unmarked`, a
 /// real error, `spec/digest.md` §10) or an erroneous expression
 /// ([`crate::units::holds_error_expr`]). Kiln's recovery may change what
@@ -374,10 +369,8 @@ fn tree_ctor_inits(w: &Walk<'_>, s: &mut Stream, d: DeclId) -> Vec<CtorInit> {
 /// is `error`, and a tree each; the tree of the valid one would otherwise be
 /// determinate.
 fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
-    crate::walk::var_ctad_tu_causes(w).next().or_else(|| {
-        (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
-            .then_some(Cause::Error)
-    })
+    (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
+        .then_some(Cause::Error)
 }
 
 /// The cause the flat unit of entity `e`, and every part unit under it

@@ -45,6 +45,11 @@ const RETIRED: &[Retired] = &[
         cause: "kiln/template-head-spec-rows",
         by: "WP-231 (Kiln's rows and `kiln/spec-row-miss`)",
     },
+    Retired {
+        cause: "kiln/var-template-ctad-undeduced",
+        by: "WP-784 (Kiln WP-3912 types the reference; an undeduced placeholder is written as one)",
+    },
+    Retired { cause: "kiln/new-ctad-undeduced", by: "WP-784 (Kiln WP-3880)" },
 ];
 
 /// The dated records, where a retired cause is history.

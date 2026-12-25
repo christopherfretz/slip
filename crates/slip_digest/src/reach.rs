@@ -6001,23 +6001,108 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         });
     }
 
-    /// Ledger row 80 (WP-218 fix round 1, SF-1): the row's gate trips on
-    /// Kiln's undeduced placeholder type for a reference to a variable
-    /// template specialization (namespace scope and static member), and on
-    /// none of the controls a correct record gives (a deduced CTAD variable,
-    /// a template's dependent one, a CTAD expression).
+    /// Whether `t` is, through its sugar, a class template argument deduction
+    /// placeholder with nothing deduced (a dependent one is
+    /// `QualType::DEPENDENT`, a deduced one the type).
+    fn undeduced_ctad(ast: &Ast, mut t: QualType) -> bool {
+        use slip_kiln::kiln::ast::types::TypeView;
+        loop {
+            match ast.types.view(t.ty()) {
+                TypeView::Elaborated { named, .. } => t = named,
+                TypeView::Paren(inner) => t = inner,
+                TypeView::Attributed { modified, .. } => t = modified,
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    return deduced.is_none();
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// The name expressions Kiln typed with an undeduced placeholder: how many
+    /// are a non-type template parameter as an argument of its own template's
+    /// injected class name, and how many are anything else. The first have the
+    /// parameter's declared type, as they should, and stand at its declaration:
+    /// no source text wrote them (WP-784).
+    fn undeduced_names(ast: &Ast) -> (usize, usize) {
+        use slip_kiln::kiln::ast::expr::ExprKind;
+        let (mut injected, mut others) = (0, 0);
+        for e in crate::walk::all_exprs(ast) {
+            let node = ast.exprs.get(e);
+            if !matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+                || !undeduced_ctad(ast, node.ty())
+            {
+                continue;
+            }
+            let own_argument = node.kind() == ExprKind::DeclRefExpr
+                && DeclId::try_new(node.a()).is_some_and(|d| {
+                    let decl = ast.decls.get(d);
+                    decl.kind() == DeclKind::NonTypeTemplateParm
+                        && decl.ty() == Some(node.ty())
+                        && decl.loc() == node.loc()
+                });
+            if own_argument { injected += 1 } else { others += 1 }
+        }
+        (injected, others)
+    }
+
+    /// Whether Kiln typed a name expression with an undeduced placeholder,
+    /// other than [`undeduced_names`]' own arguments.
+    fn undeduced_name(ast: &Ast) -> bool {
+        undeduced_names(ast).1 > 0
+    }
+
+    /// Whether Kiln recorded a new-expression's allocated type as an undeduced
+    /// placeholder.
+    fn undeduced_new(ast: &Ast) -> bool {
+        use slip_kiln::kiln::ast::expr::ExprKind;
+        crate::walk::all_exprs(ast).any(|e| {
+            ast.exprs.get(e).kind() == ExprKind::CXXNewExpr
+                && undeduced_ctad(ast, ast.exprs.new_extra(e).allocated_ty)
+        })
+    }
+
+    /// WP-784: a class template whose parameter has a placeholder type names
+    /// itself with that parameter as the argument, and Kiln gives the argument
+    /// the parameter's declared type. That is the only name expression an
+    /// undeduced placeholder is right for. The guard deleted here refused the
+    /// whole translation unit for it.
     #[test]
-    fn wp218_fr1_var_template_ctad_gate() {
+    fn wp784_only_a_parameter_in_its_own_injected_name_has_a_placeholder_type() {
+        let head = "template <class T> struct F { T v; constexpr F(T t) : v(t) {} };\n";
+        let count = |body: &str| {
+            parse_and_tables(&format!("{head}{body}"), |input| undeduced_names(input.ast))
+        };
+        for (body, injected) in [
+            ("template <F X> struct W { W *p; };\n", 1),
+            ("template <F X> struct W { W *p; };\nauto n = W<1>{};\n", 1),
+            ("template <F X> struct W { int m() { return X.v; } };\nint n = W<1>{}.m();\n", 1),
+            ("template <F... X> struct W { W *p; };\n", 1),
+            ("struct O { template <F X> struct W { W *p; }; };\n", 1),
+            ("template <F X, class T> struct W;\ntemplate <F X> struct W<X, int> { W *p; };\n", 1),
+            ("template <F X> struct W { static constexpr auto n = X.v; };\nauto n = W<1>::n;\n", 0),
+            ("template <F X> constexpr auto f() { return X.v; }\nauto n = f<1>();\n", 0),
+            ("template <F X> constexpr auto n = X.v;\nauto m = n<1>;\n", 0),
+            ("template <auto X> struct W { W *p; };\nauto n = W<F(1)>{};\n", 0),
+        ] {
+            assert_eq!(count(body), (injected, 0), "{body}");
+        }
+    }
+
+    /// The guards of the former ledger rows 80 and 81 are gone (WP-784). What
+    /// they read is still asserted here and in the two tests below, so that a
+    /// front end that loses the types again fails a test: a reference to a
+    /// variable template specialization (row 80: namespace scope and static
+    /// member) has the deduced type, and so has everything beside it.
+    #[test]
+    fn wp218_fr1_var_template_ctad_record() {
         let head = "template <class T> struct H2 { H2(T) {} };\n";
         let gate = |body: &str| {
-            parse_and_tables(&format!("{head}{body}"), |input| {
-                crate::walk::var_ctad_undeduced(input.ast)
-            })
+            parse_and_tables(&format!("{head}{body}"), |input| undeduced_name(input.ast))
         };
         // Kiln WP-3912 (pin 7445c40de): variable template specializations with
-        // CTAD placeholders now deduce their type when named, so row 80's gate
-        // no longer trips on any of these shapes (ledger row 80 trigger met;
-        // the guard itself stays until its follow-up deletion WP).
+        // CTAD placeholders deduce their type when named, so none of these
+        // shapes has the record row 80 was about.
         assert!(!gate("template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n"));
         assert!(!gate(
             "struct SM { template <class T> static inline H2 vt2 = T{}; };\n\
@@ -6039,7 +6124,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         // that Kiln types with `deduced` `None` (not dependent); the gate
         // reads name expressions only, so none of these trips it. L5 (and
         // instantiated), L16 (braces and `new`; its `new TT(i)` trips row
-        // 81's gate since fix round 3, `wp218_fr2_ctad_gate_shapes`), L15
+        // 81's gate since fix round 3, `wp218_fr2_ctad_record_shapes`), L15
         // (libc++ 19 `ranges::to`'s `_Deducer`, which `<ranges>` holds in
         // C++23).
         assert!(!gate(
@@ -6057,9 +6142,11 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         ));
     }
 
-    /// Ledger rows 80 and 81's gates over the shapes of WP-218 review b
-    /// (Q2), fix round 2's variants, re-check c's and fix round 3's. Kiln's
-    /// record decides each: a name expression (`DeclRefExpr`, `MemberExpr`)
+    /// The records of the former ledger rows 80 and 81 over the shapes of
+    /// WP-218 review b (Q2), fix round 2's variants, re-check c's and fix
+    /// round 3's. No shape has either record any more, and what follows says
+    /// which had one, and why, when the guards still read it ("trips"). Kiln's
+    /// record decided each: a name expression (`DeclRefExpr`, `MemberExpr`)
     /// typed with an undeduced placeholder trips row 80's gate (the row-80
     /// defect, where clang 19 has the deduced type), and a new-expression
     /// whose allocated type is one trips row 81's (re-check c WA-1: the call
@@ -6081,7 +6168,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// type-dependent there): the guard's known over-refusal; so does R3.
     #[test]
     #[allow(clippy::too_many_lines, reason = "tables of 91 shapes, each a line of C++")]
-    fn wp218_fr2_ctad_gate_shapes() {
+    fn wp218_fr2_ctad_record_shapes() {
         let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
                     template <class T> struct H2c { constexpr H2c(T) {} };\n";
         let vt = "template <class T> inline H2 vt2 = T{};\n";
@@ -6162,7 +6249,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             // `<memory>`. Bug class: a guard tested only where the bad
             // record is the first of its kind (mutant `md-first-new`, which
             // reads only the first `CXXNewExpr`, survived every test). The
-            // second-header variant is `wp218_fr4_new_ctad_not_first_header`.
+            // second-header variant is `wp218_fr4_new_ctad_record_not_first_header`.
             ("MF-1 after a non-template new", format!("int *pi = new int(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
             ("X1 after several news", format!("struct S {{}};\nint *pa = new int(1);\ndouble *pb = new double[2];\nS *ps = new S;\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
             ("X2 after a deduced CTAD new", format!("H2<int> *h1 = new H2(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
@@ -6322,17 +6409,13 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         // (row 80's gate, row 81's gate) on each shape.
         let gates = |body: &str| {
             parse_and_tables(&format!("{head}{body}"), |input| {
-                (
-                    crate::walk::var_ctad_undeduced(input.ast),
-                    crate::walk::new_ctad_undeduced(input.ast),
-                )
+                (undeduced_name(input.ast), undeduced_new(input.ast))
             })
         };
         // Kiln WP-3912 (var templates), WP-3916 (range-for CTAD), WP-3880
         // (dependent `new` CTAD and TTP CTAD), and WP-3917 (parenthesized `new`
         // CTAD) at pin 7445c40de fix all four tables: every shape now parses
-        // cleanly with 0 errors and trips neither row 80's nor row 81's gate
-        // (ledger rows 80 & 81 triggers met; guards stay until follow-up WP).
+        // cleanly with 0 errors and has neither row 80's nor row 81's record.
         let still80: Vec<&str> =
             trips.iter().filter(|(_, b)| gates(b).0).map(|(n, _)| *n).collect();
         let still81: Vec<&str> =
@@ -6355,10 +6438,9 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                     include: &[""],
                     std: "c++20",
                 };
-                let (errors, tripped) = slip_kiln::snippet::parse(&snippet, |p| {
-                    (p.errors, crate::walk::new_ctad_undeduced(p.ast))
-                })
-                .expect("snippet parses");
+                let (errors, tripped) =
+                    slip_kiln::snippet::parse(&snippet, |p| (p.errors, undeduced_new(p.ast)))
+                        .expect("snippet parses");
                 errors > 0 || tripped
             })
             .map(|(n, _)| *n)
@@ -6373,10 +6455,9 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                     include: &[""],
                     std: "c++20",
                 };
-                let (errors, tripped) = slip_kiln::snippet::parse(&snippet, |p| {
-                    (p.errors, crate::walk::new_ctad_undeduced(p.ast))
-                })
-                .expect("snippet parses");
+                let (errors, tripped) =
+                    slip_kiln::snippet::parse(&snippet, |p| (p.errors, undeduced_new(p.ast)))
+                        .expect("snippet parses");
                 errors > 0 || tripped
             })
             .map(|(n, _)| *n)
@@ -6395,13 +6476,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         );
     }
 
-    /// Ledger row 81's gate (WP-218 fix round 4, MF-1 variant): the bad
+    /// The former ledger row 81's record (WP-218 fix round 4, MF-1 variant): the bad
     /// `new H2(t)` is in a second header, after a first header whose
     /// new-expressions (non-template, deduced CTAD, an instantiation's) come
-    /// first in Kiln's arena. The gate reads every `CXXNewExpr`, so it
-    /// trips; the first header alone trips nothing.
+    /// first in Kiln's arena. Every `CXXNewExpr` is read.
     #[test]
-    fn wp218_fr4_new_ctad_not_first_header() {
+    fn wp218_fr4_new_ctad_record_not_first_header() {
         let head =
             "#pragma once\ntemplate <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n";
         let a = "#pragma once\n#include \"h.h\"\ninline int *mk() { return new int(1); }\n\
@@ -6418,12 +6498,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             };
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
-                crate::walk::new_ctad_undeduced(p.ast)
+                undeduced_new(p.ast)
             })
             .expect("snippet parses")
         };
         // Kiln WP-3880 (pin 7445c40de): dependent `new H2(t)` in a second header
-        // is now typed `DEPENDENT`, so row 81's gate no longer trips.
+        // is typed `DEPENDENT`.
         assert!(!gate("#include \"a.h\"\n#include \"b.h\"\nauto use = f(1);\n"));
         assert!(!gate("#include \"a.h\"\nauto *use = mk();\n"));
     }
