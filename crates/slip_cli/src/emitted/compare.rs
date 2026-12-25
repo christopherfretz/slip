@@ -320,12 +320,17 @@ pub(crate) fn compare(
 /// to be one and the same of the image at every use.
 fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
     let (mut now, mut before) = (BTreeMap::new(), BTreeMap::new());
-    let of = |e: &'_ Emitted, name: &str| -> Vec<String> {
-        let parts = if name == START_UP { Some(&e.start_up) } else { e.entities.get(name) };
+    let of = |parts: Option<&Vec<Part>>| -> Vec<String> {
         parts.into_iter().flatten().flat_map(|part| part.locals.iter().cloned()).collect()
     };
-    p.entities.keys().map(String::as_str).chain([START_UP]).find_map(|entity| {
-        let (a, b) = (of(p, entity), of(q, entity));
+    let in_section = |e: &Emitted, name| e.order.get(name).map_or(Vec::new(), |p| p.locals.clone());
+    let entities = p
+        .entities
+        .keys()
+        .map(|name| (name.as_str(), of(p.entities.get(name)), of(q.entities.get(name))));
+    let start_up = (START_UP, of(Some(&p.start_up)), of(Some(&q.start_up)));
+    let sections = p.order.keys().map(|n| (n.as_str(), in_section(p, n), in_section(q, n)));
+    entities.chain([start_up]).chain(sections).find_map(|(entity, a, b)| {
         let same = a.len() == b.len()
             && a.into_iter().zip(b).all(|(a, b)| {
                 *now.entry(a.clone()).or_insert_with(|| b.clone()) == b
@@ -334,6 +339,32 @@ fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
         let why = "it uses another local object or function with the same contents";
         (!same).then(|| (entity.to_owned(), why.to_owned()))
     })
+}
+
+/// What stands at another place than before in a section with a name that the
+/// program gave, each with its section. The texts that differ in what is
+/// compared by its contents go to `strings`.
+fn misplaced<'a>(
+    p: &'a Emitted,
+    q: &'a Emitted,
+    strings: &mut Vec<Pair>,
+) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let sections: BTreeSet<&String> = p.order.keys().chain(q.order.keys()).collect();
+    for section in sections {
+        let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
+        let (a, b) = (lines(p), lines(q));
+        for at in 0..a.len().max(b.len()) {
+            let mut rest = Rest::default();
+            let pair = a.get(at).zip(b.get(at));
+            if pair.is_some_and(|(a, b)| rest.line(a, b)) && rest.numbers.is_empty() {
+                strings.append(&mut rest.strings);
+            } else {
+                out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
+            }
+        }
+    }
+    out
 }
 
 type Parts<'a> = Option<&'a Vec<Part>>;
@@ -391,6 +422,7 @@ fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
     }
     let other = rests.iter().filter(|(entity, rest)| lengths(p, entity, rest, &rests).is_err());
     names.extend(other.map(|(entity, _)| *entity));
+    names.extend(misplaced(p, q, &mut Vec::new()).into_iter().map(|(entity, _)| entity));
     names
 }
 
@@ -415,6 +447,10 @@ fn differs(
     if !start_up.add(&p.start_up, &q.start_up) || !start_up.numbers.is_empty() {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));
+    }
+    if let Some((entity, section)) = misplaced(p, q, &mut start_up.strings).first() {
+        let why = format!("another place in the section `{section}`");
+        return Some((shown(entity), why));
     }
     if !start_up.strings.is_empty() {
         rests.insert(START_UP, start_up);

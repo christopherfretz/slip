@@ -545,3 +545,73 @@ fn wp713_a_name_behind_a_string_in_an_unread_symbol_is_compared() {
         assert!(matches!(verdict(a, b), Verdict::Differs { .. }), "{a} {b}");
     }
 }
+
+/// An object of the program in `section`.
+fn object(symbol: &str, section: &str, value: &str) -> String {
+    format!(
+        "\t.section\t{section}\n\t.align 4\n\t.type\t{symbol}, @object\n\t.size\t{symbol}, 4\n\
+         {symbol}:\n\t.long\t{value}\n"
+    )
+}
+
+/// §3: a program can read a section with a name of its own from its start, so
+/// what stands there has its place. In the sections of the compiler it has none.
+#[test]
+fn wp713_objects_of_a_named_section_keep_their_places() {
+    let map = map(&["legacy::a", "legacy::b"], &[]);
+    let group = |symbol: &str| format!("regset,\"awG\",@progbits,{symbol},comdat");
+    let text = |section: &dyn Fn(&str) -> String, names: [&str; 3]| -> String {
+        names.map(|name| object(name, &section(name), &name.len().to_string())).concat()
+    };
+    let source = ["_ZN6legacy1aE", "_ZN6legacy1bE", "_ZN5other1cE"];
+    let same = ["_ZN4acme1aE", "_ZN4acme1bE", "_ZN5other1cE"];
+    let other = ["_ZN4acme1aE", "_ZN5other1cE", "_ZN4acme1bE"];
+    // The size follows the name, so it has to be the one of the source.
+    let sized = |text: String| text.replace(".long\t11", ".long\t13");
+    let named: [&dyn Fn(&str) -> String; 5] = [
+        &|_| "regset,\"aw\"".to_owned(),
+        &|_| ".data.regset,\"aw\"".to_owned(),
+        &|_| ".rodata.strings,\"a\"".to_owned(),
+        &|_| "\"regset\",\"aw\"".to_owned(),
+        // Each in a group of its own.
+        &group,
+    ];
+    for section in named {
+        let source = text(section, source);
+        let found = said(&source, &sized(text(section, same)), &map);
+        assert_eq!(found.verdict, Verdict::Equal, "{source}");
+        let found = said(&source, &sized(text(section, other)), &map);
+        differs(&found, "acme::b", "another place in the section `");
+        let Verdict::Differs { movers, .. } = &found.verdict else { unreachable!() };
+        assert_eq!(movers, &BTreeSet::from(["legacy::a", "legacy::b"].map(str::to_owned)));
+    }
+    for section in
+        [".data,\"aw\"", ".data.rel.ro.local,\"aw\"", ".bss,\"aw\"", ".rodata.cst4,\"a\""]
+    {
+        let section: &dyn Fn(&str) -> String = &|_| section.to_owned();
+        let found = said(&text(section, source), &sized(text(section, other)), &map);
+        assert_eq!(found.verdict, Verdict::Equal);
+    }
+}
+
+/// §3: objects whose names say nothing stand there by their contents, and two
+/// of equal contents by their uses.
+#[test]
+fn wp713_objects_without_a_name_keep_their_places() {
+    let map = map(&[], &["legacy::f()"]);
+    let text = |[a, b]: [&str; 2], used: [&str; 2]| {
+        let uses = used.map(|label| format!("leaq\t{label}(%rip), %rax"));
+        let code = function("_ZN5other1fEv", &[&uses[0], &uses[1], "ret"]);
+        let all = [(".Lx", a), (".Ly", b)].map(|(l, value)| object(l, "regset,\"aw\"", value));
+        code + &all.concat()
+    };
+    let source = text(["1", "2"], [".Lx", ".Ly"]);
+    assert_eq!(said(&source, &source, &map).verdict, Verdict::Equal);
+    let found = said(&source, &text(["2", "1"], [".Ly", ".Lx"]), &map);
+    let Verdict::Differs { why, .. } = &found.verdict else { panic!("{found:?}") };
+    assert_eq!(why, "another place in the section `regset`");
+    // Equal contents: the function uses the second where it used the first.
+    let source = text(["1", "1"], [".Lx", ".Ly"]);
+    let found = said(&source, &text(["1", "1"], [".Ly", ".Lx"]), &map);
+    differs(&found, "regset", "another local object");
+}

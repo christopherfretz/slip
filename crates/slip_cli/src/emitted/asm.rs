@@ -273,6 +273,36 @@ fn is_start_up(section: &str) -> bool {
         .any(|s| section.contains(s))
 }
 
+/// Whether a compiler puts what it likes into the section `name`, so that no
+/// program can rely on the order in it. The list is closed: any other name is
+/// one that the program gave, and it may read such a section from its start.
+fn is_of_compiler(name: &str) -> bool {
+    const ALONE: [&str; 17] = [
+        ".text",
+        ".text.hot",
+        ".text.unlikely",
+        ".text.startup",
+        ".text.exit",
+        ".data",
+        ".data.rel",
+        ".data.rel.local",
+        ".data.rel.ro",
+        ".data.rel.ro.local",
+        ".bss",
+        ".tdata",
+        ".tbss",
+        ".rodata",
+        ".gcc_except_table",
+        ".eh_frame",
+        ".comment",
+    ];
+    // `.rodata.str1.8` and `.rodata.cst16`, but not `.rodata.strings`.
+    let pool = [".rodata.str", ".rodata.cst"].iter().find_map(|p| name.strip_prefix(p));
+    ALONE.contains(&name.strip_suffix('.').unwrap_or(name))
+        || pool.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+        || name.starts_with(".debug_")
+}
+
 fn single_spaces(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -447,6 +477,10 @@ pub(super) struct Emitted {
     pub attributes: BTreeMap<String, u64>,
     /// In the order the entries run in.
     pub start_up: Vec<Part>,
+    /// What stands in each section with a name that the program gave, in the
+    /// order of the text. A linker puts sections of one name together, also
+    /// where each is of a group of its own.
+    pub order: BTreeMap<String, Part>,
     /// Entities whose name or body has a name that `Names` changed.
     pub moved: BTreeSet<String>,
     /// Labels of the compiler that nothing in the text defines.
@@ -653,6 +687,40 @@ impl Writer<'_> {
         out.entities.entry(key).or_default().push(Part { section, lines, locals });
     }
 
+    /// See [`Emitted::order`]. An entity stands there by its name, and one
+    /// that is compared by what it points to by that.
+    fn order(&mut self) -> BTreeMap<String, Part> {
+        let mut out: BTreeMap<String, Part> = BTreeMap::new();
+        for i in 0..self.blocks.len() {
+            let block = &self.blocks[i];
+            let (name, _) = named_section(block.section);
+            if name.is_empty() || is_of_compiler(name) || is_start_up(name) || is_place(block) {
+                continue;
+            }
+            let (name, label) = (name.to_owned(), block.label);
+            let line = match label {
+                None => "(no label)".to_owned(),
+                // A constant of the code stands where the code uses it.
+                Some(l) if l.starts_with(".LC") => continue,
+                Some(l) if self.own.contains_key(l) => {
+                    self.label(l, &mut Places { numbers: HashMap::new(), open: Vec::new() })
+                }
+                Some(l) => self.name(l),
+            };
+            let section = self.name(&name);
+            let locals = std::mem::take(&mut self.locals);
+            let part = out.entry(section.clone()).or_insert_with(|| Part {
+                section,
+                lines: Vec::new(),
+                locals: Vec::new(),
+            });
+            part.lines.push(line);
+            part.locals.extend(locals);
+        }
+        out.retain(|_, part| part.lines.len() > 1);
+        out
+    }
+
     /// An attribute, where a label of the compiler is only that.
     fn attribute(&mut self, line: &str) -> String {
         let (mut out, mut done, mut at) = (String::new(), 0, 0);
@@ -798,6 +866,8 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
             *out.attributes.entry(line).or_default() += count;
         }
     }
+    w.locals.clear();
+    out.order = w.order();
     out.lost = w.lost;
     out
 }

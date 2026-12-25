@@ -246,6 +246,56 @@ int main() { return n; }
     }
 }
 
+/// §3: templates put an object each into one section, and the program reads the
+/// section from its start. In the image an overload beside the moved class has
+/// one of them instantiated earlier, in the middle of the section: the objects
+/// are the same and stand in another order. Without the overload the image is
+/// right.
+#[test]
+fn wp713_another_order_in_a_section_with_a_name_is_refused() {
+    let dep = "#pragma once
+template <class T, class U> struct Second { using type = U; };
+template <class T> using Early = typename Second<T, long>::type;
+template <class T> struct St { __attribute__((section(\"regset\"), used)) static int v; };
+template <class T> int St<T>::v = sizeof(T) == 1 ? 1 : sizeof(T) == 2 ? 2 : sizeof(T) == 4 ? 7 : 50;
+extern int __start_regset[];
+template <class T> struct K { static constexpr int *p = &St<Early<T>>::v; char c[p ? 1 : 2]; };
+struct B {};
+constexpr int hit(const B &) { return 1; }
+namespace OTHER { constexpr int hit(const K<int> &) { return 1; } }
+";
+    let main = "int *zeroth = &St<char>::v;
+namespace legacy { struct E : B { int v; }; }
+int x = hit(legacy::E{}) * 0;
+int *first = &St<int>::v;
+int *second = &St<long>::v;
+int size = sizeof(K<int>);
+int *last = &St<short>::v;
+int main() { return __start_regset[1]; }
+";
+    let [right, wrong] = ["other", "acme"].map(|space| dep.replace("OTHER", space));
+    let right = Program { tag: "section-right", dep: &right, main };
+    let wrong = Program { tag: "section-wrong", dep: &wrong, main };
+    for compiler in gccs("the order in a section with a name") {
+        for standard in STANDARDS {
+            for flags in [&[][..], &["-O2"]] {
+                for mode in LADDERS {
+                    let ran = right.run_with(&compiler, standard, mode, flags);
+                    ran.published(&compiler, standard, [7, 7]);
+                    let ran = wrong.run_with(&compiler, standard, mode, flags);
+                    ran.refused(mode, "verified");
+                    let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+                    let why = get_str(reader, "reason").unwrap();
+                    assert!(why.contains("another place in the section `regset`"), "{why}");
+                }
+                // KNOWN WRONG: a run without ladders has no comparison.
+                let ran = wrong.run_with(&compiler, standard, "", flags);
+                ran.published(&compiler, standard, [7, 50]);
+            }
+        }
+    }
+}
+
 /// §3: the text that a macro makes of its argument gets shorter by the move
 /// and goes to the pool of short strings, where g++ puts the constants before
 /// and after it. So g++ does not come back to that pool, and does not write
