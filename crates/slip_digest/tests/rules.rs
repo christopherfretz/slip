@@ -3848,7 +3848,7 @@ fn wp180_disk_shard_edited(
     let owned_named = |written: &str| owned_file_named(&real_root, written);
     let skipped = SkippedIncludePolicy {
         closed_world: false,
-        before: &slip_digest::Untouched,
+        before: Some(&slip_digest::Untouched),
         owned_named: &owned_named,
     };
     let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
