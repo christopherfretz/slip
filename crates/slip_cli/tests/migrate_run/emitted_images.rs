@@ -591,6 +591,45 @@ namespace dep { struct Ref { const char *p = nullptr; unsigned long n = 0; }; }
     }
 }
 
+/// §3: with `-fPIC` g++ gives a function that calls itself a second, local name,
+/// `walk.localalias`. No other file sees it and the front end does not know it.
+/// The right image is published. In the wrong one the call in `main` goes to the
+/// other `which`, as in the test below, and the reason is that and not the name.
+#[test]
+fn wp713_a_function_that_calls_itself_by_a_local_name_is_compared() {
+    let walk = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+int walk(int n, int v) { return n < 2 ? v : walk(n - 1, v) - walk(n - 2, v) + walk(n / 2, v); }
+}
+int which(legacy::v1::S *) { return 7; }
+int which(void *) { return 50; }
+int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
+";
+    let other = "namespace acme { namespace { typedef int S; } }\n";
+    let flags = ["-O2", "-fPIC"];
+    for gcc in gccs("a function that calls itself with -fPIC") {
+        for standard in STANDARDS {
+            for mode in LADDERS {
+                let right = Program { tag: "calls-itself", dep: "", main: walk };
+                let ran = right.run_with(&gcc, standard, mode, &flags);
+                ran.published(&gcc, standard, [7, 7]);
+                let mut compile = std::process::Command::new(&gcc.path);
+                compile.args(flags).arg(format!("-std={standard}")).args(["-S", "-o", "-"]);
+                let text = compile.arg(ran.root.join("src/m.cpp")).output().unwrap().stdout;
+                let text = String::from_utf8(text).unwrap();
+                assert!(text.contains(".set\t_ZN6legacy4walkEii.localalias"), "{}", ran.at);
+                let wrong = Program { tag: "calls-itself-wrong", dep: other, main: walk };
+                let ran = wrong.run_with(&gcc, standard, mode, &flags);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains(SAID), "{}: {why}", ran.at);
+                assert_eq!(ran.patch, "", "{}", ran.at);
+            }
+        }
+    }
+}
+
 /// §1: in the image `acme::S` is the class by a directive and the `int` of an
 /// unnamed namespace. Clang refuses `struct acme::S` there, and g++ takes the
 /// `int` without a message, so the call goes to the other `which`.

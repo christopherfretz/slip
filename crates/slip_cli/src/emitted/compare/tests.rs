@@ -913,3 +913,122 @@ fn wp713_a_second_name_of_another_local_function_differs() {
     let wrong = said(&source, &program("4acme", "1g"), &map(&[], &[]));
     assert!(matches!(wrong.verdict, Verdict::Differs { .. }), "{wrong:?}");
 }
+
+/// A function that calls itself by a second name, as g++ writes it with
+/// `-fPIC`, and `more` lines behind it. `TWO` stands for that name.
+fn calls_itself(root: &str, more: &str) -> String {
+    let f = format!("_ZN{root}1fEv");
+    let two = format!("{f}.localalias");
+    let own = |name: &str, value: u8| format!("{name}:\n\tmovl\t${value}, %eax\n\tret\n");
+    let bodies = function(&f, &[&format!("call\t{two}"), "ret"])
+        + &function(&format!("_ZN{root}1gEv"), &["ret"])
+        + &own(&format!("_ZN{root}L1hEv"), 7)
+        + &own(&format!("_ZN{root}L1kEv"), 50);
+    bodies + &more.replace("TWO", &two).replace("ROOT", root)
+}
+
+/// §3: such a name is what it names. The front end does not know it, and no
+/// other file sees it. One that stands for another function differs, whether
+/// other files see that one or not.
+#[test]
+fn wp713_a_local_second_name_is_what_it_names() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let set = |target: &str| format!("\t.set\tTWO,_ZNROOT{target}Ev\n");
+    let chain = |target: &str| format!("\t.set\t_ZThird,_ZNROOT{target}Ev\n\t.set\tTWO,_ZThird\n");
+    for (right, wrong) in [("1f", "1g"), ("1f", "L1h"), ("L1h", "L1k"), ("L1h", "1g")] {
+        for form in [&set as &dyn Fn(&str) -> String, &chain] {
+            let source = calls_itself("6legacy", &form(right));
+            let same = said(&source, &calls_itself("4acme", &form(right)), &map);
+            assert_eq!(same.verdict, Verdict::Equal, "{same:?}");
+            let other = said(&source, &calls_itself("4acme", &form(wrong)), &map);
+            assert!(matches!(other.verdict, Verdict::Differs { .. }), "{right} {wrong}: {other:?}");
+            // The spelling of the name says nothing.
+            let plain = |text: String| text.replace(".localalias", "Twin");
+            let same = said(&plain(source), &plain(calls_itself("4acme", &form(right))), &map);
+            assert_eq!(same.verdict, Verdict::Equal, "{same:?}");
+        }
+    }
+}
+
+/// §3: a use of the second name and a use of the first are two things. Another
+/// file can put its own definition in the place of a visible function, and not in
+/// that of a local name.
+#[test]
+fn wp713_a_use_of_a_second_name_is_no_use_of_the_first() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    for target in ["1f", "L1h"] {
+        let program = |root: &str, second: bool| {
+            let text = calls_itself(root, &format!("\t.set\tTWO,_ZNROOT{target}Ev\n"));
+            let name = format!("_ZN{root}{target}Ev");
+            let call = format!("call\t_ZN{root}1fEv.localalias");
+            assert!(text.contains(&call));
+            if second { text } else { text.replace(&call, &format!("call\t{name}")) }
+        };
+        for second in [true, false] {
+            let source = program("6legacy", second);
+            assert_eq!(said(&source, &program("4acme", second), &map).verdict, Verdict::Equal);
+            let other = said(&source, &program("4acme", !second), &map);
+            assert!(matches!(other.verdict, Verdict::Differs { .. }), "{target}: {other:?}");
+        }
+    }
+}
+
+/// §3: a second name that other files see needs a row, wherever the text says
+/// that they do. So does one that is no plain symbol: a sum or a place.
+#[test]
+fn wp713_a_second_name_that_is_seen_or_computed_needs_a_row() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let set = "\t.set\tTWO,_ZNROOT1fEv\n";
+    let shown = [
+        "\t.globl\tTWO\n",
+        "\t.global TWO\n",
+        "\t.weak\tTWO\n",
+        "\t.weak\tother, TWO\n",
+        "\tnop; .globl TWO\n",
+        "\t.symver\tTWO, old@V1\n",
+        "\t.weakref\tTWO, other\n",
+        "\t.hidden\tTWO\n\t.globl\tTWO\n",
+        "\t.local\tTWO\n\t.symver\tTWO, old@V1\n",
+    ];
+    let mut forms: Vec<String> =
+        shown.iter().flat_map(|by| [format!("{by}{set}"), format!("{set}{by}")]).collect();
+    for value in ["_ZNROOT1fEv+4", "_ZNROOT1fEv - 4", ".", ".+4", ". + 0", "1b", "7"] {
+        forms.push(format!("\t.set\tTWO,{value}\n"));
+    }
+    for form in forms {
+        let found = said(&calls_itself("6legacy", &form), &calls_itself("4acme", &form), &map);
+        let Verdict::NoAnswer { first, why, .. } = &found.verdict else {
+            panic!("{form}: {found:?}");
+        };
+        assert_eq!(why, "the front end has no name for the symbol", "{form}");
+        assert!(first.ends_with(".localalias"), "{form}: {first}");
+    }
+    // With an unchanged name, a sum and a place still count.
+    let text = |value: &str, before: &str| {
+        let (f, g) = (function("_Zf", &["ret"]), function("_Zg", &["nop"]));
+        let set = format!("\t.set\tkeep,{value}\n");
+        if before == "g" { f + &set + &g } else { f + &g + &set }
+    };
+    for (a, b) in
+        [((".", "g"), (".", "")), (("_Zf+4", ""), ("_Zf+8", "")), ((".", ""), (".+4", ""))]
+    {
+        let map = self::map(&[], &[]);
+        let source = text(a.0, a.1);
+        assert_eq!(said(&source, &source, &map).verdict, Verdict::Equal);
+        let other = said(&source, &text(b.0, b.1), &map);
+        assert!(matches!(other.verdict, Verdict::Differs { .. }), "{a:?} {b:?}: {other:?}");
+    }
+}
+
+/// §3: a local function that nothing uses is compared too, by its contents.
+#[test]
+fn wp713_a_local_function_that_nothing_uses_is_compared() {
+    let program = |root: &str, value: u8| {
+        format!("\t.text\n_ZN{root}L1hEv:\n\tmovl\t${value}, %eax\n\tret\n")
+    };
+    let (source, map) = (program("6legacy", 7), map(&[], &[]));
+    assert_eq!(said(&source, &program("4acme", 7), &map).verdict, Verdict::Equal);
+    differs(&said(&source, &program("4acme", 50), &map), "(local)", "the operand 7 became 50");
+    let gone = said(&source, "\t.text\n", &map);
+    assert!(matches!(gone.verdict, Verdict::Differs { .. }), "{gone:?}");
+}
