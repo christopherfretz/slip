@@ -247,12 +247,10 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     judge("not-blind", &main, &[("b.cpp", &other), ("r.h", LIBRARY)]).published();
 }
 
-/// A STATED LIMIT, not wanted behaviour. The target of a namespace alias
-/// keeps its old name, which no longer exists after the move. The reader
-/// does not build and no step can help it, so what its file declares stays. An
-/// alias that nobody uses is enough.
+/// The target of a namespace alias names the moved namespace, also where
+/// nobody uses the alias (`alias_targets.rs` has the rule).
 #[test]
-fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
+fn wp584_an_alias_of_the_moving_namespace_moves_with_it() {
     let f = "namespace legacy { inline int f() { return 7; } }\n";
     let other =
         "namespace legacy { int other() { return 1; } }\nint use() { return legacy::other(); }\n";
@@ -264,24 +262,9 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
         ("alias-none", "int g() { return legacy::f(); }\n"),
     ];
     for (name, use_) in programs {
-        let main = format!("{f}{use_}{main}");
-        if name == "alias-none" {
-            judge(name, &main, &[("b.cpp", other)]).published();
-            continue;
-        }
-        let run = first(
-            name,
-            &main,
-            &[("b.cpp", other)],
-            "",
-            ("refusal_free", &["diagnostic: expected namespace name: all of m.cpp: legacy::f()"]),
-        );
-        let row = ("diagnostic", "expected namespace name");
-        assert_eq!(
-            run.stopped("budget_exhausted"),
-            BTreeMap::from([("m.cpp", vec![row])]),
-            "{name}"
-        );
+        let run = judge(name, &format!("{f}{use_}{main}"), &[("b.cpp", other)]);
+        run.published();
+        assert_eq!(run.patch.contains("namespace A = ::acme;"), name != "alias-none", "{name}");
         assert_eq!(get_u64(run.control(), "judgments"), Some(1));
     }
 }

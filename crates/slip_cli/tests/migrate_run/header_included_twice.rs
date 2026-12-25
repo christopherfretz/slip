@@ -227,6 +227,28 @@ template <class T> struct Wrap { static constexpr int v = 4; };
 int main() { return ns1::Pick<int>::v + ns2::Pick<int>::v; }
 ",
     },
+    PublishedCase {
+        name: "using-declaration",
+        header: "using target::g;\ninline int call() { return g(); }\n",
+        name_at_issue: "g()",
+        main: "\
+namespace legacy {
+inline int g() { return 3; }
+}
+namespace other {
+inline int g() { return 4; }
+}
+namespace ns1 {
+namespace target = legacy;
+#include \"twice.inc\"
+}
+namespace ns2 {
+namespace target = other;
+#include \"twice.inc\"
+}
+int main() { return ns1::call() + ns2::call(); }
+",
+    },
 ];
 
 /// The programs with which the judged engine goes on after its first refusal
@@ -236,19 +258,12 @@ int main() { return ns1::Pick<int>::v + ns2::Pick<int>::v; }
 const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
     ("rnp-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
     ("rnp-default-argument", CHANGED, "finding: Changed", "legacy::def_val()"),
-    ("rnp-using-declaration", NO_NAMESPACE, NO_NAMESPACE_WHY, "legacy::g()"),
     ("wrong-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
     (
         "wrong-dependent-call-in-template-arg-list",
         &["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x4"],
         "finding: Changed",
         "legacy::A; legacy::f(legacy::A)",
-    ),
-    (
-        "wrong-using-declaration",
-        NO_NAMESPACE,
-        NO_NAMESPACE_WHY,
-        "legacy::A; legacy::g(legacy::A); legacy::g(long)",
     ),
     (
         "shape-using-declaration-one-scope",
@@ -361,33 +376,6 @@ int main() { return ns1::pick() + ns2::pick(); }
         ladders_stop: "refusal_free",
         ladders_publishes: true,
         ladders_unit_reasons: &[],
-    },
-    EngineRefusedCase {
-        name: "using-declaration",
-        header: "using target::g;\ninline int call() { return g(); }\n",
-        name_at_issue: "g()",
-        main: "\
-namespace legacy {
-inline int g() { return 3; }
-}
-namespace other {
-inline int g() { return 4; }
-}
-namespace ns1 {
-namespace target = legacy;
-#include \"twice.inc\"
-}
-namespace ns2 {
-namespace target = other;
-#include \"twice.inc\"
-}
-int main() { return ns1::call() + ns2::call(); }
-",
-        engine_unverified_reason: "not_parsed site_blinded",
-        engine_unit_reasons: &["verify_rejected"],
-        ladders_stop: "base_verified",
-        ladders_publishes: false,
-        ladders_unit_reasons: &["verify_rejected"],
     },
 ];
 
@@ -830,10 +818,11 @@ namespace target = other;
 }
 int main() { return ns1::call(acme::A{}) + ns2::call(0L); }
 ",
-        engine_stop: "base_verified",
-        engine_publishes: false,
-        ladders_stop: "base_verified",
-        ladders_publishes: false,
+        // The image of the run is right (7). Only the image made by hand is wrong.
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::call(long)",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -1806,7 +1795,6 @@ int main() {}
     // Macro-spelled and using-declaration-shadowed copies built directly from
     // the table cases must also be rejected.
     let pub_case = |n: &str| PUBLISHED_CASES.iter().find(|c| c.name == n).unwrap();
-    let ref_case = |n: &str| ENGINE_REFUSED_CASES.iter().find(|c| c.name == n).unwrap();
     let twin_case = |n: &str| WRONG_TWIN_CASES.iter().find(|c| c.name == n).unwrap();
 
     let c_targ = pub_case("template-arg-list");
@@ -1820,7 +1808,7 @@ int main() {}
     );
     assert_ne!(twin_main, twin_targ.pre_main);
 
-    let c_using = ref_case("using-declaration");
+    let c_using = pub_case("using-declaration");
     let m_using = c_using.main.replace("target = other", "target = legacy");
     assert_ne!(m_using, c_using.main);
 
@@ -1971,6 +1959,56 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
                 assert_published_image_exits(&lad_tag, standard, &lad, 7);
             }
         }
+    }
+}
+
+/// `twice.inc` is read below an alias of a namespace that moves and at file scope.
+/// The alias is turned, so the first reading keeps its text and the second needs
+/// `acme::v`. One text is written for both: the proposal compiles, and `other::g()`
+/// gives 1, not 2. The judge refuses it; the site ladders go on to an image that
+/// leaves the header alone.
+#[test]
+fn a_wrong_proposal_for_a_header_read_through_an_alias_and_without_it_is_refused() {
+    let header = "inline int g() { return legacy::v; }\n";
+    let main = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
+namespace other { namespace legacy = ::legacy::inner; }
+namespace other {
+#include \"twice.inc\"
+}
+#include \"twice.inc\"
+int main() { return other::g() * 10 + g() - 14; }
+";
+    let proposed =
+        main.replace("namespace legacy {", "namespace acme {").replace("::legacy", "::acme");
+    assert!(proposed.contains("namespace legacy = ::acme::inner;"));
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (options, stop) in
+            [(ENGINE, "base_verified"), (LADDERS_LIMITED, "refusal_free"), (&[], "base_verified")]
+        {
+            let tag = format!("twice-alias-{}-{standard}", options.concat());
+            let run = migrate_at_forty(standard, &tag, main, &[("twice.inc", header)], options);
+            assert_eq!((run.code, run.stop()), (7, stop), "{tag}: {:?}", run.summary);
+            assert_eq!(run.patch.is_empty(), stop != "refusal_free", "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("+++ twice.inc"), "{tag}: {}", run.patch);
+            assert_published_image_exits(&tag, standard, &run, 7);
+        }
+        let tag = format!("twice-alias-proposal-{standard}");
+        let root = test_root(&tag);
+        let [pre, post] = ["pre", "post"].map(|dir| root.join(dir));
+        let header_after = header.replace("legacy", "acme");
+        for (dir, main, header, value) in
+            [(&pre, main, header, 7), (&post, &*proposed, &*header_after, 253)]
+        {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("m.cpp"), main).unwrap();
+            fs::write(dir.join("twice.inc"), header).unwrap();
+            assert_compiled_exits(&tag, standard, dir, value);
+        }
+        let rule = Some("relocate legacy => :: acme\n");
+        let (rc, out, err) = run_hand_verify(&root, standard, "m.cpp", &pre, &post, rule);
+        assert_eq!(rc, 1, "{tag}: {out}\n{err}");
+        let found = verify_finding_rows(&out);
+        assert_eq!(found, [("changed".to_owned(), "other::g()".to_owned())], "{tag}: {out}");
     }
 }
 

@@ -8,6 +8,7 @@
 //!              templates_more: uv               0 unless templates has 16
 //!              nominations: list<Pair>         absent when empty
 //! Pair      := removed: digest, added: digest, sites: list<DirectiveSite>
+//!                                               equal digests: one changed alias
 //! DirectiveSite := file: bytes, line: uv, column: uv
 //! Waived    := cause: str, kind: str, keys: uv  each string 1 to 4096 bytes; keys 1 to `keys`
 //! Template  := name: str, keys: uv              name at most 4096 bytes; keys 1 to `keys`
@@ -104,12 +105,13 @@ pub(super) fn violation(
             return Some((Loc::Waived(i), "waived is not strictly ascending by (cause, kind)"));
         }
     }
-    let direct = 2 * b.nominations.len() as u64;
+    let direct: u64 = b.nominations.iter().map(ClearedNomination::findings).sum();
+    let aliases = b.nominations.iter().filter(|n| n.is_alias()).count() as u64;
     let mut seen = std::collections::BTreeSet::new();
     for (i, n) in b.nominations.iter().enumerate() {
         if (i > 0 && b.nominations[i - 1].removed >= n.removed)
             || !seen.insert(n.removed)
-            || !seen.insert(n.added)
+            || (!n.is_alias() && !seen.insert(n.added))
         {
             return Some((Loc::Nomination(i), "nomination keys repeated or out of order"));
         }
@@ -120,12 +122,18 @@ pub(super) fn violation(
             return Some((Loc::Nomination(i), "missing, invalid or unordered directive sites"));
         }
     }
-    let cleared =
-        b.waived.iter().find(|w| w.cause == "nomination/clear" && w.kind == "using_directive");
-    if direct > b.keys || cleared.map_or(0, |w| w.keys) != direct {
+    let cleared = |kind: &str| {
+        let row = b.waived.iter().find(|w| w.cause == "nomination/clear" && w.kind == kind);
+        row.map_or(0, |w| w.keys)
+    };
+    if direct > b.keys
+        || cleared("using_directive") != direct - aliases
+        || cleared("namespace_alias") != aliases
+    {
         return Some((Loc::Section, "nomination pairs disagree with waived keys"));
     }
-    if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != 1) {
+    let clear_rows = b.waived.iter().filter(|w| w.cause == "nomination/clear").count();
+    if direct == b.keys && (!b.templates.is_empty() || b.waived.len() != clear_rows) {
         return Some((Loc::Section, "other waivers beside a nomination-only census"));
     }
     if (direct < b.keys && b.templates.is_empty()) || b.templates.len() > ByOutcome::TEMPLATES_MAX {

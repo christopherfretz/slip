@@ -105,15 +105,95 @@ const PAIR_SUBJECTS_CAP: usize = 8;
 pub struct U1Directives {
     /// By file, then by the directive's byte offset: every observer's record.
     seen: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<Seen>>>,
+    /// Made once per fold at the first `finish_file`.
+    sides: Option<Sides>,
+}
+
+/// The namespaces the converged stay set gives to each side.
+#[derive(Clone, Debug)]
+pub(crate) struct Sides {
     /// The namespace paths stayers are declared in (the converged stay set and
-    /// dependency entities), made once per fold at the first `finish_file`.
-    stayer_paths: Option<BTreeSet<Vec<Vec<u8>>>>,
+    /// dependency entities).
+    stayers: BTreeSet<Vec<Vec<u8>>>,
     /// The namespaces of internal-linkage units, keyed by their scoped keys
-    /// (`local_unit_key`) and made with `stayer_paths`.
-    local_paths: Option<BTreeMap<Digest, Vec<Vec<u8>>>>,
-    /// The moving units by the namespace path they are declared in (WP-343), made
-    /// with `stayer_paths`.
-    mover_paths: Option<BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>>,
+    /// (`local_unit_key`).
+    locals: BTreeMap<Digest, Vec<Vec<u8>>>,
+    /// The moving units by the namespace path they are declared in (WP-343).
+    movers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>,
+}
+
+impl Sides {
+    pub(crate) fn new(ctx: &FoldContext<'_>) -> Self {
+        let locals = ctx
+            .local_entities
+            .iter()
+            .map(|((k, f), e)| (local_unit_key(k, f), e.namespace_path.clone()))
+            .collect();
+        let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
+        let stayers = ctx
+            .entities
+            .iter()
+            .chain(local)
+            // A dependency's declaration never moves: its opening stays too.
+            .filter(|(k, e)| ctx.stay_set.contains_key(*k) || e.ever_dependency)
+            .map(|(_, e)| e.namespace_path.clone())
+            .collect();
+        let local = ctx.local_entities.iter().map(|((k, f), e)| (local_unit_key(k, f), e));
+        let mut movers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
+        for (k, e) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
+            if !ctx.stay_set.contains_key(&k) && !e.ever_dependency {
+                movers.entry(e.namespace_path.clone()).or_default().insert(k);
+            }
+        }
+        Self { stayers, locals, movers }
+    }
+
+    /// A key the fold does not know (no members fact declares it; e.g. a C-linkage
+    /// function declared in a dependency's namespace) is never shown to move: it
+    /// counts as a stayer (fail closed, as the fold's WA3).
+    pub(crate) fn stays(&self, ctx: &FoldContext<'_>, k: &Digest) -> bool {
+        ctx.stay_set.contains_key(k)
+            || !(ctx.entities.contains_key(k) || self.locals.contains_key(k))
+    }
+
+    /// The moving units declared in `ns` or below it, least keys first, at most
+    /// `cap` of them.
+    pub(crate) fn movers_below(&self, ns: &[Vec<u8>], cap: usize) -> Vec<Digest> {
+        let mut out: BTreeSet<Digest> = BTreeSet::new();
+        let below = self.movers.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns));
+        for (_, keys) in below {
+            out.extend(keys.iter().copied());
+            while out.len() > cap {
+                out.pop_last();
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Whether a stayer is declared directly in `ns`, and whether one is below it.
+    pub(crate) fn ns_stays(&self, ns: &[Vec<u8>]) -> (bool, bool) {
+        let below = self.stayers.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
+        let mut direct = false;
+        let mut nested = false;
+        for p in below {
+            if p.len() == ns.len() {
+                direct = true;
+            } else {
+                nested = true;
+            }
+        }
+        (direct, nested)
+    }
+
+    /// `keys` with their names, as a decision's subjects.
+    pub(crate) fn named(
+        ctx: &FoldContext<'_>,
+        keys: impl IntoIterator<Item = Digest>,
+    ) -> Vec<(Digest, String)> {
+        keys.into_iter()
+            .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))
+            .collect()
+    }
 }
 
 impl U1Directives {
@@ -299,9 +379,7 @@ impl FoldRule for U1Directives {
 
     fn reset(&mut self) {
         self.seen.clear();
-        self.stayer_paths = None;
-        self.local_paths = None;
-        self.mover_paths = None;
+        self.sides = None;
     }
 
     fn ingest(
@@ -347,64 +425,10 @@ impl FoldRule for U1Directives {
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
         let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
-        let local_paths = self.local_paths.get_or_insert_with(|| {
-            ctx.local_entities
-                .iter()
-                .map(|((k, f), e)| (local_unit_key(k, f), e.namespace_path.clone()))
-                .collect()
-        });
-        // A key the fold does not know (no members fact declares it; e.g. a C-linkage
-        // function declared in a dependency's namespace) is never shown to move: it
-        // counts as a stayer (fail closed, as the fold's WA3).
-        let stays = |k: &Digest| {
-            ctx.stay_set.contains_key(k)
-                || !(ctx.entities.contains_key(k) || local_paths.contains_key(k))
-        };
-        let paths = self.stayer_paths.get_or_insert_with(|| {
-            let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
-            ctx.entities
-                .iter()
-                .chain(local)
-                // A dependency's declaration never moves: its opening stays too.
-                .filter(|(k, e)| ctx.stay_set.contains_key(*k) || e.ever_dependency)
-                .map(|(_, e)| e.namespace_path.clone())
-                .collect()
-        });
-        let movers = self.mover_paths.get_or_insert_with(|| {
-            let local = ctx.local_entities.iter().map(|((k, f), e)| (local_unit_key(k, f), e));
-            let mut out: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
-            for (k, e) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
-                if !ctx.stay_set.contains_key(&k) && !e.ever_dependency {
-                    out.entry(e.namespace_path.clone()).or_default().insert(k);
-                }
-            }
-            out
-        });
-        // The moving units declared in `ns` or below it, least keys first, at most
-        // `cap` of them.
-        let movers_below = |ns: &[Vec<u8>], cap: usize| -> Vec<Digest> {
-            let mut out: BTreeSet<Digest> = BTreeSet::new();
-            for (_, keys) in movers.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns)) {
-                out.extend(keys.iter().copied());
-                while out.len() > cap {
-                    out.pop_last();
-                }
-            }
-            out.into_iter().collect()
-        };
-        let ns_stays = |ns: &[Vec<u8>]| {
-            let below = paths.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
-            let mut direct = false;
-            let mut nested = false;
-            for p in below {
-                if p.len() == ns.len() {
-                    direct = true;
-                } else {
-                    nested = true;
-                }
-            }
-            (direct, nested)
-        };
+        let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
+        let stays = |k: &Digest| sides.stays(ctx, k);
+        let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);
+        let ns_stays = |ns: &[Vec<u8>]| sides.ns_stays(ns);
         // WP-255: which side of the edit Kiln's witnesses are on, under the converged
         // stay set: a key that moves; a namespace with a mover and no stayer in it or
         // below it. An unkeyed declaration is never shown to move.
@@ -432,7 +456,7 @@ impl FoldRule for U1Directives {
                                         .entities
                                         .get(key)
                                         .map(|e| &e.namespace_path)
-                                        .or_else(|| local_paths.get(key))
+                                        .or_else(|| sides.locals.get(key))
                                         .is_some_and(|path| {
                                             path.len() > s.nominated.len()
                                                 && path.starts_with(&s.nominated)
@@ -531,10 +555,7 @@ fn subjects_of(
             .collect();
         if sampled.is_empty() { below.unwrap_or_default().into_iter().collect() } else { sampled }
     };
-    movers
-        .into_iter()
-        .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))
-        .collect()
+    Sides::named(ctx, movers)
 }
 
 #[cfg(test)]

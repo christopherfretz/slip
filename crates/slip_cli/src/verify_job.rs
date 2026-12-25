@@ -119,6 +119,7 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 struct PreImage {
     body_answers: expansions::Answers,
     directives: Directives,
+    aliases: Aliases,
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
     /// `slip_digest::Output::nomination_keys` of the pre-image (WP-250).
@@ -507,12 +508,16 @@ fn compare_live(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`; Rule S's accepted findings waived
     // by outcome under `declared_site`.
-    let matched = cleared_nominations(
+    let mut matched = cleared_nominations(
         &comparison.findings,
         &pre_image.directives,
         &post.directives,
         &post.nomination_witnesses,
     );
+    let aliases = cleared_aliases(&comparison.findings, &pre_image.aliases, &post.aliases);
+    let clear_aliases = aliases.len() as u64;
+    matched.clear.extend(aliases);
+    matched.clear.sort_unstable_by_key(|n| n.removed);
     if matched.moved_parent != 0 {
         post.counters.push(Counter {
             name: "verify.findings.nomination_excluded.moved_parent".into(),
@@ -571,6 +576,7 @@ fn compare_live(
             |key| post.nomination_witnesses.binary_search_by(|(k, _)| k.cmp(&key)).is_ok(),
         ),
         &post.nomination_witnesses,
+        clear_aliases,
     ));
     drop(pre_image);
     let mut one_sided = std::mem::take(&mut comparison.one_sided_derived);
@@ -1701,6 +1707,7 @@ fn pre_image(
                         string_qualified,
                         sites,
                         directives: out.directives,
+                        aliases: out.aliases,
                     };
                     (image, comparison, side)
                 })
@@ -1722,6 +1729,7 @@ fn pre_image(
 /// What the post shard is made of, gathered along the steps.
 struct Post {
     directives: Directives,
+    aliases: Aliases,
     /// The walk's counters of step 1.
     counters: Vec<Counter>,
     /// Step 1's `digests`, with the unit lists of detail `differing`.
@@ -1826,6 +1834,7 @@ struct Post {
 }
 
 type Directives = BTreeMap<Digest, Option<Vec<slip_digest::DirectiveOccurrence>>>;
+type Aliases = BTreeMap<Digest, Option<Vec<slip_digest::AliasOccurrence>>>;
 
 #[derive(Default)]
 struct MatchedNominations {
@@ -1886,6 +1895,28 @@ fn cleared_nominations(
     result
 }
 
+/// The changed namespace aliases whose target is the source's with the rule
+/// applied back to it (`spec/verify.md` §4 step 5 R1): every occurrence reads as
+/// the source's one digest. What a name written through the alias finds is
+/// compared in the unit that writes it.
+fn cleared_aliases(findings: &[Finding], pre: &Aliases, post: &Aliases) -> Vec<ClearedNomination> {
+    let clear = |f: &Finding| {
+        let key = f.key?;
+        let (before, after) = (pre.get(&key)?.as_ref()?, post.get(&key)?.as_ref()?);
+        let digest = f.pre?;
+        if !before.iter().chain(after).all(|a| a.whole == digest) {
+            return None;
+        }
+        let mut files: Vec<_> = before.iter().map(|a| &a.site.file).collect();
+        files.sort_unstable();
+        let mut sites: Vec<_> = after.iter().map(|a| a.site.clone()).collect();
+        sites.sort_unstable();
+        let same = files.into_iter().eq(sites.iter().map(|s| &s.file));
+        same.then_some(ClearedNomination { removed: key, added: key, sites })
+    };
+    findings.iter().filter(|f| f.kind == FindingKind::Changed).filter_map(clear).collect()
+}
+
 /// The counters of WP-255 (`spec/verify.md` §7.2).
 /// The dropped nominations `dropped` (`outcome::dropped_directives`: each
 /// post-image directive key with the findings it stands for), counted by
@@ -1894,14 +1925,19 @@ fn cleared_nominations(
 /// `nominations_witnessed` for one with witnesses, and
 /// `nomination_gap.<reason>` per reason of an inexact answer. A key the walk
 /// did not answer (its reading is whole) is neither. Each only when not 0.
+/// The cleared `aliases` ([`cleared_aliases`]) are clear, one finding each.
 fn nomination_witness_counters(
     dropped: &[(Digest, u64)],
     answers: &[(Digest, NominationWitnesses)],
+    aliases: u64,
 ) -> Vec<Counter> {
     use slip_verify::run::{
         NOMINATION_GAP_COUNTER_PREFIX, NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_WITNESSED_COUNTER,
     };
     let mut by_name: BTreeMap<String, u64> = BTreeMap::new();
+    if aliases > 0 {
+        by_name.insert(NOMINATIONS_CLEAR_COUNTER.to_owned(), aliases);
+    }
     for &(key, findings) in dropped {
         let Ok(at) = answers.binary_search_by(|(k, _)| k.cmp(&key)) else { continue };
         match &answers[at].1 {
@@ -2057,6 +2093,7 @@ impl Post {
             nominations,
             nomination_witnesses,
             directives: output.directives,
+            aliases: output.aliases,
             nominees,
             outcome: None,
             one_sided_derived: None,
@@ -2086,6 +2123,7 @@ impl Post {
     fn finish(self, shard: &mut Shard, v: Verdict) -> Shard {
         let Post {
             directives: _,
+            aliases: _,
             mut counters,
             mut digests,
             rule_use,
@@ -4218,7 +4256,7 @@ mod tests {
         ];
         // A removed and added pair counts both findings; key 4 has no answer.
         let dropped = [(1u8, 2), (1, 1), (2, 2), (3, 1), (4, 2)].map(|(n, f)| (Digest([n; 32]), f));
-        let got: Vec<(String, u64)> = nomination_witness_counters(&dropped, &answers)
+        let got: Vec<(String, u64)> = nomination_witness_counters(&dropped, &answers, 0)
             .into_iter()
             .map(|c| (c.name, c.value))
             .collect();
@@ -4231,6 +4269,13 @@ mod tests {
                 ("verify.findings.nominations_witnessed".to_owned(), 2),
             ]
         );
+        // The aliases that the comparison accepted count as clear, one finding each.
+        let clear = |dropped, aliases| {
+            let got = nomination_witness_counters(dropped, &answers, aliases);
+            let row = got.iter().find(|c| c.name == "verify.findings.nominations_clear");
+            row.map(|c| c.value)
+        };
+        assert_eq!((clear(&dropped, 2), clear(&[], 2), clear(&[], 0)), (Some(5), Some(2), None));
     }
 
     // ---------------------------------------------------------------------

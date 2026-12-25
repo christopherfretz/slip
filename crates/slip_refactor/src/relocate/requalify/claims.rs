@@ -2874,6 +2874,9 @@ fn kept_rooted_pins(
 /// a function or variable declares nothing, so its names are the namespace's), a
 /// found declaration when the name is a namespace's (`legacy` in `legacy::f`).
 /// [`movers`] never makes either a pin.
+///
+/// The target of an alias at the movers' view names no unit: its pins are the units
+/// that hold the alias there (U3), so refuting the target turns the alias back.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -2881,6 +2884,9 @@ fn holder_and_found(
     id: WrittenRefId,
     rooted: bool,
 ) -> Pins {
+    if let Some(subjects) = classifier.alias_subjects(id) {
+        return Pins { paired_fallback: subjects.to_vec(), ..Pins::default() };
+    }
     let r = ast.written_refs.get(id);
     let mut units: Vec<DeclId> = classifier
         .found(id, r)

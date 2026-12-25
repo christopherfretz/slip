@@ -1095,6 +1095,20 @@ impl Walk<'_> {
         out
     }
 
+    /// The key an alias of `ns` is read back with: the owned view's, which
+    /// has the rules applied, else its one key. In a namespace that a
+    /// dependency also opens, `ns`'s own key is the dependency's.
+    pub(crate) fn ns_alias_key(&mut self, ns: DeclId) -> Option<Digest> {
+        if !self.ns_rules() {
+            return match self.key(ns) {
+                KeyRes::Key { id, cause: None, .. } => Some(id),
+                KeyRes::Key { .. } | KeyRes::None(_) => None,
+            };
+        }
+        let keys = self.ns_view_keys(ns);
+        keys.iter().find(|(owned, _)| *owned).or(keys.first()).map(|&(_, k)| k)
+    }
+
     /// The single key R1 writes for `ns` named to find `found`, or `None`
     /// when it writes `Ref::views` or cannot form it (A5: an obligation at
     /// an R1 site holds only with that key; `spelling.rs`).
@@ -1390,16 +1404,7 @@ fn directive_occurrence(
         return None;
     }
     w.directive_scope(d)?;
-    let pos = w.sm.line_col(w.sm.expansion_loc(w.ast.decls.get(d).loc()))?;
-    let file = (w.subject_path)(pos.file);
-    if file.is_empty() || pos.line == 0 || pos.col == 0 {
-        return None;
-    }
-    let site = slip_model::verdict::DirectiveSite {
-        file,
-        line: u64::from(pos.line),
-        column: u64::from(pos.col),
-    };
+    let site = nomination_site(w, d)?;
     let (whole, moved_parent) = if w.ns_refs.part.contains_key(&d) {
         let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
         // A rule can map a *different* namespace to the old key. Only
@@ -1418,6 +1423,73 @@ fn directive_occurrence(
         (u.key, false)
     };
     Some(crate::DirectiveOccurrence { whole, moved_parent, site })
+}
+
+fn nomination_site(w: &Walk<'_>, d: DeclId) -> Option<slip_model::verdict::DirectiveSite> {
+    let pos = w.sm.line_col(w.sm.expansion_loc(w.ast.decls.get(d).loc()))?;
+    let file = (w.subject_path)(pos.file);
+    if file.is_empty() || pos.line == 0 || pos.col == 0 {
+        return None;
+    }
+    Some(slip_model::verdict::DirectiveSite {
+        file,
+        line: u64::from(pos.line),
+        column: u64::from(pos.col),
+    })
+}
+
+/// `Output::aliases`: every occurrence of a written namespace-scope alias,
+/// with the digest its unit has when its target is read whole under the
+/// target's own key, so with the rule applied back to it.
+pub(crate) fn aliases(
+    w: &mut Walk<'_>,
+    written: &[crate::units::Written],
+) -> BTreeMap<Digest, Option<Vec<crate::AliasOccurrence>>> {
+    let mut out = BTreeMap::new();
+    for u in written.iter().filter(|u| u.kind == KeyKind::NamespaceAlias) {
+        let list = out.entry(u.key).or_insert_with(|| Some(Vec::new()));
+        if let Some(items) = list {
+            if let Some(occurrence) = alias_occurrence(w, u) {
+                items.push(occurrence);
+            } else {
+                *list = None;
+            }
+        }
+    }
+    out
+}
+
+fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate::AliasOccurrence> {
+    let d = u.entity?;
+    if u.cause().is_some()
+        || u.class != GroupClass::Declared
+        || w.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+    {
+        return None;
+    }
+    w.directive_scope(d)?;
+    let site = nomination_site(w, d)?;
+    let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
+    let id = w.ns_alias_key(ns)?;
+    // What `ns` had of the owned part is all in namespaces that the alias does not name:
+    // it named what stays, and nothing has arrived, so the alias keeps its finding.
+    if w.ns_rules() {
+        let holders = w.ns_by_key().map.get(&id).cloned().unwrap_or_default();
+        if !holders.contains(&ns) && holders.iter().any(|&n| w.ns_holds_res(n, true).0) {
+            return Some(crate::AliasOccurrence { whole: u.digest, site });
+        }
+    }
+    // A reading can be whole for the part of a dependency that opens `ns` too, so
+    // the mapped one is asked for also there. This accepts an alias that nothing uses
+    // at `--to` although what it named stays, where another mover is there: no value
+    // differs. Each use of such an alias is compared, and refused, where it is written.
+    let mapped = !matches!(w.key(ns), KeyRes::Key { id: own, .. } if own == id);
+    let whole = if mapped || w.ns_refs.part.contains_key(&d) {
+        whole_unit(w, u, d, u.read?, id)?.1
+    } else {
+        u.digest
+    };
+    Some(crate::AliasOccurrence { whole, site })
 }
 
 /// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace

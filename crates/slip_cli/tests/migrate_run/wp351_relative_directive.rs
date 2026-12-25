@@ -424,13 +424,13 @@ fn wp351_relative_target_spelled_by_a_macro_is_kept() {
 /// A target that ends in a namespace alias (`using namespace ls;`, `ls` naming
 /// `legacy::sys`) is not written from the root: its terminal does not find the
 /// nominee itself, so spelling it toward the nominee's holder would name the
-/// alias there. It is kept as written (WP-343's behaviour). WP-255: the alias
-/// `ls` then names only the stayers' part of the split `legacy::sys`, a
-/// difference on a nomination no witness clears (`revisit7/s3`): the gate
-/// rejects the reader and freezes it, so the image has no edit.
+/// alias there. It is kept as written (WP-343's behaviour). The alias `ls`
+/// then names only the stayers' part of the split `legacy::sys`, which
+/// `verify.md` §4 step 5 R1 accepts, and each use that moves is written in
+/// full. The program returns 33 before and after with GCC 13 and Clang 19.
 #[test]
-fn wp351_relative_target_through_an_alias_is_rejected_by_the_gate() {
-    let (patch, _report, summary) = wp343_run_edited(
+fn wp351_relative_target_through_an_alias_is_kept() {
+    let (patch, _report) = wp343_run(
         "alias",
         &[
             ("dep/keep.h", DEP),
@@ -445,15 +445,11 @@ fn wp351_relative_target_through_an_alias_is_rejected_by_the_gate() {
             ),
         ],
         &["a.cpp"],
-        false,
     );
-    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
-    let gate = get_field(&rounds[0], "publication").expect("round 1's stop was gated");
-    let Some(Value::Array(rejected)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
-    let mains: Vec<_> = rejected.iter().filter_map(|r| get_str(r, "main")).collect();
-    assert!(mains.len() == 1 && mains[0].ends_with("/a.cpp"), "{gate:?}");
-    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
-    assert!(!patch.contains("a.cpp"), "{patch}");
+    assert!(!patch.contains("-namespace ls") && !patch.contains("-using namespace"), "{patch}");
+    let use_ = "+int user() { return ::acme::owned_fn() + dep_anchor() + stays_sys() + \
+                ::acme::sys::moving_sys(); }\n";
+    assert!(patch.contains(use_), "{patch}");
 }
 
 /// Both directives in a header whose second includer sees only the moving part

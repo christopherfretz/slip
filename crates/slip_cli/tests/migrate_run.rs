@@ -474,7 +474,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
 
     // 5. The old WP-328 rejection now compiles with WP-329's certified
-    //    unrooted declarator. Verify still detects the changed alias target.
+    //    unrooted declarator. Verify still detects the directive whose target is
+    //    an alias of the split namespace. The alias alone was the rejected change
+    //    here until it was accepted (`alias_targets.rs`), so the directive was added.
     let lookup = src.join("lookup.h");
     let visibility = dep.join("visibility.h");
     let policy = root.join("policy");
@@ -490,6 +492,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
          Box<int> f();\n\
          }\n\
          namespace route = vfs;\n\
+         namespace app { using namespace route; }\n\
          }\n",
     )
     .unwrap();
@@ -3492,6 +3495,8 @@ mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]
 mod wp609_gate;
 
+#[path = "migrate_run/alias_targets.rs"]
+mod alias_targets;
 #[path = "migrate_run/defaulted_comparison.rs"]
 mod defaulted_comparison;
 #[path = "migrate_run/wp623_unedited.rs"]

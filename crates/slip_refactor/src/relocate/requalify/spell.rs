@@ -739,16 +739,16 @@ pub(super) fn refused_spellings(
     let definition = expected.requirement == Requirement::DefinitionCandidates;
     let anchor = anchor_piece(ask, keys, definition).ok()?;
     let mut spellings = Vec::new();
-    let mut add = |rung, lead, path| {
+    let mut add = |rung, lead, path, anchor| {
         let reason = if definition { PostReason::DefinitionCandidates } else { why };
         let candidate = JudgeSpelling {
-            spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
+            spelling: Spelled::Replace(spelled(lead, path, anchor, 3)),
             check: SpellingCheck::Post { expected, reason },
         };
         spellings.push((rung, checked(ask, candidate)));
     };
     if let Ok((lead, path)) = reroot(ask, global) {
-        add(JudgeRung::Reroot, lead, path);
+        add(JudgeRung::Reroot, lead, path, anchor.clone());
     }
     if let Some((side, view)) = target
         && let Ok(image) = image_path(ask, side, view)
@@ -756,12 +756,16 @@ pub(super) fn refused_spellings(
         // The rooted form of a tag's head is its full form ([`unrooted_head`]).
         let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
-            if let Ok((lead, path)) = image_spelling(ask, form, false, &image.components) {
-                add(form.rung(), lead, path);
+            if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
+                let mut anchor = anchor.clone();
+                if names_nominee(ask) && take_nominee(&mut path, &mut anchor).is_err() {
+                    continue;
+                }
+                add(form.rung(), lead, path, anchor);
             }
         }
     } else if let Ok((lead, path)) = reroot(ask, true) {
-        add(JudgeRung::Rooted, lead, path);
+        add(JudgeRung::Rooted, lead, path, anchor);
     }
     super::judge::Offer::from_edit(spellings, expected)
 }
@@ -1071,7 +1075,7 @@ fn pieces_of(
     }
     let definition =
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
-    let anchor = anchor_piece(ask, keys, definition.is_some())?;
+    let mut anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     if ask.anchor == ask.terminal
         && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
@@ -1128,8 +1132,11 @@ fn pieces_of(
                 }
                 (Ok(()), _) => None,
             };
-            let (lead, path) =
+            let (lead, mut path) =
                 image_spelling(ask, form, !unqualified && !global, &image.components)?;
+            if names_nominee(ask) {
+                take_nominee(&mut path, &mut anchor)?;
+            }
             (lead, path, post)
         }
     };
@@ -1199,6 +1206,26 @@ fn new_root_spelling(
     })
 }
 
+/// Whether the ask's view is the namespace its anchor names, not the one that holds
+/// it: the target of a namespace alias, whose nominee can be the root itself.
+fn names_nominee(ask: &Ask<'_>) -> bool {
+    ask.anchor == ask.terminal
+        && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
+}
+
+/// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last
+/// component is the anchor's name, which a renamed root changes.
+fn take_nominee(path: &mut Vec<Vec<u8>>, anchor: &mut AnchorPiece) -> Result<(), R> {
+    let name = path.pop().ok_or(R::RerootEmptySpelling)?;
+    let (Piece::Identifier { text, .. } | Piece::Spelled { text, .. }) = &anchor.piece else {
+        return Err(R::AnchorUnnamed);
+    };
+    if *text != name {
+        anchor.piece = Piece::Identifier { text: name, key: None };
+    }
+    Ok(())
+}
+
 fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
@@ -1217,7 +1244,9 @@ fn image_spelling(
     let ast = ask.unit.ast();
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
-    if components[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
+    // The anchor writes the last component of a nominee's own path.
+    let prefix = components.len() - usize::from(names_nominee(ask));
+    if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
     Ok((lead, names.into_iter().skip(dropped).collect()))

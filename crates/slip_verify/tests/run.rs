@@ -2739,6 +2739,52 @@ fn wp492_tier_preserves_uncapped_sites_and_checks_the_shard() {
     assert_eq!(r.to_json().get("verified_by_outcome").unwrap().as_array().unwrap().len(), 101);
 }
 
+/// An alias in the section accounts for one `changed` finding, also in a run that compares
+/// whole entities, where no other change can be waived.
+#[test]
+fn a_cleared_alias_accounts_for_one_change_of_the_shard() {
+    use slip_model::verdict::{ByOutcome, ClearedNomination, DirectiveSite, Waived};
+    use slip_verify::run::{NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_COUNTER};
+    let mut s = mismatch(1, vec![finding(FindingKind::Changed, 9, "a.h", "")]);
+    s.by_outcome = Some(ByOutcome {
+        keys: 1,
+        waived: vec![Waived {
+            cause: "nomination/clear".into(),
+            kind: "namespace_alias".into(),
+            keys: 1,
+        }],
+        templates: vec![],
+        templates_more: 0,
+        nominations: vec![ClearedNomination {
+            removed: key(9),
+            added: key(9),
+            sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 7, column: 3 }],
+        }],
+    });
+    for name in [NOMINATIONS_COUNTER, NOMINATIONS_CLEAR_COUNTER, "verify.outcome.waived"] {
+        s.counters.push(Counter { name: name.into(), value: 1 });
+    }
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(state(Some(&s), MAP_OK), State::Mismatch);
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&s.observer, b"a.cpp", Some(&s), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), [s.observer]);
+
+    let with = |name: &str, value| {
+        let mut bad = s.clone();
+        bad.counters.retain(|c| c.name != name);
+        bad.counters.push(Counter { name: name.into(), value });
+        bad.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        state(Some(&bad), MAP_OK)
+    };
+    assert_eq!(with(NOMINATIONS_CLEAR_COUNTER, 2), State::Failed);
+    // The change of another unit is not the alias's.
+    assert_eq!(with("verify.findings.changed", 2), State::Failed);
+    let mut bad = s.clone();
+    bad.verdict.as_mut().unwrap().findings[0].key = Some(key(10));
+    assert_eq!(state(Some(&bad), MAP_OK), State::Failed);
+}
+
 #[test]
 fn wp486_a_declared_indeterminacy_needs_its_own_waiver_count() {
     let mut s = tier_shard(1, 1, true);
