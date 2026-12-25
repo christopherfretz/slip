@@ -368,8 +368,15 @@ fn chain(length: usize, second: bool) -> (Vec<(String, String)>, String, String)
 }
 
 /// How a run of [`chain`] with `budget` judgments ends, and how many it took.
-/// `other` moves in what is published, whatever stays.
 fn run_chain(length: usize, second: bool, budget: u64, standard: &str) -> (String, u64) {
+    let summary = summary_of_chain(length, second, budget, standard);
+    let stop = get_str(&summary, "stop_reason").unwrap();
+    (stop.into(), get_u64(&summary, "judge_rounds").unwrap())
+}
+
+/// `other` moves in what is published, whatever stays. The text says that the
+/// trial took a judgment if the budget was too small after it.
+fn summary_of_chain(length: usize, second: bool, budget: u64, standard: &str) -> Value {
     let (files, policy, main) = chain(length, second);
     let files: Vec<_> = files.iter().map(|(path, text)| (&**path, &**text)).collect();
     let tag = format!("original-text-chain-{length}-{second}-{budget}-{standard}");
@@ -380,14 +387,43 @@ fn run_chain(length: usize, second: bool, budget: u64, standard: &str) -> (Strin
     let sources = if second { 2 } else { 1 };
     let value = (3 + sources * (7 + 50 * (length - 1))) % 100;
     same_value(standard, &root, &summary, value.try_into().unwrap());
-    let stop = get_str(&summary, "stop_reason").unwrap().to_string();
+    let stop = get_str(&summary, "stop_reason").unwrap();
     let read = |name| fs::read_to_string(root.join(name)).unwrap_or_default();
     let moved = read("final.patch").contains("namespace acme { inline int other");
     assert_eq!(moved, stop == "refusal_free", "{tag}");
     let took = "1 judgment(s) of the budget went to trials of original texts: \
                 a larger --judge-rounds may publish\n";
-    assert_eq!(read("stdout").contains(took), stop == "budget_exhausted", "{tag}");
-    (stop, get_u64(&summary, "judge_rounds").unwrap())
+    let spent = stop == "budget_exhausted" && budget > 1;
+    assert_eq!(read("stdout").contains(took), spent, "{tag}");
+    summary
+}
+
+/// What the trial costs, in one program. The first search takes one judgment
+/// for its answer and one for the trial. With just these two the trial is not
+/// made, and the second one is for the plan with the stay. With one the run
+/// ends with the first answer. The summary has the trial in its own search.
+#[test]
+fn the_trial_is_a_judgment_of_the_first_search_if_one_more_is_left() {
+    for standard in &STANDARDS[1..] {
+        let ends: [(u64, &str, &[[u64; 2]], [u64; 2]); 4] = [
+            (40, "refusal_free", &[[2, 1], [1, 0]], [1, 0]),
+            (3, "refusal_free", &[[2, 1]], [1, 0]),
+            (2, "refusal_free", &[[1, 0]], [1, 0]),
+            (1, "budget_exhausted", &[], [1, 0]),
+        ];
+        for (budget, stop, stays, last) in ends {
+            let summary = summary_of_chain(1, false, budget, standard);
+            let control = report(&summary).get("judged_control").unwrap();
+            let judged = |search: &Value| {
+                ["judgments", "original_text_judgments"].map(|name| get_u64(search, name).unwrap())
+            };
+            let searches: Vec<_> = rows(control, "stays").iter().map(judged).collect();
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard} {budget}");
+            assert_eq!((&searches[..], judged(control)), (stays, last), "{standard} {budget}");
+            let all = stays.iter().chain([&last]).map(|search| search[0]).sum();
+            assert_eq!(get_u64(&summary, "judge_rounds"), Some(all), "{standard} {budget}");
+        }
+    }
 }
 
 /// Each link costs two judgments, since it breaks only when the one before it
@@ -435,4 +471,19 @@ fn limit_a_tight_budget_ends_a_chain_after_the_trial_of_the_original_texts() {
             assert_eq!(end, (stop.into(), judgments), "{standard} {second} {budget}");
         }
     }
+}
+
+/// The same limit at the default budget of 40. Without the trial, 40 judgments
+/// are just enough for this chain.
+#[test]
+#[ignore = "20 links with 40 judgments: 73 s of CPU time for one run at one standard"]
+fn limit_the_default_budget_ends_a_chain_of_twenty() {
+    assert_eq!(run_chain(20, false, 40, "c++23"), ("budget_exhausted".into(), 40));
+}
+
+/// As above, with a second reader for each link.
+#[test]
+#[ignore = "19 links with 40 judgments: 142 s of CPU time for one run at one standard"]
+fn limit_the_default_budget_ends_a_chain_of_nineteen_with_a_second_reader() {
+    assert_eq!(run_chain(19, true, 40, "c++23"), ("budget_exhausted".into(), 40));
 }

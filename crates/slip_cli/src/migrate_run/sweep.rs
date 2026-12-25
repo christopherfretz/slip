@@ -343,8 +343,6 @@ pub(super) struct Trace {
     erred: BTreeSet<Digest>,
     /// Whether the original texts had their one trial in this run.
     originals_tried: bool,
-    /// The judgments which that trial took from the budget.
-    originals_judged: u64,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     blame: Vec<Value>,

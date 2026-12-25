@@ -214,7 +214,6 @@ impl Engine<'_, '_> {
         audit::start();
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
         let result = protocol::run(self, first, readers, self.budget)?;
-        self.p.trace.originals_judged += result.last_judgments;
         #[cfg(test)]
         result.control.iter().try_for_each(|c| self.audit(c))?;
         Ok(result)
@@ -382,11 +381,12 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let nothing = unchanged && field(control, "stop") == "published";
     let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
-    let originals = control.get("original_text_judgments").and_then(Value::as_u64);
-    if let Some(n @ 1..) = originals.filter(|_| stop == "budget_exhausted") {
+    let took = |v: &Value| v.get("original_text_judgments").and_then(Value::as_u64).unwrap_or(0);
+    let originals = took(control) + rows(control, "stays").iter().map(took).sum::<u64>();
+    if originals > 0 && stop == "budget_exhausted" {
         let _ = writeln!(
             out,
-            "{n} judgment(s) of the budget went to trials of original texts: \
+            "{originals} judgment(s) of the budget went to trials of original texts: \
              a larger --judge-rounds may publish"
         );
     }

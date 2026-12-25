@@ -782,10 +782,11 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
 /// A run that the trial of the original texts left without a judgment says so.
 #[test]
 fn the_text_says_what_the_original_texts_took_from_a_spent_budget() {
-    let printed = |stop: &str, originals: u64| {
+    let printed = |stop: &str, before: u64, last: u64| {
         let ladders = format!(
             r#"{{"judged_control": {{"stop": "{stop}", "judgments": 1,
-                "original_text_judgments": {originals}}}}}"#
+                "original_text_judgments": {last},
+                "stays": [{{"original_text_judgments": {before}}}]}}}}"#
         );
         let mut out = Vec::new();
         text(&mut out, &slip_model::json::parse(ladders.as_bytes()).unwrap(), false);
@@ -794,9 +795,12 @@ fn the_text_says_what_the_original_texts_took_from_a_spent_budget() {
     let spent = "judged control: budget_exhausted, 1 judgment(s)\n";
     let took = "1 judgment(s) of the budget went to trials of original texts: \
                 a larger --judge-rounds may publish\n";
-    assert_eq!(printed("budget_exhausted", 1), format!("{spent}{took}"));
-    assert_eq!(printed("budget_exhausted", 0), spent);
-    assert_eq!(printed("published", 1), "judged control: published, 1 judgment(s)\n");
+    assert_eq!(printed("budget_exhausted", 1, 0), format!("{spent}{took}"));
+    assert_eq!(printed("budget_exhausted", 0, 1), format!("{spent}{took}"));
+    let three = took.replacen('1', "3", 1);
+    assert_eq!(printed("budget_exhausted", 1, 2), format!("{spent}{three}"));
+    assert_eq!(printed("budget_exhausted", 0, 0), spent);
+    assert_eq!(printed("published", 1, 0), "judged control: published, 1 judgment(s)\n");
 }
 
 /// The readers are in the summary by their ids. In the text they are by path:

@@ -287,10 +287,13 @@ pub(super) fn gccs() -> impl Iterator<Item = Command> {
     gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
 
-/// What the search before the first stay spent. A run with this budget ends
-/// with that search's answer, and no unit can stay.
+/// What the search before the first stay spent, without the trial of the
+/// original texts: that one is made only if a judgment is left after it. A run
+/// with this budget ends with that search's answer, and no unit can stay.
 pub(super) fn first_search(summary: &Value) -> u64 {
-    get_u64(&rows(control(summary), "stays")[0], "judgments").unwrap()
+    let stay = &rows(control(summary), "stays")[0];
+    let count = |field| get_u64(stay, field).unwrap();
+    count("judgments") - count("original_text_judgments")
 }
 
 fn run(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], policy: &str) -> Run {

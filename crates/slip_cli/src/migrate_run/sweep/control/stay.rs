@@ -99,6 +99,7 @@ impl Projection {
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),
+            ("original_text_judgments", json_u64(result.last_judgments)),
             ("units", rows),
             ("files", files),
             ("unpublished", why),
@@ -107,14 +108,11 @@ impl Projection {
         Some(round)
     }
 
-    /// The report of the units that stayed, of those that could not, and of
-    /// what the trial before the stays took.
+    /// The report of the units that stayed, and of those that could not.
     pub(super) fn stayed(&mut self) -> impl Iterator<Item = (String, Value)> + use<> {
         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
-        let originals = json_u64(self.trace.originals_judged);
-        let always = [("stays".into(), stays), ("original_text_judgments".into(), originals)];
-        always.into_iter().chain(refused)
+        [("stays".into(), stays)].into_iter().chain(refused)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file
