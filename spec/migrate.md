@@ -45,8 +45,9 @@ LLVM corpus targets that provide a whole slice declare the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
-The premise changes verify's comparison and its outcome tier. Raw facts,
-the fold, the stay set and the edits use the same rules.
+The premise changes verify's comparison and its outcome tier, and one rule of
+the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
+other rule of the fold and the edits are the same in both worlds.
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -974,13 +975,15 @@ that reference its blob.
 
 #### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-One row accompanies a kind 2 row with declared-only entities. Its key
-lists are strictly ascending, disjoint, and refer to declarations in
-that kind 2 row. Both may be empty.
+One row accompanies a kind 2 row with declared-only entities. Its lists
+are strictly ascending by key and may be empty. `used` and `unknown` are
+disjoint and refer to declarations in that kind 2 row. `class_allocation`
+(WP-780) holds keys of `used`.
 
 ```
-OdrUsesFact := used:    list<OdrUsed>
-               unknown: list<digest>
+OdrUsesFact := used:             list<OdrUsed>
+               unknown:          list<digest>
+               class_allocation: list<digest>
 OdrUsed     := key:     digest
                name:    str
 ```
@@ -988,6 +991,13 @@ OdrUsed     := key:     digest
 Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
 `Used` includes implicit uses. Its display name is used in the T2 report.
 `Unknown` supplies conservative evidence.
+
+A key is in `class_allocation` if the evidence of every declaration with that
+key in the observer is `Used` with the one kind `ClassAllocation`: the
+definition of a constructor or destructor uses the class's allocation or
+deallocation function, and nothing else does. A row written before WP-780
+ends before this list and does not decode (`Truncated`), and a reader from
+before finds bytes after its end (`Malformed`). Neither is read as the other.
 A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
 declarations continue to use Kiln's emission verdict and take the
 conservative arm when the vtable is emitted elsewhere.
@@ -1898,6 +1908,10 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
+   In a closed world that holds, a declared-only member whose key is in
+   `class_allocation` in every observer that records it as `Used`, and is
+   `Unknown` in none, does not hold its class
+   (`spec/landed/migrate/WP-780.md`).
    Old declaration rows retain their legacy rule when kind 37 is absent.
    The T2 report lists entities with positive ODR-use evidence and no
    observed definition.
