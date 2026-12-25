@@ -5,6 +5,7 @@ use super::*;
 use slip_model::edits::Side;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Piece;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum SiteId {
@@ -221,6 +222,10 @@ pub(crate) struct Ledger {
     pub previous: Option<Baseline>,
     pub best: Option<Baseline>,
     pub would_skip: BTreeMap<u64, u64>,
+    /// Each edit that was still refuted at its own place when a search of this
+    /// run had nothing else to propose, by place and text. The judged control
+    /// writes it in no later plan. No directive is among them.
+    pub refuted_edits: BTreeSet<(SiteId, WriteId)>,
 }
 
 impl Ledger {
@@ -301,6 +306,51 @@ impl Ledger {
 }
 
 impl Projection {
+    /// Take the edits off the ladders that a judgment of an earlier plan
+    /// refuted. Says whether the plan's own image had one of them.
+    pub(super) fn withhold_refuted(&mut self) -> bool {
+        let refuted = &self.trace.ledger.refuted_edits;
+        let mut known = BTreeMap::<Site, Vec<Rung>>::new();
+        for (at, l) in &self.ladders.sites {
+            for (_, rung) in l.rungs() {
+                if refuted.contains(&(SiteId::new(&self.ladders, at, rung), rung.into())) {
+                    known.entry(at.clone()).or_default().push(rung.clone());
+                }
+            }
+        }
+        // THROWAWAY: each use of the memory, by plan, place and text.
+        let text = |rung: &Rung| match rung {
+            Rung::Base => Value::Null,
+            Rung::Write { pieces, .. } => {
+                let text = pieces.iter().map(|piece| match piece {
+                    Piece::Literal(text)
+                    | Piece::Spelled { text, .. }
+                    | Piece::Identifier { text, .. }
+                    | Piece::Dependent { text, .. } => text.as_slice(),
+                    Piece::Copy(_) => b"<source>",
+                });
+                Value::Str(String::from_utf8_lossy(&text.collect::<Vec<_>>().concat()).into_owned())
+            }
+        };
+        self.trace.memory_plans += 1;
+        let mut any = false;
+        for (at, rungs) in &known {
+            let planned = text(self.ladders.sites[at].chosen());
+            let first = self.ladders.withhold(at, |r| rungs.contains(r));
+            any |= first;
+            let now = text(self.ladders.sites[at].chosen());
+            self.trace.withheld.push(json_obj(vec![
+                ("plan", json_u64(self.trace.memory_plans)),
+                ("place", blame::location(at)),
+                ("refuted", Value::Array(rungs.iter().map(text).collect())),
+                ("planned", planned),
+                ("instead", now),
+                ("changed_the_first_image", Value::Bool(first)),
+            ]));
+        }
+        any
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_judgment(
         &mut self,

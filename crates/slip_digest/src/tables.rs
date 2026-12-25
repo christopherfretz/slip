@@ -6522,6 +6522,41 @@ pub(crate) mod odr_uses {
     ];
 }
 
+/// `kiln_ast::lexical_lists::LexicalLists`.
+pub(crate) mod lexical_lists {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("owners", Decision::Out),
+        ("members", Decision::Out),
+        ("stmt_tags", Decision::Out),
+        ("restored", Decision::Out),
+        ("reopened", Decision::Out),
+        ("text", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::lexical_lists::PlacedMember`.
+pub(crate) mod placed_member {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("owner", Decision::Out),
+        ("tag", Decision::Out),
+        ("after", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::lexical_lists::Restored`.
+pub(crate) mod restored {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("decls", Decision::Out),
+        ("stmts", Decision::Out),
+    ];
+}
+
 // Obligation 3: the schema hash of every pinned type, per instantiation.
 macro_rules! pin {
     ($t:ty, $h:expr) => {
@@ -6851,3 +6886,6 @@ pin!(kiln::ast::odr_uses::OdrWitness, 0x0148_06a4_62c4_e626);
 // `kiln_ast::odr_uses::PatternRec` (schema): in `tests/tables/pins.txt`.
 // `kiln_ast::odr_uses::DmiMark` (schema): in `tests/tables/pins.txt`.
 pin!(kiln::ast::odr_uses::OdrUses, 0xd031_b1d2_d74a_3069);
+pin!(kiln::ast::lexical_lists::LexicalLists, 0x9a2a_e328_cfc9_8fad);
+// `kiln_ast::lexical_lists::PlacedMember` (schema): in `tests/tables/pins.txt`.
+// `kiln_ast::lexical_lists::Restored` (schema): in `tests/tables/pins.txt`.

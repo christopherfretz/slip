@@ -626,6 +626,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         ));
     }
     check_invariant_counters(side, errors, &output)?;
+    check_bodies(dir, side, &output)?;
     check_every_cause(dir, side, &output)?;
     let units = index(&output);
     if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
@@ -651,6 +652,59 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         }
     }
     Ok(Digested { output, work, units, errors, diagnostics })
+}
+
+/// The fixtures where `digest.bodies.unheld` or `digest.bodies.twice` is not
+/// 0 (`spec/digest.md` §2.2, §13), each with both numbers for each side: a
+/// shape the spec names there. Every other fixture has 0 and 0. A number may
+/// go down with its cause, and must not go up unseen.
+const BODIES: &[(&str, Side, (u64, u64))] = &[
+    // Expansion statements of an instantiated template.
+    ("differ/ExpansionData/expansions", Side::A, (0, 1)),
+    ("differ/ExpansionData/expansions", Side::B, (0, 1)),
+    ("differ/ExprNode/CXXExpansionSelectExpr.a", Side::B, (0, 1)),
+    ("differ/StmtNode/CXXExpansionStmt.aux-expanded", Side::B, (0, 1)),
+    ("rules/inert/expansion-local-class", Side::A, (0, 1)),
+    ("rules/inert/expansion-local-class", Side::B, (0, 1)),
+    // An expansion statement in another one, in no template.
+    ("differ/_/backref-destructuring-after", Side::A, (0, 2)),
+    ("differ/_/backref-destructuring-after", Side::B, (0, 2)),
+    ("differ/_/backref-destructuring-inside", Side::A, (0, 2)),
+    ("differ/_/backref-destructuring-inside", Side::B, (0, 2)),
+    // The variables of a tuple-like structured binding at namespace scope.
+    ("differ/ColdDeclData/binding_var", Side::B, (0, 1)),
+    ("differ/_/key-tuple-bindings-one-namespace", Side::A, (0, 2)),
+    ("differ/_/key-tuple-bindings-one-namespace", Side::B, (0, 4)),
+    ("differ/_/key-tuple-bindings-two-namespaces", Side::A, (0, 2)),
+    ("differ/_/key-tuple-bindings-two-namespaces", Side::B, (0, 4)),
+    ("emitted/_/structured-binding-holder", Side::A, (0, 1)),
+    ("emitted/_/structured-binding-holder", Side::B, (0, 1)),
+    // The `__end` of an expansion statement over a range.
+    ("differ/_/expansion-prelude-adl", Side::A, (1, 0)),
+    ("differ/_/expansion-prelude-adl", Side::B, (1, 0)),
+    // Lambdas in a signature whose substitution failed. The front end keeps
+    // their bodies, and the attempt is no entity.
+    ("differ/_/subst-failed-closure-default-arg", Side::A, (4, 0)),
+    ("differ/_/subst-failed-closure-gnu-used", Side::A, (1, 0)),
+    ("differ/_/subst-failed-closure-in-signature", Side::A, (2, 0)),
+    // A local class in a statement expression in an array bound.
+    ("indeterminate/_/operands-unwalked-local-statement-expression", Side::A, (1, 0)),
+    ("indeterminate/_/operands-unwalked-local-statement-expression", Side::B, (1, 0)),
+];
+
+/// `digest.bodies.unheld` and `digest.bodies.twice` are what [`BODIES`] says.
+fn check_bodies(dir: &Path, side: Side, output: &Output) -> Result<(), String> {
+    let value = |name: &str| output.counters.iter().find(|c| c.name == name).map(|c| c.value);
+    let got = (value("digest.bodies.unheld"), value("digest.bodies.twice"));
+    let dir = rel(dir);
+    let row = BODIES.iter().find(|(d, s, _)| *d == dir && *s == side);
+    let (unheld, twice) = row.map_or((0, 0), |r| r.2);
+    if got != (Some(unheld), Some(twice)) {
+        return Err(format!(
+            "side {side:?}: digest.bodies.unheld and .twice are {got:?}, not {unheld} and {twice}"
+        ));
+    }
+    Ok(())
 }
 
 fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<(), String> {

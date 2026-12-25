@@ -348,8 +348,14 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
+    /// Whether the original texts had their one trial in this run.
+    originals_tried: bool,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
+    /// THROWAWAY: where the memory of refuted edits was used, and in how many
+    /// plans it was asked.
+    withheld: Vec<Value>,
+    memory_plans: u64,
     /// The movers that stay since their opening was not written, for each plan.
     unwritten: Vec<Value>,
     unwritten_off: bool,
@@ -1277,6 +1283,8 @@ impl Projection {
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("unwritten_openings", self.trace.unwritten()),
+            ("withheld_edits", Value::Array(self.trace.withheld.clone())),
+            ("remembered_edits", json_u64(self.trace.ledger.refuted_edits.len() as u64)),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),

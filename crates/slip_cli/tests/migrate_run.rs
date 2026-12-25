@@ -3251,6 +3251,9 @@ mod refused_openings_shared;
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
+#[path = "migrate_run/original_text.rs"]
+mod original_text;
+
 #[path = "migrate_run/pair_presence.rs"]
 mod pair_presence;
 
@@ -3437,6 +3440,8 @@ mod wp630_kiln_pin;
 mod wp630_known_base;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
+#[path = "migrate_run/wp734_block_class.rs"]
+mod wp734_block_class;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
@@ -3444,6 +3449,8 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/friend_first.rs"]
+mod friend_first;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 #[path = "migrate_run/wp631_friend.rs"]
@@ -3482,12 +3489,24 @@ mod wp636_rejected_readers;
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 
+#[path = "migrate_run/derived_rows.rs"]
+mod derived_rows;
+#[path = "migrate_run/wp609_gate.rs"]
+mod wp609_gate;
+
+#[path = "migrate_run/defaulted_comparison.rs"]
+mod defaulted_comparison;
+#[path = "migrate_run/wp623_unedited.rs"]
+mod wp623_unedited;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
+#[path = "migrate_run/header_included_twice.rs"]
+mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
@@ -3706,7 +3725,14 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/trait_builtin_constrained.rs"]
+mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+
+#[path = "migrate_run/failed_lookup.rs"]
+mod failed_lookup;
+#[path = "common/failed_lookup.rs"]
+mod failed_lookup_programs;

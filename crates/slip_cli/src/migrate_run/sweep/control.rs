@@ -182,7 +182,22 @@ impl protocol::Driver for Engine<'_, '_> {
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        self.next_units(&c.judgment.evidence, ledger, false)
+    }
+
+    /// The original text of a site whose entity moves. It is right where the
+    /// same bytes mean something else in another inclusion.
+    fn last_resort(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+        c.judgment.evidence.frame.restore(self.p);
+        self.p.remember_refuted(self.context.table, &c.judgment.evidence.failures);
+        if self.p.trace.originals_tried {
+            return Ok(Vec::new());
+        }
+        let units = self.next_units(&c.judgment.evidence, ledger, true)?;
+        let image = self.project(c, &units)?;
+        let units = last_trial(units, image.as_ref());
+        self.p.trace.originals_tried = !units.is_empty();
+        Ok(units)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -199,12 +214,12 @@ impl Engine<'_, '_> {
     fn start(
         &mut self,
         complete: bool,
-        first_id: Digest,
+        first_id: Option<Digest>,
     ) -> Result<std::result::Result<protocol::Outcome<Prepared, Measured>, Refused>> {
         if !complete {
             return Ok(Err("incomplete_verification".into()));
         }
-        match self.prepare(Some(first_id))? {
+        match self.prepare(first_id)? {
             Ok(first) => self.search(first).map(Ok),
             Err(why) => Ok(Err(why)),
         }
@@ -244,6 +259,8 @@ pub(super) fn run(
     if complete && p.keep_unwritten(basis, first_id, plan, context.table, driver)? {
         return Ok(p.plan_again(basis.round, basis_id, 0, counts, judged));
     }
+    // The plan's own image has the edits that an earlier plan's judgments refuted.
+    let first_id = (!p.withhold_refuted()).then_some(first_id);
     let mut engine = Engine {
         counts,
         judges: judged,
@@ -266,7 +283,7 @@ pub(super) fn run(
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver)
+        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
@@ -290,6 +307,7 @@ pub(super) fn run(
                 if let Value::Object(fields) = &mut trace {
                     let m = &c.judgment.evidence;
                     fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+                    fields.extend(m.unchanged(basis)?);
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
@@ -331,6 +349,13 @@ pub(super) fn run(
     Ok(Outcome::Done(Box::new(pass)))
 }
 
+/// The units of a last trial that has `image`. There is none for an image
+/// without any edit: the run would accept that one and end, and what a stay
+/// leaves to move would not be published.
+fn last_trial(units: Vec<Unit>, image: Option<&Prepared>) -> Vec<Unit> {
+    if image.is_some_and(|image| !image.unchanged) { units } else { Vec::new() }
+}
+
 /// The report of a search that had no first image.
 fn no_image(stop: &str, why: String) -> Value {
     json_obj(vec![
@@ -370,6 +395,15 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let nothing = unchanged && field(control, "stop") == "published";
     let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
+    let took = |v: &Value| v.get("original_text_judgments").and_then(Value::as_u64).unwrap_or(0);
+    let originals = took(control) + rows(control, "stays").iter().map(took).sum::<u64>();
+    if originals > 0 && stop == "budget_exhausted" {
+        let _ = writeln!(
+            out,
+            "{originals} judgment(s) of the budget went to trials of original texts: \
+             a larger --judge-rounds may publish"
+        );
+    }
     if nothing
         && let Some(stay) = rows(control, "stays").first()
         && let Some(why) = stay.get("unpublished")
@@ -420,6 +454,11 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
         for what in what {
             let _ = writeln!(out, "cannot stay {what}: {}", field(stay, "why"));
         }
+    }
+    for reader in rows(control, "overruled") {
+        let omitted = reader.get("omitted").and_then(Value::as_u64).unwrap_or_default();
+        let found = rows(&reader, "rows").len() as u64 + omitted;
+        let _ = writeln!(out, "unchanged, not decided {} rows={found}", field(&reader, "main"));
     }
     let Some(why) = control.get("unpublished") else { return };
     for reader in rows(why, "readers") {

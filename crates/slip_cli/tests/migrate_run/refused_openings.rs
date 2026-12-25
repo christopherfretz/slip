@@ -8,6 +8,8 @@
 //! No published image here is wrong. The tests named `limit_*` are STATED
 //! LIMITS and not wanted behaviour.
 use super::built::{gcc, with_linker};
+use super::wp630_known_base::both_gcc;
+use super::wp636_stays::stays;
 use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -138,12 +140,19 @@ impl Ran {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
-    /// The files that the published image changes.
+    /// The files that the published patch changes. The image has the same ones.
     fn published(&self, files: &Files) -> Vec<&'static str> {
-        let Some(overlay) = get_str(&self.summary, "overlay") else { return Vec::new() };
-        let mut names: Vec<_> =
-            files.iter().map(|f| f.0).filter(|name| self.text(overlay, name).is_some()).collect();
+        let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
+        let changed =
+            |name: &&str| patch.lines().any(|line| line.strip_prefix("+++ ") == Some(*name));
+        let mut names: Vec<_> = files.iter().map(|f| f.0).filter(changed).collect();
         names.sort_unstable();
+        assert_eq!(names.is_empty(), patch.is_empty(), "{patch}");
+        let overlay = get_str(&self.summary, "overlay");
+        for (name, _) in files {
+            let edited = overlay.is_some_and(|overlay| self.text(overlay, name).is_some());
+            assert_eq!(edited, names.contains(name), "{name}: {patch}");
+        }
         names
     }
 
@@ -206,6 +215,8 @@ pub(super) fn run(
         ("--readonly", dep),
         ("--store", root.join("store")),
         ("--summary", root.join("summary.json")),
+        ("--patch", root.join("final.patch")),
+        ("--relative-to", src.clone()),
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
@@ -220,7 +231,7 @@ pub(super) fn run(
         fs::write(image.join(name), post.as_ref().unwrap_or(text)).unwrap();
     }
     for dir in [&src, &image] {
-        let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.map(with_linker));
+        let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(with_linker));
         for mut compiler in compilers {
             let program = ran.root.join("prog");
             compiler.arg(format!("-std={standard}")).arg(&include).arg(dir.join("m.cpp"));
@@ -277,7 +288,7 @@ fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str]) {
     let gcc = gcc("the value of an image with a split opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS, ORDINARY] {
-            let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_ref());
+            let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_slice());
             assert_eq!(run.stop(), "refusal_free", "{tag} {standard} {mode:?}");
             assert_eq!(run.published(files), changed, "{tag} {standard} {mode:?}");
             if mode != ORDINARY {
@@ -342,9 +353,9 @@ fn the_movers_of_a_directive_that_also_writes_a_stayer_stay() {
     }
 }
 
-/// No declaration but a friend's names `Ghost`. Its class stays and `Ghost`
-/// moves, although one text writes both, so no cut can part them. With a
-/// declaration of its own `Ghost` stays too, and the opening is split.
+/// No declaration but a friend's names `Ghost`, so one text writes the class
+/// that stays and the name. `Ghost` stays with its class, as it does with a
+/// declaration of its own, and the opening is split after them.
 #[test]
 fn the_movers_beside_a_class_that_only_a_friend_declaration_names_stay() {
     let tied = TIED.replace("  friend", "  friend class Ghost;\n  friend");

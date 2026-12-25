@@ -1051,11 +1051,22 @@ namespace legacy { inline int hook(){return 2;} }
     assert_eq!(get_u64(b, "movers_gained"), Some(1));
 
     // Pass 1 is based on T(0). Both readings give identical judgments.
-    let (mut original, mut first) = (rows(&one, "rounds")[0].clone(), first.clone());
-    assert_steps_taken_out(&mut original, &Value::Array(Vec::new()));
-    assert_steps_taken_out(&mut first, &Value::Null);
-    for key in ["publication", "site_ladders"] {
-        assert_eq!(first.get(key), original.get(key), "{key}");
+    let original = &rows(&one, "rounds")[0];
+    assert_eq!(first.get("site_ladders"), original.get("site_ladders"));
+    // Only a run's last round has published something, so the readers named
+    // as published differ and are compared apart (WP-609).
+    let published = "published_not_verified";
+    let judged = |round: &Value| {
+        let Some(Value::Object(gate)) = round.get("publication") else { panic!("{round:?}") };
+        gate.iter().filter(|(key, _)| key != published).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(judged(first), judged(original));
+    for (round, names) in [(original, &["/c.cpp"][..]), (first, &[]), (second, &["/c.cpp"])] {
+        let readers = rows(round.get("publication").unwrap(), published);
+        assert_eq!(readers.len(), names.len(), "{readers:?}");
+        for (reader, name) in readers.iter().zip(names) {
+            assert!(get_str(reader, "main").unwrap().ends_with(name), "{reader:?}");
+        }
     }
     let gate = second.get("publication").unwrap();
     assert!(get_u64(gate, "verify_round") > get_u64(b, "judge_round"));

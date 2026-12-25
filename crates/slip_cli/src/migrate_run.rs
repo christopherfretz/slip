@@ -89,6 +89,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
         .map_err(|e| commands::store_failure(store.root(), &e))?
         .join(format!("observations-{verify}")))
 }
+pub(crate) mod command_files;
 mod repairs;
 mod requal_chains;
 mod rollback;
@@ -221,15 +222,31 @@ struct GateRecord {
     /// Readers with no usable pre-image, by observer, with their main files:
     /// frozen, not checked.
     no_pre_image: BTreeMap<Digest, Vec<u8>>,
-    /// Readers whose only direct findings are dropped nominations Kiln's
+    /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255): published unverified.
     nomination_only: u64,
-    unverified: u64,
+    /// Neither rejected nor verified: each reader by observer, with its main
+    /// file.
+    unverified: BTreeMap<Digest, Vec<u8>>,
+    /// The part of `unverified` whose image the run published: the readers
+    /// that read a file of the patch. Empty until the run is over.
+    published: BTreeSet<Digest>,
+    /// Why each rejected or unverified reader is not verified.
+    why: BTreeMap<Digest, publication::Why>,
     pins_added: u64,
     pins_withdrawn: BTreeSet<Digest>,
     frozen_added: u64,
     /// WP-264: units made bringer holders for the next round.
     holders_added: u64,
+}
+
+impl GateRecord {
+    /// WP-609: the readers whose image the run published and that verify did
+    /// not accept, with their main files.
+    fn published_not_verified(&self) -> BTreeMap<Digest, Vec<u8>> {
+        let published = |(observer, _): &(&Digest, &Vec<u8>)| self.published.contains(observer);
+        self.unverified.iter().filter(published).map(|(&id, main)| (id, main.clone())).collect()
+    }
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -371,6 +388,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
     };
 
+    let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
@@ -1082,6 +1100,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 Ok(follows)
             };
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: (a.passes > 1).then_some(&file_source),
                 store: &store,
                 plan: &plan,
@@ -1471,6 +1490,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             offers.withhold(&withheld);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: None,
                 store: &store,
                 plan: &plan,
@@ -1731,6 +1751,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             #[cfg(test)]
             passes::driver::lose_from(&mut edit_set_id, &mut edit_set);
             let basis = judge::Basis {
+                command_files: &command_files,
                 pass: None,
                 store: &store,
                 plan: &plan,
@@ -2017,6 +2038,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let frame = frames.last().expect("last pass");
         let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
+            command_files: &command_files,
             pass: None,
             rollback: &rollback,
             store: &store,
@@ -2295,6 +2317,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(stopped) = &unpublished {
             stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
         }
+        if let Some(gate) = &mut last.publication {
+            let edited = |t: &&UnitTrack| t.inputs.iter().any(|p| changed_files.contains(p));
+            gate.published = (tracks.iter().filter(edited).map(|t| t.observer))
+                .filter(|observer| gate.unverified.contains_key(observer))
+                .collect();
+        }
         write_round_record(a.rounds_dir.as_deref(), last)?;
     }
 
@@ -2441,6 +2469,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     placement_report.write_excluded(out);
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
+    } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
+        write_not_verified(gate, out);
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
@@ -2682,7 +2712,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         carried: verdict.carried.clone(),
         skipped_includes: verdict.skipped_includes.clone(),
         verify_round: verdict.verify_round,
-        unverified: verdict.unverified.len() as u64,
+        why: verdict.why.clone(),
         nomination_only: verdict.nomination_only.len() as u64,
         ..GateRecord::default()
     };
@@ -2694,6 +2724,10 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
             .unwrap_or_default();
         record.missing.insert(*observer, main);
     }
+    let mains = mains_of(tracks);
+    record.unverified = (verdict.unverified.iter())
+        .map(|observer| (*observer, mains.get(observer).cloned().unwrap_or_default()))
+        .collect();
     for (observer, rejection) in &verdict.rejected {
         if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
             record.rejected.insert(*observer, track.main_path.clone());
@@ -4037,6 +4071,31 @@ fn refutations_json(rounds: &[RoundSummary]) -> Value {
     )
 }
 
+/// WP-609: the readers whose image is published and that verify did not
+/// accept, one line each, with what verify reported.
+fn write_not_verified(gate: &GateRecord, out: &mut dyn Write) {
+    if gate.published.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "published, not verified: {} file(s)", gate.published.len());
+    for (observer, main) in &gate.published_not_verified() {
+        let _ = write!(out, "  {}:", String::from_utf8_lossy(main));
+        let why = gate.why.get(observer).cloned().unwrap_or_default();
+        for reason in why.reasons {
+            let _ = write!(out, " {reason}");
+        }
+        for (name, n) in why.findings.kinds {
+            let _ = write!(out, " {name}={n}");
+        }
+        let causes: Vec<_> =
+            why.findings.causes.iter().map(|(cause, n)| format!("{cause}: {n}")).collect();
+        if !causes.is_empty() {
+            let _ = write!(out, " ({})", causes.join(", "));
+        }
+        let _ = writeln!(out);
+    }
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -4047,14 +4106,33 @@ fn publication_json(gate: &GateRecord) -> Value {
         });
         Value::Array(rows.collect())
     };
+    let explained = |rows: &BTreeMap<Digest, Vec<u8>>| {
+        let rows = rows.iter().map(|(observer, main)| {
+            let why = gate.why.get(observer).cloned().unwrap_or_default();
+            let counts = |rows: Vec<(&str, u64)>| {
+                json_obj(rows.into_iter().map(|(name, n)| (name, json_u64(n))).collect())
+            };
+            let causes = why.findings.causes.iter().map(|(cause, n)| (cause.as_str(), *n));
+            let reasons = why.reasons.iter().map(|reason| Value::Str((*reason).to_owned()));
+            json_obj(vec![
+                ("observer", Value::Str(observer.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+                ("reasons", Value::Array(reasons.collect())),
+                ("findings", counts(why.findings.kinds.iter().map(|(k, n)| (*k, *n)).collect())),
+                ("causes", counts(causes.collect())),
+            ])
+        });
+        Value::Array(rows.collect())
+    };
     let mut fields = vec![
         ("checked", Value::Bool(gate.checked)),
         ("missing", readers(&gate.missing)),
         ("verify_round", json_u64(gate.verify_round)),
-        ("rejected", readers(&gate.rejected)),
+        ("rejected", explained(&gate.rejected)),
         ("no_pre_image", readers(&gate.no_pre_image)),
         ("nomination_only", json_u64(gate.nomination_only)),
-        ("unverified", json_u64(gate.unverified)),
+        ("unverified", json_u64(gate.unverified.len() as u64)),
+        ("published_not_verified", explained(&gate.published_not_verified())),
         ("pins_added", json_u64(gate.pins_added)),
         (
             "pins_withdrawn",

@@ -31,6 +31,7 @@ pub fn with_linker(gcc: &oracle::Subject) -> Command {
 
 /// Builds the sources and the published image with Clang and with GCC. The
 /// program returns `value` in each: ten times its own `main` plus `calls`.
+#[allow(dead_code, reason = "not every binary has such a program")]
 pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value: i32) {
     let src = root.join("src");
     let image = root.join("built");

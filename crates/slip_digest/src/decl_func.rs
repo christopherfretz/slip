@@ -766,25 +766,40 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
         s.uv(0).indeterminate(NO_PAYLOAD);
         return;
     };
-    let (init, style) = match init_holder(w, e) {
-        Ok(Some(holder)) => ast
-            .decls
-            .var(holder)
-            .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style())),
-        Ok(None) => (var.init, var.spec.init_style()),
-        Err(()) => {
-            s.indeterminate(TWO_INITS);
-            (var.init, var.spec.init_style())
-        }
+    let holder = if let Ok(holder) = init_holder(w, e) {
+        holder.unwrap_or(def)
+    } else {
+        s.indeterminate(TWO_INITS);
+        def
     };
-    // Without an initialiser in the pattern, what Kiln adds on use is
-    // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`): not
-    // written (§11.9).
-    let (init, style) =
-        if crate::demand::pattern_has_init(w, e) { (init, style) } else { (None, InitStyle::C) };
+    // The definition outside of a member of a class specialised in its class
+    // (`demand::defining_declaration`): an initialiser in the class is in
+    // source, and the own unit writes it.
+    let own_unit_writes = holder != def && !crate::demand::definition_class(w, e);
+    let (init, style) = if own_unit_writes {
+        (None, InitStyle::C)
+    } else {
+        ast.decls
+            .var(holder)
+            .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()))
+    };
+    // A declaration in source has its own initialiser and no pattern: a member
+    // of a partial specialisation of an implicit instantiation's member
+    // template, in the definition class for the class around it, or of a class
+    // specialised in its class (`demand::defining_declaration`). Of one that Kiln made the pattern
+    // decides: without an initialiser there, what Kiln adds on use is
+    // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`), not
+    // written (§11.9) and held here, for the variable's type and the units of
+    // its class decide it.
+    // Asking `holder` would decide the same: where it is not `def`, `init` is
+    // already `None` outside the definition class, and in it the declarations
+    // are all in source or all made, for an explicit specialisation is not in it.
+    let made = crate::templ::made_by_instantiation(w, def);
+    let written = !made || crate::demand::pattern_has_init(w, e);
     if let Some(x) = init {
         w.hold_expr(x);
     }
+    let (init, style) = if written { (init, style) } else { (None, InitStyle::C) };
     crate::expr::child_opt(w, s, init);
     s.tag(init_style::row(&style));
     let mut specs: Vec<VarSpec> =

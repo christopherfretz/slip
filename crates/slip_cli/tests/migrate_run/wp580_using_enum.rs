@@ -2,6 +2,8 @@
 //! declaration that holds the enumerators it introduces, as a using-declaration
 //! holds its names. A name found through it is respelled, and no pin names one
 //! of its shadows, which no members fact records as a unit.
+use super::wp630_kiln_pin::ENGINE;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::stays;
 use super::*;
 

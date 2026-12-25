@@ -1,6 +1,7 @@
 //! The next rung of each site that the control's comparison refuted.
 use super::*;
 use slip_model::hash::tagged_digest;
+use slip_model::migrate::body::Delivery;
 use slip_model::wire::Encoder;
 use slip_reduce::ladder::Insertion;
 use slip_refactor::relocate::requalify::PAIR_ORDER;
@@ -14,6 +15,20 @@ pub(super) fn site_id(ladders: &Ladders, at: &Site, rung: &Rung) -> Digest {
 
 pub(super) fn step(ladders: &Ladders, at: &Site, rung: &Rung) -> Delta {
     Delta::Step { site: site_id(ladders, at, rung).0, write: rung.content_id().0 }
+}
+
+/// Whether an edit at `at` moves a declaration: it names a namespace around
+/// one, itself or in the macro body that writes the opening, or it ends or opens
+/// a namespace between two of them. Which declarations stay behind is not for
+/// the text of one place to say: `stay` does, with the cause.
+pub(super) fn opening(table: &Physical, at: &Site) -> bool {
+    let Site::Range(r) = at else { return !directive(table, at) };
+    let mut roots = table.roots.get(&r.path).into_iter().flatten();
+    let body = table.bodies.sites.get(r);
+    roots.any(|root| root.sites.contains(&(r.lo, r.hi)))
+        || body.is_some_and(|body| {
+            body.observations.iter().any(|row| matches!(row.delivery, Delivery::Opening(_)))
+        })
 }
 
 /// One step, and where it leads.
@@ -30,6 +45,20 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
             (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
         }
     })
+}
+
+impl Projection {
+    /// Remember the edits that the projection has at the places of `failures`.
+    /// Left out are a directive, for what it has to name can change when more of
+    /// its namespace stays, and an opening, for that depends on what stays.
+    pub(super) fn remember_refuted(&mut self, table: &Physical, failures: &BTreeSet<Site>) {
+        for at in failures.iter().filter(|at| !directive(table, at) && !opening(table, at)) {
+            if let Some(l) = self.ladders.sites.get(at).filter(|l| *l.chosen() != Rung::Base) {
+                let edit = (ledger::SiteId::new(&self.ladders, at, l.chosen()), l.chosen().into());
+                self.trace.ledger.refuted_edits.insert(edit);
+            }
+        }
+    }
 }
 
 impl Engine<'_, '_> {
@@ -49,11 +78,13 @@ impl Engine<'_, '_> {
     }
 
     /// For each site that the control's comparison refuted, the steps that
-    /// are left, in order.
+    /// are left, in order. Only the `last` ones include the original text of a
+    /// site whose entity moves, and never that of an opening.
     pub(super) fn wanted(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
+        last: bool,
     ) -> Vec<VecDeque<Step>> {
         m.frame.restore(self.p);
         let ladders = &self.p.ladders;
@@ -66,12 +97,13 @@ impl Engine<'_, '_> {
             if l.unit.is_some() || ladders.dropped.contains_key(at) {
                 continue;
             }
-            // The original spelling is no answer while the entity moves.
+            // The original spelling is seldom an answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
             // A directive names a scope, not the entity. Its original text
             // is right where part of the namespace stays behind, and it needs
             // no companion where the other part is not in this image.
-            let original = !moves || directive(self.context.table, at);
+            let table = self.context.table;
+            let original = !moves || directive(table, at) || last && !opening(table, at);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
@@ -96,8 +128,9 @@ impl Engine<'_, '_> {
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
+        last: bool,
     ) -> Result<Vec<Unit>> {
-        let wanted = self.wanted(m, ledger);
+        let wanted = self.wanted(m, ledger, last);
         let (taken, left) = fit(wanted, |steps| {
             self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))

@@ -4,7 +4,6 @@
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
-use super::wp584_compilers::published;
 use super::wp584_control::migrate;
 use super::wp636_stays::causes;
 use super::*;
@@ -107,36 +106,36 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
     String::from_utf8(proc::built(&program).output().unwrap().stdout).unwrap()
 }
 
-/// The engine publishes nothing, and neither do the site ladders: verify does
-/// not accept the changed constant. The ordinary run publishes the image and
-/// the program prints 21049, a STATED LIMIT of that mode.
+/// No mode publishes the image, which prints 21049 for 23049: the changed
+/// constant is a `derived_changed` row. The ordinary run published it before
+/// WP-609.
 #[test]
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
     let gcc = gcc("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, stop) in
-            [(JUDGED, "base_verified"), (LADDERS, "reader_not_accepted"), (&[], "refusal_free")]
-        {
+        for mode in [JUDGED, LADDERS, &[]] {
             let tag = format!("wp526-counted-{standard}{}", mode.concat());
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", COUNTED, "", &[], mode, standard);
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert_eq!(patch.is_empty(), !mode.is_empty(), "{tag}: {patch}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+            assert!(patch.is_empty(), "{tag}: {patch}");
             if mode == JUDGED {
-                let stay = "unverified: DerivedChanged: all of m.cpp: legacy::S";
+                let stay = "finding: DerivedChanged: all of m.cpp: legacy::S";
                 assert_eq!(causes(&root, &summary), [stay], "{tag}");
             }
-            if !patch.is_empty() {
-                for (main, printed) in
-                    [(root.join("src/m.cpp"), "23049"), (published(&root), "21049")]
-                {
-                    let clang = oracle::oracle().link();
-                    assert_eq!(prints(&root, clang, &main, standard), printed, "{tag}");
-                    if let Some(gcc) = &gcc {
-                        let gcc = with_linker(gcc);
-                        assert_eq!(prints(&root, gcc, &main, standard), printed, "{tag}");
-                    }
+            if !mode.is_empty() {
+                continue;
+            }
+            let moved = root.join("moved.cpp");
+            fs::write(&moved, COUNTED.replace("legacy", "acme")).unwrap();
+            for (main, printed) in [(root.join("src/m.cpp"), "23049"), (moved, "21049")] {
+                let clang = oracle::oracle().link();
+                assert_eq!(prints(&root, clang, &main, standard), printed, "{tag}");
+                if let Some(gcc) = &gcc {
+                    let gcc = with_linker(gcc);
+                    assert_eq!(prints(&root, gcc, &main, standard), printed, "{tag}");
                 }
             }
         }

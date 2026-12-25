@@ -477,10 +477,11 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
-    /// The units around each error of a reader that has any, in the order of
-    /// the file. An error can cause those after it.
+    /// The units around each error of a reader that has any, in the order in
+    /// which the front end reported them. An error can cause those after it,
+    /// in whatever file they are.
     fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> Vec<BTreeSet<Digest>> {
-        let mut found = BTreeMap::new();
+        let mut found = Vec::new();
         for d in &unit.diagnostics {
             let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
             let hit = kinds.into_iter().find_map(|kinds| {
@@ -493,12 +494,12 @@ impl<'a> Index<'a> {
                     }
                     let offset = before(self.image, path, s.lo.into());
                     let units = self.survey.enclosing(path, offset, self.movers);
-                    (!units.is_empty()).then_some(((path, offset), units))
+                    (!units.is_empty()).then_some(units)
                 })
             });
             found.extend(hit);
         }
-        found.into_values().collect()
+        found
     }
 
     /// The sidecar's operands and invocation are post-image coordinates.
@@ -1045,9 +1046,9 @@ mod tests {
         assert!(near(FindingKind::Indeterminate, None, [Some(2), Some(5)]).is_empty());
     }
 
-    /// What is around the errors, in the order of the file and not of the
-    /// messages. A file that is not the one in the image names nothing: its
-    /// offsets are those of another text.
+    /// What is around the errors, in the order in which they were reported. A
+    /// file that is not the one in the image names nothing: its offsets are
+    /// those of another text.
     #[test]
     fn wp636_an_error_names_what_is_around_it_in_the_judged_text() {
         let (mut survey, image, ladders, _) = fixture();
@@ -1058,7 +1059,8 @@ mod tests {
             found.into_iter().map(Vec::from_iter).collect::<Vec<_>>()
         };
         let [b, d] = [5, 10].map(|lo| diag(&[(Kind::Caret, lo)]));
-        assert_eq!(around(vec![d.clone(), b.clone()]), [[INNER], [OUTER]]);
+        assert_eq!(around(vec![d.clone(), b.clone()]), [[OUTER], [INNER]]);
+        assert_eq!(around(vec![b.clone(), d.clone()]), [[INNER], [OUTER]]);
         let mut stale = b;
         stale.sites[0].file.content = content_digest(PRE);
         assert_eq!(around(vec![stale, d]), [[OUTER]]);
