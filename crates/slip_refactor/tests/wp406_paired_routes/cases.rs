@@ -308,34 +308,50 @@ int main() { return fits(3ul) ? 0 : 1; }
 
 /// Attack: the destination already declares a same-name function. The pair
 /// makes the resident `acme::operator==` visible to the template's definition
-/// too, so its image found set is not the image of the pre-image one: verify
-/// rejects the image (never a wrong one).
+/// too, so its image found set is not the image of the pre-image one. The
+/// database has every unit, so the instantiations decide (`spec/verify.md`
+/// §4 step 2r): verify accepts the image where none selects the resident, and
+/// rejects it where one does, which returns 1 for 0. The same two programs
+/// in every mode of `migrate run`, and in the open world, where the changed
+/// lookup is enough to reject:
+/// `wp406_a_resident_operator_moves_where_no_instantiation_selects_it`.
 #[test]
 fn wp406_resident_same_name_function_is_safe() {
-    let dep = "namespace acme {
+    let resident = "namespace acme {
 struct W { int w; };
 constexpr bool operator==(W a, unsigned b) { return unsigned(a.w) == b; }
 }
 ";
-    let src = format!(
-        "#include \"dep/r.h\"
+    let chosen = "namespace other {
+struct Z { int z; operator unsigned() const { return 3u; } };
+template <class T> constexpr bool operator==(Z, T) { return true; }
+}
+namespace acme { constexpr bool operator==(other::Z, unsigned) { return false; } }
+";
+    for (tag, dep, call, value) in [
+        ("wp406_resident_operator", resident, "3ul", 0),
+        ("wp406_resident_operator_chosen", chosen, "other::Z()", 1),
+    ] {
+        let src = format!(
+            "#include \"dep/r.h\"
 {OPS}using namespace legacy;
 template <class T> static constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
 static_assert(fits(3ul));
-int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
+int main() {{ return fits({call}) && unrelated() == 42 ? 0 : 1; }}
 "
-    );
-    let tag = "wp406_resident_operator";
-    let files = [("dep/r.h", dep), ("m.cpp", src.as_str())];
-    let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
-    assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
-    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
-    assert_sound(tag, &done);
-    let e = engine(&done);
-    let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
-    if verify_target() {
-        assert_eq!(e.verified, Some(false), "the resident joins the found set:\n{image}");
+        );
+        let files = [("dep/r.h", dep), ("m.cpp", src.as_str())];
+        let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
+        assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
+        assert!(!done.stays("legacy::operator=="), "{}", done.summary());
+        assert_sound(tag, &done);
+        let e = engine(&done);
+        let image = engine_text(&done, "m.cpp");
+        assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+        assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(value)), "{tag}:\n{image}");
+        if verify_target() {
+            assert_eq!(e.verified, Some(value == 0), "{tag}:\n{image}");
+        }
     }
 }
 

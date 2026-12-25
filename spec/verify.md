@@ -98,9 +98,11 @@ although it selects one observer: it does not decide what is published.
 outside the run instantiates a template of the run, the edit can change
 what that unit does, with no error from a compiler and no finding here.
 Neither `--open-world` nor the judging engine sees it: the change is
-published with every combination of them. Two forms are known, both tested
-(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
-`known_limit`):
+published with every combination of them, except the third form below, which
+`--open-world` refuses. Three forms are known, all tested (the first two in
+`crates/slip_cli/tests/migrate_run/wp526.rs`, the third in
+`template_lookups/programs.rs` and `template_lookups/local_types.rs` beside
+it, the tests named `known_limit`):
 
 - *A stringized argument whose bound is read* (WP-526). In the outside
   unit the template's type parameter selects an overload that deduces the
@@ -114,12 +116,21 @@ published with every combination of them. Two forms are known, both tested
   an overload to the old namespace. The moved type no longer leads there,
   and the unit goes from 50 to 7. No observer has a record of it, so
   nothing is listed.
+- *A lookup in the definition of a template that gains or loses a
+  candidate* (WP-730). No instantiation in the commands of the database
+  chooses differently, so the edit is published (§4 step 2r). The outside
+  unit instantiates the template with a type that does choose the
+  candidate, and goes from 11 to 5, or from 7 to 50. The lookup is listed,
+  with what it gained and lost, when no observer of the run has an
+  instantiation that uses it (§7.4). When one has, nothing is listed, and
+  the outside unit can change all the same. With `--open-world` the changed lookup is itself a
+  finding, and the edit is refused.
 
-With the outside unit in the run, the first form is a finding of that
-unit and the edit is refused. A unit in an owned directory that the run
-does not read stops `migrate run` (`closure_gap`), unless it has no
-command in the compilation database and `--unobserved` names it. Such a
-unit is outside the run, and can change in the same way. The run says so
+With the outside unit in the run, the first form and the third are a
+finding of that unit and the edit is refused. A unit in an owned directory
+that the run does not read stops `migrate run` (`closure_gap`), unless it
+has no command in the compilation database and `--unobserved` names it. Such
+a unit is outside the run, and can change in the same way. The run says so
 beside the world (`migrate.md` §1.1).
 
 ## 2. Declared changes

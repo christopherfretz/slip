@@ -283,25 +283,50 @@ impl Run {
         })
     }
 
+    /// The readers of a program that the run gave up.
+    fn frozen(&self, p: &Program<'_>) -> Vec<&Value> {
+        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
+        frozen.iter().filter(|reader| p.has(reader, "main_path")).collect()
+    }
+
+    /// What verify said of a reader, image by image.
+    fn verdicts(&self, reader: &Value) -> Vec<Shard> {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
+        let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
+        let shards = (0..100u64).filter_map(|n| {
+            let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
+            Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
+        });
+        shards.collect()
+    }
+
+    /// Every row that says that something changed, of the first image of a
+    /// program that verify rejected. The program has one `.cpp` file.
+    fn changes(&self, p: &Program<'_>) -> Vec<String> {
+        let frozen = self.frozen(p);
+        let verdicts = frozen.iter().flat_map(|reader| self.verdicts(reader));
+        let rejected = verdicts.filter(|shard| rejecting(shard).is_some()).take(1);
+        let findings = rejected.flat_map(|shard| shard.verdict.unwrap().findings);
+        let mut rows: Vec<_> = findings
+            .filter(|f| row_kind(f.kind) != RECORDED_PART)
+            .map(|f| format!("{} {}", row_kind(f.kind), f.name))
+            .collect();
+        rows.sort();
+        rows
+    }
+
     /// What refused a program: of each of its readers that the run gave up,
     /// the first row of the first image that verify rejected, by kind and
     /// unit. A recorded part that differs is no row; the unit is then the
     /// first that is not recorded completely. A reader of a program with
     /// several is named before its row.
     fn why(&self, p: &Program<'_>) -> String {
-        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
-        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
-        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
         let mut all = Vec::new();
-        for reader in frozen.iter().filter(|reader| p.has(reader, "main_path")) {
+        for reader in self.frozen(p) {
             let cause = get_str(reader, "cause").unwrap();
-            let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-            let mut shards = (0..100u64).filter_map(|n| {
-                let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
-                Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
-            });
             let row = match cause {
-                "verify_rejected" => shards.find_map(|shard| rejecting(&shard)),
+                "verify_rejected" => self.verdicts(reader).iter().find_map(rejecting),
                 _ => None,
             };
             let row = row.unwrap_or_else(|| format!("({cause})"));
@@ -411,6 +436,21 @@ impl Run {
     }
 }
 
+const RECORDED_PART: &str = "recorded_part_differs";
+
+fn row_kind(kind: FindingKind) -> &'static str {
+    match kind {
+        FindingKind::Changed => "changed",
+        FindingKind::Removed => "removed",
+        FindingKind::Added => "added",
+        FindingKind::DerivedChanged => "derived_changed",
+        FindingKind::DerivedOnlyPre => "derived_only_pre",
+        FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
+        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => RECORDED_PART,
+    }
+}
+
 /// The first row of a verdict that says that something changed.
 pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let verdict = shard.verdict.as_ref()?;
@@ -425,22 +465,12 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     if shard.by_outcome.is_some() {
         return None;
     }
-    let kind = |kind| match kind {
-        FindingKind::Changed => "changed",
-        FindingKind::Removed => "removed",
-        FindingKind::Added => "added",
-        FindingKind::DerivedChanged => "derived_changed",
-        FindingKind::DerivedOnlyPre => "derived_only_pre",
-        FindingKind::DerivedOnlyPost => "derived_only_post",
-        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
-        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => "recorded_part_differs",
-    };
     let definite = first(|kind| {
         !matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
     });
     let differs = shard.counters.iter().any(|c| c.name == RECORDED_PART_COUNTER && c.value > 0);
     let row = definite.or_else(|| differs.then(|| first(incomplete)).flatten());
-    row.map(|(_, k, name)| format!("{} {name}", kind(k)))
+    row.map(|(_, k, name)| format!("{} {name}", row_kind(k)))
 }
 
 /// What the judged engine does with all programs of a database at once: how many
@@ -1044,10 +1074,55 @@ fn known_lost_moves() {
 }
 
 /// A template that stays, and whose call finds a function that the destination
-/// already had: refused whether an instantiation chooses that function or not.
+/// already had. Its instantiations decide: where none chooses that function,
+/// and every unit is recorded completely, it moves.
 #[test]
-fn a_template_outside_that_finds_more_is_refused() {
-    check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
+fn a_template_outside_that_finds_more_is_judged_by_its_instantiations() {
+    let fixture = include_str!("derived_rows/outside_same_name.txt");
+    let right = |p: &Program<'_>| p.name.starts_with("complete_outside_");
+    check("outside", fixture, |p| if right(p) { moved(p) } else { kept(p) });
+}
+
+/// The programs of that file that are recorded completely, each at its own
+/// standard (C++17, C++20 and C++23) in every mode. In the open world an
+/// instantiation outside the run could choose the function: the changed row of
+/// the template refuses them all. Where the instantiation chooses it, its own
+/// row says so too, in either world.
+#[test]
+fn a_template_outside_that_finds_more_is_refused_in_the_open_world() {
+    const OPEN: &[&str] = &["--open-world"];
+    let mut all = programs(include_str!("derived_rows/outside_same_name.txt"));
+    all.retain(|p| p.name.contains("complete_") || p.name.starts_with("control_"));
+    assert_eq!(all.len(), 7);
+    let right = |p: &Program<'_>| p.name.starts_with("complete_outside_");
+    check_with("outside-own", &all, &all, &[], |p| if right(p) { moved(p) } else { kept(p) });
+
+    let rows = |name: &str, chosen: bool| {
+        let mut rows =
+            vec![format!("changed template <class> int app_{name}::h(type-parameter-0-0)")];
+        if chosen {
+            rows.push(format!("derived_changed app_{name}::h<int>(int)::<definition>"));
+        }
+        rows
+    };
+    let changed: Vec<_> = all.iter().map(|p| rows(p.name, false).remove(0)).collect();
+    let mut open = all.clone();
+    for (p, changed) in open.iter_mut().zip(&changed).filter(|(p, _)| right(p)) {
+        (p.after, p.why) = ([After::Kept; 3], [changed.as_str(); 2]);
+    }
+    check_with("outside-own-open", &open, &open, OPEN, kept);
+
+    let of: Vec<_> = all.iter().collect();
+    for (world, options) in [("closed", &[][..]), ("open", OPEN)] {
+        let root = test_root(&format!("wp730-outside-rows-{world}"));
+        let run = Run::new(root.join("ordinary"), &of, options);
+        for p in &all {
+            let chosen = p.name.starts_with("chosen_");
+            let refused = chosen || (right(p) && world == "open");
+            let want = if refused { rows(p.name, chosen) } else { Vec::new() };
+            assert_eq!(run.changes(p), want, "{}, {world} world", p.name);
+        }
+    }
 }
 
 /// The row of the lambda's directive rejects, which names a namespace that a
