@@ -545,3 +545,131 @@ fn wp713_a_name_behind_a_string_in_an_unread_symbol_is_compared() {
         assert!(matches!(verdict(a, b), Verdict::Differs { .. }), "{a} {b}");
     }
 }
+
+/// The lines of a function that uses the text `text`, whose length is `N`.
+fn with_length(function_name: &str, body: &str, text: &str) -> String {
+    let body = body.replace('N', &text.len().to_string());
+    let body: Vec<&str> = body.split("; ").collect();
+    format!("{}{}", literal(".LC0", text), function(function_name, &body))
+}
+
+/// WP-794: a changed number is the length of a text only where the same
+/// straight stretch of code loads the address of that text. Elsewhere the
+/// comparison is equal as before, and says that it is on trust.
+#[test]
+fn wp794_a_length_stands_beside_the_address_of_its_text() {
+    let map = map(&["legacy::f()"], &[]);
+    let beside = [
+        // A stream, a view that is built in place, no position-independent
+        // code, and AArch64.
+        "movl\t$N, %edx; leaq\t.LC0(%rip), %rsi; movq\t%rbx, %rdi; call\tinsert",
+        "leaq\t.LC0(%rip), %rax; xorl\t%ecx, %ecx; movq\t%rax, 32(%rsp); movq\t$N, 40(%rsp); call\tfind",
+        "movl\t$.LC0, %edi; .cfi_def_cfa_offset 16; movl\t$N, %esi; jmp\tputs",
+        "mov\tx2, N; adrp\tx1, .LC0; add\tx1, x1, :lo12:.LC0; bl\tputs",
+    ];
+    let away = [
+        "movl\t$N, %ebx; call\tnext; leaq\t.LC0(%rip), %rdi; call\tputs",
+        "leaq\t.LC0(%rip), %rdi; call\tputs; addl\t$N, %eax; ret",
+        "leaq\t.LC0(%rip), %rdi; je\t.L2; movl\t$N, %esi; .L2:; call\tputs",
+        "leaq\t.LC0(%rip), %rdi; .L2:; movl\t$N, %esi; call\tputs",
+        // Not the address: what the text holds, a part of it, a pointer to it.
+        "movdqa\t.LC0(%rip), %xmm0; movl\t$N, %esi; call\tputs",
+        "leaq\t.LC0+3(%rip), %rdi; movl\t$N, %esi; call\tputs",
+        "mov\tx2, N; bl\tnext; adrp\tx1, .LC0; add\tx1, x1, :lo12:.LC0; bl\tputs",
+    ];
+    let new = "::acme::f() == 4";
+    for (bodies, trusted) in [(&beside[..], false), (&away[..], true)] {
+        for body in bodies {
+            let source = with_length("_ZN6legacy1fEv", body, "legacy::f() == 44");
+            let image = with_length("_ZN4acme1fEv", body, "::acme::f() == 44");
+            // Of one length there is no number to accept.
+            assert_eq!(said(&source, &image, &map).trusted, None, "{body}");
+            let source = with_length("_ZN6legacy1fEv", body, "legacy::f() == 4");
+            let image = with_length("_ZN4acme1fEv", body, "acme::f() == 4");
+            let found = said(&source, &image, &map);
+            assert_eq!(found.verdict, Verdict::Equal, "{body}");
+            assert_eq!(found.trusted.is_some(), trusted, "{body}: {:?}", found.trusted);
+        }
+    }
+    // Two texts: the number stands beside the wrong one.
+    let two = |f: &str, a: &str, b: &str, n: usize| {
+        let size = format!("movl\t${n}, %esi");
+        let body =
+            ["leaq\t.LC0(%rip), %rdi", &size, "call\tputs", "leaq\t.LC1(%rip), %rdi", "call\tputs"];
+        format!("{}{}{}", literal(".LC0", a), literal(".LC1", b), function(f, &body))
+    };
+    let (old, now) = ("legacy::f() == 456", "acme::f() == 456");
+    let source = two("_ZN6legacy1fEv", OLD, old, old.len());
+    let image = two("_ZN4acme1fEv", "acme::f() == 4", now, now.len());
+    let found = said(&source, &image, &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+    assert!(found.trusted.unwrap().contains("the operand 18 became 16"));
+    // A text that is not the renamed one is on trust too, whatever verify says.
+    let source = printing("_ZN6legacy1fEv", "", OLD, "");
+    let trusted = |text: &str| said(&source, &printing("_ZN4acme1fEv", "", text, ""), &map).trusted;
+    assert_eq!(trusted(new), None);
+    assert!(trusted("::acme::f() == 5").unwrap().contains("== 5"));
+}
+
+/// WP-794: a demangler can give two symbols one text. A name that the move
+/// leaves alone stands for the same symbols in both, a changed one for one.
+#[test]
+fn wp794_a_text_that_two_symbols_have_is_on_trust() {
+    let read = |names: &[&str]| -> Result<Vec<String>, String> {
+        let one = |name: &&str| match *name {
+            "_Z1fIfEvT_" | "_Z1fIfEvf" => "void f<float>(float)".to_owned(),
+            "_Za" | "_Zb" => "legacy::g()::n".to_owned(),
+            "_Zc" | "_Zd" => "acme::g()::n".to_owned(),
+            name => name.to_owned(),
+        };
+        Ok(names.iter().map(one).collect())
+    };
+    let map = map(&["legacy::g()"], &[]);
+    let main = |symbols: &[&str]| {
+        let calls: Vec<String> = symbols.iter().map(|s| format!("call\t{s}")).collect();
+        function("main", &calls.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let trusted = |before: &[&str], after: &[&str]| {
+        let found = compare(&main(before), &main(after), &map, read).unwrap();
+        assert_eq!(found.verdict, Verdict::Equal, "{before:?} -> {after:?}");
+        found.trusted.is_some()
+    };
+    let (generic, plain) = ("_Z1fIfEvT_", "_Z1fIfEvf");
+    assert!(!trusted(&[generic], &[generic]));
+    assert!(trusted(&[generic], &[plain]));
+    // Two local objects of one name in one function, for example.
+    assert!(!trusted(&[generic, plain], &[generic, plain]));
+    assert!(!trusted(&["_Za"], &["_Zc"]));
+    assert!(trusted(&["_Za", "_Zb"], &["_Zc", "_Zd"]));
+}
+
+/// WP-794: two thunks to one function have one text, and their offsets tell
+/// them apart: both sides may have several, and one is not the other.
+#[test]
+fn wp794_thunks_are_told_apart_by_their_offsets() {
+    let class =
+        Entity { kind: KeyKind::Class, path: "legacy::T", display: "legacy::T", moved: true };
+    let map = Moved::new("legacy", "acme", [class].into_iter());
+    let table = |namespace: &str, offsets: &[&str]| {
+        let quad = |o: &&str| format!("\t.quad\t_ZT{o}_N{namespace}1TD1Ev\n");
+        let body: String = offsets.iter().map(quad).collect();
+        format!("\t.data\n\t.globl\tv\nv:\n{body}")
+    };
+    let read = |names: &[&str]| -> Result<Vec<String>, String> {
+        let one = |name: &&str| match name.split_once('N') {
+            Some((_, rest)) if rest.starts_with("6legacy") => "thunk to legacy::T::~T()".into(),
+            Some((_, rest)) if rest.starts_with("4acme") => "thunk to acme::T::~T()".into(),
+            _ => (*name).to_owned(),
+        };
+        Ok(names.iter().map(one).collect())
+    };
+    let source = table("6legacy", &["hn32", "hn416", "v0_n24"]);
+    let said = |offsets: &[&str]| compare(&source, &table("4acme", offsets), &map, read).unwrap();
+    let right = said(&["hn32", "hn416", "v0_n24"]);
+    assert_eq!((right.verdict, right.trusted), (Verdict::Equal, None));
+    for wrong in
+        [["hn416", "hn32", "v0_n24"], ["hn32", "hn408", "v0_n24"], ["hn32", "hn416", "v0_n32"]]
+    {
+        assert!(matches!(said(&wrong).verdict, Verdict::Differs { .. }), "{wrong:?}");
+    }
+}

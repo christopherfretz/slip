@@ -116,6 +116,21 @@ pub(super) fn unnumbered(name: &str) -> &str {
     }
 }
 
+/// Of symbols that are the same but for the kind of one inherited constructor
+/// (`CI1`, `CI2`): the kinds.
+fn inheriting(names: &[&str]) -> Option<Vec<char>> {
+    let (first, others) = names.split_first()?;
+    let same = |n: &&str| first.bytes().zip(n.bytes()).take_while(|(a, b)| a == b).count();
+    let at = others.iter().map(same).min()?;
+    let (before, after) = (first.get(..at)?, first.get(at + 1..)?);
+    let kind = |n: &&str| {
+        let kind = n.strip_prefix(before)?.strip_suffix(after)?;
+        kind.parse::<u8>().ok().filter(|k| *k <= 5)?;
+        kind.chars().next()
+    };
+    before.ends_with("CI").then(|| names.iter().map(kind).collect())?
+}
+
 impl Demangled {
     /// `demangle` answers one line for each name. It is given the names
     /// without clang's mark of a second label.
@@ -143,12 +158,25 @@ impl Demangled {
                     read.extend(['{', char::from(*kind), char::from(*number), '}']);
                 }
             }
+            // Two thunks to one function too, which differ in their offsets.
+            if let Some(thunk) = plain.strip_prefix("_ZT")
+                && thunk.starts_with(['h', 'v', 'c'])
+                && let Some(end) = thunk.find(['N', 'Z'])
+            {
+                read.extend(["{", thunk[..end].trim_end_matches('_'), "}"]);
+            }
             same.entry(read).or_default().push(name);
         }
         let mut out = BTreeMap::new();
         for (read, mut names) in same {
             if let [one] = names[..] {
                 out.insert(one.to_owned(), read);
+                continue;
+            }
+            if let Some(kinds) = inheriting(&names) {
+                for (name, kind) in names.iter().zip(kinds) {
+                    out.insert((*name).to_owned(), format!("{read}{{CI{kind}}}"));
+                }
                 continue;
             }
             // Two local variables of one name in one function, for example:

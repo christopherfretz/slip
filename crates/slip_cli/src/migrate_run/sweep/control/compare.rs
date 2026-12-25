@@ -467,13 +467,18 @@ impl Engine<'_, '_> {
             let refusal = verdict.emitted.get(&id);
             let why =
                 refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
-            // Verify accepts such a reader, or cannot decide it: its findings
-            // are not the reason.
+            // Verify accepts such a reader, or a difference decides it: the
+            // findings are not the reason.
             let found = match refusal {
-                Some(_) => Vec::new(),
-                None => self.basis.findings(image.round, id)?,
+                Some(refusal) if !refusal.open => Vec::new(),
+                _ => self.basis.findings(image.round, id)?,
             };
-            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            if let Some(mut cause) = unverifiable(&found) {
+                if refusal.is_some() {
+                    cause.why = format!("{}; {why}", cause.why);
+                }
+                past_cure.insert(id, cause);
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))

@@ -26,7 +26,7 @@ pub(super) struct Compiler {
     pub build: Box<dyn Fn() -> std::process::Command>,
 }
 
-fn clang() -> Compiler {
+pub(super) fn clang() -> Compiler {
     let path = oracle::oracle().as_command_word().to_owned();
     Compiler { name: "clang", path, build: Box::new(|| oracle::oracle().link()) }
 }
@@ -83,17 +83,17 @@ impl Program<'_> {
     }
 }
 
-struct Ran {
-    at: String,
-    root: case_scratch::Scratch,
-    summary: Value,
-    patch: String,
-    said: String,
+pub(super) struct Ran {
+    pub at: String,
+    pub root: case_scratch::Scratch,
+    pub summary: Value,
+    pub patch: String,
+    pub said: String,
 }
 
 impl Ran {
     /// The program is published, and returns `values` before and after.
-    fn published(&self, compiler: &Compiler, standard: &str, values: [i32; 2]) {
+    pub fn published(&self, compiler: &Compiler, standard: &str, values: [i32; 2]) {
         let at = format!("{}, built by {}", self.at, compiler.name);
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"), "{at}");
         assert!(self.patch.contains("namespace acme"), "{at}: {}", self.patch);
@@ -686,7 +686,7 @@ int refused() { return legacy::call(legacy::E{0}); }
 }
 
 /// A program in `dir` that has the version of Clang and compiles nothing.
-fn failing(dir: &Path) -> PathBuf {
+pub(super) fn failing(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = dir.join("c++");
     let clang = oracle::oracle().as_command_word().display();

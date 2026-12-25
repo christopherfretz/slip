@@ -187,9 +187,9 @@ fn loads_text(line: &str) -> bool {
     let Some((name, rest)) = line.split_once(char::is_whitespace) else { return false };
     let Some((before, text)) = rest.split_once(asm::OPEN) else { return false };
     let Some((_, after)) = text.split_once(asm::CLOSE) else { return false };
-    let whole = after.strip_prefix('>').is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(',') || rest.starts_with("(%rip)")
-    });
+    let whole = after
+        .strip_prefix('>')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(',') || rest.starts_with("(%rip)"));
     let Some((operand, section)) = before.trim_start().split_once('<') else { return false };
     let form = match name {
         "leaq" | "leal" => operand.is_empty(),

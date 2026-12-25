@@ -1,0 +1,606 @@
+//! A reader that verify refuses for equal undecided rows alone, and the
+//! compiler that decides it (`spec/landed/migrate/WP-794.md`).
+
+use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
+use super::wp438_judge::run_fixture;
+use super::wp463_ladders::rows;
+use super::wp584_compilers::{code_at, published};
+use super::wp630_flipped_value::{findings_of, image_report};
+use super::*;
+
+const ENGINE: &str = "--judged-control";
+const LADDERS: &str = "--site-ladders";
+const TRUST: &str = "what is emitted is the same only on trust";
+const NOTHING: &str = "the compiler emits nothing that is written with a moved name";
+const OTHER: &str = "the compiler emits something else";
+
+/// Files under `src`; `m.cpp` is the program, and `dep` is read-only.
+struct Case {
+    tag: String,
+    files: Vec<(&'static str, String)>,
+}
+
+impl Case {
+    fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
+        let files = files.iter().map(|&(path, text)| (path, text.to_owned())).collect();
+        Self { tag: tag.to_owned(), files }
+    }
+
+    fn file(&self, name: &str) -> &str {
+        &self.files.iter().find(|(path, _)| *path == name).unwrap().1
+    }
+
+    fn run(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ran {
+        self.run_with(compiler, standard, options, "\"-c\"")
+    }
+
+    /// `level` stands in every command for its `-c`.
+    fn run_with(&self, compiler: &Compiler, standard: &str, options: &[&str], level: &str) -> Ran {
+        let words = [&[self.tag.as_str(), compiler.name, standard, level], options].concat();
+        let at: String = words.join("-");
+        let at: String = at.chars().filter(|c| c.is_alphanumeric() || "+-_".contains(*c)).collect();
+        let at = format!("wp794-{at}");
+        let root = test_root(&at);
+        let extra = self.files.iter().filter(|(path, _)| *path != "m.cpp");
+        let extra: Vec<_> = extra.map(|(path, text)| (*path, text.as_str())).collect();
+        let options = (options, standard);
+        let summary = run_fixture(&root, "40", self.file("m.cpp"), "", &extra, options, |db| {
+            compiled_by(db, compiler.path.to_str().unwrap());
+            let raw = fs::read_to_string(db).unwrap();
+            fs::write(db, raw.replace("\"-c\"", level)).unwrap();
+        });
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        let said = fs::read_to_string(root.join("summary.json")).unwrap();
+        Ran { at, root, summary, patch, said }
+    }
+}
+
+/// `m.cpp` was marked and the comparison accepted it.
+fn decided(ran: &Ran) {
+    let rows: Vec<_> = rows(&ran.summary, "emitted")
+        .iter()
+        .filter(|row| get_str(row, "main").unwrap().ends_with("/m.cpp"))
+        .collect();
+    let [row] = rows[..] else { panic!("{}: {}", ran.at, ran.said) };
+    let undecided = get_field(row, "undecided").unwrap();
+    assert_eq!(get_field(undecided, "accepted"), Some(&Value::Bool(true)), "{}: {row:?}", ran.at);
+    assert!(get_u64(undecided, "rows").unwrap() > 0, "{}: {row:?}", ran.at);
+    assert!(get_u64(row, "moved_entities").unwrap() > 0, "{}: {row:?}", ran.at);
+}
+
+/// Nothing is published, and the report says why the comparison does not
+/// decide `m.cpp`, and that no option does.
+fn left_open(ran: &Ran, why: &str) {
+    assert_eq!(ran.patch, "", "{}", ran.at);
+    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
+    let reason = get_str(reader, "reason").unwrap();
+    assert!(reason.contains(why), "{}: {reason}", ran.at);
+    assert_eq!(get_field(reader, "release"), Some(&Value::Null), "{}", ran.at);
+    assert_eq!(get_str(reader, "verify"), Some("unverified"), "{}", ran.at);
+}
+
+/// GCC takes the explicit constructor of `X` for a second candidate if the
+/// new namespace has a `k` too: then the default argument of `can` fails and
+/// the other `can` is called. Clang calls the same one in both cases. Verify
+/// cannot decide a row of a local class of a lambda, and has five of them.
+fn dep(name: &str) -> String {
+    format!(
+        "#pragma once
+struct X {{ explicit constexpr X() {{}} }};
+struct Y {{ }};
+struct B {{ }};
+constexpr int k(Y, const B &) {{ return 7; }}
+namespace legacy {{ }}
+namespace acme {{ constexpr int {name}(X, const B &) {{ return 9; }} }}
+"
+    )
+}
+
+const CAN: &str = "#include \"dep/dep.h\"
+namespace legacy { struct E : B { int v; }; MOVED }
+template <class T> T &&dv();
+template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>
+constexpr int can(L, int) { return FIRST; }
+template <class F, class A, class L> constexpr int can(L, long) { return SECOND; }
+constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
+";
+const ASK: &str = "([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())";
+
+fn asking(tag: &str, name: &str, moved: &str, (first, second): (&str, &str), rest: &str) -> Case {
+    let can = CAN.replace("MOVED", moved).replace("FIRST", first).replace("SECOND", second);
+    let main = format!("{can}{}", rest.replace("ASK", ASK));
+    Case::new(&format!("{tag}-{name}"), &[("dep/dep.h", &dep(name)), ("m.cpp", &main)])
+}
+
+const G: &str = "int g() { return 0; }";
+const VALUES: (&str, &str) = ("7", "50");
+
+/// The array bound asks, and a moved function is called.
+fn array(name: &str) -> Case {
+    let rest = "int main() { char a[ASK]; return sizeof a + legacy::g(); }\n";
+    asking("array", name, G, VALUES, rest)
+}
+
+fn compilers() -> Vec<Compiler> {
+    let mut all = gccs("rows that verify cannot decide");
+    all.push(clang());
+    all
+}
+
+/// §1: what verify cannot decide, the compiler of the command does. The right
+/// image is published; the wrong one of the same rows is refused.
+#[test]
+fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                let options = [mode, "--closed-world"];
+                let right = array("other").run(&compiler, standard, &options);
+                right.published(&compiler, standard, [7, 7]);
+                decided(&right);
+                let wrong = array("k").run(&compiler, standard, &options);
+                if compiler.name == "clang" {
+                    // KNOWN WRONG for a build with GCC, which the database
+                    // does not name (`WP-713.md` §1).
+                    wrong.published(&compiler, standard, [7, 7]);
+                } else {
+                    left_open(&wrong, OTHER);
+                }
+            }
+        }
+    }
+}
+
+/// §2: only a comparison that was made in the closed world decides, and no
+/// option stands for it.
+#[test]
+fn wp794_without_the_comparison_the_reader_stays_refused() {
+    let own = clang();
+    let root = test_root("wp794-options");
+    let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
+    let fails = format!("{}={}", absent.path.display(), failing(&root).display());
+    let released = "--publish-unconfirmed=m.cpp";
+    let missing = format!("--allow-not-compiled={}", absent.path.display());
+    let runs: [(&Compiler, &[&str], &str); 4] = [
+        (&own, &[], "not of a closed world"),
+        (&own, &[released], "not of a closed world"),
+        (&absent, &["--closed-world", &missing], "is not on this machine"),
+        (&absent, &["--closed-world", "--compiler", &fails], "out of luck"),
+    ];
+    for (compiler, options, why) in runs {
+        for mode in [ENGINE, LADDERS] {
+            let options = [&[mode], options].concat();
+            left_open(&array("other").run(compiler, "c++23", &options), why);
+        }
+    }
+}
+
+/// §3: a comparison of code in which no moved name stands says nothing of
+/// the move.
+#[test]
+fn wp794_a_comparison_of_nothing_that_moved_decides_nothing() {
+    let rest = "int main() { char a[ASK]; return sizeof a; }\n";
+    for compiler in compilers() {
+        for mode in [ENGINE, LADDERS] {
+            let case = asking("nothing", "other", "", VALUES, rest);
+            left_open(&case.run(&compiler, "c++23", &[mode, "--closed-world"]), NOTHING);
+        }
+    }
+}
+
+const STD: &str = "#include <string>\n#include <vector>\n";
+
+/// GCC 14, or 13 where that is the one, does not matter here: these programs
+/// include the C++ library, and the front end reads that of GCC 14.
+fn with_library() -> Vec<Compiler> {
+    compilers().into_iter().filter(|c| c.name != "gcc-13").collect()
+}
+
+/// §1: the headers of the C++ library have such rows by the hundred. The new
+/// namespace has names of its own.
+#[test]
+fn wp794_the_library_holds_no_reader_back() {
+    let dep = "#pragma once
+namespace acme { struct Old { int o = 1; }; inline int g(Old) { return 2; } }
+";
+    let main = format!(
+        "{STD}#include \"dep/d.h\"
+namespace legacy {{ struct W {{ int v = 7; }};
+inline int f(const std::string &s) {{ return (int)s.size(); }} }}
+int main() {{ std::vector<legacy::W> w(1); return w[0].v + legacy::f(\"\") + acme::g({{}}) - 2; }}
+"
+    );
+    let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
+    for compiler in with_library() {
+        for (standard, mode) in
+            [("c++17", ENGINE), ("c++20", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)]
+        {
+            let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
+            ran.published(&compiler, standard, [7, 7]);
+            decided(&ran);
+        }
+    }
+}
+
+/// §1: readers whose first image has a `using namespace` of a namespace that
+/// is not there yet. Edits cure that in the second image, and only the rows
+/// of the library are left. `legacy` stays in a file of its own.
+#[test]
+fn wp794_a_reader_cured_in_the_second_image_is_published() {
+    let programs = [
+        (
+            "nested-directive",
+            "#include <string>\n#include <vector>
+namespace legacy { struct Twine { int v; };
+namespace yaml { struct Node { int n = 7; int get(); }; } }",
+            "#include <algorithm>
+using namespace legacy;
+using namespace yaml;
+int Node::get() { return n; }
+int main() { Twine t{0}; return Node().get() + t.v; }",
+        ),
+        (
+            "qualified-result",
+            "#include <memory>
+namespace legacy { template <class T> struct Expected { T v; };
+namespace remarks { struct Ser { int n = 7; }; Expected<std::unique_ptr<Ser>> create(); } }",
+            "using namespace legacy;
+using namespace legacy::remarks;
+Expected<std::unique_ptr<Ser>> remarks::create() { return {std::make_unique<Ser>()}; }
+int main() { return create().v->n; }",
+        ),
+        (
+            "sorted-list",
+            "#include <string>\n#include <vector>
+namespace legacy { struct Stat { std::string name; int v; }; void add(Stat *); }",
+            "#include <algorithm>
+using namespace legacy;
+static std::vector<Stat *> all;
+void legacy::add(Stat *s) {
+  all.push_back(s);
+  std::sort(all.begin(), all.end(), [](const Stat *a, const Stat *b) { return a->v < b->v; });
+}
+int main() { Stat a{\"a\", 9}, b{\"b\", 7}; add(&a); add(&b); return all[0]->v; }",
+        ),
+        (
+            "optional-member",
+            "#include <optional>\n#include <string>
+namespace legacy { namespace remarks {
+struct R { std::optional<int> h; int hot() const; }; } }",
+            "using namespace legacy;
+using namespace legacy::remarks;
+int R::hot() const { return h.value_or(7); }
+int main() { return R{}.hot(); }",
+        ),
+        (
+            "case-macro",
+            "#include <string>
+namespace legacy { struct Out { std::string s; };
+namespace ms { enum class Q { a, b }; struct N { void out(Out &) const; Q q; }; } }",
+            "#include <cctype>
+using namespace legacy;
+using namespace ms;
+#define CASE(E, V, D) case E::V: o.s += D; break;
+void N::out(Out &o) const { switch (q) { CASE(Q, a, \"a\") CASE(Q, b, \"bbbbbbb\") } }
+int main() { Out o; N{Q::b}.out(o); return (int)o.s.size(); }",
+        ),
+        (
+            "specialised-traits",
+            "#include <string>\n#include <vector>
+namespace legacy { namespace yaml { template <class T> struct Traits; }
+namespace msgpack { struct Doc { int v = 7; }; } }",
+            "using namespace legacy;
+using namespace msgpack;
+namespace { struct Scalar : Doc { }; }
+namespace legacy { namespace yaml {
+template <> struct Traits<Scalar> { static int out(const Scalar &s) { return s.v; } }; } }
+int main() { return yaml::Traits<Scalar>::out({}); }",
+        ),
+        (
+            "registry-macro",
+            "#include <string>\n#include <vector>
+namespace legacy { template <class T> struct Registry { static std::vector<T *> list; };
+struct GC { GC(); int v; }; using GCReg = Registry<GC>; }
+#define INSTANTIATE(R) namespace legacy { \\
+template <class T> std::vector<T *> Registry<T>::list; template struct Registry<R::type>; }
+namespace legacy { struct Tag { using type = GC; }; }",
+            "using namespace legacy;
+INSTANTIATE(Tag)
+GC::GC() : v(7) {}
+int main() { GC g; GCReg::list.push_back(&g); return GCReg::list[0]->v; }",
+        ),
+        (
+            "local-static",
+            "#include <string>\n#include <mutex>
+namespace legacy { struct Timer { std::string n; int v = 7; }; std::string &deflt(); }",
+            "#include <limits>
+#if HAVE_X
+#include <unistd.h>
+#endif
+using namespace legacy;
+namespace { struct G { std::mutex m; std::string s; }; }
+static G &g() { static G x; return x; }
+std::string &legacy::deflt() { return g().s; }
+int main() { Timer t; return t.v + (int)deflt().size(); }",
+        ),
+    ];
+    let keep = "#pragma once\nnamespace legacy { inline int stays() { return 0; } }\n";
+    let own = "#include \"dep/keep.h\"\nint keep() { return legacy::stays(); }\n";
+    for (n, (tag, header, main)) in programs.into_iter().enumerate() {
+        let header = format!("#pragma once\n{header}\n");
+        let main = format!("#include \"l.h\"\n{main}\n");
+        let files = [("dep/keep.h", keep), ("keep.cpp", own), ("l.h", &header), ("m.cpp", &main)];
+        let case = Case::new(tag, &files);
+        for (i, compiler) in with_library().iter().enumerate() {
+            let mode = if (n + i) % 4 == 3 { LADDERS } else { ENGINE };
+            let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
+            assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.patch);
+            decided(&ran);
+        }
+    }
+}
+
+/// A constant that is taken from the rows that verify cannot decide, and the
+/// text of a call beside it: `legacy::f(1)` has 12 characters and
+/// `acme::f(1)` has 10, and so have the constants.
+fn sized(name: &str, rest: &str) -> Case {
+    let f = "inline int f(int) { return 0; }";
+    let text = "#define TEXT(x) #x
+int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
+";
+    asking("sized", name, f, ("12", "10"), &format!("{text}{rest}"))
+}
+
+/// §4: a number is taken for the length of a text only beside that text. The
+/// constant stands behind the call, so it is not: the wrong image is refused
+/// without and with optimisation.
+#[test]
+fn wp794_a_number_away_from_its_text_is_no_length() {
+    let rest =
+        "int main() { char a[ASK]; return sizeof a + said(TEXT(legacy::f(1)), legacy::f(1)); }\n";
+    for compiler in gccs("a constant like the length of a text") {
+        for standard in ["c++20", "c++23"] {
+            for level in ["\"-O0\", \"-c\"", "\"-O2\", \"-c\""] {
+                let options = [ENGINE, "--closed-world"];
+                let ran = sized("k", rest).run_with(&compiler, standard, &options, level);
+                assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains(TRUST) || why.contains(OTHER), "{}: {why}", ran.at);
+            }
+        }
+    }
+}
+
+/// §6, KNOWN WRONG: what no command emits is not compared. A function that
+/// nobody calls, a template that nobody instantiates, a member that nobody
+/// uses and a constant that nobody reads are published although GCC gives
+/// another value: 7 before the move and 50 after it for the first later
+/// caller. The program itself returns 7 before and after. A body that any
+/// command of the database emits is compared there.
+#[test]
+fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
+    let forms = [
+        ("function", "inline int never() { char a[ASK]; return sizeof a; }", "never()", true),
+        (
+            "template",
+            "template <class T> int never() { char a[ASK]; return sizeof a; }",
+            "never<int>()",
+            true,
+        ),
+        (
+            "member",
+            "struct Box { char a[ASK]; int size() { return sizeof a; } };",
+            "Box().size()",
+            true,
+        ),
+        // Verify accepts this one, and GCC emits the constant.
+        ("constant", "constexpr int never = ASK;", "never", false),
+    ];
+    for standard in ["c++20", "c++23"] {
+        for (tag, never, call, undecided) in forms {
+            let main = "int main() { return 7 + legacy::g(); }\n";
+            for compiler in compilers() {
+                let case = asking(tag, "k", G, VALUES, &format!("{never}\n{main}"));
+                let ran = case.run(&compiler, standard, &[ENGINE, "--closed-world"]);
+                if undecided {
+                    decided(&ran);
+                } else if compiler.name != "clang" {
+                    assert_eq!(ran.patch, "", "{}", ran.at);
+                    let [reader] = rows(&ran.summary, "unconfirmed") else {
+                        panic!("{}", ran.said)
+                    };
+                    assert!(get_str(reader, "reason").unwrap().contains(OTHER), "{reader:?}");
+                    continue;
+                }
+                ran.published(&compiler, standard, [7, 7]);
+                // The later caller, before and after.
+                for (file, by_gcc) in [(ran.root.join("src/m.cpp"), 7), (published(&ran.root), 50)]
+                {
+                    let text = fs::read_to_string(&file).unwrap();
+                    let g = text.rsplit_once("7 + ").unwrap().1.split_once("::g").unwrap().0;
+                    let called = text.replace(&format!("7 + {g}::g()"), call);
+                    let caller = ran.root.join("later.cpp");
+                    fs::write(&caller, called).unwrap();
+                    let code = code_at(standard, &ran.root, (compiler.build)(), &caller);
+                    let want = if compiler.name == "clang" { 7 } else { by_gcc };
+                    assert_eq!(code, Some(want), "{}: {}", ran.at, file.display());
+                }
+            }
+        }
+    }
+}
+
+/// §4, KNOWN WRONG with GCC: a constant that is no length and stands beside
+/// the text, with the length of that text before and after. The run accepts it
+/// for a length: 12 before and 10 after. With the constant of the right image
+/// 12 stays 12.
+#[test]
+fn known_wrong_wp794_a_constant_like_the_length_beside_its_text() {
+    let rest = "#define SAID(x, n) (said(#x, n) + x)
+int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
+";
+    for compiler in compilers() {
+        for (name, by_gcc) in [("k", 10), ("other", 12)] {
+            let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
+            let after = if compiler.name == "clang" { 12 } else { by_gcc };
+            ran.published(&compiler, "c++23", [12, after]);
+            decided(&ran);
+        }
+    }
+}
+
+/// §5, KNOWN WRONG: the image calls another template, whose symbol reads as
+/// the same text (`_ZN4acme3canI1FciEEiT1_` for `_ZN4acme3canI1FciEEii`). Each
+/// side has one symbol of that text, and its name moves.
+#[test]
+fn known_wrong_wp794_another_template_of_the_same_text() {
+    let header = "#pragma once
+#include \"dep/dep.h\"
+template <class T> T &&dv();
+struct F { template <class T> auto operator()(T x) const -> decltype(k({}, x), char()); };
+namespace legacy {
+struct E : B { int v; };
+template <class U, class V = decltype(dv<U>()(dv<E>())), class N = int> int can(int);
+template <class U, class V = char, class N = int> int can(N);
+}
+";
+    let body = |parameter: &str, value: i32| {
+        format!(
+            "struct F;
+namespace legacy {{
+template <class U, class V, class N> int can({parameter}) {{ return {value}; }}
+template int can<F, char, int>(int);
+}}
+"
+        )
+    };
+    let main = "#include \"l.h\"
+template <class L> constexpr int one(L) { return 1; }
+int main() {
+  char a[([] { struct L { }; return one(L{}); }())];
+  return legacy::can<F>(0) + sizeof a - 1;
+}
+";
+    let (first, second) = (body("int", 7), body("N", 50));
+    for (name, after) in [("k", 50), ("other", 7)] {
+        let files = [
+            ("dep/dep.h", &*dep(name)),
+            ("l.h", header),
+            ("first.cpp", &first),
+            ("second.cpp", &second),
+            ("m.cpp", main),
+        ];
+        let case = Case::new(&format!("same-text-{name}"), &files);
+        for compiler in gccs("another template of the same text") {
+            let ran = case.run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
+            decided(&ran);
+            // The command of the call, before and after.
+            let image = published(&ran.root);
+            for (file, value) in [(ran.root.join("src/m.cpp"), 7), (image, after)] {
+                let text = fs::read_to_string(&file).unwrap();
+                let own = if file.ends_with("image.cpp") { "acme" } else { "legacy" };
+                let header = header.replace("legacy", own);
+                let bodies = [&first, &second].map(|b| b.replace("legacy", own)).concat();
+                let bodies = bodies.replace("struct F;\n", "");
+                let bodies = bodies.replacen("namespace", "#define ONE\nnamespace", 1);
+                let whole = text.replace("#include \"l.h\"", &format!("{header}{bodies}"));
+                let whole = whole.replace("#pragma once\n", "");
+                let file = ran.root.join("whole.cpp");
+                fs::write(&file, whole).unwrap();
+                let code = code_at("c++23", &ran.root, (compiler.build)(), &file);
+                assert_eq!(code, Some(value), "{}", ran.at);
+            }
+        }
+    }
+}
+
+fn kept(tag: &str, dep: &str, more: &str, call: &str) -> Case {
+    let dep = format!("#pragma once\n{dep}\n");
+    let header = format!(
+        "#pragma once\n{more}#include \"dep/d.h\"\nnamespace legacy {{ inline int mv() {{ return 1; }} }}\n"
+    );
+    let main = format!(
+        "#include \"l.h\"\nusing namespace legacy;\nint main() {{ return {call} + mv(); }}\n"
+    );
+    Case::new(&format!("kept-{tag}"), &[("dep/d.h", &dep), ("l.h", &header), ("m.cpp", &main)])
+}
+
+const OLD: &str = "namespace legacy { inline int old() { return 4; } }";
+
+/// WP-255 and §1: a part of `legacy` stays, so its directive stays beside a
+/// new one. The first is a cleared row and the library brings undecided ones:
+/// the two do not stand in each other's way.
+#[test]
+fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
+    let dep = format!("{OLD}\nnamespace acme {{ struct Z {{}}; }}");
+    for (tag, more) in [("plain", ""), ("library", STD)] {
+        let case = kept(tag, &dep, more, "old()");
+        for (i, compiler) in with_library().iter().enumerate() {
+            for (standard, mode) in [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)] {
+                if i > 0 && mode == LADDERS {
+                    continue;
+                }
+                let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
+                let both = "+using namespace legacy; using namespace ::acme;";
+                assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
+                if standard == "c++23" && !more.is_empty() {
+                    decided(&ran);
+                }
+            }
+        }
+    }
+}
+
+/// The wrong twins: with the second directive a name of the first is found
+/// twice, or is another function.
+#[test]
+fn wp794_a_kept_directive_that_finds_another_name_is_refused() {
+    let programs = [
+        ("lost", format!("{OLD}\nnamespace acme {{ inline int old() {{ return 40; }} }}"), "old()"),
+        (
+            "other",
+            "namespace legacy { inline int old(long) { return 4; } }
+namespace acme { inline int old(int) { return 40; } }"
+                .to_owned(),
+            "old(0)",
+        ),
+    ];
+    for (tag, dep, call) in programs {
+        let case = kept(tag, &dep, STD, call);
+        for compiler in with_library().iter().take(1) {
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
+                let both = "using namespace legacy; using namespace ::acme;";
+                assert!(!ran.patch.contains(both), "{}: {}", ran.at, ran.patch);
+            }
+        }
+    }
+}
+
+/// What `slip verify` says of the images one could write by hand for the
+/// program above. It has no compiler to ask, so it refuses both.
+#[test]
+fn wp794_verify_alone_still_refuses_the_kept_directive() {
+    let dep = format!("#pragma once\n{OLD}\nnamespace acme {{ struct Z {{}}; }}\n");
+    let source = format!(
+        "{STD}#include \"dep/dep.h\"
+namespace legacy {{ inline int mv() {{ return 1; }} }}
+using namespace legacy;
+int main() {{ return old() + mv(); }}
+"
+    );
+    let moved = source.replace("namespace legacy {", "namespace acme {");
+    let both =
+        moved.replace("using namespace legacy;", "using namespace legacy; using namespace ::acme;");
+    let alone = moved.replace("+ mv()", "+ ::acme::mv()");
+    for (tag, image) in [("both", both), ("alone", alone)] {
+        let (report, values) = image_report(&[], tag, "c++23", [&source, &image], &dep);
+        assert_eq!(values, [5], "{tag}");
+        assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{tag}");
+        let findings = findings_of(&report);
+        panic!("{tag}: {} {:?}", findings.len(), &findings[..findings.len().min(12)]);
+    }
+}

@@ -156,6 +156,29 @@ mod tests {
         assert_eq!(list(vec![]).line(), "");
     }
 
+    /// WP-794: the reader that is taken out may be one that no report lists,
+    /// and what is kept for the report has the right count.
+    #[test]
+    fn wp794_a_reader_is_taken_out_and_another_is_explained() {
+        let readers =
+            (0..70).map(|n| reader(n, &format!("/{n:02}.cpp"), n as u8, Tier::NotAccepted));
+        let mut all = list(readers.collect());
+        all.remove(Digest([69; 32]));
+        all.remove(Digest([0; 32]));
+        all.remove(Digest([200; 32]));
+        all.explain(Digest([1; 32]), "nothing moved", None);
+        for list in [&all, &all.bounded()] {
+            let doc = list.json();
+            let n = |key: &str| doc.get(key).and_then(Value::as_u64);
+            assert_eq!((n("count"), n("omitted")), (Some(68), Some(4)));
+            let rows = doc.get("readers").and_then(Value::as_array).unwrap();
+            assert_eq!(rows.len(), 64);
+            let reason = rows[0].get("reason").unwrap();
+            assert_eq!(reason.get("detail").and_then(Value::as_str), Some("nothing moved"));
+            assert_eq!(list.line(), ", 68 reader(s) not accepted, first /01.cpp");
+        }
+    }
+
     #[test]
     fn wp571_the_list_is_that_of_the_withheld_image() {
         use super::super::judge::Driver;

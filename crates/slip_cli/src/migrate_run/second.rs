@@ -204,6 +204,9 @@ pub(super) struct Refusal {
     verify: &'static str,
     /// Verify cannot decide the reader, so no option releases it (WP-794).
     undecided: bool,
+    /// It found no difference, but not enough to decide the reader either:
+    /// the rows of verify stand.
+    pub open: bool,
 }
 
 impl Refusal {
@@ -390,6 +393,11 @@ impl Second {
             let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
             let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
             let open = match covered {
+                Some(Ok(_)) if !basis.plan.closed_world => Some(
+                    "the plan is not of a closed world, and another build may use what no \
+                     command here emits"
+                        .to_owned(),
+                ),
                 Some(Ok(covered)) => {
                     verdict.accept(&covered);
                     None
@@ -407,9 +415,15 @@ impl Second {
             let (rows, causes) = (verdict.undecided[&reader], causes.unwrap_or_default());
             said.undecided.insert(reader, Undecided { rows, causes, open });
         }
+        let none = BTreeSet::new();
         for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers: names } = answer else { continue };
             let undecided = said.undecided.contains_key(observer);
+            let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
+            let (why, first, names) = match (answer, open) {
+                (Answer::Refused { why, first, movers }, _) => (why, first, movers),
+                (_, Some(why)) => (why, &None, &none),
+                _ => continue,
+            };
             if self.released.contains(observer) && !undecided {
                 said.released.insert(*observer);
                 continue;
@@ -420,7 +434,8 @@ impl Second {
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
-            let refusal = Refusal { why, first, movers, unlisted, verify, undecided };
+            let open = !matches!(answer, Answer::Refused { .. });
+            let refusal = Refusal { why, first, movers, unlisted, verify, undecided, open };
             images
                 .doubts
                 .entry(*observer)
@@ -545,13 +560,22 @@ impl Images {
                     None | Some((false, _)) => "not compared",
                     Some((_, said)) => match said.answers.get(&observer.id) {
                         None => "unchanged",
+                        Some(Answer::Same(_) | Answer::NotCompiled { .. })
+                            if said
+                                .undecided
+                                .get(&observer.id)
+                                .is_some_and(|u| u.open.is_some()) =>
+                        {
+                            "undecided"
+                        }
                         Some(Answer::Same(_)) => "equal",
                         Some(Answer::NotCompiled { .. }) => "not compiled",
                         Some(Answer::Refused { .. }) => "refused",
                     },
                 };
                 let stays = !doubt.named.is_empty() || !doubt.held.is_empty();
-                (stays || !published && now == "refused").then_some((observer, doubt, now))
+                let refused = matches!(now, "refused" | "undecided");
+                (stays || !published && refused).then_some((observer, doubt, now))
             })
             .collect();
         readers.sort_by(|a, b| a.0.main.path.cmp(&b.0.main.path));
@@ -587,7 +611,7 @@ impl Images {
                 Some(option) if now == "refused" => {
                     format!("nothing is published, {option} publishes it as it is")
                 }
-                None if now == "refused" => {
+                None if matches!(now, "refused" | "undecided") => {
                     "nothing is published; verify cannot decide it, so no option does".to_owned()
                 }
                 _ if held == 0 => {
@@ -762,6 +786,76 @@ pub(super) mod tests {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+        }
+    }
+
+    /// An `equal` in which `moved` entities are written with a moved name.
+    pub fn same(moved: u64, trusted: Option<&str>) -> Answer {
+        Answer::Same(Same { moved, trusted: trusted.map(str::to_owned), ..Same::default() })
+    }
+
+    pub fn covered(reader: Digest) -> Covered {
+        Covered::of(reader, &same(1, None)).unwrap()
+    }
+
+    /// Accepts the undecided `reader` of an image by `answer`, as
+    /// [`Second::compare`] does, and notes the answer.
+    pub fn decide(images: &mut Images, image: Digest, reader: Digest, answer: Answer) {
+        images.forget(image, [reader]);
+        let open = Covered::of(reader, &answer).err();
+        let undecided = Undecided { rows: 1, causes: BTreeMap::new(), open };
+        images.said.entry(image).or_default().undecided.insert(reader, undecided);
+        images.add(image, 1, [reader], [(reader, answer)].into());
+    }
+
+    /// WP-794: only a real comparison of something that moved, with nothing
+    /// taken on trust, decides a reader that verify cannot.
+    #[test]
+    fn wp794_only_a_full_comparison_decides_a_reader() {
+        let reader = Digest([1; 32]);
+        let open = |answer| Covered::of(reader, &answer).map(|c| c.reader()).err();
+        assert_eq!(open(same(1, None)), None);
+        for (answer, part) in [
+            (same(0, None), "nothing that is written with a moved name"),
+            (same(3, Some("a length")), "on trust: a length"),
+            (said("no compiler"), "/no/c++ is not on this machine"),
+            (said("it differs"), "it differs"),
+        ] {
+            let why = open(answer).unwrap();
+            assert!(why.contains(part), "{why}");
+        }
+    }
+
+    /// WP-794: a reader that verify cannot decide is named with the reason,
+    /// and with no option that would release it.
+    #[test]
+    fn wp794_no_option_releases_an_undecided_reader() {
+        let (image, id) = (Digest([9; 32]), Digest([1; 32]));
+        let main = slip_model::FileRef { path: b"a.cpp".to_vec(), size: 0, content: image };
+        let command = slip_model::Command { directory: vec![], argv: vec![], env: vec![] };
+        let language = slip_model::Language::Cxx;
+        let readers = [Observer { id, command, language, main, cost_hint: 1, origins: vec![] }];
+        for (held, end) in [
+            (0, "a.cpp: no; nothing is published; verify cannot decide it, so no option does"),
+            (2, "price: 2 mover(s) held back; verify cannot decide it, so no option releases them"),
+        ] {
+            let mut images = Images::default();
+            decide(&mut images, image, id, said("no"));
+            let refusal = Refusal { why: "no".into(), undecided: true, ..Refusal::default() };
+            images.doubts.insert(id, Doubt { refusal, ..Doubt::default() });
+            images.hold(id, false, (0..held).map(|n| Digest([20 + n; 32])));
+            let (rows, lines) = images.unconfirmed(Some(image), false, &readers);
+            assert_eq!(rows.as_array().unwrap()[0].get("release"), Some(&Value::Null));
+            // What is refused now is not published, whatever stays.
+            let end = if held == 0 { end } else { "verify cannot decide it, so no option does" };
+            assert!(lines[0].ends_with(end), "{lines:?}");
+            decide(&mut images, image, id, same(1, None));
+            let (_, lines) = images.unconfirmed(Some(image), true, &readers);
+            assert_eq!(lines.is_empty(), held == 0, "{lines:?}");
+            assert!(lines.iter().all(|line| line.contains("so no option releases them")));
+            let (counts, line) = images.readers(Some(image));
+            assert_eq!(counts.get("accepted_undecided"), Some(&json_u64(1)));
+            assert!(line.unwrap().ends_with("; it decides 1 that verify cannot decide"));
         }
     }
 

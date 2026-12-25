@@ -148,3 +148,21 @@ fn wp713_an_object_behind_a_short_section_can_be_written() {
     assert_eq!(locals(&text(".Lb")), [".La", ".Lb"]);
     assert_eq!(locals(&text(".La")), [".La", ".La"]);
 }
+
+/// WP-794: an inherited constructor has up to three symbols of one text, and
+/// each is known by its kind on both sides.
+#[test]
+fn wp794_the_kinds_of_an_inherited_constructor_keep_apart() {
+    let read = |names: &[&str]| Ok(vec!["D::B(int)".to_owned(); names.len()]);
+    let said = |text: &str| Demangled::of(text, read).unwrap().0;
+    let kinds = said("\tcall\t_ZN1DCI11BEi\n\tcall\t_ZN1DCI21BEi\n\tcall\t_ZN1DCI51BEi\n");
+    assert_eq!(kinds["_ZN1DCI11BEi"], "D::B(int){CI1}");
+    assert_eq!(kinds["_ZN1DCI51BEi"], "D::B(int){CI5}");
+    // Not the kind: the number of a parameter, or of no constructor.
+    for two in
+        [["_ZN1DCI11BEi", "_ZN1DCI21BEl"], ["_ZN1DCI11BEi", "_ZN1DCI71BEi"], ["_Z1f1B", "_Z1f2B"]]
+    {
+        let kinds = said(&format!("\tcall\t{}\n\tcall\t{}\n", two[0], two[1]));
+        assert_eq!(kinds[two[0]], "D::B(int){1 of 2}", "{two:?}");
+    }
+}

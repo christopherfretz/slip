@@ -1045,6 +1045,28 @@ pub(super) mod tests {
         assert!(!driver.emits_the_same(other, same));
     }
 
+    /// WP-794: whichever comparison accepted the image, each reader that
+    /// verify cannot decide needs its own answer, and the last one counts.
+    #[test]
+    fn wp794_an_image_needs_the_answer_for_each_undecided_reader() {
+        use crate::migrate_run::second::tests::{decide, said, same};
+        let [image, reader] = [1, 2].map(|n| Digest([n; 32]));
+        let mut driver = Driver::new(true);
+        driver.record(image, true, &publication::Verdict::default().held_back_by);
+        for (answer, withheld) in [
+            (same(1, None), false),
+            (same(0, None), true),
+            (same(1, None), false),
+            (same(1, Some("a text")), true),
+            (said("no compiler"), true),
+            (said("no"), true),
+        ] {
+            decide(&mut driver.images, image, reader, answer);
+            assert!(driver.images.compared(image));
+            assert_eq!(driver.withholds(SetState::Accepted, Some(image)), withheld);
+        }
+    }
+
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {
         let json =

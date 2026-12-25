@@ -47,10 +47,20 @@ pub(super) fn hand_report(
     source: &str,
     dependency: &str,
 ) -> (Value, Vec<i32>) {
+    image_report(others, tag, standard, [source, &source.replace("legacy", "acme")], dependency)
+}
+
+/// The same for an image that is given.
+pub(super) fn image_report(
+    others: &[oracle::Subject],
+    tag: &str,
+    standard: &str,
+    [source, image]: [&str; 2],
+    dependency: &str,
+) -> (Value, Vec<i32>) {
     let root = test_root(&format!("wp630-{tag}-hand"));
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("store"));
-    let image = source.replace("legacy", "acme");
-    for (dir, text) in [(&src, source), (&post, image.as_str())] {
+    for (dir, text) in [(&src, source), (&post, image)] {
         fs::create_dir_all(dir.join("dep")).unwrap();
         fs::write(dir.join("dep/dep.h"), dependency).unwrap();
         fs::write(dir.join("a.cpp"), text).unwrap();
