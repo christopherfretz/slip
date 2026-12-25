@@ -643,13 +643,17 @@ is a **dependency entity** if
   refuses in both worlds. The macro is owned, so the run's own edit can turn
   the group, and then a reader of the run changes although every build is
   shown (`skipped_includes/flipped.rs`, WP-710).
-  *Owned text* is not asked, in either world: a conditional or a computed
-  `#include` in an owned file that the run's own edit of a macro turns, with
-  `__has_include` over the macro's text for example, stops no reader. If a
-  `#line` then depends on it, `__builtin_LINE()` in a default argument has
-  another value and no digest says so: 5 becomes 94
+  *Owned text* is not asked, in either world, and was not before WP-710: a
+  conditional or a computed `#include` in an owned file that the run's own edit
+  of a macro turns, with `__has_include` over the macro's text for example,
+  stops no reader. The value can change where the two branches give code whose
+  digests are equal: a `#line`, or the same function on other lines, behind
+  `__builtin_LINE()` in a default argument. 5 becomes 94
   (`known_wrong_an_edit_that_turns_an_owned_group_over_owned_text_is_published`
-  and the tests beside it).
+  has both, the tests beside it the other ways to turn a group). The value is a
+  constant in the compiled unit, at `-O0` and at `-O2`, so a comparison of the
+  code that a compiler makes of both images shows the difference; no check of
+  this section makes one.
   At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
   narrows both checks: for a read-only file (`is_ro_file`), rule (2)
   (`ownership/skipped-group-reads-owned-macro`) refuses only skipped

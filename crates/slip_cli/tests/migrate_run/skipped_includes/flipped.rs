@@ -89,8 +89,8 @@ fn split(decides: &str, on: &str, rest: &str) -> Program<'static> {
 }
 
 impl Did {
-    /// The macro keeps its text, so no group turns: the ladders publish the
-    /// rest, the other modes nothing.
+    /// Of a read-only opener: the macro keeps its text, so no group turns.
+    /// The ladders publish the rest, the other modes nothing.
     fn keeps_the_macro(&self, what: &str) {
         assert!(!self.patch.contains("+#define OWN_NS"), "{what}: {}", self.patch);
         assert!(self.before.iter().all(|&v| v == 5), "{what}: {:?}", self.before);
