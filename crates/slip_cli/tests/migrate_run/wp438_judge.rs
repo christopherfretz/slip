@@ -90,7 +90,7 @@ pub(super) fn run_fixture(
 }
 
 /// The exit code of a run, its output and its summary.
-fn run_to_end(
+pub(super) fn run_to_end(
     root: &Path,
     limit: &str,
     source: &str,

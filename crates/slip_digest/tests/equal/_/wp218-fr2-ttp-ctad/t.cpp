@@ -8,7 +8,7 @@
 // `None`, not `QualType::DEPENDENT` (Kiln request in the 2026-12-03 batch).
 // Before fix round 2 `walk::var_ctad_undeduced` tripped on it and every unit
 // of the TU was refused `kiln/var-template-ctad-undeduced`, `unrelated`
-// included; the gate now reads only name expressions. The pair is the same
+// included; WP-784 removed the guard. The pair is the same
 // file on both sides: it is equal.
 template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };
 template <template <class> class TT> auto mk(int i) { return TT(i); }

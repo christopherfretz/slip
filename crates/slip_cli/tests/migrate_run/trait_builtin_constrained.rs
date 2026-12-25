@@ -51,7 +51,7 @@ template <class T> bool dc = __is_constructible(T);
 int main() { return dc<legacy::G<int>>; }
 ";
 
-fn assert_gcc13_exits(tag: &str, standard: &str, dir: &Path, expected: i32) {
+pub(super) fn assert_gcc13_exits(tag: &str, standard: &str, dir: &Path, expected: i32) {
     let mut cmd = oracle::find_subject(&["g++-13"]).map_or_else(
         || proc::program("g++"),
         |gcc| {

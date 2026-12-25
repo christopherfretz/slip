@@ -3368,6 +3368,9 @@ int use() { return marker() + keep(); }
     wp343_verified(tag, &report, &patch);
 }
 
+#[path = "migrate_run/placeholder_parameters.rs"]
+mod placeholder_parameters;
+
 #[path = "migrate_run/pin_adoption.rs"]
 mod pin_adoption;
 
