@@ -569,7 +569,7 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let why = get_str(reader, "reason").unwrap();
                 // The instruction before the name is another on each machine.
-                for call in [" which(acme::v1::S*)` became `", " which(void*)`"] {
+                for call in [" _Z5whichPN4acme2v11SE` became `", " _Z5whichPv`"] {
                     assert!(why.contains(call), "{}: {why}", ran.at);
                 }
             }

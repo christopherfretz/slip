@@ -167,7 +167,7 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
 /// both. `moved` is for the texts that a compiler makes of the names of
 /// functions.
 pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved) -> Comparison {
-    let names = identity(&Symbols::of(source), &Symbols::of(image), rows);
+    let mut names = identity(&Symbols::of(source), &Symbols::of(image), rows);
     let p = asm::emitted(source, &names.source);
     let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
@@ -176,13 +176,19 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved)
         moved: p.moved.len() as u64,
         texts: Uses::new(),
         type_names: BTreeSet::new(),
-        pairs: names.pairs,
+        pairs: std::mem::take(&mut names.pairs),
     };
     let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
     if let Some(first) = p.lost.first().or_else(|| q.lost.first()) {
         let why = "a label of the compiler that nothing defines".to_owned();
         out.verdict = Verdict::NoAnswer { first: first.clone(), why, movers: BTreeSet::new() };
-    } else if let Some((first, why)) = names.unplaced.first_key_value() {
+    } else if names.only_gone()
+        && let Some((first, why)) = differs(&p, &q, moved, &mut out)
+    {
+        let all = differing(&p, &q).into_iter().chain([first.as_str()]);
+        let movers = all.flat_map(keys).collect();
+        out.verdict = Verdict::Differs { first, why, movers };
+    } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
         // What has no entity is of those that use it.
         let (alone, named): (BTreeSet<&str>, BTreeSet<&str>) =
             names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
@@ -190,10 +196,6 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved)
         let movers = named.iter().copied().chain(users).flat_map(keys).collect();
         let (first, why) = (first.clone(), why.why().to_owned());
         out.verdict = Verdict::NoAnswer { first, why, movers };
-    } else if let Some((first, why)) = differs(&p, &q, moved, &mut out) {
-        let all = differing(&p, &q).into_iter().chain([first.as_str()]);
-        let movers = all.flat_map(keys).collect();
-        out.verdict = Verdict::Differs { first, why, movers };
     } else if !out.texts.is_empty() {
         out.verdict = Verdict::Strings;
     }

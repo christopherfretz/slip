@@ -1,4 +1,4 @@
-use slip_model::migrate::symbols::SymbolRole;
+use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
 use super::*;
 
@@ -28,12 +28,13 @@ fn row(key: Digest, role: SymbolRole, symbol: &str) -> SymbolRow {
     SymbolRow { key, role, symbol: symbol.into() }
 }
 
-fn rows() -> Vec<SymbolRow> {
-    vec![
+fn rows() -> Sides {
+    let source = vec![
         row(F, SymbolRole::Declaration, "_ZN6legacy1fEv"),
         row(G, SymbolRole::CompleteStructor, "_ZN6legacy1GC1Ev"),
         row(G, SymbolRole::BaseStructor, "_ZN6legacy1GC2Ev"),
-    ]
+    ];
+    Sides { source, image: Vec::new() }
 }
 
 fn uses(all: &[(Option<&str>, (&str, &str), u64)]) -> Uses {
@@ -122,7 +123,7 @@ fn wp713_the_accepted_texts_of_an_entity_are_added_up_once() {
 #[test]
 fn wp713_a_symbol_of_two_entities_proves_no_text() {
     let mut rows = rows();
-    rows.push(row(G, SymbolRole::Declaration, "_ZN6legacy1fEv"));
+    rows.source.push(row(G, SymbolRole::Declaration, "_ZN6legacy1fEv"));
     let units = [F, G].map(|key| unit(GroupClass::Declared, Some(key), &[SAID]));
     let why = why(&Recorded::new(&units, &rows), &uses(&[(Some("_ZN6legacy1fEv"), SAID, 1)]));
     assert!(why.contains("two entities"), "{why}");
@@ -139,6 +140,18 @@ fn wp713_the_text_of_a_function_name_needs_no_record() {
     let of = |of_function| Uses::from([(None, BTreeMap::from([(text(of_function), 1)]))]);
     assert!(Recorded::default().proven(&of(true)).is_ok());
     assert!(Recorded::default().proven(&of(false)).is_err());
+}
+
+/// A function that stays has its row in the image, or in both.
+#[test]
+fn wp713_a_row_of_either_side_finds_the_function() {
+    let units = [unit(GroupClass::Declared, Some(F), &[SAID])];
+    let uses = uses(&[(Some("_ZN6legacy1fEv"), SAID, 1)]);
+    let Sides { source, .. } = rows();
+    for (source, image) in [(vec![], source.clone()), (source.clone(), source)] {
+        assert!(Recorded::new(&units, &Sides { source, image }).proven(&uses).is_ok());
+    }
+    assert!(Recorded::new(&units, &Sides { source: vec![], image: vec![] }).proven(&uses).is_err());
 }
 
 #[test]

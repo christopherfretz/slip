@@ -66,8 +66,9 @@ impl<'a> Rows<'a> {
 pub(super) enum Unplaced {
     /// The bytes are on both sides, for two entities.
     TwoEntities,
-    NoName,
+    /// The front end names its entity, and not with what the other side has.
     OtherName,
+    NoName,
 }
 
 impl Unplaced {
@@ -116,6 +117,14 @@ pub(super) struct Identity {
     pub unplaced: BTreeMap<String, Unplaced>,
     /// The entities of each symbol of either side, as the image writes it.
     pub keys: BTreeMap<String, BTreeSet<Digest>>,
+}
+
+impl Identity {
+    /// Whether each symbol without a place has an entity. Then a symbol that
+    /// one side lacks is no question of its name: it is not there.
+    pub fn only_gone(&self) -> bool {
+        self.unplaced.values().all(|why| *why == Unplaced::OtherName)
+    }
 }
 
 /// Places the symbols of `source` in `image`. Without rows only what is the

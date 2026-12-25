@@ -6,13 +6,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use slip_exec::process::{self, Limits};
+use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
 use super::build::{Builder, Compiler, find_program};
 use super::compare::{Comparison, Text, Verdict, compare};
-use super::judge::{FILTER, demangle, tells_apart};
 use super::names::{Entity, Moved};
 use crate::case_scratch::Scratch;
+use crate::symbols::Sides;
 
 pub(super) const COMPILERS: [&str; 2] = ["g++", "clang++-19"];
 
@@ -72,8 +73,17 @@ pub(super) fn functions(moved: &[&'static str], stayed: &[&'static str]) -> Move
     Moved::new("legacy", "acme", moved.chain(stayed.iter().map(|n| entity(n, false))))
 }
 
-pub(super) fn filter() -> PathBuf {
-    find_program(FILTER.as_ref(), Path::new("/")).expect("c++filt")
+/// Rows of one entity for each pair of symbols, before and now.
+pub(super) fn rows(pairs: &[(&str, &str)]) -> Sides {
+    let of = |side: fn(&(&str, &str)) -> String| {
+        let row = |(n, pair)| SymbolRow {
+            key: Digest([n; 32]),
+            role: SymbolRole::Declaration,
+            symbol: side(pair).into(),
+        };
+        (1..).zip(pairs).map(row).collect()
+    };
+    Sides { source: of(|pair| pair.0.to_owned()), image: of(|pair| pair.1.to_owned()) }
 }
 
 /// What `compiler` with `flags` emits for each of the texts, one after the
@@ -97,14 +107,13 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
         .collect()
 }
 
-pub(super) fn compared(before: &str, after: &str, map: &Moved) -> Comparison {
-    let filter = filter();
-    compare(before, after, map, |names| demangle(&filter, names)).unwrap()
+/// Compares two texts of a compiler, in which the symbols of `pairs` changed.
+fn compared(before: &str, after: &str, map: &Moved, pairs: &[(&str, &str)]) -> Comparison {
+    compare(before, after, rows(pairs).both(), map)
 }
 
 /// §2: functions that only a constraint or the kind of a template parameter
-/// tells apart. `c++filt` leaves such a symbol unread, so nothing of it is
-/// lost, and a demangler that prints one name for both is refused.
+/// tells apart are two, whatever a demangler prints for them.
 #[test]
 fn wp713_overloads_that_only_a_template_parameter_tells_apart_differ() {
     let constraint = "template <class T> concept Any = true;
@@ -123,14 +132,9 @@ int main() { return f(1); }
     let programs = programs.each_ref().map(String::as_str);
     let texts = emitted("overloads", "clang++-19", &["-std=c++20"], &programs);
     for pair in texts.chunks(2) {
-        let found = compared(&pair[0], &pair[1], &functions(&[], &[]));
-        assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+        let found = compared(&pair[0], &pair[1], &functions(&[], &[]), &[]);
+        assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
     }
-    tells_apart(&filter()).unwrap();
-    let dir = scratch("demangler");
-    let other = script(&dir, "c++filt", "exec sed \"$@\" 's/ITnDaLi/ILi/'");
-    let why = tells_apart(&other).unwrap_err();
-    assert!(why.contains("for both `_Z1pITnDaLi1EEiv` and `_Z1pILi1EEiv`"), "{why}");
 }
 
 /// A table of programs that differ in one thing: whatever a compiler writes
@@ -176,10 +180,10 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                             if texts[0] == texts[1] {
                                 same.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             } else {
-                                let found = compared(&texts[0], &texts[1], &map);
+                                let found = compared(&texts[0], &texts[1], &map, &[]);
                                 // A text the program holds is another matter: §4.
                                 let seen = match found.verdict {
-                                    Verdict::Differs { .. } => true,
+                                    Verdict::Differs { .. } | Verdict::NoAnswer { .. } => true,
                                     Verdict::Strings => !found.texts.is_empty(),
                                     _ => false,
                                 };
@@ -187,7 +191,7 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                                     wrong.lock().unwrap().push(format!("{at}: {found:?}"));
                                 }
                             }
-                            let twice = compared(&texts[0], &texts[2], &map);
+                            let twice = compared(&texts[0], &texts[2], &map, &[]);
                             if twice.verdict != Verdict::Equal {
                                 wrong.lock().unwrap().push(format!("{at}, twice: {twice:?}"));
                             }
@@ -219,7 +223,7 @@ fn wp713_a_hash_of_the_function_name_differs() {
     for compiler in COMPILERS {
         let texts =
             emitted("hash", compiler, &["-std=c++20", "-O2"], &[&text("legacy"), &text("acme")]);
-        let found = compared(&texts[0], &texts[1], &map);
+        let found = compared(&texts[0], &texts[1], &map, &[("_ZN6legacy1fEv", "_ZN4acme1fEv")]);
         assert!(matches!(found.verdict, Verdict::Differs { .. }), "{compiler}: {found:?}");
     }
 }
@@ -244,7 +248,7 @@ fn wp713_a_text_made_inside_a_macro_body_is_listed_with_its_function() {
             let texts = texts.map(String::as_str);
             let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
             for (image, after) in [(&texts[1], "acme::f(1)"), (&texts[2], "::acme::f(1)")] {
-                let found = compared(&texts[0], image, &map);
+                let found = compared(&texts[0], image, &map, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")]);
                 assert_eq!(found.verdict, Verdict::Strings, "{compiler} {level}");
                 let (before, after) = ("legacy::f(1)".to_owned(), after.to_owned());
                 let text = Text { before, after, of_function: false };
@@ -272,9 +276,10 @@ fn wp713_two_lambdas_swapped_differ() {
                 [text("legacy", 1, 2, "a"), text("acme", 1, 2, "a"), text("acme", 1, 2, "b")];
             let texts = texts.each_ref().map(String::as_str);
             let texts = emitted("lambdas", compiler, &["-std=c++20", level], &texts);
-            let right = compared(&texts[0], &texts[1], &map);
+            let pairs = [("_ZN6legacy1fEv", "_ZN4acme1fEv")];
+            let right = compared(&texts[0], &texts[1], &map, &pairs);
             assert_eq!(right.verdict, Verdict::Equal, "{compiler} {level}");
-            let wrong = compared(&texts[0], &texts[2], &map);
+            let wrong = compared(&texts[0], &texts[2], &map, &pairs);
             assert!(matches!(wrong.verdict, Verdict::Differs { .. }), "{compiler}: {wrong:?}");
         }
     }
@@ -365,10 +370,10 @@ namespace acme {{ constexpr int {hit}(const K<int> &) {{ return 1; }} }}
             for standard in ["-std=c++20", "-std=c++23"] {
                 let at = format!("guide-{name}-{compiler}{standard}");
                 let out = emitted(&at, compiler, &[standard, "-w"], &texts);
-                if compared(&out[0], &out[1], &map).verdict == Verdict::Equal {
+                if compared(&out[0], &out[1], &map, &[]).verdict == Verdict::Equal {
                     equal.push(at.clone());
                 }
-                let right = compared(&out[2], &out[3], &map);
+                let right = compared(&out[2], &out[3], &map, &[]);
                 assert_eq!(right.verdict, Verdict::Equal, "{at}: {right:?}");
             }
         }

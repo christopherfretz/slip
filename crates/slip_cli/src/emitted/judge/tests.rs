@@ -1,9 +1,10 @@
 use std::path::Path;
 
+use slip_exec::process;
 use slip_model::keys::KeyKind;
 
 use super::super::names::Entity;
-use super::super::tests::{functions, observer, scratch, script, write};
+use super::super::tests::{functions, observer, rows, scratch, script, write};
 use super::*;
 
 fn why(answer: &Answer) -> &str {
@@ -13,10 +14,9 @@ fn why(answer: &Answer) -> &str {
     }
 }
 
-/// What verify recorded where no text changed.
-#[expect(clippy::unnecessary_wraps, reason = "as `Judge::compare` asks for it")]
-fn no_texts(_: &Observer) -> Result<Recorded, String> {
-    Ok(Recorded::default())
+/// What is known where no text and none but these symbols changed.
+fn known(pairs: &[(&str, &str)]) -> Known {
+    Known { texts: Recorded::default(), symbols: rows(pairs) }
 }
 
 /// WP-713 §4: only a comparison without a difference is an answer that both
@@ -40,6 +40,7 @@ fn wp713_an_answer_lists_what_changed() {
             ),
         ]),
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
+        pairs: BTreeMap::new(),
     };
     let settle = |verdict| settle(found(verdict), Same::default());
     let Answer::Same(same) = settle(Verdict::Strings) else { panic!() };
@@ -48,7 +49,7 @@ fn wp713_an_answer_lists_what_changed() {
     assert_eq!(same.texts, BTreeMap::from(texts));
     for verdict in [
         Verdict::Differs { first: "acme::f()".into(), why: "one".into(), movers: BTreeSet::new() },
-        Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into() },
+        Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into(), movers: BTreeSet::new() },
     ] {
         let Answer::Refused { why, first, .. } = settle(verdict) else { panic!() };
         assert_eq!(first.as_deref(), Some("acme::f()"));
@@ -174,7 +175,7 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
         let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &near, &map, &no_texts).unwrap()
+        judge.compare(readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap()
     };
     let both = |value: u8| {
         format!(
@@ -210,6 +211,97 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     assert_eq!(said[&Digest([1; 32])], not_compiled);
 }
 
+/// WP-713 §2: each of two readers is right by itself, and one symbol of the
+/// source is two of the image. A reader without rows is refused.
+#[test]
+fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
+    let text = "#include \"a.h\"\nint OWN() { return NS::f(1); }\n";
+    let header = |a: &str, b: &str| {
+        let f = |space: &str| format!("namespace {space} {{ int f(int); }}\n");
+        format!("#ifdef A\n{}#else\n{}#endif\n", f(a), f(b))
+    };
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("conflict-{compiler}{standard}"));
+            let readers = ["a.cpp", "b.cpp"].map(|name| {
+                write(&dir, name, &text.replace("OWN", &name[..1]));
+                let define = if name == "a.cpp" { "-DA" } else { "-DB" };
+                (name, define)
+            });
+            let file = write(&dir, "a.h", &header("legacy", "legacy"));
+            let answers = |a: &str, b: &str, rows: bool| {
+                let observers: Vec<Observer> = (1..)
+                    .zip(&readers)
+                    .map(|(n, (name, define))| {
+                        observer(
+                            n,
+                            &dir,
+                            &[compiler, standard, "-O1", define, "-include", "n.h", name],
+                        )
+                    })
+                    .collect();
+                let names = |a: &str, b: &str| {
+                    format!("#ifdef A\n#define NS {a}\n#else\n#define NS {b}\n#endif\n")
+                };
+                let named = write(&dir, "n.h", &names("legacy", "legacy"));
+                let judge = Judge::new(
+                    dir.join("run"),
+                    &observers,
+                    &Compilers::default(),
+                    Pool::none(),
+                    Limits::default(),
+                    0,
+                    &mut |line| panic!("{line}"),
+                )
+                .unwrap();
+                let asked: Vec<_> = observers
+                    .iter()
+                    .map(|observer| {
+                        let inputs = Some(
+                            [
+                                dir.join(&*String::from_utf8_lossy(&observer.main.path)),
+                                file.clone(),
+                                named.clone(),
+                            ]
+                            .into(),
+                        );
+                        Reader { observer, inputs }
+                    })
+                    .collect();
+                let changed = [
+                    (file.clone(), header(a, b).into_bytes()),
+                    (named.clone(), names(a, b).into_bytes()),
+                ];
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &[]));
+                let rows = |reader: &Observer| {
+                    let space = if reader.id == Digest([1; 32]) { a } else { b };
+                    let now = format!("_ZN{}{space}1fEi", space.len());
+                    if rows {
+                        Ok(known(&[("_ZN6legacy1fEi", &now)]))
+                    } else {
+                        Err("no rows".into())
+                    }
+                };
+                let said = judge.compare(&asked, &changed.into(), &near, &map, &rows).unwrap();
+                [1, 2].map(|n| said[&Digest([n; 32])].clone())
+            };
+            for same in answers("acme", "acme", true) {
+                assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+            }
+            for said in answers("acme", "other", true) {
+                let Answer::Refused { why, first, .. } = &said else { panic!("{at}: {said:?}") };
+                assert!(why.starts_with("two commands do not agree on the name"), "{at}: {why}");
+                assert_eq!(first.as_deref(), Some("_ZN6legacy1fEi"), "{at}");
+            }
+            for said in answers("acme", "acme", false) {
+                assert_eq!(why(&said), "no rows", "{at}");
+            }
+        }
+    }
+}
+
 /// WP-713 §1: an image by hand, whatever the front end says of it. `S` of
 /// `acme` is two types, and Clang refuses the image. g++ takes the `int` of
 /// the unnamed namespace without a message, and so calls the other `which`.
@@ -226,7 +318,7 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
     for standard in ["-std=c++17", "-std=c++20", "-std=c++23"] {
         for (compiler, expected) in [
             // The instruction before the name is another on each machine.
-            ("g++", [" which(legacy::S*)` became `", " which(void*)`"]),
+            ("g++", [" _Z5whichPN6legacy1SE` became `", " _Z5whichPv`"]),
             ("clang++-19", ["image: does not compile: "; 2]),
         ] {
             let dir = scratch(&format!("only-gcc-{compiler}{standard}"));
@@ -247,7 +339,8 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &stay));
-                let said = judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap();
+                let said =
+                    judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap();
                 said[&reader.id].clone()
             };
             let said = answer(&image);
@@ -298,6 +391,12 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
         ];
         Moved::new("legacy", "acme", moved.into_iter().chain(stay))
     };
+    let symbols = [
+        ("_ZN6legacy4TextC1Ev", "_ZN4acme4TextC1Ev"),
+        ("_ZN6legacy4TextC2Ev", "_ZN4acme4TextC2Ev"),
+        ("_ZN6legacy4TextC5Ev", "_ZN4acme4TextC5Ev"),
+        ("_ZN6legacy1hINS_3ArgEEEiT_", "_ZN6legacy1hIN4acme3ArgEEEiT_"),
+    ];
     let old = find_program("g++-13".as_ref(), Path::new("/")).map(|_| "g++-13");
     for compiler in ["g++", "clang++-19"].into_iter().chain(old) {
         for standard in ["-std=c++20", "-std=c++23"] {
@@ -334,7 +433,9 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
-                let said = judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap();
+                let said = judge
+                    .compare(&readers, &changed, &near, &map, &|_| Ok(known(&symbols)))
+                    .unwrap();
                 said[&reader.id].clone()
             };
             let same = answer(&right);
@@ -343,8 +444,8 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
             if gcc {
                 let Answer::Refused { why, first, .. } = &said else { panic!("{at}: {said:?}") };
                 // `h` calls the constructor in the source, and returns 9 in the image.
-                assert_eq!(first.as_deref(), Some("acme::Text::Text(){C2}"), "{at}");
-                assert!(why.ends_with("only the source emits it"), "{at}: {why}");
+                assert_eq!(first.as_deref(), Some("_ZN6legacy1hIN4acme3ArgEEEiT_"), "{at}");
+                assert!(why.starts_with("the compiler emits something else: "), "{at}: {why}");
             } else {
                 assert!(matches!(said, Answer::Same(_)), "{at}: {said:?}");
             }
@@ -412,7 +513,8 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
                 let changed = changed.into_iter();
                 let changed =
                     changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
-                judge.compare(&readers, &changed, &near, &map, &no_texts).unwrap()[&reader.id]
+                judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap()
+                    [&reader.id]
                     .clone()
             };
             let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
