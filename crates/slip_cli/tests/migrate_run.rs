@@ -3374,6 +3374,8 @@ mod pin_adoption;
 #[path = "migrate_run/requal_chains.rs"]
 mod requal_chains;
 
+#[path = "migrate_run/block_scope_links.rs"]
+mod block_scope_links;
 #[path = "migrate_run/preferred_type.rs"]
 mod preferred_type;
 

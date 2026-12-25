@@ -897,7 +897,10 @@ MF-H1 writes one edge `dependent = entity, primary = writer` for each block-scop
 `extern` variable or function declaration of an entity under `from`, in every
 translation unit that has one, whatever the declaration order (`writer` as in
 kind 3; written to the file of the block declaration). The fixed point gives
-each pair one disposition across translation units. The tie guard (§4.3)
+each pair one disposition across translation units. So a function whose body
+declares `int g();` stays when `g` stays, is defined in a file that may not be
+edited, or is defined in no file of the run: moved alone, it would name another
+function and the program would not link. The tie guard (§4.3)
 checks both ends:
 
 ```

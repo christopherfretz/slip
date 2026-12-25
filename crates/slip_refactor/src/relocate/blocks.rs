@@ -49,8 +49,8 @@ use super::chains::{self, Chain, Link, Outcome, Step};
 use super::requalify::{JudgeSite, NextRung, Side as WorldSide};
 use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
-    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
-    unit_key,
+    FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+    written_elsewhere,
 };
 
 /// One contiguous byte segment `[lo, hi)` of a root opening's body and the side
@@ -693,7 +693,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let sites = Sites::new(unit, ownership);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache)?;
+    let ties = written_elsewhere(unit, keys, &mut ns_cache, &mut file_cache)?;
 
     let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
     let new_tail = if rule.from.len() == 1 {
@@ -1988,13 +1988,8 @@ fn rebuilt_roots_h<L: BasisPartLoader>(
             let disp = mover_display(ast, owned_keys, ns_cache, rule, u.entity, k);
             root.movers.insert(k, disp);
         }
-        // A friend-first entity tied to the unit (WB4 / U4), if it moves.
-        if let Some(friends) = ties.by_class.get(&k) {
-            for &fk in friends {
-                if seen.insert(fk) && !basis.is_stay(&fk)? {
-                    root.movers.entry(fk).or_insert_with(|| format!("{fk}"));
-                }
-            }
+        for (tk, disp) in tied_movers(ast, owned_keys, ns_cache, rule, ties, basis, k, &mut seen)? {
+            root.movers.entry(tk).or_insert(disp);
         }
     }
     for u in &units.unjudged {
@@ -2075,7 +2070,7 @@ pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
     let mut file_cache = FileCache::new(ownership, subject_path);
     let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
     let mut keys = Keys::new(&input);
-    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let ties = written_elsewhere(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
     let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
     let mut bindings = super::ownership::Bindings::new(unit.pp_record());
@@ -2165,6 +2160,41 @@ fn mover_display(
     policy_name(&disp, &ns)
 }
 
+/// The movers written in the text of unit `k` that are no members of an opening
+/// themselves, with their names: a friend that the class declares first (WB4 / U4), a
+/// function or `extern` variable that only a body declares (WP-800), and what those write.
+#[allow(clippy::too_many_arguments)]
+fn tied_movers<L: BasisPartLoader>(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    rule: &MigrateRule,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+    k: Digest,
+    seen: &mut BTreeSet<Digest>,
+) -> Result<Vec<(Digest, String)>, String> {
+    let mut tied = Vec::new();
+    ties.visit_tied(k, |t| {
+        let new = seen.insert(t);
+        if new {
+            tied.push(t);
+        }
+        new
+    });
+    let mut movers = Vec::new();
+    for t in tied {
+        if !basis.is_stay(&t)? {
+            let disp = match ties.at_block_scope.get(&t) {
+                Some(&d) => mover_display(ast, keys, ns_cache, rule, d, t),
+                None => format!("{t}"),
+            };
+            movers.push((t, disp));
+        }
+    }
+    Ok(movers)
+}
+
 /// Recursively collects every **mover** unit inside owned namespace opening `ns_decl`
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
 /// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
@@ -2198,9 +2228,12 @@ fn collect_block_movers<L: BasisPartLoader>(
                 }
                 // M6: directives, static_asserts, etc. are not units. SF-D1 (FR4): a
                 // using-declaration or a namespace alias with a unit key is one, as the
-                // members fact (§2.2 kind 3) and so the fold's pin sets have it: the movers
-                // here are the same set, or a block holding only one votes `keep` where the
-                // fold moves it (`unit_key` below drops the keyless ones).
+                // members fact (§2.2 kind 3) and so the fold's pin sets have it, or a block
+                // holding only one would vote `keep` where the fold moves it (`unit_key`
+                // below drops the keyless ones). The fact also has, at the spans of a unit,
+                // what is tied to it. Of those only what has no text of its own is a mover
+                // here ([`written_elsewhere`]): an entity that this unit declares at
+                // namespace scope too is a mover where that declaration is.
                 DeclKind::UsingDirective
                 | DeclKind::UsingShadow
                 | DeclKind::StaticAssert
@@ -2217,13 +2250,9 @@ fn collect_block_movers<L: BasisPartLoader>(
                 let disp = mover_display(ast, keys, ns_cache, rule, unit_ent, k);
                 movers.insert(k, disp);
             }
-            // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
-            if let Some(friends) = ties.by_class.get(&k) {
-                for &fk in friends {
-                    if seen_units.insert(fk) && !basis.is_stay(&fk)? {
-                        movers.entry(fk).or_insert_with(|| format!("{fk}"));
-                    }
-                }
+            let seen = &mut seen_units;
+            for (tk, disp) in tied_movers(ast, keys, ns_cache, rule, ties, basis, k, seen)? {
+                movers.entry(tk).or_insert(disp);
             }
         }
     }
