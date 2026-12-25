@@ -300,10 +300,13 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
         };
         let expected = [
             (PIN, "f()::local(0)::operator()<int>(int) const", "undeclared_local"),
-            // Each reflects `function` or `variable`, which two namespaces of
-            // the fixture declare with C language linkage (WP-772).
+            // Each reflects a function or a variable with C language linkage
+            // (WP-772).
             of_c_linkage("dependent<int>()"),
+            of_c_linkage("q<^^block>"),
             of_c_linkage("q<^^function>"),
+            of_c_linkage("q<^^n::alone>"),
+            of_c_linkage("q<^^once>"),
             of_c_linkage("q<^^variable>"),
         ];
         def_indet.sort();

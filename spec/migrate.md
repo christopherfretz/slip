@@ -3087,11 +3087,13 @@ publishes the rest, if anything is left.
   (`verify_wrong_images/reflections.rs`);
 - declarations of a function or a variable with C language linkage in two
   namespaces declare one entity ([dcl.link]). Clang and the front end follow
-  that, g++ 16.1 tells them apart. Where no reflection of the entity is in the
+  that, g++ tells them apart. Where no reflection of the entity is in the
   recorded part, every mode publishes the image, and with g++ it can mean
-  something else: 50 for 7 in the array bound `a[^^cv == ^^::cv ? 7 : 50]`, in
-  `Q<^^X<&cv>>` and, without any reflection, in `Q<&cv>`, where `Q<^^X<&::cv>>`
-  and `Q<&::cv>` are specialised and the destination declares a `cv` too
+  something else when the destination declares a `cv` too. With g++ 16.1 the
+  image returns 50 for 7 in the array bound `a[^^cv == ^^::cv ? 7 : 50]` and in
+  `Q<^^X<&cv>>` with a specialisation for `^^X<&::cv>`. Without any reflection,
+  in `Q<&cv>` with one for `&::cv`, it does so with g++ 13.3, 14.2 and 16.1; an
+  image that g++ 13.3 or 14.2 builds without optimisation does not assemble
   (`known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart`).
 
 The summary never leaves such a reader out. `publication.unverified` counts

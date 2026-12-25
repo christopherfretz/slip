@@ -713,7 +713,8 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 3] = [
 /// the specialisation are the same before the move and after it, and every mode
 /// publishes the image. g++ 16.1 tells `::cv` and `acme::cv` apart, and the
 /// image returns 50 for 7 with it. Clang 19 has no `^^`; it returns 7 for the
-/// last program and its image.
+/// last program and its image. g++ 13.3 also returns 50 for that image, with
+/// optimisation: without it, the two functions of one symbol do not assemble.
 #[test]
 fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
     let dep = "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n";
@@ -728,14 +729,19 @@ fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
             if name != "address" {
                 continue;
             }
-            let root = test_root(&format!("reflected-one-entity-clang-{standard}"));
+            let root = test_root(&format!("reflected-one-entity-compilers-{standard}"));
             let src = root.join("src");
             fs::create_dir_all(src.join("dep")).unwrap();
             fs::write(src.join("dep/d.h"), dep).unwrap();
-            for text in [&main, &image] {
+            for (text, gnu) in [(&main, 7), (&image, 50)] {
                 fs::write(src.join("m.cpp"), text).unwrap();
                 let clang = oracle::oracle().link();
                 assert_eq!(code_at(standard, &root, clang, &src.join("m.cpp")), Some(7), "{text}");
+                if standard != &"c++26" {
+                    let options = [&format!("-std={standard}"), "-O1"];
+                    let exit = gnu_exit("g++-13", &root, &options, dep, text);
+                    assert!([None, Some(gnu)].contains(&exit), "{exit:?}: {text}");
+                }
             }
         }
     }
