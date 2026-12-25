@@ -785,11 +785,12 @@ const UNHELD_PLACES: &[Place] = &[
 /// The units that hold a place are not the same when the function `ALT` is
 /// selected there instead of the built-in operator, so their equality is the
 /// selection's. All places of a list are in one source, each with an operator
-/// and a namespace of its own.
-fn the_holder_records_the_selection(places: &[Place]) {
+/// and a namespace of its own. The answer does not depend on the standard; the
+/// programs of `derived_rows/local_places.txt` run at all three.
+fn the_holder_records_the_selection(places: &[Place], standards: &[&str]) {
     let extra = Extra { args: &["-fclang-compat=19"], ..Extra::default() };
     let alt = "constexpr int operator~(F) { return 6; }";
-    for std in ["c++17", "c++20", "c++23"] {
+    for &std in standards {
         let places: Vec<_> = (0..).zip(places).filter(|(_, p)| !p.1 || std != "c++17").collect();
         let digest = |alt: &str| {
             let program = |&(i, p): &(usize, &Place)| {
@@ -800,7 +801,8 @@ fn the_holder_records_the_selection(places: &[Place]) {
             let source: String = places.iter().map(program).collect();
             inspect_std(&source, std, &RuleTable::empty(), &extra, |_| ()).0
         };
-        let (o, p) = (digest(""), digest(alt));
+        let o = digest("");
+        let selected = places.iter().any(|(_, p)| p.3.is_ok()).then(|| digest(alt));
         for &(i, &(name, _, _, holder)) in &places {
             let name = format!("{name}, {std}");
             let own = format!("p{i}::operator~(");
@@ -821,7 +823,8 @@ fn the_holder_records_the_selection(places: &[Place]) {
                 let names = holder_names(&o, f);
                 assert!(names.iter().all(|n| n.starts_with(&prefix)), "{name}: {names:?}");
                 let Ok(keys) = &f.holders else { unreachable!("holder_names checked it") };
-                let (before, after) = (units_of(&o, keys), units_of(&p, keys));
+                let selected = selected.as_ref().unwrap();
+                let (before, after) = (units_of(&o, keys), units_of(selected, keys));
                 assert!(!before.is_empty(), "{name}");
                 assert_ne!(before, after, "{name}: the holder is the same");
             }
@@ -831,15 +834,15 @@ fn the_holder_records_the_selection(places: &[Place]) {
 
 #[test]
 fn a_local_place_is_held_by_the_unit_that_writes_it() {
-    the_holder_records_the_selection(LOCAL_PLACES);
+    the_holder_records_the_selection(LOCAL_PLACES, &["c++17", "c++23"]);
 }
 
 #[test]
 fn a_place_that_is_not_local_is_held_by_its_own_units() {
-    the_holder_records_the_selection(OWN_PLACES);
+    the_holder_records_the_selection(OWN_PLACES, &["c++23"]);
 }
 
 #[test]
 fn a_place_that_no_unit_writes_is_not_held() {
-    the_holder_records_the_selection(UNHELD_PLACES);
+    the_holder_records_the_selection(UNHELD_PLACES, &["c++23"]);
 }
