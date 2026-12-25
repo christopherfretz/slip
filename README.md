@@ -12,3 +12,5 @@
 `final.patch.gz` holds the published patch: 993,952 bytes unpacked, sha256 69e0ec29cb6f0cfeb90811a9fbacda1e8f32bbb9fdb9d3932493fc6242850f3a. `summary-short.json` is an extract of the summary, `log-tail.txt` the end of the log. `SRC` stands for the source folder.
 
 `RECIPE.md` says how the run was made, with `cut-commands.py`, `compiler-wrapper.sh` and `sides.txt`.
+
+`undecided-by-place.md` lists the undecided rows of 23 readers by kind and by place in the source, made with `undecided-by-place.py` from a `slip verify` report.
