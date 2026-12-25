@@ -2,10 +2,10 @@
 //! §8, WP-713): the source's from a map job without a request, the image's
 //! from a verify job.
 
+use slip_exec::store::Store;
 use slip_model::migrate::FactBlob;
 use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
 use slip_model::{Digest, Shard};
-use slip_store::Store;
 
 /// Publishes the rows of the unit whose main file is `main`.
 pub(crate) fn publish(store: &Store, main: &[u8], rows: &[SymbolRow]) -> Result<Digest, String> {
