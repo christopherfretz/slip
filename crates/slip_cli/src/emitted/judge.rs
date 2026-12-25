@@ -19,8 +19,9 @@ use slip_model::{Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, find_program, library};
-use super::compare::{Changed, Comparison, Verdict, compare};
+use super::compare::{Comparison, Text, Verdict, compare};
 use super::names::Moved;
+use super::texts::Recorded;
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -36,6 +37,9 @@ pub(crate) struct Compilers {
 /// read and the front end did not.
 pub(crate) type Map<'a> =
     dyn Fn(&Observer, &BTreeSet<PathBuf>) -> Result<Moved, String> + Sync + 'a;
+
+/// Gives what verify recorded of the changed texts of a command.
+pub(crate) type Record<'a> = dyn Fn(&Observer) -> Result<Recorded, String> + Sync + 'a;
 
 /// One reader of an image.
 #[derive(Debug)]
@@ -68,34 +72,30 @@ pub(crate) struct Same {
     /// Entities that hold a name that moved.
     pub moved: u64,
     pub library: Option<PathBuf>,
-    /// The changed texts the entity map explains.
-    pub texts: BTreeMap<(String, String), Changed>,
-    /// Those accepted by the rule for stringised arguments: verify saw the
-    /// change, but not which text it was.
-    pub unpaired: BTreeMap<(String, String), Changed>,
+    /// The changed texts and how often each is used.
+    pub texts: BTreeMap<Text, u64>,
+    /// The names of types that the program can read, before and now.
+    pub type_names: BTreeSet<(String, String)>,
 }
 
-/// The answer that `found` is, for a reader of which verify accepted
-/// `stringized` changes of a stringised argument. `same` names the compiler.
-pub(super) fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
+/// The answer that `found` is, whose changed texts, if there are any, were
+/// proven. `same` names the compiler.
+pub(super) fn settle(found: Comparison, same: Same) -> Answer {
     let refused = |why, first, movers| Answer::Refused { why, first, movers };
     match found.verdict {
-        Verdict::Strings if (found.unexplained.len() as u64) > stringized => {
-            let (a, b) = found.unexplained.keys().next().cloned().unwrap_or_default();
-            let why = format!(
-                "only string constants changed, {} of them: \"{a}\" -> \"{b}\"; verify accepted \
-                 {stringized} changes of a stringised argument",
-                found.unexplained.len()
-            );
-            refused(why, None, BTreeSet::new())
+        Verdict::Equal | Verdict::Strings => {
+            let mut texts: BTreeMap<Text, u64> = BTreeMap::new();
+            for (text, uses) in found.texts.into_values().flatten() {
+                *texts.entry(text).or_default() += uses;
+            }
+            Answer::Same(Same {
+                entities: found.entities,
+                moved: found.moved,
+                texts,
+                type_names: found.type_names,
+                ..same
+            })
         }
-        Verdict::Equal | Verdict::Strings => Answer::Same(Same {
-            entities: found.entities,
-            moved: found.moved,
-            texts: found.texts,
-            unpaired: found.unexplained,
-            ..same
-        }),
         Verdict::Differs { first, why, movers } => {
             refused(format!("the compiler emits something else: {why}"), Some(first), movers)
         }
@@ -308,13 +308,14 @@ impl Judge {
     /// `near` gives the directories that a reader may reach by a relative
     /// path, and `moved` its entity map; both are given files too, the
     /// second those that the compiler read and the front end did not.
+    /// `recorded` is asked for a reader whose texts changed.
     pub fn compare(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         moved: &Map<'_>,
-        stringized: &(dyn Fn(&Observer) -> u64 + Sync),
+        recorded: &Record<'_>,
     ) -> io::Result<BTreeMap<Digest, Answer>> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
         let answers = Mutex::new(BTreeMap::new());
@@ -351,7 +352,7 @@ impl Judge {
                 changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
             self.each(&open, |(reader, front_end, all), peak| {
                 let image = OfImage { tree: &tree, changed: &digests, inputs: all };
-                let found = self.one(reader.observer, &image, front_end, moved, stringized, peak);
+                let found = self.one(reader.observer, &image, front_end, moved, recorded, peak);
                 answer(reader.observer.id, found.unwrap_or_else(refused));
             });
         }
@@ -398,7 +399,7 @@ impl Judge {
         image: &OfImage<'_>,
         front_end_read: &BTreeSet<PathBuf>,
         moved: &Map<'_>,
-        stringized: &(dyn Fn(&Observer) -> u64 + Sync),
+        recorded: &Record<'_>,
         peak: &AtomicU64,
     ) -> Result<Answer, String> {
         let command = &observer.command;
@@ -410,9 +411,11 @@ impl Judge {
             return Err(format!("`{written}` is not known to be a compiler"));
         }
         let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+            self.builder.side(command, compiler, None, &[]).map_err(|e| format!("source: {e}"))?;
+        let after = self
+            .builder
+            .side(command, compiler, Some(image), &[])
+            .map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
@@ -434,7 +437,70 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        Ok(settle(found, stringized(observer), same))
+        if found.verdict == Verdict::Strings {
+            let refused = self.texts(&found, (observer, compiler, image), &moved, recorded)?;
+            if let Some(refused) = refused {
+                return Ok(refused);
+            }
+        }
+        Ok(settle(found, same))
+    }
+
+    /// The refusal of `found`, whose texts changed, unless each change is one
+    /// that verify accepted in the same function or variable, or the compiler
+    /// made the text of the name of a function. Only a compiler that does not
+    /// optimise writes a text where the program has it.
+    fn texts(
+        &self,
+        found: &Comparison,
+        (observer, compiler, image): (&Observer, &Compiler, &OfImage<'_>),
+        moved: &Moved,
+        recorded: &Record<'_>,
+    ) -> Result<Option<Answer>, String> {
+        let all = || found.texts.iter().flat_map(|(at, texts)| texts.keys().map(move |t| (at, t)));
+        let refused = |why, first: &Option<String>| {
+            Some(Answer::Refused { why, first: first.clone(), movers: BTreeSet::new() })
+        };
+        let Some(as_written) = compiler.as_written() else {
+            let Some((at, text)) = all().find(|(_, text)| !text.of_function) else {
+                return Ok(None);
+            };
+            let why = format!(
+                "a string constant changed, \"{}\" -> \"{}\", and `{}` does not show which text \
+                 of the source it is",
+                text.before, text.after, compiler.version
+            );
+            return Ok(refused(why, at));
+        };
+        let side = |image, of: &str| {
+            let side = self.builder.side(&observer.command, compiler, image, &as_written);
+            side.map_err(|e| format!("{of} without optimisation: {e}"))
+        };
+        let (source, after) = (side(None, "source")?, side(Some(image), "image")?);
+        let plain =
+            compare(&source.text, &after.text, moved, |names| demangle(&self.filter, names))?;
+        if !matches!(plain.verdict, Verdict::Equal | Verdict::Strings) {
+            return Ok(Some(match settle(plain, Same::default()) {
+                Answer::Refused { why, first, movers } => {
+                    Answer::Refused { why: format!("without optimisation {why}"), first, movers }
+                }
+                other => other,
+            }));
+        }
+        let recorded = recorded(observer)?;
+        let proven = match recorded.proven(&plain.texts) {
+            Ok(proven) => proven,
+            Err((why, first)) => return Ok(refused(why, &first)),
+        };
+        let other = all().find(|(_, t)| !proven.contains(&(&*t.before, &*t.after)));
+        Ok(other.and_then(|(at, text)| {
+            let why = format!(
+                "a string constant changed, \"{}\" -> \"{}\", that the program does not have \
+                 without optimisation",
+                text.before, text.after
+            );
+            refused(why, at)
+        }))
     }
 }
 

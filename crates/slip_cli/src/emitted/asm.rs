@@ -35,6 +35,11 @@ const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
 /// Marks around the text of a string constant, which no assembly text has.
 const OPEN: char = '\u{1}';
 const CLOSE: char = '\u{2}';
+/// Stands behind [`OPEN`] where the compiler made the text of the name of a
+/// function.
+const MADE: char = '\u{3}';
+/// What no line for a report shows.
+pub(super) const MARKS: [char; 3] = [OPEN, CLOSE, MADE];
 
 fn label_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')
@@ -214,6 +219,12 @@ fn string(line: &str) -> Option<(&str, bool)> {
         _ => return None,
     };
     Some((rest.trim_start().strip_prefix('"')?.strip_suffix('"')?, ends))
+}
+
+/// Whether the constant behind `label` holds the text of `__PRETTY_FUNCTION__`.
+/// A program cannot give an object of its own this name.
+fn names_function(label: Option<&str>) -> bool {
+    label.is_some_and(|l| l.contains("__PRETTY_FUNCTION__"))
 }
 
 fn is_string(line: &str) -> bool {
@@ -463,6 +474,8 @@ impl<'a> Reader<'a> {
 /// One definition of an entity: its section and its lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Part {
+    /// The symbol that the text gives it; `None` for what has no name.
+    pub symbol: Option<String>,
     pub section: String,
     pub lines: Vec<String>,
     /// What the lines show by its contents only and can be written to, or is
@@ -483,6 +496,9 @@ pub(super) struct Emitted {
     pub order: BTreeMap<String, Part>,
     /// Entities whose name or body has a name that `Names` changed.
     pub moved: BTreeSet<String>,
+    /// The names of types that a program can read, by entity. Their contents
+    /// are not among the lines.
+    pub type_names: BTreeMap<String, String>,
     /// Labels of the compiler that nothing in the text defines.
     pub lost: BTreeSet<String>,
 }
@@ -616,7 +632,7 @@ impl Writer<'_> {
             let mut text = format!("<{}", self.section(self.blocks[block].section));
             for line in self.contents(block) {
                 text.push_str(" ; ");
-                text.push_str(&self.line(&line, places));
+                text.push_str(&self.constant(&line, block, places));
             }
             places.open.pop();
             text.push('>');
@@ -635,6 +651,14 @@ impl Writer<'_> {
         }
         let next = places.numbers.len();
         format!(".L{}", places.numbers.entry(label.to_owned()).or_insert(next))
+    }
+
+    /// A line of `block`, which can be the text of a function's name.
+    fn constant(&mut self, line: &str, block: usize, places: &mut Places) -> String {
+        if is_string(line) && names_function(self.blocks[block].label) {
+            return format!("{OPEN}{MADE}{line}{CLOSE}");
+        }
+        self.line(line, places)
     }
 
     fn line(&mut self, line: &str, places: &mut Places) -> String {
@@ -666,7 +690,7 @@ impl Writer<'_> {
         if label == Some(".init_array") {
             let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { section, lines, locals });
+            out.start_up.push(Part { symbol: None, section, lines, locals });
             return;
         }
         let key = match label {
@@ -675,16 +699,18 @@ impl Writer<'_> {
             Some(l) if is_made(l) => "(made by the compiler)".to_owned(),
             Some(l) => self.name(l),
         };
-        if key.starts_with("typeinfo name for ") {
-            // Says the same as its symbol.
-            lines = vec!["(the mangled name of the type in the symbol)".to_owned()];
+        if let Some((text, line)) = label.and_then(|l| type_name(l, &lines)) {
+            out.type_names.insert(key.clone(), text.to_owned());
+            lines = vec![line.to_owned()];
         }
-        let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+        let lines = lines.iter().map(|l| self.constant(l, i, &mut places)).collect();
         if self.changed {
             out.moved.insert(key.clone());
         }
         let locals = std::mem::take(&mut self.locals);
-        out.entities.entry(key).or_default().push(Part { section, lines, locals });
+        // A label of the compiler says nothing of what it stands for.
+        let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
+        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals });
     }
 
     /// See [`Emitted::order`]. An entity stands there by its name, and one
@@ -710,6 +736,7 @@ impl Writer<'_> {
             let section = self.name(&name);
             let locals = std::mem::take(&mut self.locals);
             let part = out.entry(section.clone()).or_insert_with(|| Part {
+                symbol: None,
                 section,
                 lines: Vec::new(),
                 locals: Vec::new(),
@@ -736,6 +763,23 @@ impl Writer<'_> {
         }
         out.push_str(&line[done..]);
         self.name(&out)
+    }
+}
+
+/// The text of the name of a type, which `label` and `lines` define, and what
+/// to compare for it: the text says the same as the symbol. A `*` before it,
+/// for a type of one file only, is no part of the name. Its alignment depends
+/// on its length.
+fn type_name<'a>(label: &str, lines: &'a [String]) -> Option<(&'a str, &'static str)> {
+    let name = label.strip_prefix("_ZTS")?;
+    let name = name.strip_suffix("$local").unwrap_or(name);
+    let mut lines = lines.iter().filter(|l| !ALIGNMENT.iter().any(|a| l.starts_with(a)));
+    let (Some(line), None) = (lines.next(), lines.next()) else { return None };
+    let (text, true) = string(line)? else { return None };
+    match text.strip_prefix('*') {
+        Some(own) if own == name => Some((text, "(`*` and the name of the type in the symbol)")),
+        None if text == name => Some((text, "(the name of the type in the symbol)")),
+        _ => None,
     }
 }
 
@@ -872,9 +916,18 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
     out
 }
 
+/// A string constant of two lines that differs, without its directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Texts<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+    /// Both are the text of `__PRETTY_FUNCTION__`.
+    pub of_function: bool,
+}
+
 /// Whether two lines are equal apart from the text of string constants; if
-/// so the constants that differ, without the directives.
-pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+/// so the constants that differ.
+pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<Texts<'a>>> {
     let (mut a, mut b) = (a, b);
     let mut out = Vec::new();
     loop {
@@ -883,12 +936,14 @@ pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a 
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
+                let own = |x: &'a str| x.strip_prefix(MADE).map_or((x, false), |x| (x, true));
+                let ((x, made_x), (y, made_y)) = (own(x), own(y));
                 if x != y {
                     let ((x, ends_x), (y, ends_y)) = (string(x)?, string(y)?);
                     if ends_x != ends_y {
                         return None;
                     }
-                    out.push((x, y));
+                    out.push(Texts { before: x, after: y, of_function: made_x && made_y });
                 }
                 (a, b) = (rest_a, rest_b);
             }

@@ -388,6 +388,21 @@ impl Written {
         self.part.as_deref().and_then(|p| p.resolved)
     }
 
+    /// The key of the entity whose definition or value the unit holds
+    /// (`slip_model::relaxed::Accepted::entity`).
+    pub(crate) fn code_of(&self) -> Option<Digest> {
+        use crate::demand::Property;
+        let Some(part) = self.part.as_deref() else { return Some(self.key) };
+        let own = matches!(
+            part.resolved.map(|r| r.property),
+            Some(Property::Definition | Property::Value)
+        );
+        let other = part.default_argument.is_some()
+            || part.substitution.is_some()
+            || part.nominee.is_some();
+        part.owner.filter(|_| own && !other)
+    }
+
     #[inline]
     pub(crate) fn default_argument(&self) -> Option<u64> {
         self.part.as_deref().and_then(|p| p.default_argument)
