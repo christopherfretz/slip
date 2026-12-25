@@ -211,3 +211,22 @@ int main() { return typeid(legacy::S).name()[1] == '6' ? 7 : 50; }
         assert!(summary.contains("legacy1S"), "not listed\n{summary}");
     });
 }
+
+/// 7 before and 50 after. The two texts are literals of the source, which no
+/// rename changes. The image takes the other overload, and its text reads like
+/// the old one with the name moved.
+#[test]
+fn zz_a_literal_that_only_looks_renamed_is_a_difference() {
+    let main = format!(
+        "const char *volatile last;
+{TYPE}inline const char *which(legacy::v1::S *) {{ return \"legacy::one() was asked\"; }}
+inline const char *which(void *) {{ return \"acme::one() was asked\"; }}
+int main() {{
+  struct legacy::S *p = nullptr;
+  last = which(p);
+  return last[0] == 'l' ? 7 : 50 * legacy::one();
+}}
+"
+    );
+    each_gcc(|gcc| publishes_nothing("literal", gcc, &main, &[], &[&["-O2"]], |_| {}));
+}
