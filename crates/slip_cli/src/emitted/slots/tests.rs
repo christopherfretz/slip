@@ -371,7 +371,7 @@ fn wp713_names_come_from_the_compiler_only() {
     assert_eq!(marked(&plain, &source), marked(&plain, &verbose));
 }
 
-/// §3 with g++ itself. On AArch64 it names the slots in other operands,
+/// §3 with g++ itself. On `AArch64` it names the slots in other operands,
 /// which are not read.
 #[cfg(target_arch = "x86_64")]
 mod with_gcc {
@@ -472,12 +472,12 @@ int f(int a, int b, int c, int d, int e, int h) {
                     assert!(spilled.is_disjoint(&own), "{at}: {spilled:?} {own:?}");
                     let other = named(&|l| !l.contains(SPILLED));
                     assert!(spilled.is_disjoint(&other), "{at}: {spilled:?} {other:?}");
-                    let saved = ["%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15"];
+                    let callers = ["%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15"];
                     let before = verbose.lines().take_while(|l| !l.contains("subq\t$"));
                     let saves: Vec<_> = before
-                        .filter(|l| l.contains("(%rsp)") && saved.iter().any(|r| l.contains(r)))
+                        .filter(|l| l.contains("(%rsp)") && callers.iter().any(|r| l.contains(r)))
                         .collect();
-                    assert_eq!(saves.len(), saved.len(), "{at}: {saves:?}");
+                    assert_eq!(saves.len(), callers.len(), "{at}: {saves:?}");
                     assert!(saves.iter().all(|l| !l.contains(SPILLED)), "{at}: {saves:?}");
                 }
             }

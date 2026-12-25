@@ -119,6 +119,9 @@ struct Frame {
     due: Option<i64>,
 }
 
+/// A line that says something of the stack and is not understood.
+struct Unread;
+
 /// Where the stack pointer stands in an instruction.
 enum Use {
     None,
@@ -184,15 +187,14 @@ impl Frame {
         Some(())
     }
 
-    /// The use of memory by the instruction `line`; `None` if it is not
-    /// understood.
-    fn instruction(&mut self, line: &str, names: &str) -> Option<Option<Access>> {
+    /// The use of memory by the instruction `line`, if it is understood.
+    fn instruction(&mut self, line: &str, names: &str) -> Result<Option<Access>, Unread> {
         if self.due.take().is_some_and(|due| due != self.depth) {
-            return None;
+            return Err(Unread);
         }
         // One without operands touches the stack at most below its pointer.
         let Some((name, of)) = operands(line) else {
-            return (!matches!(line, "leave") && !line.contains(';')).then_some(None);
+            return if line == "leave" || line.contains(';') { Err(Unread) } else { Ok(None) };
         };
         // They are what the flag adds, never a comment the plain text has.
         let names: Vec<&str> = names.split(',').map(str::trim).collect();
@@ -204,7 +206,7 @@ impl Frame {
             width,
             spilled,
         };
-        let found = match stack_pointer(line, name, &of)? {
+        let found = match stack_pointer(line, name, &of).ok_or(Unread)? {
             Use::None => None,
             Use::Moved(by) => {
                 self.due = Some(self.depth + by);
@@ -230,7 +232,7 @@ impl Frame {
             let register = || names.len() == of.len() && of[i].starts_with('%');
             *name == SPILLED && !found.is_some_and(|a| a.spilled) && !register()
         });
-        (!elsewhere || !line.contains('(')).then_some(found)
+        if elsewhere && line.contains('(') { Err(Unread) } else { Ok(found) }
     }
 }
 
@@ -289,16 +291,16 @@ fn marked(plain: &str, verbose: &str) -> Option<String> {
             let function = &mut functions[*function];
             let read = if text.starts_with('#') {
                 // Inline assembly: what it does is not known.
-                None
+                Err(Unread)
             } else if text.starts_with('.') {
-                frame.directive(text).map(|()| None)
+                frame.directive(text).map(|()| None).ok_or(Unread)
             } else {
                 frame.instruction(text, names)
             };
             match read {
-                None => function.unread = true,
-                Some(None) => {}
-                Some(Some(access)) => {
+                Err(Unread) => function.unread = true,
+                Ok(None) => {}
+                Ok(Some(access)) => {
                     let end = access.end + (line.len() - text.len());
                     function.accesses.push(Access { line: n, end, ..access });
                 }

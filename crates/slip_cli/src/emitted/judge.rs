@@ -290,7 +290,7 @@ impl Judge {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
         let (lists, again) = (Mutex::default(), Mutex::default());
-        Ok(Self { dir, builder, compilers, pool, budget, filter, lists, again })
+        Ok(Self { dir, builder, compilers, lists, pool, budget, filter, again })
     }
 
     pub fn again(&self) -> Again {

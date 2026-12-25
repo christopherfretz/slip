@@ -355,7 +355,8 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
 fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
     let both = "use(&legacy::v7); use(&legacy::v8);";
     let program = |last: &str| {
-        let each: String = (0..7).map(|n| format!("use(&legacy::v{n}); ")).collect();
+        let each: String =
+            (0..7).fold(String::new(), |all, n| all + &format!("use(&legacy::v{n}); "));
         format!(
             "#include \"v.h\"\nvoid use(int *);\nbool more();
 void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
