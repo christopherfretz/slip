@@ -321,7 +321,7 @@ impl Engine<'_, '_> {
         if only.is_none() {
             record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
             let mut judgment = judged.blame.json(round, &overlay_id, &checked, &report);
-            let counts = self.accepted_readers(&compared, &readers);
+            let counts = self.accepted_readers(&report, round, &readers);
             if let Value::Object(fields) = &mut judgment {
                 fields.push(("accepted_readers".into(), counts));
             }
@@ -515,7 +515,8 @@ impl Engine<'_, '_> {
     /// reader does not parse, so its number is given beside it.
     fn accepted_readers(
         &mut self,
-        &gate::Compared { report, round, .. }: &gate::Compared<'_>,
+        report: &slip_verify::run::Report,
+        round: u64,
         readers: &Answers,
     ) -> Value {
         let counts = report.trial_counts();
