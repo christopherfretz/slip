@@ -3723,6 +3723,8 @@ mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
 
+#[path = "migrate_run/zz_wp787_probe.rs"]
+mod zz_wp787_probe;
 #[path = "migrate_run/failed_lookup.rs"]
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
