@@ -5,6 +5,7 @@
 //! Each program is one unit of one run, so each has its own reader, and that
 //! reader has to be rejected by its own row. The answers of the image that
 //! the run refused are checked with Clang.
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{Then, first_answer, stays};
@@ -653,13 +654,12 @@ fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
         let tag = format!("substitution-{mark}");
         run_within(&rounds.to_string(), &tag, "c++23", &programs, false)
     };
-    let then = Then {
-        stop: "base_verified",
-        stays: &["unaccounted substitution/unaccounted: all that u00.cpp reads: \
-            legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
-            legacy::right00()"],
-        value: 7,
-    };
+    let stay = format!(
+        "unaccounted substitution/unaccounted; {NOT_CLOSED}: all that u00.cpp reads: \
+         legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
+         legacy::right00()"
+    );
+    let then = Then { stop: "base_verified", stays: &[&stay], value: 7 };
     let ran = first_answer("c++23", &then, |ran: &Ran| (&ran.root, &ran.summary), run);
     let rejected = ran.rejected("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
