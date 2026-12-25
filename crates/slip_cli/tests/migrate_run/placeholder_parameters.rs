@@ -11,6 +11,7 @@ use super::trait_builtin_constrained::assert_gcc13_exits;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::wp584_compilers::published;
+use super::wp609_gate::gnu_exit;
 use super::wp636_stays::control;
 use super::*;
 
@@ -18,6 +19,8 @@ use super::*;
 const STANDARDS: &[&str] = &["c++20", "c++23"];
 /// A variable or a `new` whose type is a template with no arguments is C++17.
 const FROM_17: &[&str] = &["c++17", "c++20", "c++23"];
+/// With C++26, which has the parameter in the standard library.
+const FROM_20: &[&str] = &["c++20", "c++23", "c++26"];
 /// The modes, the judged engine first, so that its own row fails if it
 /// publishes.
 const ENGINE: &[&str] = &["--judged-control"];
@@ -59,7 +62,7 @@ fn run_with_header(
 }
 
 /// The exit code of `text` beside `header`, by g++ 13 (if it takes the
-/// program) and Clang.
+/// program) and Clang. At C++26 the first is g++ 16, on a host that has it.
 fn assert_exits(
     tag: &str,
     standard: &str,
@@ -72,7 +75,11 @@ fn assert_exits(
     fs::create_dir_all(dir.join("dep")).unwrap();
     fs::write(dir.join("dep/shape.h"), header).unwrap();
     fs::write(dir.join("m.cpp"), text).unwrap();
-    if gcc {
+    if gcc && standard == "c++26" {
+        let exit =
+            gnu_exit("g++-16", &dir, &["-std=c++26"], header, &text.replace("shape.h", "d.h"));
+        assert_eq!(exit.unwrap_or(value), value, "{tag}: {text}");
+    } else if gcc {
         assert_gcc13_exits(tag, standard, &dir, value);
     }
     let clang = clang_runs_standard(standard, &dir.join("m.cpp"), &dir.join("prog"), None);
@@ -525,5 +532,85 @@ fn a_struct_beside_a_placeholder_parameter_that_stays_moves() {
              int main() {{ [[maybe_unused]] legacy::S s; return {value}; }}\n"
         );
         moves(STANDARDS, &format!("beside-{name}"), &source, exit, true);
+    }
+}
+
+/// `std::constant_wrapper` of libstdc++ 16.1, reduced. It is the only template
+/// with such a parameter behind `<utility>`, `<any>`, `<atomic>`, `<latch>` and
+/// `<semaphore>` at C++26, so one program stands for the five headers.
+const CONSTANT_WRAPPER: &str = "\
+namespace lib {
+template <class T> struct Fixed {
+  using type = T;
+  constexpr Fixed(type v) noexcept : data(v) {}
+  type data;
+};
+template <Fixed X, class = typename decltype(Fixed(X))::type> struct Constant;
+template <class T> concept Param = requires { typename Constant<T::value>; };
+struct Operators {
+  template <Param L, Param R> friend constexpr auto operator+(L, R) noexcept
+      -> Constant<(L::value + R::value)> { return {}; }
+};
+template <Fixed X, class> struct Constant : Operators {
+  static constexpr const auto &value = X.data;
+  using type = Constant;
+  using value_type = typename decltype(X)::type;
+};
+}
+";
+/// `std::integral_constant` of `<type_traits>`, reduced and with the operator
+/// of the other one. Its parameter has a plain type, and it was never refused.
+const INTEGRAL_CONSTANT: &str = "\
+namespace lib {
+template <class T, T v> struct Constant {
+  static constexpr T value = v;
+  using type = Constant;
+  using value_type = T;
+};
+template <class T, T l, T r>
+constexpr auto operator+(Constant<T, l>, Constant<T, r>) noexcept -> Constant<T, l + r> {
+  return {};
+}
+}
+";
+
+/// A file that includes the library's template moves, whether it uses it or
+/// not. In the wrong twin `acme` has a better `operator+` for the value that
+/// two constants add up, so the sum is another specialisation after the move.
+#[test]
+fn a_file_with_the_librarys_constant_wrapper_moves() {
+    let beside = "namespace legacy { struct S { int n = 3; }; }\n\
+                  int main() { return legacy::S{}.n + 4; }\n";
+    let sum = "namespace legacy { struct S { int n; }; \
+               template <class T> constexpr T operator+(T l, T r) { return T{l.n + r.n}; } }\n\
+               int main() { return decltype(lib::Constant<@{3}>{} + lib::Constant<@{4}>{})::value.n; }\n";
+    let better = "namespace acme { template <class T> requires (sizeof(T) > 0) \
+                  constexpr T operator+(T, T) { return T{50}; } }\n";
+    for (name, library, argument) in [
+        ("constant-wrapper", CONSTANT_WRAPPER, "legacy::S"),
+        ("integral-constant", INTEGRAL_CONSTANT, "legacy::S, legacy::S"),
+    ] {
+        let sum = sum.replace('@', argument);
+        for &standard in FROM_20 {
+            for (used, owned) in [("beside", beside), ("sum", &sum)] {
+                for (mode, options) in
+                    [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", ORDINARY)]
+                {
+                    let tag = format!("placeholder-{name}-{used}-{mode}-{standard}");
+                    let (root, summary, patch) =
+                        run_with_header(&tag, standard, library, owned, options);
+                    let stop = get_str(&summary, "stop_reason");
+                    assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
+                    assert!(!patch.is_empty(), "{tag}: {summary:?}");
+                    let image = fs::read_to_string(published(&root)).unwrap();
+                    assert!(image.contains("namespace acme"), "{tag}: {image}");
+                    for text in [format!("#include \"dep/shape.h\"\n{owned}"), image] {
+                        assert_exits(&tag, standard, &root, (library, &text), true, 7);
+                    }
+                }
+            }
+        }
+        let name = format!("{name}-wrong");
+        is_not_published_at(FROM_20, &name, &format!("{library}{better}"), &sum, "base_verified");
     }
 }

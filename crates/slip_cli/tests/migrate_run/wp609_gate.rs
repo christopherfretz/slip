@@ -348,7 +348,13 @@ const NOT_RECORDED: [(&str, &str, &str, Counted, Counted); 2] = [
 ];
 
 /// The exit value with a GNU compiler, `None` where it is not installed.
-fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str) -> Option<i32> {
+pub(super) fn gnu_exit(
+    compiler: &str,
+    root: &Path,
+    options: &[&str],
+    dep: &str,
+    main: &str,
+) -> Option<i32> {
     if !proc::tool(compiler).arg("--version").output().is_ok_and(|o| o.status.success()) {
         eprintln!("no {compiler}: its half is SKIPPED");
         return None;
