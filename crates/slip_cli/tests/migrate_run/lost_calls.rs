@@ -776,8 +776,18 @@ int main() { return wk ? wk() : 50; }
 ";
     let (tag, dep) = ("weak-assembler-name", "#pragma once\n");
     wrong_value(tag, dep, main, 50, &[&[]], true);
-    // `main` tests the symbol that the image no longer defines.
+    // In the source the symbol is `f` and `wk`, in the image `wk` alone.
     for standard in ["c++20", "c++23"] {
-        refused_after_a_compile(tag, dep, main, standard, None, &["first at `main`"]);
+        refused_after_a_compile(
+            tag,
+            dep,
+            main,
+            standard,
+            None,
+            &[
+                "the symbol is one entity in the source and another in the image",
+                "first at `_ZN6legacy1fEv`",
+            ],
+        );
     }
 }

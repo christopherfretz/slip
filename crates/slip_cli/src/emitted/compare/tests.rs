@@ -892,3 +892,24 @@ fn wp713_symbols_that_read_alike_are_two() {
         }
     }
 }
+
+/// §3: a second name of a local function is compared by the function it
+/// names. `keep` was one of `f` and is one of `g` now, and neither of the two
+/// has a name that the front end gives.
+#[test]
+fn wp713_a_second_name_of_another_local_function_differs() {
+    let program = |root: &str, target: &str| {
+        let own = |name: &str| format!("_ZZN{root}1kEvE{name}");
+        let local = |name: &str, value: &str| {
+            let name = own(name);
+            format!("\t.text\n{name}:\n\tmovl\t${value}, %eax\n\tret\n")
+        };
+        let [f, g] = [local("1f", "7"), local("1g", "50")];
+        format!("{f}{g}\t.globl\tkeep\n\t.set\tkeep,{}\n", own(target))
+    };
+    let source = program("6legacy", "1f");
+    let right = said(&source, &program("4acme", "1f"), &map(&[], &[]));
+    assert_eq!(right.verdict, Verdict::Equal, "{right:?}");
+    let wrong = said(&source, &program("4acme", "1g"), &map(&[], &[]));
+    assert!(matches!(wrong.verdict, Verdict::Differs { .. }), "{wrong:?}");
+}

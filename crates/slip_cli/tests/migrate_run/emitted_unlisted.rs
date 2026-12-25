@@ -148,24 +148,36 @@ fn each_wrong(standard: &str, modes: &[&str], check: impl Fn(&Program<'_>, &Comp
 }
 
 /// What a reader is refused for that only its compiler leads to `lib.h`.
-fn held(ran: &Ran, mode: &str) {
+fn held(program: &Program<'_>, compiler: &Compiler, standard: &str, mode: &str, ran: &Ran) {
     let at = &ran.at;
     let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{at}: {:?}", ran.summary) };
     assert!(get_str(reader, "main").unwrap().ends_with("x.cpp"), "{at}: {reader:?}");
     let why = get_str(reader, "reason").unwrap();
     assert!(why.contains("only the compiler reads `") && why.contains("lib.h`"), "{at}: {why}");
-    // The price is `f` and `free`, though only `f` has to do with the reader.
+    // No name is known, so the price is what moves in `lib.h`: `f`, and not
+    // `free`, which has nothing to do with the reader.
     let price = ["named_movers", "held_movers"].map(|key| get_u64(reader, key).unwrap());
-    let kept = if mode == "--judged-control" { 2 } else { 0 };
-    assert_eq!(price.iter().sum::<u64>(), kept, "{at}: {price:?}");
-    assert_eq!(ran.patch, "", "{at}");
+    let now = get_str(reader, "now");
+    if mode == "--judged-control" {
+        assert_eq!((price, now), ([0, 1], Some("unchanged")), "{at}");
+        assert!(
+            ran.patch.contains("+int a() { return CALL + acme::free(); }"),
+            "{at}: {}",
+            ran.patch
+        );
+        assert_eq!(program.values(ran, compiler, standard), [Some(7); 2], "{at}");
+    } else {
+        assert_eq!((price, now, &*ran.patch), ([0, 0], Some("refused"), ""), "{at}");
+    }
 }
 
 /// §1 and §10: the reader is compared and refused.
 #[test]
 fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
     for standard in STANDARDS {
-        each_wrong(standard, &LADDERS, |_, _, mode, ran| held(&ran, mode));
+        each_wrong(standard, &LADDERS, |program, compiler, mode, ran| {
+            held(program, compiler, standard, mode, &ran);
+        });
     }
 }
 
@@ -231,7 +243,7 @@ fn wp713_known_wrong_a_reader_that_only_the_compiler_sees_in_the_ordinary_mode()
 
 /// §2, a limit: the front end names nothing for this reader in a file that
 /// only the compiler reads, so the right twin is held like the wrong one, and
-/// the judged control keeps every mover back for it. A file that the image does
+/// the judged control keeps the movers of that file back for it. A file that the image does
 /// not change makes it no reader of the image.
 #[test]
 fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
@@ -249,7 +261,7 @@ fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
                     let program = Program { tag, file: "x.cpp", text };
                     let ran = program.run(&compiler, standard, mode);
                     if tag == "changed" {
-                        held(&ran, mode);
+                        held(&program, &compiler, standard, mode, &ran);
                         continue;
                     }
                     let at = &ran.at;

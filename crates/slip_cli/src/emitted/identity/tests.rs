@@ -179,3 +179,22 @@ fn wp713_two_readers_with_pairs_that_do_not_fit_are_named() {
     let one = [(1, pairs("_Za", "_Zb")), (2, pairs("_Zc", "_Zb")), (3, pairs("_Zd", "_Ze"))];
     assert_eq!(of(&one), [id(1), id(2)].into());
 }
+
+/// A limit: a thunk, a guard and the functions of a `thread_local` have no
+/// row, and the rows of what they are for place none of them, so neither the
+/// right image nor a wrong one has an answer.
+#[test]
+fn wp713_limit_what_is_made_for_an_entity_has_no_place() {
+    let rows = |root: &str| plain(&[(1, &format!("_ZN{root}1gE")), (2, &format!("_ZN{root}1hE"))]);
+    let (before, after) = (rows("6legacy"), rows("4acme"));
+    for kind in ["_ZThn16_", "_ZTv0_n32_", "_ZTcv0_n24_h16_", "_ZGV", "_ZTW", "_ZTH"] {
+        let was = format!("{kind}N6legacy1gE");
+        let [right, other] = ["1g", "1h"].map(|name| format!("{kind}N4acme{name}E"));
+        for now in [&*right, &other, "_ZThn24_N4acme1gE"] {
+            let (pairs, open) = placed(&[&was], &[now], &before, &after);
+            assert!(pairs.is_empty(), "{was}: {pairs:?}");
+            assert!(open.iter().all(|(_, why)| *why == Unplaced::NoName), "{was}: {open:?}");
+            assert_eq!(open.len(), 2, "{was}: {now}");
+        }
+    }
+}

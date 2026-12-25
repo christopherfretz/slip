@@ -660,12 +660,13 @@ int main() { return legacy::k(); }
 
 /// WP-713 §2: a vtable, a VTT, the typeinfo and the name of a class that moves
 /// have the front end's names, and are compared like any other object. A class
-/// that is another one in the image differs in one of them. A thunk
-/// has no name.
+/// that is another one in the image differs in one of them. A
+/// limit: a thunk and a construction vtable have no name.
 #[test]
 fn wp713_the_tables_of_a_class_are_compared() {
     let bases = "struct A { virtual int a() { return 1; } virtual ~A() {} };
 struct B { virtual int b() { return 2; } };
+struct M : virtual B {};
 ";
     let class = "struct S : A, B { int a() override { return 7; } int s = 3; };";
     let changed = [
@@ -715,10 +716,21 @@ struct B { virtual int b() { return 2; } };
                         assert!(matches!(said, Answer::Refused { .. }), "{at}, {what}: {said:?}");
                     }
                 }
-                // KNOWN LOSS: the image is right.
+                // KNOWN LOSS: these images are right. Clang needs no table of
+                // the second at `-O2`.
                 let thunk = class.replace("int s", "int b() override { return 5; } int s");
-                let held = answer(&thunk, &thunk);
-                assert!(why(&held).ends_with("has no name for the symbol"), "{at}: {held:?}");
+                let base = class.replace("A, B", "A, M");
+                for right in [thunk, base] {
+                    let held = answer(&right, &right);
+                    if right.contains("M ") && (compiler, level) == ("clang++-19", "-O2") {
+                        assert!(matches!(held, Answer::Same(_)), "{at}: {held:?}");
+                    } else {
+                        assert!(
+                            why(&held).ends_with("has no name for the symbol"),
+                            "{at}: {held:?}"
+                        );
+                    }
+                }
             }
         }
     }

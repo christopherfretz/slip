@@ -637,7 +637,7 @@ int main() { return legacy::k(); }
     compilers.push(clang());
     for standard in STANDARDS {
         for compiler in &compilers {
-            let ran = program.run(compiler, standard, "--judged-control");
+            let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
             let at = &ran.at;
             assert_eq!(ran.patch, "", "{at}");
             let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
@@ -645,6 +645,47 @@ int main() { return legacy::k(); }
             assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
             let first = get_str(reader, "first").unwrap();
             assert!(first.starts_with("_ZN4acme1hI"), "{at}: {first}");
+        }
+    }
+}
+
+/// §2, a limit: the front end hands over no name for a thunk, for the guard of
+/// an inline variable or for the functions of a `thread_local` one, so a right
+/// image is refused where such a name changes.
+#[test]
+fn wp713_limit_what_is_made_for_an_entity_has_no_name() {
+    let thunk = "namespace legacy {
+struct A { virtual int a() { return 1; } int x = 0; };
+struct B { virtual int b() { return 2; } int y = 0; };
+struct S : A, B { int b() override { return 7; } };
+}
+int main() { legacy::S s; legacy::B *b = &s; return b->b(); }
+";
+    let variable = |kind: &str| {
+        format!(
+            "namespace legacy {{\ninline int made() {{ return 7; }}\ninline {kind}int value = made();\n}}\n\
+             int main() {{ return legacy::value; }}\n"
+        )
+    };
+    let mut compilers = gccs("a thunk, a guard and a thread_local");
+    compilers.push(clang());
+    for (tag, main, made) in [
+        ("thunk", thunk.to_owned(), "_ZThn"),
+        ("guard", variable(""), "_ZGVN4acme"),
+        ("thread", variable("thread_local "), "_Z"),
+    ] {
+        let program = Program { tag, dep: "", main: &main };
+        for standard in STANDARDS {
+            for compiler in &compilers {
+                let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
+                let at = &ran.at;
+                assert_eq!(ran.patch, "", "{at}");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
+                let first = get_str(reader, "first").unwrap();
+                assert!(first.starts_with(made), "{at}: {first}");
+            }
         }
     }
 }
@@ -675,7 +716,7 @@ int main() { return dep::f(legacy::Loc{}); }
             for compiler in &compilers {
                 let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
                 let at = format!("{form}: {}", ran.at);
-                if *compiler == clang() {
+                if compiler.name == "clang" {
                     ran.published(compiler, standard, [7, 7]);
                     continue;
                 }

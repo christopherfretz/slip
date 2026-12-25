@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::names::word;
 
 /// Directives that say something about a symbol: compared as a multiset.
-const ATTRIBUTES: [&str; 12] = [
+const ATTRIBUTES: [&str; 11] = [
     ".globl",
     // g++ writes it so on AArch64.
     ".global",
@@ -23,7 +23,6 @@ const ATTRIBUTES: [&str; 12] = [
     ".type",
     ".comm",
     ".lcomm",
-    ".set",
     ".addrsig_sym",
 ];
 /// Directives that are left out: they say where the source text is, or what
@@ -163,14 +162,14 @@ fn directive(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or("")
 }
 
-/// `<name> , <value>` of `.set`, when the name is a label of the compiler.
+/// `<name> , <value>` of `.set`.
 fn second_name(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix(".set")?;
     let name = rest.trim_start();
     if name.len() == rest.len() {
         return None;
     }
-    let n = made(name)?;
+    let n = name.find(|c| !symbol_char(c)).filter(|n| *n > 0)?;
     let value = name[n..].trim_start().strip_prefix(',')?.trim_start();
     (!value.is_empty()).then_some((&name[..n], value))
 }
@@ -416,8 +415,9 @@ impl<'a> Reader<'a> {
         ) {
             self.enter(text, directive);
         } else if let Some((name, value)) = second_name(text) {
-            // A second name for a constant, or for a place in one or in
-            // this section (g++ on AArch64: `.set .LANCHOR0, . + 0`).
+            // A second name for a function or a constant, compared by what it
+            // names, or for a place in one or in this section (g++ on AArch64:
+            // `.set .LANCHOR0, . + 0`).
             self.blocks.push(Block {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
