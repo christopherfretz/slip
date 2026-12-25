@@ -13,9 +13,9 @@ use slip_model::migrate::{
     DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
     FACT_KIND_READING, FactBlob, FactRow, Facts, HoldClass, HoldRoute, HoldRow, LocalResident,
     LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef,
-    UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    OdrUsed, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap,
+    RouteKind, StayReason, UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
@@ -9738,5 +9738,53 @@ fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
         let roots = nested_name_root(&from, &to, path, vec![vec![plain, wrapped]]);
         let [root] = roots.as_slice() else { panic!("{parent}: {roots:?}") };
         assert_eq!(root.sites, BTreeSet::from([site]), "{parent}: {path:?}");
+    }
+}
+
+/// The fold reads the blobs of the units in the order of their digests (`BTreeMap` in
+/// `fold`). A digest covers the path of the file, and the extracted fixtures of WP-780
+/// lie in a scratch directory with the process id in its name. So which of their units
+/// comes last changes from run to run. Here another use holds the class, be its blob
+/// before or after that of the unit that only places the class.
+#[test]
+fn another_use_of_a_class_allocation_function_holds_the_class_in_either_order_of_the_units() {
+    let (class, new) = (d(1), d(11));
+    // `n` is the key of a definition that says nothing of the class. It is there
+    // for the digest alone.
+    let blob = |n: u8, class_allocation: Vec<Digest>| {
+        let member = member(new, class, false, "legacy::C::operator new");
+        let used = vec![OdrUsed { key: new, name: "legacy::C::operator new".to_owned() }];
+        let rows = vec![
+            DefinedFact {
+                defined: vec![d(n)],
+                declared_only: Vec::new(),
+                declared_only_members: vec![member],
+            }
+            .into_row(),
+            members_row(&[class]),
+            OdrUsesFact { used, unknown: Vec::new(), class_allocation }.into_row(),
+        ];
+        FactBlob::new(b"/src/c.h".to_vec(), rows)
+    };
+    let mut store = BTreeMap::new();
+    let constructor = put_blob(&mut store, &blob(100, vec![new]));
+    let held = |blobs: [Digest; 2], store: &BTreeMap<Digest, Vec<u8>>| {
+        let [one, two] = blobs.map(|blob| vec![blob]);
+        let shards = VecShards {
+            items: vec![
+                (d(0x10), Some(make_shard(d(0x10), true, one))),
+                (d(0x20), Some(make_shard(d(0x20), true, two))),
+            ],
+        };
+        let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        options.closed_world = true;
+        fold(&shards, store, &NoFiles, &mut options).unwrap().stay_set.contains(&class)
+    };
+    assert!(!held([constructor; 2], &store));
+    for first in [true, false] {
+        let mut others = (101..=200).map(|n| put_blob(&mut store, &blob(n, Vec::new())));
+        let other = others.find(|&other| (other < constructor) == first).unwrap();
+        assert!(held([constructor, other], &store), "first: {first}");
+        assert!(held([other, constructor], &store), "first: {first}");
     }
 }
