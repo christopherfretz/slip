@@ -76,23 +76,29 @@ fn a_right_edit_that_a_broken_reader_refused_in_a_class_is_published() {
     }
 }
 
+/// `app`'s declaration has two spellings. The first one names `app::acme`.
+const BASE: &str = "namespace legacy { struct Base { static int type() { return 7; } }; }\n\
+                    namespace app { namespace acme { struct tag; } using legacy::Base; }\n";
+
+/// How many judgments refused that first spelling.
+fn refused_in_app(summary: &Value) -> usize {
+    let wrong = |r: &Value| {
+        get_str(r, "blame") == Some("edited")
+            && r.get("evidence").and_then(|e| get_str(e, "message"))
+                == Some("no member named 'Base' in namespace 'app::acme'")
+    };
+    let judged = rows(report(summary), "blame").iter();
+    judged.filter(|judged| rows(judged, "refutations").iter().any(wrong)).count()
+}
+
 /// The first spelling of `app`'s declaration is refused, and the next one is
 /// right. The plan with the stay begins with the right one.
 #[test]
 fn an_edit_that_the_search_stepped_past_is_not_refused_again() {
-    let all = "namespace legacy { struct Base { static int type() { return 7; } }; }\n\
-               namespace app { namespace acme { struct tag; } using legacy::Base; }\n";
     let end = ("refusal_free", 4, STAYS, &["all.h", "m.cpp"][..]);
-    for (summary, patch) in beside_look("past", all, "app::Base::type()", 9, end) {
+    for (summary, patch) in beside_look("past", BASE, "app::Base::type()", 9, end) {
         assert!(patch.contains("using ::acme::Base;"), "{patch}");
-        let wrong = |r: &Value| {
-            get_str(r, "blame") == Some("edited")
-                && r.get("evidence").and_then(|e| get_str(e, "message"))
-                    == Some("no member named 'Base' in namespace 'app::acme'")
-        };
-        let refused = rows(report(&summary), "blame").iter();
-        let refused = refused.filter(|judged| rows(judged, "refutations").iter().any(wrong));
-        assert_eq!(refused.count(), 1);
+        assert_eq!(refused_in_app(&summary), 1);
     }
 }
 
@@ -128,7 +134,8 @@ fn a_long_list_of_refused_edits_costs_no_more_than_a_short_one() {
 /// Here the original texts are wrong too where `spell` moves to: each names a
 /// constant of the global namespace. So the search comes back to the refused
 /// edits, which are all wrong. It tries them together, in one judgment, and the
-/// budget of 40 is enough to publish what is beside them.
+/// budget of 40 is enough to publish what is beside them. That is `other` and
+/// `Base`, and the spelling that the search stepped past is not refused again.
 #[test]
 fn a_long_list_of_wrong_edits_is_refused_at_once() {
     for count in [2, 40] {
@@ -139,13 +146,22 @@ fn a_long_list_of_wrong_edits_is_refused_at_once() {
         let names: Vec<_> =
             names.enumerate().map(|(n, name)| format!("{name} = {}", 100 + n)).collect();
         let dep = format!("{DEP}constexpr int {};\n", names.join(", "));
-        let main = TWO.replace("{ return ", "{ return legacy::other(3) + ");
-        let main = format!("#include \"other.h\"\n{main}");
+        let main = TWO.replace("{ return ", "{ return app::Base::type() + legacy::other(3) + ");
+        let main = format!("#include \"base.h\"\n#include \"other.h\"\n{main}");
         let mut files = with_list(&dep, &def);
-        files.push(("other.h", OTHER));
-        let end = ("refusal_free", 7, &[][..], &["m.cpp", "other.h"][..]);
-        for (_, patch) in patches(&format!("again-long-wrong-{count}"), &main, &files, 94, end) {
+        let base = format!("#pragma once\n{BASE}");
+        files.extend([("other.h", OTHER), ("base.h", &base)]);
+        let stays = [
+            "finding: legacy::tok::look(legacy::tok::Kind)",
+            "diagnostic: reference to 'p0' is ambiguous: all of spell.cpp: \
+             legacy::spell(legacy::tok::Kind)",
+        ];
+        let end = ("refusal_free", 7, &stays[..], &["base.h", "m.cpp", "other.h"][..]);
+        let tag = format!("again-long-wrong-{count}");
+        for (summary, patch) in patches(&tag, &main, &files, 101, end) {
             assert!(patch.contains("+namespace acme { inline int other(int x)"), "{patch}");
+            assert!(patch.contains("using ::acme::Base;"), "{patch}");
+            assert_eq!(refused_in_app(&summary), 1);
         }
     }
 }

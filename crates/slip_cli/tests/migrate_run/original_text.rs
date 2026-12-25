@@ -139,7 +139,7 @@ pub(super) const LOOK_STAYS: &str = "diagnostic: use of undeclared identifier 'l
                           legacy::tok::look(legacy::tok::Kind); legacy::tok::names";
 
 /// One function finds the original text and moves. The other one does not, so it
-/// stays, and the plan for that does not have the refused edit again.
+/// stays, and the plan for that does not need the refused edit again.
 #[test]
 fn of_two_functions_the_one_that_finds_the_original_text_moves() {
     let end = ("refusal_free", 5, &[LOOK_STAYS][..], &["m.cpp", "spell.cpp", "spell.h"][..]);
@@ -239,8 +239,9 @@ fn a_right_edit_that_fails_for_a_refused_one_is_in_the_next_plan() {
 
 /// STATED LIMIT: the refused enumerators break the declaration of `pick`, and
 /// that refuses the edit of its call, which has no other spelling. The original
-/// text of the call cannot be right while `pick` moves, so the last image is
-/// refused, and everything stays. To move `pick` and `spell` would be right.
+/// text cannot be right while `pick` moves. So the first search ends with `pick`
+/// as a cause, and it stays before a later plan could come back to its edit. In
+/// the end everything stays. To move `pick` and `spell` would be right.
 #[test]
 fn limit_a_right_edit_that_was_refused_for_another_one_is_given_up() {
     let spell = SPELL_H.replace(
@@ -256,7 +257,7 @@ fn limit_a_right_edit_that_was_refused_for_another_one_is_given_up() {
         "diagnostic: legacy::spell(legacy::tok::Kind)",
         LOOK_STAYS,
     ];
-    ends("cascade", &main, &files, 91, ("base_verified", 7, &stays, &[]));
+    ends("cascade", &main, &files, 91, ("base_verified", 9, &stays, &[]));
 }
 
 /// The refused image also has an opening that nothing is wrong with, beside one
