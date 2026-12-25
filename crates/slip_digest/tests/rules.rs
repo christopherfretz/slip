@@ -663,7 +663,7 @@ fn digest_with(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         },
         kept,
     )
@@ -1647,7 +1647,7 @@ fn fixed_through_entries(
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
-                        symbols: false,
+                        symbols: None,
                     };
                     slip_digest::digest(&input, &options)
                 })
@@ -2869,7 +2869,7 @@ fn skipped_unmatched_indeterminate() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             let pre_files = [("main.cpp", pre_src), ("own.h", own_h), ("dep.h", dep_h)];
             let pre_snip =
@@ -2923,7 +2923,7 @@ fn skipped_unmatched_indeterminate() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
-                        symbols: false,
+                        symbols: None,
                     };
                     digest(
                         &Input { ast: p.ast, sm: p.sm, subject_path: &post_subj, inclusions },
@@ -3080,7 +3080,7 @@ fn skipped_unmatched_indeterminate() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let tr_out = digest(
                     &Input {
@@ -3220,7 +3220,7 @@ fn wp180_symlink_and_path_spelling_match() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
         })
@@ -3302,7 +3302,7 @@ fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let out = slip_digest::digest(
                     &Input {
@@ -3400,7 +3400,7 @@ fn wp180_m1_zz_p13_xmacro_both_orders() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
-                        symbols: false,
+                        symbols: None,
                     };
                     let out = slip_digest::digest(
                         &Input {
@@ -3542,7 +3542,7 @@ fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, s
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 slip_digest::digest(
                     &Input {
@@ -3874,7 +3874,7 @@ fn wp180_disk_shard_edited(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             slip_digest::digest(&Input { inclusions: Some(&inc), ..*input }, &d_opts)
         })
@@ -4029,7 +4029,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
-                        symbols: false,
+                        symbols: None,
                     };
                     slip_digest::digest(
                         &Input {
@@ -5089,7 +5089,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let out = slip_digest::digest(
                     &Input {
@@ -7428,7 +7428,7 @@ fn wp180_fr3_counted(root: &Path, main_rel: &str) -> (u64, slip_digest::DigestWo
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         let (_out, digest_work) =
             slip_digest::map::digest_unit_counted(unit, &d_opts, &subject).expect("digest");
@@ -7813,7 +7813,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: true,
-                                symbols: false,
+                                symbols: None,
                             },
                         )
                     });
@@ -7931,7 +7931,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                     reach_net: false,
                                     tokens: &[],
                                     owned_lists: false,
-                                    symbols: false,
+                                    symbols: None,
                                 },
                                 &kept,
                             );
@@ -8890,7 +8890,7 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
                     reach_net: false,
                     tokens: &[],
                     owned_lists: true,
-                    symbols: false,
+                    symbols: None,
                 },
             )
         });

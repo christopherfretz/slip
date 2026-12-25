@@ -137,7 +137,7 @@ fn digest_cpp(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         out = Some(digest(&input, &opts));
     })

@@ -458,7 +458,7 @@ mod tests {
                     names: false,
                     rule_use: true,
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };

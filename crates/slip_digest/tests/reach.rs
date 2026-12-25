@@ -54,7 +54,7 @@ fn opts(rules: &RuleTable, reach_net: bool) -> Options<'_> {
         reach_net,
         tokens: &[],
         owned_lists: false,
-        symbols: false,
+        symbols: None,
     }
 }
 

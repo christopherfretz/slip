@@ -35,7 +35,7 @@ fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
-        symbols: false,
+        symbols: None,
     }
 }
 

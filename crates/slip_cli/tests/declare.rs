@@ -1460,7 +1460,7 @@ fn digest_of(source: &str, rules: &RuleTable) -> Output {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             },
         )
     })
@@ -2434,7 +2434,7 @@ fn digest_files(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             },
         )
     })

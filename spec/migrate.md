@@ -1320,8 +1320,29 @@ give:
 | `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
 | `unnamed` | the front end cannot write its name |
 | `panicked` | the front end stopped while it made the name |
+| `untouched` | it has a name that no rule touches; see below |
 
-`rows` counts the rows. An entity that has no symbol (a template, a deleted
+`rows` counts the rows that every parse writes. The names that no rule
+touches are about a hundred times as many, and are the same in the source
+and in the image. A name has its row when one of these holds:
+
+1. A declaration that the front end spelled the name from lies in a namespace
+   that a rule from the source to its image, or back, matches. The front end
+   lists these declarations while it makes the name: scopes, types of
+   parameters, the result of a template, arguments of templates, the class of
+   a pointer to member, and the types it searched for tags of the ABI. So the
+   name of a function that stays has its row when a type in it moves. A name
+   for which the front end gives no such list, or an incomplete one, has its
+   row, and so has every name when a rule names no namespace.
+2. The source gives the name (`asm`). It can be the one that an entity gets
+   by its move.
+3. In the image only: verify accepted another text in the entity
+   (`relaxed`, `model.md` §8), or another entity has the same name as one in
+   which it did. The name of the source is the same one if the source has no
+   row for that entity.
+
+An entity whose row is missing has an unknown name, not an unchanged one:
+what rests on it is refused. An entity that has no symbol (a template, a deleted
 or immediate function, an invalid declaration) is not counted. The absence
 of the section says that nothing is known of the symbols of the parse,
 never that none changed.

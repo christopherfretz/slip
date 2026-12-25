@@ -94,7 +94,7 @@ fn with_post<R>(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         f(&input, &options)
     })

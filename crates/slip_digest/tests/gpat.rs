@@ -335,7 +335,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -367,7 +367,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 names: true,
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
                 reach_net: false,
                 tokens: &[],
             };
@@ -483,7 +483,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             names: true,
             rule_use: false,
             owned_lists: false,
-            symbols: false,
+            symbols: None,
             reach_net: false,
             tokens: &[],
         };
@@ -3815,7 +3815,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: true,
                             owned_lists: false,
-                            symbols: false,
+                            symbols: None,
                             reach_net: false,
                             tokens: &[],
                         };
@@ -3838,7 +3838,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: false,
                             owned_lists: false,
-                            symbols: false,
+                            symbols: None,
                             reach_net: false,
                             tokens: &[],
                         };

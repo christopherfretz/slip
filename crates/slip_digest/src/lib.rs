@@ -266,7 +266,7 @@ pub mod start_up;
 mod stmt;
 mod stream;
 mod subst;
-mod symbols;
+pub mod symbols;
 mod templ;
 mod tokens;
 pub mod trace;
@@ -388,9 +388,12 @@ pub struct Options<'a> {
     /// `read_only` is the run's files; inert (`false` reads nothing and
     /// changes no byte).
     pub owned_lists: bool,
-    /// Fill `Output::symbols` and count what has none (`symbols.rs`, WP-713).
+    /// Fill `Output::symbols` and count what has none (`symbols.rs`, WP-713),
+    /// and mark those that these rules can change. They are the walk's own
+    /// `rules` in an image, and in a walk of the source, which maps nothing,
+    /// those that lead to the image.
     /// Reads the keys the walk formed and forms none, so no digest moves.
-    pub symbols: bool,
+    pub symbols: Option<&'a slip_model::keys::RuleTable>,
     /// The dependent name tokens a rename respelled (`Declared.tokens`,
     /// `spec/verify.md` §2): the walk of the post-image writes such a name
     /// as its old spelling where the rows of its entry say each instantiated
@@ -431,7 +434,7 @@ pub struct Output {
     pub digests: slip_model::digests::Digests,
     /// The symbols of the functions and variables by the keys of this walk,
     /// ascending (`Options::symbols`).
-    pub symbols: Vec<slip_model::migrate::symbols::SymbolRow>,
+    pub symbols: Vec<symbols::Symbol>,
     /// digest §12, sorted by name; plus `digest.indeterminate.<cause>`.
     pub counters: Vec<slip_model::Counter>,
     /// Why each indeterminate unit is one (the first cause met), sorted

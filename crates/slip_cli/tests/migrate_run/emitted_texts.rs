@@ -234,3 +234,42 @@ int main() {{ volatile int one = 1; return {read} ? 7 : 50; }}
         assert!(listed(ran).is_empty(), "{}: {}", ran.at, ran.said);
     });
 }
+
+/// A text that changes in `main` and in a function of a namespace that does not
+/// move: neither has another name, and each has its own record. A second
+/// function without a record changes nothing.
+#[test]
+fn wp713_a_text_of_a_function_that_stays_is_found_by_its_name() {
+    let main = format!(
+        "{SAID}{SPACE}namespace other {{
+__attribute__((noinline)) int f(int v) {{ return SAID(legacy::one()) + v; }}
+__attribute__((noinline)) int g(int v) {{ return v; }}
+}}
+int main() {{ return other::f(4) + other::g(1) + SAID(legacy::one()); }}
+"
+    );
+    each("stays", &main, |compiler, standard, ran| {
+        if compiler.name == "clang" {
+            ran.published(compiler, standard, [7, 7]);
+        } else {
+            refused(ran, &["does not show which text of the source it is"]);
+        }
+    });
+}
+
+/// No rule touches `other::g`, whose assembler name is the one that
+/// `legacy::f` gets: the call would reach the other function.
+#[test]
+fn wp713_a_given_name_that_a_mover_gets_is_refused() {
+    let main = "namespace legacy { __attribute__((noinline)) int f(int v) { return v; } }
+namespace other { int g(int) __asm__(\"_ZN4acme1fEi\"); }
+int main(int n, char **) { return n > 9 ? other::g(n) : legacy::f(7); }
+";
+    each("given", main, |_, _, ran| {
+        assert_eq!(ran.patch, "", "{}", ran.at);
+    });
+    let twin = main.replace("_ZN4acme1fEi", "_ZN4acme1gEi");
+    each("given-twin", &twin, |compiler, standard, ran| {
+        assert_ne!(ran.patch, "", "{} {standard}: {}", compiler.name, ran.said);
+    });
+}

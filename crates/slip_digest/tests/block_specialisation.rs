@@ -41,7 +41,7 @@ fn units(files: Vec<(String, String)>, std: &'static str) -> Vec<String> {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };
