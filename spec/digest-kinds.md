@@ -6856,8 +6856,8 @@ Kiln's reflection holds the first declaration, not the one that was named. g++
 `^^::cv` and `^^acme::cv` select two specializations. So where two namespaces
 declare the entity, or two views of one, the reflection is `unsupported`
 (`kiln/reflected-c-linkage`). The namespaces are told apart as entities, not by
-their keys: after a move the new one and what stays of the old one have one key. A class member has C++ language linkage in an
-`extern "C"` block too.
+their keys: after a move the new one and what stays of the old one have one key.
+A class member has C++ language linkage in an `extern "C"` block too.
 
 ### `kiln_ast::reflect::Reflectee`
 
