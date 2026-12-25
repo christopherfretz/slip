@@ -121,7 +121,11 @@ pub fn recheck_definitions(
                 }
             }
         }
-        Ok(result)
+        // Without a movement, a site with no key gets the reason for that.
+        match movement {
+            Err(failure) if sites.is_empty() || result.len() < sites.len() => Err(failure),
+            _ => Ok(result),
+        }
     })
     .map_err(|_| Failure::Unavailable)?
 }
