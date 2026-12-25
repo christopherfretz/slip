@@ -187,7 +187,15 @@ pub fn sweep_folding(parent: &Path, keep: &Path, twins: &Path, stale: Duration) 
             continue;
         }
         let ended = match File::open(twins.join(e.file_name()).join(LOCK)) {
-            Ok(lock) => lock.try_lock().is_ok(),
+            Ok(lock) => {
+                let free = lock.try_lock().is_ok();
+                if free {
+                    // Release explicitly before close so a concurrent fork cannot inherit
+                    // the open file description with the flock still held.
+                    let _ = lock.unlock();
+                }
+                free
+            }
             Err(err) => err.kind() == io::ErrorKind::NotFound,
         };
         if ended && !kept_failure_is_recent(&dir) && fs::remove_dir_all(&dir).is_ok() {
@@ -362,12 +370,14 @@ pub fn sweep(parent: &Path, keep: &Path, stale: Duration) -> Vec<PathBuf> {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age >= stale);
-        if old
-            && lock.try_lock().is_ok()
-            && !kept_failure_is_recent(&dir)
-            && fs::remove_dir_all(&dir).is_ok()
-        {
-            removed.push(dir);
+        if old && lock.try_lock().is_ok() {
+            let remove = !kept_failure_is_recent(&dir) && fs::remove_dir_all(&dir).is_ok();
+            // Release explicitly before close so a concurrent fork cannot inherit
+            // the open file description with the flock still held.
+            let _ = lock.unlock();
+            if remove {
+                removed.push(dir);
+            }
         }
     }
     removed
