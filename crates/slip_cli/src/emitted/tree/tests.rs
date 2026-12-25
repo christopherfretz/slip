@@ -17,7 +17,7 @@ fn wp713_a_command_writes_its_text_and_nothing_else() {
         words(&line).into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     let end = ["-frandom-seed=slip", "-w", "-fno-lto", "-fno-verbose-asm", "-S"];
-    let cases: [(&[&str], &[&str]); 7] = [
+    let cases: [(&[&str], &[&str]); 14] = [
         (&["-c", "-o", "a.o", "-O2", "a.cpp"], &["-O2", "a.cpp"]),
         (&["-MMD", "-MF", "a.d", "-MT", "a.o", "-MP", "a.cpp"], &["a.cpp"]),
         (&["-g3", "-ggdb", "-Wall", "-Werror", "-oa.o", "a.cpp"], &["a.cpp"]),
@@ -26,6 +26,20 @@ fn wp713_a_command_writes_its_text_and_nothing_else() {
         (&["-I", "-c", "-Wp,-DX=1", "a.cpp"], &["-I", "-c", "-Wp,-DX=1", "a.cpp"]),
         (&["-include", "-o", "a.cpp"], &["-include", "-o", "a.cpp"]),
         (&["-save-temps", "-flto", "a.cpp"], &["-flto", "a.cpp"]),
+        (&["--output=a.o", "--output", "a.o", "a.cpp"], &["a.cpp"]),
+        // The same said to the preprocessor. What else is said to it stays.
+        (&["-Wp,-MD,a.d", "a.cpp"], &["a.cpp"]),
+        (&["-Wp,-MMD,a.d", "-Wp,-MT,a.o,-MP", "a.cpp"], &["a.cpp"]),
+        (&["-Wp,-DX=1,-MD,a.d,-UY", "a.cpp"], &["-Wp,-DX=1,-UY", "a.cpp"]),
+        (&["-Wp,-include,-MDx", "a.cpp"], &["-Wp,-include,-MDx", "a.cpp"]),
+        (
+            &["-Xpreprocessor", "-MD", "-Xpreprocessor", "a.d", "-Xpreprocessor", "-DX", "a.cpp"],
+            &["-Xpreprocessor", "-DX", "a.cpp"],
+        ),
+        (
+            &["-Xclang", "-dependency-file", "-O1", "-Xclang", "a.d", "-Xclang", "-x", "a.cpp"],
+            &["-O1", "-Xclang", "-x", "a.cpp"],
+        ),
     ];
     for (argv, kept) in cases {
         let argv = [&["c++"], argv].concat();

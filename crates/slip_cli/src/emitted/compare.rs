@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::asm::{self, Demangled, Emitted, Name, Names, Part, unnumbered};
+use slip_model::Digest;
+
+use super::asm::{self, Emitted, Part};
+use super::identity::{Sides, Symbols, identity};
 use super::names::Moved;
 
 /// A string constant whose text changed, without its directive.
@@ -26,17 +29,18 @@ pub(crate) enum Verdict {
     Equal,
     /// Equal apart from the texts of string constants, [`Comparison::texts`].
     Strings,
-    /// The first entity that differs, and how; `movers` are the paths of
-    /// the moved entities that the names of all that differ are written with.
+    /// The first entity that differs, and how; `movers` are all that differ,
+    /// moved or not.
     Differs {
         first: String,
         why: String,
-        movers: BTreeSet<String>,
+        movers: BTreeSet<Digest>,
     },
     /// What the texts do not settle.
     NoAnswer {
         first: String,
         why: String,
+        movers: BTreeSet<Digest>,
     },
 }
 
@@ -50,6 +54,8 @@ pub(crate) struct Comparison {
     pub texts: Uses,
     /// The names of types that a program can read and that follow the rename.
     pub type_names: BTreeSet<(String, String)>,
+    /// The symbols that changed and that other files see: before and now.
+    pub pairs: BTreeMap<String, String>,
 }
 
 /// The texts in which two definitions of an entity differ, by the symbol that
@@ -65,18 +71,21 @@ impl Rest {
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines.iter().zip(&b.lines).all(|(x, y)| self.line(&a.symbol, x, y))
+                    && a.lines
+                        .iter()
+                        .zip(&b.lines)
+                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
             })
     }
 
-    fn line(&mut self, symbol: &Option<String>, a: &str, b: &str) -> bool {
+    fn line(&mut self, symbol: Option<&str>, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
         let Some(texts) = asm::string_differences(a, b) else { return false };
         self.0.extend(texts.iter().map(|t| {
             let (before, after) = (t.before.to_owned(), t.after.to_owned());
-            (symbol.clone(), Text { before, after, of_function: t.of_function })
+            (symbol.map(str::to_owned), Text { before, after, of_function: t.of_function })
         }));
         true
     }
@@ -119,6 +128,9 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
     };
     match (a, b) {
         (Some(a), Some(b)) => {
+            if let Some((a, b)) = one_number(&a, &b) {
+                return format!("the operand {a} became {b}");
+            }
             let (a, b) = from_difference(&a, &b);
             format!("`{a}` became `{b}`")
         }
@@ -127,6 +139,24 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
         (Some(a), None) => format!("`{}` is gone", shown(&a)),
         (None, Some(b)) => format!("`{}` is new", shown(&b)),
     }
+}
+
+/// The operands of two instructions that differ in one number alone, which is
+/// neither an address nor part of a name.
+fn one_number<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+    let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let digits = a.as_bytes()[..same].iter().rev().take_while(|c| c.is_ascii_digit()).count();
+    let start = same - digits;
+    // Not every assembler marks a number that stands for itself.
+    let before = a.get(..start)?;
+    let plain = !a.contains(['(', '[', '.']) && before.ends_with([' ', '\t', ',']);
+    if !plain && !before.ends_with(['$', '#']) {
+        return None;
+    }
+    let (a, b) = (a.get(start..)?, b.get(start..)?);
+    let split = |s: &'a str| s.split_at(s.bytes().take_while(u8::is_ascii_digit).count());
+    let ((n, rest), (m, other)) = (split(a), split(b));
+    (rest == other && !n.is_empty() && !m.is_empty()).then_some((n, m))
 }
 
 /// A line for a report: one line of bounded length.
@@ -157,83 +187,43 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
     (from(a), from(b))
 }
 
-/// Compares what `source` and `image` emit. `demangle` is asked once for
-/// each text.
-pub(crate) fn compare(
-    source: &str,
-    image: &str,
-    moved: &Moved,
-    mut demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
-) -> Result<Comparison, String> {
-    let before = Demangled::of(source, &mut demangle)?;
-    let after = Demangled::of(image, &mut demangle)?;
-    let mut unknown = BTreeSet::new();
-    let mut names = Names::new();
-    let mut taken: BTreeSet<String> = BTreeSet::new();
-    let (mut two, mut doubtful) = (None, Vec::new());
-    for (symbol, read) in &before.0 {
-        let mut here = BTreeSet::new();
-        let renamed = moved.rename(read, &mut here);
-        if !here.is_empty() {
-            doubtful.push((symbol, read, renamed));
-            continue;
-        }
-        if !taken.insert(renamed.clone()) {
-            two.get_or_insert_with(|| renamed.clone());
-        }
-        let name = if renamed == *read { Name::Kept(renamed) } else { Name::Changed(renamed) };
-        names.insert(symbol.clone(), name);
-    }
-    let mut of_image: Names =
-        after.0.iter().map(|(symbol, read)| (symbol.clone(), Name::Kept(read.clone()))).collect();
-    if !doubtful.is_empty() {
-        let (here, there) = (asm::locals(source), asm::locals(image));
-        for (symbol, read, stayed) in doubtful {
-            // What the image calls it, if what the map cannot tell stayed and
-            // if it moved. What the map knows is as it says in both.
-            let can_be = [stayed, moved.rename_doubtful(read)];
-            let mut now = after.0.iter().filter(|(_, other)| {
-                can_be.iter().any(|name| unnumbered(name) == unnumbered(other))
-            });
-            if read.starts_with("_Z")
-                || !here.contains(symbol.as_str())
-                || !now.clone().all(|(symbol, _)| there.contains(symbol.as_str()))
-            {
-                unknown.insert(read.clone());
-                continue;
-            }
-            names.insert(symbol.clone(), Name::Local);
-            of_image.extend(now.by_ref().map(|(symbol, _)| (symbol.clone(), Name::Local)));
-        }
-    }
-    let p = asm::emitted(source, &names);
-    let q = asm::emitted(image, &of_image);
+/// Compares what `source` and `image` emit, with the front end's symbols of
+/// both. `moved` is for the texts that a compiler makes of the names of
+/// functions.
+pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved) -> Comparison {
+    let mut names = identity(&Symbols::of(source), &Symbols::of(image), rows);
+    let p = asm::emitted(source, &names.source);
+    let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
         verdict: Verdict::Equal,
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         texts: Uses::new(),
         type_names: BTreeSet::new(),
+        pairs: std::mem::take(&mut names.pairs),
     };
-    let first = |set: &BTreeSet<String>| set.first().cloned();
-    if let Some(first) = first(&p.lost).or_else(|| first(&q.lost)) {
+    let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
+    if let Some(first) = p.lost.first().or_else(|| q.lost.first()) {
         let why = "a label of the compiler that nothing defines".to_owned();
-        out.verdict = Verdict::NoAnswer { first, why };
-    } else if let Some(first) = first(&unknown) {
-        let why = "the entity map does not tell whether it moved".to_owned();
-        out.verdict = Verdict::NoAnswer { first, why };
-    } else if let Some(first) = two {
-        let why = "two entities of the source have this name in the image".to_owned();
-        let movers = moved.named(&first);
+        out.verdict = Verdict::NoAnswer { first: first.clone(), why, movers: BTreeSet::new() };
+    } else if names.only_gone()
+        && let Some((first, why)) = differs(&p, &q, moved, &mut out)
+    {
+        let all = differing(&p, &q).into_iter().chain([first.as_str()]);
+        let movers = all.flat_map(keys).collect();
         out.verdict = Verdict::Differs { first, why, movers };
-    } else if let Some((first, why)) = differs(&p, &q, moved, &mut out) {
-        let mut movers = moved.named(&first);
-        movers.extend(differing(&p, &q).into_iter().flat_map(|name| moved.named(name)));
-        out.verdict = Verdict::Differs { first, why, movers };
+    } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
+        // What has no entity is of those that use it.
+        let (alone, known): (BTreeSet<&str>, BTreeSet<&str>) =
+            names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
+        let users = [&p, &q].into_iter().flat_map(|e| e.users(&alone));
+        let movers = known.iter().copied().chain(users).flat_map(keys).collect();
+        let (first, why) = (first.clone(), why.why().to_owned());
+        out.verdict = Verdict::NoAnswer { first, why, movers };
     } else if !out.texts.is_empty() {
         out.verdict = Verdict::Strings;
     }
-    Ok(out)
+    out
 }
 
 /// The first entity that uses another local object or function than before,
@@ -241,12 +231,17 @@ pub(crate) fn compare(
 /// to be one and the same of the image at every use.
 fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
     let (mut now, mut before) = (BTreeMap::new(), BTreeMap::new());
-    let of = |e: &'_ Emitted, name: &str| -> Vec<String> {
-        let parts = if name == START_UP { Some(&e.start_up) } else { e.entities.get(name) };
+    let of = |parts: Option<&Vec<Part>>| -> Vec<String> {
         parts.into_iter().flatten().flat_map(|part| part.locals.iter().cloned()).collect()
     };
-    p.entities.keys().map(String::as_str).chain([START_UP]).find_map(|entity| {
-        let (a, b) = (of(p, entity), of(q, entity));
+    let in_section = |e: &Emitted, name| e.order.get(name).map_or(Vec::new(), |p| p.locals.clone());
+    let entities = p
+        .entities
+        .keys()
+        .map(|name| (name.as_str(), of(p.entities.get(name)), of(q.entities.get(name))));
+    let start_up = (START_UP, of(Some(&p.start_up)), of(Some(&q.start_up)));
+    let sections = p.order.keys().map(|n| (n.as_str(), in_section(p, n), in_section(q, n)));
+    entities.chain([start_up]).chain(sections).find_map(|(entity, a, b)| {
         let same = a.len() == b.len()
             && a.into_iter().zip(b).all(|(a, b)| {
                 *now.entry(a.clone()).or_insert_with(|| b.clone()) == b
@@ -255,6 +250,24 @@ fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
         let why = "it uses another local object or function with the same contents";
         (!same).then(|| (entity.to_owned(), why.to_owned()))
     })
+}
+
+/// What stands at another place than before in a section with a name that the
+/// program gave, each with its section. The texts that differ in what is
+/// compared by its contents go to `rest`.
+fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let sections: BTreeSet<&String> = p.order.keys().chain(q.order.keys()).collect();
+    for section in sections {
+        let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
+        let (a, b) = (lines(p), lines(q));
+        for at in 0..a.len().max(b.len()) {
+            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(None, a, b)) {
+                out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
+            }
+        }
+    }
+    out
 }
 
 type Parts<'a> = Option<&'a Vec<Part>>;
@@ -270,10 +283,10 @@ fn entities<'a>(
 
 /// The names of all entities that differ by more than texts.
 fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
-    entities(p, q)
+    let differ = entities(p, q)
         .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| Rest::default().add(a, b)))
-        .map(|(entity, ..)| entity)
-        .collect()
+        .map(|(entity, ..)| entity);
+    differ.chain(misplaced(p, q, &mut Rest::default()).into_iter().map(|(e, _)| e)).collect()
 }
 
 /// The first entity that differs by more than texts.
@@ -284,7 +297,10 @@ fn differs(
     out: &mut Comparison,
 ) -> Option<(String, String)> {
     let mut rest = Rest::default();
-    for (entity, a, b) in entities(p, q) {
+    // What both emit says more than what one of them lacks.
+    let (both, alone): (Vec<_>, Vec<_>) =
+        entities(p, q).partition(|(_, a, b)| a.is_some() && b.is_some());
+    for (entity, a, b) in both.into_iter().chain(alone) {
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }
@@ -292,6 +308,10 @@ fn differs(
     if !rest.add(&p.start_up, &q.start_up) {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));
+    }
+    if let Some((entity, section)) = misplaced(p, q, &mut rest).first() {
+        let why = format!("another place in the section `{section}`");
+        return Some((shown(entity), why));
     }
     if p.attributes != q.attributes {
         let only = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| {

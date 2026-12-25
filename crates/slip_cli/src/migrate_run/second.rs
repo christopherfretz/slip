@@ -22,9 +22,12 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Entity, Judge, Moved, Reader, Recorded, Same, Text};
+use super::super::emitted::{
+    Answer, Entity, Judge, Known, Moved, Outside, Reader, Recorded, Same, Text,
+};
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
+use super::outside::{self, Held, Rows};
 use super::publication::Verdict;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 
@@ -38,6 +41,9 @@ struct Said {
     answers: BTreeMap<Digest, Answer>,
     /// The refused readers that the command line publishes all the same.
     released: BTreeSet<Digest>,
+    /// The commands that the front end does not take and that may read a file
+    /// which the image changes.
+    outside: Vec<Held>,
 }
 
 /// What the comparison said of each image it was asked about.
@@ -48,6 +54,8 @@ pub(super) struct Images {
     said: BTreeMap<Digest, Said>,
     /// The readers that it refused in some image, and what stays for them.
     doubts: BTreeMap<Digest, Doubt>,
+    /// The commands that the front end does not take.
+    pub outside: Rows,
 }
 
 /// A reader that the comparison refused, and its price.
@@ -64,6 +72,7 @@ struct Doubt {
 /// One entity under `--from` in one file.
 #[derive(Debug)]
 struct Row {
+    key: Digest,
     /// What moves it: its own unit, or the one it is part of.
     unit: Digest,
     kind: KeyKind,
@@ -113,20 +122,20 @@ impl Entities {
         ids.filter_map(|id| self.files.get(id)).flat_map(|rows| rows.iter())
     }
 
-    /// The units of `movers` that `names` name for `reader`: by its own
-    /// parse, and by all of the run for a name that moves nothing there.
+    /// The units of `moving` that `keys` are or are part of: by the parse of
+    /// `reader`, and by all of the run for one that moves nothing there.
     fn named(
         &self,
         reader: Digest,
-        names: &BTreeSet<String>,
+        keys: &BTreeSet<Digest>,
         moving: &BTreeSet<Digest>,
     ) -> BTreeSet<Digest> {
-        let moves = |row: &&Row| names.contains(&row.path) && moving.contains(&row.unit);
+        let moves = |row: &&Row| keys.contains(&row.key) && moving.contains(&row.unit);
         let own = self.observers.get(&reader).into_iter().flatten();
         let own: Vec<&Row> = own.flat_map(|rows| rows.iter()).filter(moves).collect();
-        let found: BTreeSet<&str> = own.iter().map(|row| row.path.as_str()).collect();
+        let found: BTreeSet<Digest> = own.iter().map(|row| row.key).collect();
         let all = self.files.values().flat_map(|rows| rows.iter()).filter(moves);
-        let others = all.filter(|row| !found.contains(row.path.as_str()));
+        let others = all.filter(|row| !found.contains(&row.key));
         own.iter().copied().chain(others).map(|row| row.unit).collect()
     }
 }
@@ -146,7 +155,7 @@ fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
                 None => (KeyKind::Field, e.name.clone()),
             };
             let unit = if e.is_unit { key } else { e.unit.unwrap_or(key) };
-            out.push(Row { unit, kind, path, display: e.name.clone() });
+            out.push(Row { key: e.key, unit, kind, path, display: e.name.clone() });
         }
     }
     Ok((blob.file, out))
@@ -190,25 +199,34 @@ fn main_of(observer: &Observer) -> String {
 
 /// How the command line names one reader: by its main file, or by its
 /// identity where several commands compile that file.
-fn reader_name(observer: &Observer, observers: &[Observer]) -> String {
+fn reader_name(observer: &Observer, observers: &[Observer], outside: &Rows) -> String {
     let same = observers.iter().filter(|o| o.main.path == observer.main.path);
-    if same.count() == 1 { main_of(observer) } else { observer.id.to_string() }
+    let same = same.count() + outside.of_main(&main_of(observer));
+    if same == 1 { main_of(observer) } else { observer.id.to_string() }
 }
 
 /// The readers of `--publish-unconfirmed`. A name that is not one reader is
 /// an error.
-pub(super) fn released(args: &MigrateRunArgs, observers: &[Observer]) -> Result<BTreeSet<Digest>> {
+pub(super) fn released(
+    args: &MigrateRunArgs,
+    observers: &[Observer],
+    outside: &[Outside],
+) -> Result<BTreeSet<Digest>> {
+    let all = || {
+        let own = observers.iter().map(|o| (o.id, o.main.path.as_slice()));
+        own.chain(outside::ids(outside))
+    };
     let one = |name: &Vec<u8>| {
-        let named: Vec<_> = observers
-            .iter()
-            .filter(|o| o.main.path == *name || o.id.to_string().as_bytes() == name.as_slice())
+        let named: Vec<_> = all()
+            .filter(|(id, main)| main == name || id.to_string().as_bytes() == name.as_slice())
+            .map(|(id, _)| id)
             .collect();
         let name = String::from_utf8_lossy(name);
         match named[..] {
-            [reader] => Ok(reader.id),
+            [reader] => Ok(reader),
             [] => Err(format!("no command of this run compiles `{name}`")),
             _ => {
-                let ids: Vec<_> = named.iter().map(|o| o.id.to_string()).collect();
+                let ids: Vec<_> = named.iter().map(Digest::to_string).collect();
                 Err(format!(
                     "{} commands compile `{name}`: name one of {}",
                     ids.len(),
@@ -248,7 +266,7 @@ fn shard(
 pub(super) fn judge(
     args: &MigrateRunArgs,
     store: &Store,
-    observers: &[Observer],
+    readers: (&[Observer], &[Outside]),
     err: &mut dyn Write,
 ) -> Result<Judge> {
     let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -264,7 +282,7 @@ pub(super) fn judge(
         let _ = writeln!(err, "slip: {line}");
     };
     let dir = scratch.join("emitted");
-    Judge::new(dir, observers, &args.compilers, pool, limits, budget, &mut say)
+    Judge::with(dir, readers, &args.compilers, pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
 
@@ -344,31 +362,32 @@ impl Second {
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
-        let recorded = |observer: &Observer| {
+        let known = |observer: &Observer| {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
             let sides = crate::symbols::sides(store, (&source, id), &image)?;
             let sides = sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })?;
-            Ok(Recorded::new(image.relaxed.as_deref().unwrap_or_default(), &sides.source))
+            let accepted = image.relaxed.as_deref().unwrap_or_default();
+            Ok(Known { texts: Recorded::new(accepted, &sides), symbols: sides })
         };
         let answers = self
             .judge
-            .compare(&readers, &changed, &near, &moved, &recorded)
+            .compare(&readers, &changed, &near, &moved, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
         let said = images.said.entry(id).or_default();
         for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers: names } = answer else { continue };
+            let Answer::Refused { why, first, movers: keys } = answer else { continue };
             if self.released.contains(observer) {
                 said.released.insert(*observer);
                 continue;
             }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
-            let movers = self.entities.named(*observer, names, movers);
+            let movers = self.entities.named(*observer, keys, movers);
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
@@ -382,6 +401,7 @@ impl Second {
             verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
             verdict.emitted.insert(*observer, refusal);
         }
+        said.outside = images.outside.held(&changed);
         let asked = readers.iter().map(|r| r.observer.id);
         images.add(id, basis.selection.len(), asked, answers);
         Ok(())
@@ -438,6 +458,15 @@ impl Images {
     /// Whether the comparison was asked about every reader of `image`.
     pub fn compared(&self, image: Digest) -> bool {
         self.said.get(&image).is_some_and(|said| said.asked.len() == said.readers)
+    }
+
+    fn held(&self, image: Option<Digest>) -> &[Held] {
+        image.and_then(|image| self.said.get(&image)).map_or(&[], |said| &said.outside)
+    }
+
+    /// Whether no command that the front end does not take holds `image`.
+    pub fn outside_passes(&self, image: Digest) -> bool {
+        self.outside.passes(self.held(Some(image)))
     }
 
     /// Whether `reader` was compiled for `image` and the comparison says
@@ -498,7 +527,10 @@ impl Images {
     ) -> (Value, Vec<String>) {
         let (mut rows, mut lines) = (Vec::new(), Vec::new());
         for (observer, doubt, now) in self.doubtful(image, published, observers) {
-            let option = format!("--publish-unconfirmed={}", reader_name(observer, observers));
+            let option = format!(
+                "--publish-unconfirmed={}",
+                reader_name(observer, observers, &self.outside)
+            );
             let (named, held) = (doubt.named.len(), doubt.held.len());
             rows.push(json_obj(vec![
                 ("observer", Value::Str(observer.id.to_string())),
@@ -521,12 +553,22 @@ impl Images {
             let (main, why) = (main_of(observer), doubt.refusal.text());
             lines.push(format!("not confirmed {main}: {why}; {end}"));
         }
+        if !published {
+            let held = self.held(image.or(self.last));
+            lines.extend(self.outside.refusals(held, observers));
+        }
         (Value::Array(rows), lines)
     }
 
     /// A line for each file whose commands are published although the
     /// comparison refuses them.
-    pub fn not_confirmed(&self, image: Digest, observers: &[Observer]) -> Vec<String> {
+    /// `compilers` are those whose commands need not say what they read.
+    pub fn not_confirmed(
+        &self,
+        image: Digest,
+        observers: &[Observer],
+        compilers: &BTreeSet<Vec<u8>>,
+    ) -> Vec<String> {
         let released = self.said.get(&image).map(|said| &said.released);
         let mut mains: BTreeMap<&[u8], u64> = BTreeMap::new();
         for id in released.into_iter().flatten() {
@@ -536,7 +578,22 @@ impl Images {
         let line = |(main, n): (&[u8], u64)| {
             format!("NOT CONFIRMED: {n} commands, {}", String::from_utf8_lossy(main))
         };
-        mains.into_iter().map(line).collect()
+        let mut lines: Vec<String> = mains.into_iter().map(line).collect();
+        lines.extend(self.outside.not_confirmed(self.held(Some(image)), compilers));
+        lines
+    }
+
+    /// A line for each compiler that stood in for that of a command and is not
+    /// known to be the same.
+    pub fn compiled_by_another(&self, image: Digest) -> Vec<String> {
+        let mut commands: BTreeMap<&str, u64> = BTreeMap::new();
+        for answer in self.said.get(&image).into_iter().flat_map(|s| s.answers.values()) {
+            if let Answer::Same(Same { instead: Some(instead), .. }) = answer {
+                *commands.entry(instead).or_default() += 1;
+            }
+        }
+        let line = |(who, n): (&str, u64)| format!("COMPILED BY ANOTHER: {n} commands, {who}");
+        commands.into_iter().map(line).collect()
     }
 
     /// A line for each compiler whose commands were not compiled for a
@@ -547,6 +604,9 @@ impl Images {
             if let Answer::NotCompiled { compiler } = answer {
                 *commands.entry(compiler).or_default() += 1;
             }
+        }
+        for compiler in self.outside.not_compiled(self.held(Some(image))) {
+            *commands.entry(compiler).or_default() += 1;
         }
         let line = |(compiler, n): (&str, u64)| format!("NOT COMPILED: {n} commands, {compiler}");
         commands.into_iter().map(line).collect()
@@ -581,6 +641,11 @@ impl Images {
         );
         let fields = counts.map(|(name, n)| (name, json_u64(n as u64)));
         (json_obj(fields.to_vec()), (unread < readers).then_some(line))
+    }
+
+    /// The commands that the front end does not take, for the summary.
+    pub fn outside_json(&self, image: Option<Digest>) -> Value {
+        self.outside.json(self.held(image.or(self.last)))
     }
 
     /// What the comparison said of `image`, for the summary.
@@ -634,6 +699,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("result", Value::Str("equal".into())),
         ("compiler", Value::Str(same.compiler.clone())),
         ("version", Value::Str(same.version.clone())),
+        ("instead", same.instead.clone().map_or(Value::Null, Value::Str)),
         ("library", library.unwrap_or(Value::Null)),
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),

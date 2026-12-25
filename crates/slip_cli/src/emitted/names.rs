@@ -1,9 +1,9 @@
-//! Which of the names a compiler wrote have moved
+//! Which of the names that a compiler printed have moved
 //! (`spec/landed/migrate/WP-713.md` §2).
 //!
-//! The names are read from demangled text, which is provisional: the front
-//! end is to read a mangled name into its parts. Whatever the text does not
-//! settle is no answer, never a guess.
+//! For the text of `__PRETTY_FUNCTION__` alone, which holds the names of its
+//! function as the compiler prints them. No symbol is read. Whatever the text
+//! does not settle is no answer, never a guess.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,8 +77,6 @@ pub(crate) struct Moved {
     templates: BTreeMap<String, Sides>,
     /// By path and parameters, for a name of which some overloads moved.
     overloads: BTreeMap<(String, String), Sides>,
-    /// By last word, whatever the kind; empty for what has no name.
-    words: BTreeMap<String, Sides>,
 }
 
 pub(super) fn word(c: char) -> bool {
@@ -264,30 +262,6 @@ fn written(text: &str, from: &str, to: &str, mut moves: impl FnMut(&str) -> bool
     out + &text[done..]
 }
 
-fn last_word(path: &str) -> &str {
-    let path = &path[..path.find(['(', '<']).unwrap_or(path.len())];
-    path.rsplit("::").next().unwrap_or(path)
-}
-
-/// A path as a mangled name writes it: each part after its length.
-fn code(path: &str) -> String {
-    path.split("::").flat_map(|part| [part.len().to_string(), part.to_owned()]).collect()
-}
-
-/// The inline namespace of the library's strings with its length. Its last
-/// two digits and the length of the name behind it, `7__cxx1112basic_string`,
-/// read like a length of 1112.
-const LIBRARY: &str = "7__cxx11";
-
-/// The number `s` begins with, and how many digits it has.
-fn length_at(s: &str) -> Option<(usize, usize)> {
-    let digits = s.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 || s.starts_with('0') {
-        return None;
-    }
-    Some((s[..digits].parse().ok()?, digits))
-}
-
 impl Moved {
     pub(crate) fn new<'a>(
         from: &str,
@@ -295,14 +269,12 @@ impl Moved {
         entities: impl Iterator<Item = Entity<'a>>,
     ) -> Self {
         let root = format!("{from}::");
-        let (mut rows, mut words) = (Vec::new(), BTreeMap::<String, Sides>::new());
+        let mut rows = Vec::new();
         let mut classes: BTreeMap<&str, Sides> = BTreeMap::new();
         for e in entities.filter(|e| e.path.starts_with(&root)) {
             if followed(e.kind) {
                 classes.entry(e.path).or_default().add(e.moved);
                 rows.push(e);
-            } else {
-                words.entry(last_word(e.path).to_owned()).or_default().add(e.moved);
             }
         }
         let mut names: BTreeMap<String, Sides> = BTreeMap::new();
@@ -327,22 +299,12 @@ impl Moved {
                 overloads.entry((e.path.to_owned(), params)).or_default().add(moved);
             }
         }
-        for (name, sides) in &names {
-            let word = words.entry(last_word(name).to_owned()).or_default();
-            word.moved |= sides.moved;
-            word.stayed |= sides.stayed;
-        }
-        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, words }
+        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads }
     }
 
     /// Whether the entity that `text` begins with moved; `None`: the map
     /// cannot tell.
     fn decide(&self, text: &str) -> Option<bool> {
-        self.decided(text).map(|(_, moved)| moved)
-    }
-
-    /// The same with the path of the entity that settles it.
-    fn decided(&self, text: &str) -> Option<(String, bool)> {
         let parts = path(text);
         let own = self.from.split("::").count();
         let mut name = self.from.clone();
@@ -351,145 +313,26 @@ impl Moved {
             name.push_str(&plain(&text[start..end]));
             let Some(sides) = self.names.get(&name) else { continue };
             if let Some(moved) = sides.only() {
-                return Some((name, moved));
+                return Some(moved);
             }
             if text[end..].starts_with('<') {
-                let moved = self.templates.get(&name).and_then(|sides| sides.only())?;
-                return Some((name, moved));
+                return self.templates.get(&name)?.only();
             }
-            let list = parameters(&text[end..])?;
-            let moved = self.overloads.get(&(name.clone(), list)).and_then(|s| s.only())?;
-            return Some((name, moved));
+            return self.overloads.get(&(name, parameters(&text[end..])?))?.only();
         }
         None
     }
 
-    /// `text` as the image writes it. What does not move keeps its name; a
-    /// name the map cannot tell goes to `unknown`.
-    pub(crate) fn rename(&self, text: &str, unknown: &mut BTreeSet<String>) -> String {
-        if text.starts_with("_Z") {
-            return self.mangled(text, unknown);
-        }
-        self.rename_text(text, unknown)
-    }
-
-    /// The same for a text that is no symbol: that of a string constant.
+    /// `text`, that of a string constant, as the image writes it. What does not
+    /// move keeps its name; a name the map cannot tell goes to `unknown`.
     pub(crate) fn rename_text(&self, text: &str, unknown: &mut BTreeSet<String>) -> String {
-        self.replace(text, |name| {
+        written(text, &self.from, &self.to, |name| {
             let moved = self.decide(name);
             if moved.is_none() {
                 unknown.insert(text.to_owned());
             }
             moved == Some(true)
         })
-    }
-
-    /// The paths of the moved entities that `text`, a name of the source or
-    /// of the image, is written with.
-    pub(crate) fn named(&self, text: &str) -> BTreeSet<String> {
-        let back = written(text, &self.to, &self.from, |_| true);
-        let of = |text: &str| -> BTreeSet<String> {
-            let decided = roots(text, &self.from).filter_map(|name| self.decided(name));
-            decided.filter(|(_, moved)| *moved).map(|(path, _)| path).collect()
-        };
-        of(text).into_iter().chain(of(&back)).collect()
-    }
-
-    /// `text` with what the map cannot tell written as moved.
-    pub(crate) fn rename_doubtful(&self, text: &str) -> String {
-        self.replace(text, |name| self.decide(name) != Some(false))
-    }
-
-    /// `text` with each name under the root as `moves` says.
-    fn replace(&self, text: &str, moves: impl FnMut(&str) -> bool) -> String {
-        written(text, &self.from, &self.to, moves)
-    }
-
-    /// A symbol the demangler does not read. It is renamed in the mangled
-    /// text, and only where that is exact; one that holds the last word of
-    /// the root and is not exact goes to `unknown`.
-    fn mangled(&self, symbol: &str, unknown: &mut BTreeSet<String>) -> String {
-        let (from, to) = (code(&self.from), code(&self.to));
-        let last = code(self.from.rsplit("::").next().unwrap_or(&self.from));
-        if !symbol.contains(&last) {
-            return symbol.to_owned();
-        }
-        let roots: Vec<usize> = symbol.match_indices(&from).map(|(at, _)| at).collect();
-        // Every text that could be a name: one that covers a root makes the
-        // root a part of a longer name. `known` are texts that are names, so
-        // no length begins inside them.
-        let covers = |known: &[usize], root: usize| {
-            symbol.char_indices().take_while(|&(at, _)| at < root).any(|(at, _)| {
-                let digits = symbol[at..].bytes().take_while(u8::is_ascii_digit).count().min(4);
-                !symbol[at..].starts_with('0')
-                    && !known.iter().any(|&name| name < at && at < name + LIBRARY.len())
-                    && (1..=digits).any(|n| {
-                        symbol[at..at + n].parse::<usize>().is_ok_and(|len| at + n + len > root)
-                    })
-            })
-        };
-        let mut known = Vec::new();
-        for (at, _) in symbol.match_indices(LIBRARY) {
-            if !covers(&known, at) {
-                known.push(at);
-            }
-        }
-        let covered = |root: usize| covers(&known, root);
-        // The root begins a nested name (`N`, not the end of the operators
-        // `aN` and `oN`) or an alias in a reflection.
-        let begins = |root: usize| {
-            let before = &symbol[..root];
-            let nested = before.trim_end_matches(['r', 'V', 'K', 'R', 'O']);
-            before.ends_with("LDmta")
-                || (nested.ends_with('N') && !nested.ends_with("aN") && !nested.ends_with("oN"))
-        };
-        let mut exact = roots.len() == symbol.matches(&last).count();
-        let mut said = BTreeSet::new();
-        // The text without the names that the map decides from the root on.
-        let (mut others, mut done) = (String::new(), 0);
-        for &root in &roots {
-            exact = exact && begins(root) && !covered(root);
-            let (mut name, mut at) = (self.from.clone(), root + from.len());
-            while let Some((len, digits)) = length_at(&symbol[at..]) {
-                let Some(part) = symbol.get(at + digits..at + digits + len) else { break };
-                name.push_str("::");
-                name.push_str(part);
-                at += digits + len;
-            }
-            said.insert(if exact { self.decide(&name) } else { None });
-            others.push_str(symbol.get(done..root).unwrap_or_default());
-            others.push(' ');
-            done = at;
-        }
-        others.push_str(&symbol[done..]);
-        // A name written before, shortened, can hide the root: then `others`
-        // must not name anything that took the other side.
-        let short = symbol.match_indices('S').any(|(at, _)| {
-            let rest = symbol[at + 1..]
-                .trim_start_matches(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase());
-            rest.starts_with('_')
-        });
-        let names = |other: fn(&Sides) -> bool| {
-            self.words.iter().filter(|(_, sides)| other(sides)).any(|(name, _)| {
-                if name.is_empty() {
-                    others.contains("Ut") || others.contains("Ul")
-                } else {
-                    others.contains(&code(name))
-                }
-            })
-        };
-        if said == BTreeSet::from([Some(false)]) && !(short && names(|s| s.moved)) {
-            return symbol.to_owned();
-        }
-        let depth = |path: &str| path.split("::").count();
-        let doubtful = others.contains(&code(self.to.rsplit("::").next().unwrap_or(&self.to)))
-            || (short && depth(&self.from) != depth(&self.to))
-            || names(|s| s.stayed);
-        if said == BTreeSet::from([Some(true)]) && !doubtful {
-            return symbol.replace(&from, &to);
-        }
-        unknown.insert(symbol.to_owned());
-        symbol.to_owned()
     }
 }
 

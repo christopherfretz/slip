@@ -549,7 +549,7 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
-    /// `--compiler` and `--allow-not-compiled` (WP-713).
+    /// `--compiler`, `--allow-not-compiled` and `--allow-not-asked` (WP-713).
     pub(crate) compilers: Compilers,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
@@ -1656,6 +1656,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judged-control",
         "--compiler",
         "--allow-not-compiled",
+        "--allow-not-asked",
         "--publish-unconfirmed",
         "--no-old-spelling-aliases",
         "--patch",
@@ -1678,6 +1679,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--unobserved",
             "--compiler",
             "--allow-not-compiled",
+            "--allow-not-asked",
             "--publish-unconfirmed",
         ],
     )?;
@@ -1719,7 +1721,9 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--publish-unconfirmed` requires `--site-ladders`");
     }
     if compilers != Compilers::default() && !site_ladders {
-        return usage("`--compiler` and `--allow-not-compiled` require `--site-ladders`");
+        return usage(
+            "`--compiler`, `--allow-not-compiled` and `--allow-not-asked` require `--site-ladders`",
+        );
     }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
@@ -1777,7 +1781,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
-/// `--compiler <as written>=<path>` and `--allow-not-compiled=<as written>`.
+/// `--compiler <as written>=<path>`, `--allow-not-compiled=<as written>` and
+/// `--allow-not-asked=<as written>`.
 fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
     let mut compilers = Compilers::default();
     for value in values.all("--compiler") {
@@ -1795,6 +1800,8 @@ fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
     }
     let allowed = values.all("--allow-not-compiled").map(|v| v.as_encoded_bytes().to_vec());
     compilers.not_compiled.extend(allowed);
+    let not_asked = values.all("--allow-not-asked").map(|v| v.as_encoded_bytes().to_vec());
+    compilers.not_asked.extend(not_asked);
     Ok(compilers)
 }
 

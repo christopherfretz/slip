@@ -4,13 +4,14 @@
 mod asm;
 mod build;
 mod compare;
+mod identity;
 mod judge;
 mod names;
 mod texts;
 mod tree;
 
 pub(crate) use compare::Text;
-pub(crate) use judge::{Answer, Compilers, Judge, Reader, Same};
+pub(crate) use judge::{Answer, Asked, Compilers, Judge, Known, Outside, Reader, Same};
 pub(crate) use names::{Entity, Moved};
 pub(crate) use texts::Recorded;
 

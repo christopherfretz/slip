@@ -3494,6 +3494,8 @@ mod using_enum;
 mod emitted_ends;
 #[path = "migrate_run/emitted_images.rs"]
 mod emitted_images;
+#[path = "migrate_run/emitted_outside.rs"]
+mod emitted_outside;
 #[path = "migrate_run/emitted_texts.rs"]
 mod emitted_texts;
 #[path = "migrate_run/emitted_unlisted.rs"]

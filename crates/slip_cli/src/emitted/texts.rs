@@ -5,13 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
-use slip_model::migrate::symbols::SymbolRow;
 use slip_model::relaxed::{Accepted, text_digest};
 
 use super::compare::{Text, Uses};
+use crate::symbols::Sides;
 
 /// The digests of a text before and now.
 type Pair = (Digest, Digest);
+
+/// The texts that verify accepted, before and now.
+type Proven<'a> = BTreeSet<(&'a str, &'a str)>;
+
+/// Why a text is not proven, and the symbol of what has it.
+type Unproven = (String, Option<String>);
 
 /// What verify's record of one command says of its changed texts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,12 +25,13 @@ pub(crate) struct Recorded {
     /// How often each change was accepted in a function or a variable, by its
     /// key.
     texts: BTreeMap<Digest, BTreeMap<Pair, u64>>,
-    /// Whose symbol each is, as the front end names those of the source.
+    /// Whose symbol each is, as the front end names those of the source. One
+    /// that keeps its name has a row in the image too.
     symbols: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
 }
 
 impl Recorded {
-    pub fn new(accepted: &[Accepted], source: &[SymbolRow]) -> Self {
+    pub fn new(accepted: &[Accepted], symbols: &Sides) -> Self {
         // One entity may be a unit of two classes, with the same texts.
         let mut by_class: BTreeMap<(Digest, GroupClass), BTreeMap<Pair, u64>> = BTreeMap::new();
         for unit in accepted {
@@ -42,7 +49,7 @@ impl Recorded {
                 *most = n.max(*most);
             }
         }
-        for row in source {
+        for row in symbols.source.iter().chain(&symbols.image) {
             out.symbols.entry(row.symbol.clone()).or_default().insert(row.key);
         }
         out
@@ -51,10 +58,7 @@ impl Recorded {
     /// The texts of `uses`, those of a command that is compiled as it is
     /// written, if verify accepted each of them in the entity that has it.
     /// Else why not, and the symbol of that entity.
-    pub fn proven<'a>(
-        &self,
-        uses: &'a Uses,
-    ) -> Result<BTreeSet<(&'a str, &'a str)>, (String, Option<String>)> {
+    pub fn proven<'a>(&self, uses: &'a Uses) -> Result<Proven<'a>, Unproven> {
         let mut out = BTreeSet::new();
         for (symbol, texts) in uses {
             let mut of_source = texts.iter().filter(|(text, _)| !text.of_function).peekable();

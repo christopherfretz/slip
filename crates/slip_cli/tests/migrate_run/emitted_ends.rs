@@ -13,7 +13,9 @@ pub(super) fn doubted(tag: &str, summary: &Value, now: &str, names: &[&str]) {
     let of = |key| get_str(reader, key).unwrap();
     assert_eq!(of("now"), now, "{tag}");
     let why = format!("{}, first at `{}`", of("reason"), of("first"));
-    assert!(why.starts_with("the compiler emits something else: "), "{tag}: {why}");
+    let how =
+        ["the compiler emits something else: ", "what the compiler emits cannot be compared: "];
+    assert!(how.iter().any(|how| why.starts_with(how)), "{tag}: {why}");
     for name in names {
         assert!(why.contains(name), "{tag}: no {name:?} in {why}");
     }
