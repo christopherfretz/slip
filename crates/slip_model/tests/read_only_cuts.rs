@@ -199,19 +199,19 @@ fn section_64_ignorable_contract_and_unknown_extras() {
     );
     r.finish().expect("older reader that does not know section 64 must skip it");
 
-    // Coexistence with an unknown ignorable section (#70): dump -> undump preserves both,
-    // and Shard::from_bytes decodes section 64 while skipping #70.
+    // Coexistence with an unknown ignorable section (#71): dump -> undump preserves both,
+    // and Shard::from_bytes decodes section 64 while skipping #71.
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
     let mut w = Writer::new(Shard::KIND, Shard::VERSION);
     for id in r.ids() {
         w.section(id, r.section(id).unwrap());
     }
-    w.section(70, b"\x00\xffextra");
+    w.section(71, b"\x00\xffextra");
     let with_extra = w.finish();
     assert_eq!(Shard::from_bytes(&with_extra).unwrap(), s);
     let dumped = dump(&with_extra).unwrap();
     assert!(dumped.contains("\"read_only_cuts\""), "{dumped}");
-    assert!(dumped.contains("\"#70\""), "{dumped}");
+    assert!(dumped.contains("\"#71\""), "{dumped}");
     assert!(!dumped.contains("\"#64\""), "known ignorable section 64 must not be rendered as #64");
     let parsed = json::parse(dumped.as_bytes()).unwrap();
     assert_eq!(undump(&parsed).unwrap(), with_extra);
