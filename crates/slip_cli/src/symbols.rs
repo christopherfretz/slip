@@ -20,9 +20,13 @@ pub(crate) fn publish(
     symbols: &[Symbol],
     more: &BTreeSet<Digest>,
 ) -> Result<Digest, String> {
+    // With such an entity stands whatever else has a name of it: a name of
+    // two entities says of neither what it is.
+    let of_more = symbols.iter().filter(|s| more.contains(&s.row.key));
+    let names: BTreeSet<&[u8]> = of_more.map(|s| s.row.symbol.as_slice()).collect();
     let rows: Vec<SymbolRow> = symbols
         .iter()
-        .filter(|s| s.always || more.contains(&s.row.key))
+        .filter(|s| s.always || names.contains(s.row.symbol.as_slice()))
         .map(|s| s.row.clone())
         .collect();
     let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows)]);
@@ -65,11 +69,20 @@ pub(crate) fn sides(
     let (Some(mut source), Some(image)) = (read(store, source)?, read(store, image)?) else {
         return Ok(None);
     };
-    let known: BTreeSet<Digest> = source.iter().map(|row| row.key).collect();
-    let same = |row: &&SymbolRow| texts.contains(&row.key) && !known.contains(&row.key);
-    source.extend(image.iter().filter(same).cloned());
-    source.sort_unstable();
+    complete(&mut source, &image, &texts);
     Ok(Some(Sides { source, image }))
+}
+
+/// Adds to `source` the names in `image` of the entities `texts` that no rule
+/// touches, with whatever else has such a name.
+fn complete(source: &mut Vec<SymbolRow>, image: &[SymbolRow], texts: &BTreeSet<Digest>) {
+    let known: BTreeSet<Digest> = source.iter().map(|row| row.key).collect();
+    let new = |row: &&SymbolRow| !known.contains(&row.key);
+    let of_texts = image.iter().filter(new).filter(|row| texts.contains(&row.key));
+    let names: BTreeSet<&[u8]> = of_texts.map(|row| row.symbol.as_slice()).collect();
+    let added = image.iter().filter(new).filter(|row| names.contains(row.symbol.as_slice()));
+    source.extend(added.cloned());
+    source.sort_unstable();
 }
 
 fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> {
@@ -84,3 +97,6 @@ fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> 
     let row = blob.row(FACT_KIND_SYMBOLS).ok_or_else(|| format!("symbols {id}: no row"))?;
     SymbolRow::read(row).map(Some).map_err(|e| format!("symbols {id}: {e}"))
 }
+
+#[cfg(test)]
+mod tests;
