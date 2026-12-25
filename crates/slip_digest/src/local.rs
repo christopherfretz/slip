@@ -1146,15 +1146,21 @@ pub(crate) fn has_shadow_units(w: &Walk<'_>, d: DeclId) -> bool {
 /// what it names. A using-directive, a namespace alias and a `using enum`
 /// name the namespace or enumeration, through any alias; a using-declaration
 /// the set it brings in, or where its qualifier is dependent the qualifier
-/// and the name.
+/// and the name. In the own stream of a unit that holds its text, a
+/// using-directive or an alias writes its place instead of both
+/// (`nominee.rs`).
 pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let kind = ast.decls.get(d).kind();
     if has_shadow_units(w, d) {
         return;
     }
-    crate::nominee::note(w, d);
+    if matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias) {
+        crate::nominee::write(w, s, d, kind);
+        return;
+    }
     s.tag(crate::tables::decl_kind::row(&kind));
+    crate::nominee::note(w, d);
     match kind {
         DeclKind::Using => using_targets(w, s, d),
         DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
@@ -1203,8 +1209,9 @@ fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// `static_assert`, a `consteval` block, a template parameter and a
 /// lifetime-extended temporary their stream, with no ordinal (§9, §5.2
 /// "parent"); a typedef or alias its ordinal and stream; a
-/// using-declaration, using-directive, `using enum` or namespace alias what
-/// it names; an empty declaration nothing. A local class, enumeration or
+/// using-declaration or `using enum` what it names; a using-directive or
+/// namespace alias its place, beside a unit that holds what it names
+/// (`nominee.rs`); an empty declaration nothing. A local class, enumeration or
 /// closure type its number and its stream ([`local_type`]); a member of one its key
 /// and its stream ([`member`]). A kind §2.4 does not name is
 /// `Unaccounted`.

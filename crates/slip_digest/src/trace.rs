@@ -71,6 +71,7 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclFlags;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
+use slip_model::digests::GroupClass;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
 use slip_model::overlay::Content;
@@ -311,6 +312,7 @@ fn entity_again(w: &mut Walk<'_>, u: &Written, e: DeclId, operands: bool) -> Rec
     if operands {
         crate::operands::begin(w, e, Some(from));
     }
+    crate::nominee::begin(w, from, u.class == GroupClass::Declared);
     let mut s = if operands { Stream::new() } else { Stream::traced() };
     w.decl_stream(&mut s, from, e);
     #[cfg(test)]

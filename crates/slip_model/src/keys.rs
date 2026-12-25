@@ -84,7 +84,7 @@ pub enum KeyKind {
     /// The operand unit of a unit (`spec/digest.md` §2.4, WP-156).
     Operands = 35,
     /// What a block-scope declaration of a unit that only makes names visible
-    /// names (`spec/digest-kinds.md` §11.12, WP-602).
+    /// names (`spec/digest-kinds.md` §11.12, WP-602, WP-613).
     Nominee = 36,
     /// The unit of a friend an instantiation defines
     /// (`spec/digest.md` §2.1a, WP-631).

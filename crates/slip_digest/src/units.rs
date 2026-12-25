@@ -261,8 +261,8 @@ pub(crate) struct WrittenPart {
     pub default_argument: Option<u64>,
     /// For a substitution unit (`subst.rs`, WP-267), what it is.
     pub substitution: Option<crate::subst::SubstPart>,
-    /// For a nominee unit (`nominee.rs`, WP-602), its ordinal and its
-    /// declaration; its `entity` is the holder's.
+    /// For a nominee unit (`nominee.rs`, WP-602, WP-613), its ordinal and
+    /// its declaration; its `entity` is the holder's.
     pub nominee: Option<(u64, DeclId)>,
 }
 
@@ -1282,6 +1282,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let saved = w.take_unit();
         crate::local::begin_unit(w, e);
         crate::operands::begin(w, e, Some(from));
+        crate::nominee::begin(w, from, class == UnitClass::Declared);
         let mut s = Stream::new();
         w.relax_begin(&s);
         w.decl_stream(&mut s, from, e);

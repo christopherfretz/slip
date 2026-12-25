@@ -113,9 +113,9 @@ pub(crate) struct UnitState {
     /// (`tokens.rs`), moved to the walk's record when the unit's stream is
     /// hashed ([`Walk::respell_unit`]).
     pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
-    /// The declarations that only make names visible its own stream holds
+    /// The declarations that only make names visible its own stream met
     /// (`nominee.rs`).
-    pub nominees: Vec<DeclId>,
+    pub nominees: crate::nominee::State,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -321,7 +321,7 @@ impl UnitState {
         local.clear_for_pool();
         *has_templated_stream = false;
         operands.clear_for_pool();
-        nominees.clear();
+        nominees.clear_for_pool();
         *relax = None;
         // WP-189's G-pat state (S6 exclusions).
         *s6_lambda_requires = 0;
@@ -657,7 +657,10 @@ pub(crate) struct Walk<'a> {
     pub pending_operands: Option<(Hashed, crate::stream::Causes)>,
     /// The declarations whose nominee units (`nominee.rs`) belong beside
     /// that unit, taken by `run_kept`.
-    pub pending_nominees: Vec<DeclId>,
+    pub pending_nominees: crate::nominee::State,
+    /// What [`crate::nominee::check`] checks.
+    #[cfg(debug_assertions)]
+    pub nominee_notes: crate::nominee::Notes,
     /// `nominee::Named`, made on first need.
     pub block_names: Option<Arc<crate::nominee::Named>>,
     /// The operand units of the parts written since they were last taken
@@ -667,7 +670,7 @@ pub(crate) struct Walk<'a> {
     /// (`Walk::content_hash`), read when its unit is written.
     pub content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     /// `UnitState::nominees` of those that have any, kept with them.
-    pub content_nominees: FastMap<DeclId, Vec<DeclId>>,
+    pub content_nominees: FastMap<DeclId, crate::nominee::State>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
@@ -980,7 +983,7 @@ pub(crate) struct ProbeMemos {
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
     content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
     /// `Walk::content_nominees`, with `content`.
-    content_nominees: FastMap<DeclId, Vec<DeclId>>,
+    content_nominees: FastMap<DeclId, crate::nominee::State>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
@@ -1091,7 +1094,9 @@ impl<'a> Walk<'a> {
             subst_counts: crate::subst::Counts::default(),
             in_root: false,
             pending_operands: None,
-            pending_nominees: Vec::new(),
+            pending_nominees: crate::nominee::State::default(),
+            #[cfg(debug_assertions)]
+            nominee_notes: crate::nominee::Notes::default(),
             block_names: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
@@ -2411,6 +2416,8 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             w.names_end(saved);
         }
     }
+    #[cfg(debug_assertions)]
+    crate::nominee::check(w);
 }
 
 fn extra_counters(

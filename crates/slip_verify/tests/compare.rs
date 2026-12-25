@@ -2385,3 +2385,127 @@ fn wp470_an_edit_set_key_alone_is_never_an_entity_exemption() {
     let scoped = whole.at_edit_sites();
     assert_eq!(run(&pre, &post, &Exemptions::from_declared(&scoped)), plain(&pre, &post));
 }
+
+// ---------------------------------------------------------------------------
+// §4 step 2, "A nominee unit" (WP-613)
+
+/// The nominee unit `k` of the unit of `key(owner)`.
+fn nominee(owner: u8, k: u64, d: u8) -> Unit {
+    Unit { key: nominee_key(owner, k), digest: dg(d), flags: 0 }
+}
+
+fn nominee_key(owner: u8, k: u64) -> Digest {
+    Key::nominee_of(key(owner), k).id()
+}
+
+/// `f` for the nominee unit `k` of `owner`.
+fn fnom(
+    kind: FindingKind,
+    (owner, k): (u8, u64),
+    file: &str,
+    pre: Option<u8>,
+    post: Option<u8>,
+) -> Finding {
+    Finding { key: Some(nominee_key(owner, k)), ..f(kind, 0, file, pre, post) }
+}
+
+/// What a declaration names is compared as any unit is, whatever became of
+/// its function.
+#[test]
+fn a_nominee_that_differs_beside_an_equal_owner_is_found() {
+    let pre = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5), nominee(1, 1, 6)])];
+    let post = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5), nominee(1, 1, 7)])];
+    let found = only(vec![fnom(Changed, (1, 1), "/a.h", Some(6), Some(7))]);
+    assert_eq!(plain(&pre, &post), found);
+    // Another unit's exemption, and one that prevents `added` or `removed`.
+    for e in [ex(&[2], &[], &[]), ex(&[], &[1], &[1])] {
+        assert_eq!(run(&pre, &post, &e), found);
+    }
+    // Two that changed places: each is another declaration's.
+    let post = [decl("/a.h", &[u(1, 1), nominee(1, 0, 6), nominee(1, 1, 5)])];
+    let c = plain(&pre, &post);
+    assert_eq!(c.findings.iter().filter(|f| f.kind == Changed).count(), 2);
+}
+
+/// `changed` on a unit prevents what is found in its nominee units too, and
+/// is then used, although the unit itself is the same.
+#[test]
+fn a_nominee_is_exempt_with_its_owner() {
+    let pre = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5), u(2, 2), nominee(2, 0, 5)])];
+    let exempt = ex(&[1], &[], &[]);
+    for post in [
+        vec![u(1, 9), nominee(1, 0, 6), u(2, 2), nominee(2, 0, 5)],
+        vec![u(1, 1), nominee(1, 0, 6), u(2, 2), nominee(2, 0, 5)],
+        vec![u(1, 9), u(2, 2), nominee(2, 0, 5)],
+        vec![u(1, 9), nominee(1, 0, 5), nominee(1, 1, 5), u(2, 2), nominee(2, 0, 5)],
+    ] {
+        assert_eq!(run(&pre, &[decl("/a.h", &post)], &exempt), used(&[1]), "{post:?}");
+    }
+    // Not the nominee of a unit that is not exempt.
+    let post = [decl("/a.h", &[u(1, 9), nominee(1, 0, 6), u(2, 2), nominee(2, 0, 6)])];
+    let found = vec![fnom(Changed, (2, 0), "/a.h", Some(5), Some(6))];
+    assert_eq!(run(&pre, &post, &exempt), Comparison { findings: found, ..used(&[1]) });
+    // An indeterminate one is never exempt.
+    let flagged = Unit { flags: Unit::INDETERMINATE, ..nominee(1, 0, 6) };
+    let post = [decl("/a.h", &[u(1, 9), flagged, u(2, 2), nominee(2, 0, 5)])];
+    let found = vec![fnom(Indeterminate, (1, 0), "/a.h", None, Some(6))];
+    assert_eq!(run(&pre, &post, &exempt), Comparison { findings: found, ..used(&[1]) });
+}
+
+/// A unit in one image only stands for its nominee units: they are neither
+/// found again nor in need of an exemption of their own.
+#[test]
+fn a_nominee_goes_and_comes_with_its_owner() {
+    let with = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5), u(2, 2)])];
+    let without = [decl("/a.h", &[u(2, 2)])];
+    let removed = f(Removed, 1, "/a.h", Some(1), None);
+    let added = f(Added, 1, "/a.h", None, Some(1));
+    assert_eq!(plain(&with, &without), only(vec![removed]));
+    assert_eq!(plain(&without, &with), only(vec![added]));
+    assert_eq!(run(&with, &without, &ex(&[], &[], &[1])), used(&[1]));
+    assert_eq!(run(&without, &with, &ex(&[], &[1], &[])), used(&[1]));
+}
+
+/// The owner is in that image, or it does not count.
+#[test]
+fn a_nominee_without_its_owner_is_found() {
+    // The owner is in both images.
+    let with = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5)])];
+    let without = [decl("/a.h", &[u(1, 1)])];
+    let removed = fnom(Removed, (1, 0), "/a.h", Some(5), None);
+    assert_eq!(plain(&with, &without), only(vec![removed.clone()]));
+    let added = fnom(Added, (1, 0), "/a.h", None, Some(5));
+    assert_eq!(plain(&without, &with), only(vec![added.clone()]));
+    // Only in the other one.
+    let c = plain(&[decl("/a.h", &[nominee(1, 0, 5)])], &[decl("/a.h", &[u(1, 1)])]);
+    assert_eq!(c.findings.len(), 2);
+    assert!(
+        c.findings.contains(&removed) && c.findings.contains(&f(Added, 1, "/a.h", None, Some(1)))
+    );
+    // In neither.
+    let c = plain(&[decl("/a.h", &[nominee(1, 0, 5)])], &[]);
+    assert_eq!(c, only(vec![removed]));
+    // Another unit that goes is not its owner, wherever it stands.
+    let c = plain(&[decl("/a.h", &[u(1, 1), u(2, 2), nominee(1, 0, 5)])], &without);
+    assert_eq!(c.findings.len(), 2, "{c:?}");
+}
+
+/// A change declared at a site gives the owner's `changed` finding, which
+/// the comparison of the trees outside the sites decides (§4.5).
+#[test]
+fn a_nominee_of_a_unit_declared_at_a_site_is_the_owners_change() {
+    let declared = slip_model::declared::Declared::new(vec![], vec![key(1)], vec![], vec![]);
+    let scoped = Exemptions::from_declared(&declared.unwrap().at_edit_sites());
+    let pre = [decl("/a.h", &[u(1, 1), nominee(1, 0, 5), u(2, 2), nominee(2, 0, 5)])];
+    let post = [decl("/a.h", &[u(1, 1), nominee(1, 0, 6), u(2, 2), nominee(2, 0, 6)])];
+    let c = run(&pre, &post, &scoped);
+    let other = fnom(Changed, (2, 0), "/a.h", Some(5), Some(6));
+    assert_eq!(c.findings.len(), 2, "{c:?}");
+    assert!(c.used.is_empty());
+    assert!(c.findings.contains(&f(Changed, 1, "/a.h", None, None)));
+    assert!(c.findings.contains(&other));
+    // With the owner's own, one finding.
+    let post = [decl("/a.h", &[u(1, 9), nominee(1, 0, 6), u(2, 2), nominee(2, 0, 5)])];
+    let c = run(&pre, &post, &scoped);
+    assert_eq!(c, only(vec![f(Changed, 1, "/a.h", Some(1), Some(9))]));
+}

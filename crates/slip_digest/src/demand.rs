@@ -412,6 +412,7 @@ pub(crate) fn definition_stream(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def
     // and the names around a unit under a local type are written
     // (`local::outer`, `local::write_scope_names`).
     w.unit.local.holder = Some(e);
+    crate::nominee::begin(w, def, false);
     crate::templ::spec_definition(w, s, e);
     if ast.decls.function(def).is_some() {
         crate::decl_func::function_definition(w, s, e, def);
@@ -1266,6 +1267,7 @@ fn default_argument(
     let mut values = Vec::new();
     let u = write_default_argument(w, e, owner, index, |w, s| {
         crate::local::start_default(w, e, index);
+        crate::nominee::begin(w, e, false);
         number_params(w, params);
         w.unit.expr.imms = Some(Vec::new());
         w.hold_expr(x);
@@ -1378,7 +1380,7 @@ fn instantiated(w: &Walk<'_>, x: DeclId) -> bool {
 /// `instantiated_from` or Kiln's map (`Ast::instantiated_from`). The
 /// pattern of a member template's pattern in an instantiated class is
 /// named through the template it was made from: that template's pattern.
-fn pattern_of(w: &Walk<'_>, x: DeclId) -> Option<DeclId> {
+pub(crate) fn pattern_of(w: &Walk<'_>, x: DeclId) -> Option<DeclId> {
     let ast = w.ast;
     if let Some((_, i)) = ast.spec_info(x) {
         return ast.template_info(i.template).and_then(|t| t.pattern);

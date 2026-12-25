@@ -2111,6 +2111,28 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    prevented finding puts `k` in `used`; an exemption whose key had no
    finding of its kind is not used.
 
+   **A nominee unit** (`digest-kinds.md` §11.12, WP-613) holds what a
+   block-scope using-directive or namespace alias of another unit, its
+   *owner*, names. It is compared like any unit. Then, of the findings
+   `changed`, `removed` and `added` that nominee units have:
+
+   - the owner is in whole-entity `changed`: prevented, and the owner is
+     in `used`;
+   - the owner is in site-scoped `changed`: it is the owner's `changed`
+     finding, one with the owner's own if there is one, and §4.5 decides it
+     from the two trees, which hold the namespace;
+   - the finding is `removed` and of the owner only `R` is non-empty, or
+     `added` and only `A`: no finding. The owner's finding, or its
+     exemption, stands for it;
+   - every other one stands, whatever became of the owner: equal, found on
+     the other side, or in neither image.
+
+   An owner is found by the key alone: a nominee unit's key is a function
+   of its owner's key and an ordinal, so the check computes the keys of the
+   owners named above, ordinals from 0 while either image has the key. It
+   reads no name and no position. `indeterminate` (step 1) is never
+   prevented.
+
    A key normally has one unit on each side, and then this is the obvious
    rule: equal, different, gone, new. Several units of one key arise only
    from a content-keyed unit written in several files (equal digests, a
@@ -5507,16 +5529,18 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 
 - **A block-scope declaration at the old namespace or the new one**
   (WP-602). A using-directive or a namespace alias at block scope refers to
-  its namespace as one entity (`digest-kinds.md` §2.4), and under the rule the
-  old namespace and the one it moves to have one key. The image can hold both:
-  a member stays, the old one is left empty, or a dependency opens it. A
-  declaration that names the one where it should name the other has no finding
-  of its own. What it names is a means; a reference found through it that
-  changed is a finding wherever the lookup is recorded. A run may keep the old
-  name for the members that stay or take the new one for those that moved, and
-  it writes no second directive in a block. A namespace that is neither is a
-  finding. At namespace scope the declaration must name each part that holds
-  something (`digest.md` §3.4).
+  its namespace as one entity, and under the rule the old namespace and the
+  one it moves to have one key. The image can hold both: a member stays, the
+  old one is left empty, or a dependency opens it. Where a dependency opens
+  the destination, the namespace has a key for that part too, and the
+  declaration's nominee unit has each other key as an alternate
+  (`digest-kinds.md` §11.12, WP-613). A declaration that names the one where
+  it should name the other has no finding of its own. What it names is a
+  means; a reference found through it that changed is a finding wherever the
+  lookup is recorded. A run may keep the old name for the members that stay or
+  take the new one for those that moved, and it writes no second directive in
+  a block. A namespace that is neither is a finding. At namespace scope the
+  declaration must name each part that holds something (`digest.md` §3.4).
   (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`,
   `a_use_of_an_alias_left_at_a_split_namespace_is_compared`.)
 
@@ -5532,29 +5556,20 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   `a_directive_that_leaves_what_leads_to_an_operator_is_rejected`,
   `a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison`.)
 
-- **A block-scope directive into a namespace that a dependency also opens**
-  (WP-602). A lost move, never a wrong result. A read-only header that opens
-  the destination namespace keeps its part there, so that namespace has two
-  keys in the image: the rule's, which is the old name's, for the part that
-  moved, and its own for the dependency's part. A using-directive or a
-  namespace alias at block scope writes one reference, the own key. The
-  original wrote the old name's key. When the edit redirects such a
-  declaration to the destination, its function is `changed` although the
-  image is right, also when nothing is found through the declaration.
-  Neither tier accepts it. At namespace scope the declaration's unit has
-  alternates for this (`digest.md` §3.4); a function's unit has none.
-
-  What is lost is more than the function. The ordinary loop and site ladders
-  freeze each compile command that sees it, with everything the command would
-  have moved. When it is defined in a header, that is every command that
-  includes the header and the dependency's. A run whose loop has no such
-  fallback, as the judged search has none, publishes nothing at all because
-  of one such function. WP-613 is to cure this. A directive in a lambda in a
-  type costs its user the same way.
-  (`lost_move_*` in `migrate_run/block_scope_names.rs`,
-  `known_lost_right_programs_with_a_directive_into_an_opened_namespace`,
-  `wp611_known_loss_a_directive_into_a_namespace_that_a_dependency_opens`,
-  `rules/views/b1-block-scope`.)
+- **A lookup inside a constant array bound** (WP-613). Kiln keeps such a
+  bound as a value only (`digest.md` §2.4). The bound's value is compared, so
+  is a function or a variable that a lambda written in it names, in the
+  operand unit, and so is what a using-directive, a using-declaration or a
+  namespace alias in the lambda names, in a nominee unit
+  (`a_block_scope_name_in_a_constant_array_bound_is_compared`). Not compared
+  is what else a lookup there finds: an overload that was not picked. The
+  observer's parse fixes the value, so an image that keeps it behaves the
+  same under that compiler. **Known wrong result:** another compiler can rank
+  the overloads another way, and an image that gives another value there is
+  then published: 7 before the move, and after it 7 under clang 19 but 50
+  under g++ 14, where the lambda asks whether `k({}, 0)` is a valid call, the
+  directive makes a dependency's `k` visible after the move and an explicit
+  default constructor is one candidate.
 
 - **A failed lookup in a namespace that a dependency also opens** (WP-753). A
   right image is refused if a failed substitution looks a name up in the
