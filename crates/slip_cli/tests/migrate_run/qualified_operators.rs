@@ -744,3 +744,91 @@ int main() {
         }
     }
 }
+
+/// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
+/// macro argument) stay outside WP-766's qualified-name admission: each mode's
+/// end is pinned as a known cost, and dropping `RouteKind::Qualified` in
+/// either `anchor_piece` or `qualified_operator_anchor` fails this test.
+#[test]
+fn wp766_unqualified_operator_call_stays_unadmitted() {
+    let ro_h = "struct Tag { int v; };\n\
+                namespace legacy { inline int operator+(Tag a, int b) { return a.v + b; } }\n";
+    let plain_src = r#"#include "dep/ro.h"
+namespace legacy { inline int mv() { return 1; } int go(); }
+int legacy::go() { return operator+(Tag{3}, 4) + mv(); }
+int main() { return legacy::go(); }
+"#;
+    let macro_src = r#"#define M(...) (__VA_ARGS__)
+#include "dep/ro.h"
+namespace legacy { inline int mv() { return 1; } int go(); }
+int legacy::go() { return M(operator+(Tag{3}, 4)) + mv(); }
+int main() { return legacy::go(); }
+"#;
+
+    for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
+        {
+            let tag = format!("wp766-unqual-op-{variant}-{mode_name}");
+            let root = test_root(&tag);
+            let summary =
+                run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, "c++20");
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let census = summary.get("stayer_census").expect("stayer_census");
+            let movers = census.get("movers").and_then(Value::as_u64);
+            let pinned_by_class = census.get("pinned_by_class");
+
+            check_values_all_compilers(
+                &root,
+                "c++20",
+                &root.join("src/m.cpp"),
+                &root.join("src"),
+                8,
+                &format!("{tag}-pre"),
+            );
+
+            match (variant, mode_name) {
+                ("plain" | "macro", "engine") | ("macro", "ladders") => {
+                    assert_eq!(
+                        get_str(&summary, "stop_reason"),
+                        Some("base_verified"),
+                        "{tag}: {summary:?}"
+                    );
+                    assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
+                    assert_eq!(movers, Some(0), "{tag}: {summary:?}");
+                }
+                ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
+                    assert_eq!(
+                        get_str(&summary, "stop_reason"),
+                        Some("refusal_free"),
+                        "{tag}: {summary:?}"
+                    );
+                    assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
+                    assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
+                    if mode_name == "ordinary" {
+                        let expected_pin = if variant == "plain" {
+                            "spell_rejected:operator_not_qualified_redecl"
+                        } else {
+                            "crossing"
+                        };
+                        assert_eq!(
+                            pinned_by_class
+                                .and_then(|m| m.get(expected_pin))
+                                .and_then(Value::as_u64),
+                            Some(1),
+                            "{tag}: expected pin {expected_pin}: {summary:?}"
+                        );
+                    }
+                    check_values_all_compilers(
+                        &root,
+                        "c++20",
+                        &published(&root),
+                        &root.join("src"),
+                        8,
+                        &format!("{tag}-post"),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+}

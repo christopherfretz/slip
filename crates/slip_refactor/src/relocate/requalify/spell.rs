@@ -1570,8 +1570,10 @@ fn check_using_body(
     Ok(())
 }
 
-/// An identifier or a recorded namespace operator redeclaration or
-/// using-declarator. An operator's multi-token name must retain its key.
+/// An identifier, a recorded namespace operator or literal-operator
+/// redeclaration or expression, or a namespace operator using-declarator.
+/// Resolved operator anchors retain their key; definition-set operator
+/// anchors are written unkeyed (`Piece::Literal`).
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
