@@ -139,7 +139,7 @@ pub fn decide(
     ns_stays: &NsStays<'_>,
 ) -> DirectiveAfter {
     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
-    if residents || seen.iter().any(|s| s.nominated != first.nominated) {
+    if (residents && std::env::var_os("SLIP_MUT_RES").is_none()) || seen.iter().any(|s| s.nominated != first.nominated) {
         return DirectiveAfter::Keep;
     }
     let mut moves = false;
@@ -445,6 +445,24 @@ impl FoldRule for U1Directives {
             let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
             let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
             let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
+            if let Some(path) = std::env::var_os("SLIP_DIR_LOG") {
+                let free = decide(&views, false, has_movers_below, &stays, &ns_stays);
+                let (d, n) = views.first().map_or((false, false), |v| ns_stays(v.nominated));
+                let reached_m = views.iter().any(|v| v.reached.iter().any(|k| !stays(k)));
+                let reached_s = views.iter().any(|v| v.reached_unkeyed || v.reached.iter().any(&stays));
+                let line = format!(
+                    "{}\t{file_offset}\t{}\t{after:?}\t{free:?}\tresidents={residents}\tblock={}\ttu={}\tobs={}\tmovers_below={has_movers_below}\tstay_direct={d}\tstay_nested={n}\treach_m={reached_m}\treach_s={reached_s}\n",
+                    String::from_utf8_lossy(file),
+                    views.first().map_or(String::new(), |v| v.nominated.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("::")),
+                    views.iter().any(|v| v.block),
+                    views.iter().all(|v| v.tu_scope),
+                    views.len(),
+                );
+                use std::io::Write as _;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = f.write_all(line.as_bytes());
+                }
+            }
             if after == DirectiveAfter::Keep {
                 continue;
             }

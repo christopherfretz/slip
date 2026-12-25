@@ -49,6 +49,21 @@ pub(super) fn collect(
             continue;
         }
         let e = keys.entity(d);
+        if let Some(path) = std::env::var_os("SLIP_RES_LOG") {
+            let own = keys.owned(e);
+            let key = keys.resident_key(e).map_or(String::new(), |(k, _)| format!("{k}"));
+            let line = format!(
+                "{}\towned={own}\tdef={}\t{:?}\t{}\t{key}\n",
+                String::from_utf8_lossy(&file),
+                node.misc().is_definition(),
+                node.kind(),
+                slip_digest::display_name(ast, e),
+            );
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
         if !keys.owned(e) {
             continue;
         }
