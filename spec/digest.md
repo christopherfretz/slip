@@ -981,7 +981,11 @@ names its explicit-specifier met for the deduced arguments) belongs to
 no unit, since that guide is an on-demand unit nothing names: it is
 `<order>`'s, claimed and written at site 9 like any row no unit holds,
 so a rebinding there is a difference of `<order>`'s operand unit (WP-218;
-`differ/_/k6-tu-*`).
+`differ/_/k6-tu-*`). The same holds for a row keyed by such a guide's
+function template: Kiln keys the names the guide's own constraint met by
+the template (its §18.9.2), and the template's pattern is the guide
+(WP-774; `head_coverage.rs` `wp774_*`). A guide written in the source is
+a unit of its own and keeps its rows.
 
 - **Met**: the entry's name expression (role `Expr`, `Member`,
   `Operator`, `UdSuffix`, `Concept`, and `Template` for a class
@@ -1192,6 +1196,17 @@ invisible to the template's unit. Each specialisation that has a unit
 of its own (a class's `D<X>`) still writes what its own streams hold.
 Closing it needs Kiln to key such a row by the specialisation's
 arguments (a KT1 item when a transform needs it).
+
+The constraint of a guide Kiln synthesized has the same limit in `<order>`
+(WP-774). When three classes deduce through one guide and the constraint finds
+one of two functions that are no templates, a class can change from one to the
+other while the set in `<order>` stays `equal`. **`<order>` does not refuse that
+image; two other units do**: the user of the deduction, whose type changes, and
+the guide's satisfaction unit (§2.5), which has one key per class and is
+indeterminate today (`substitution/no-account`: Kiln has no region for a guide).
+A change that lets `substitution/no-account` pass must keep comparing the two
+sides of that unit, or the image could be accepted
+(`wp774_one_guide_for_three_classes_is_refused_beside_order`).
 
 **`noexcept` of a specialisation** (a function whose exception
 specification can be deferred, `digest-kinds.md` §11.2): its operand
@@ -3577,7 +3592,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  8; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  15; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4089,6 +4104,17 @@ the digests of such a store are those of the image after under this scheme, and
 verify accepted a changed value over them. It parses the image before again
 only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
 see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
+
+WP-783 moves `scheme` to **15** (the numbers between are taken by changes made
+beside it). No stream, key or digest of an image under the empty table changes.
+What changes is which declarations a run owns ([verify](verify.md) §2.1: a
+using-declaration at namespace scope that a read-only macro writes), and with it
+the owned lists that `slip parse --owned` stores ([model](model.md) §8.11). A
+list made before lacks the using-declarations of such a macro in a namespace
+that the image holds already, and does not say so. `slip declare` reads the list
+for an `enumerate` line, so with the older list a right image was not verified.
+The list carries `scheme`, and a reader refuses the older number
+(`slip_cli` `enumerate::wp783_an_older_store_is_refused`).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
