@@ -259,13 +259,13 @@ fn limit_a_right_and_a_wrong_refused_edit_of_one_file_fall_together() {
     patches("again-limit", main, &files, 7, ("base_verified", 5, &stays, &[]));
 }
 
-/// A KNOWN LIMIT, not wanted behaviour. After `first` has to stay, the reader is
+/// A KNOWN LIMIT, not wanted behaviour. After `first` has to stay, `m.cpp` is
 /// rejected for `near` and for the list in `far`. The second try of the edit in
-/// `near` cures that place, but not the reader. It is kept, because no accepted
-/// reader speaks against it. Now `near` is no cause any more, and the error that
-/// is left names no function, so all that the file reads stays. Without the
-/// second try only `near` would stay, and `far` would move. A possible cure is
-/// to keep such a try only if a reader accepts it.
+/// `near` cures that place, but not the reader. It harms none either, so it is
+/// kept. Now `near` is no cause any more, and the error that is left names no
+/// function, so all that `m.cpp` reads stays. Without the second try only `near`
+/// would stay, and `far` would move. A possible cure is to keep such a try only
+/// if a reader accepts it that rejected the control.
 #[test]
 fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay() {
     let def = "#ifndef TOK\n#define TOK(X)\n#endif\nTOK(ka)\nTOK(kb)\n#undef TOK\n";
@@ -277,7 +277,13 @@ fn limit_a_second_try_that_cures_no_reader_hides_what_has_to_stay() {
                #define TOK(X) s += X + sizeof(#X);\n#include \"kinds.def\"\n return s; } }\n";
     let main = "#include \"all.h\"\nint main() \
                 { return legacy::tok::near() + legacy::far() + legacy::first(); }\n";
-    let files = [("dep/dep.h", DEP), ("kinds.def", def), ("kinds.h", &*kinds), ("all.h", all)];
+    let files = [
+        ("dep/dep.h", DEP),
+        ("kinds.def", def),
+        ("kinds.h", &*kinds),
+        ("all.h", all),
+        ("b.cpp", "#include \"kinds.h\"\n"),
+    ];
     let stays = [
         "diagnostic: legacy::first()",
         "diagnostic: use of undeclared identifier 'ka': all that m.cpp reads: \

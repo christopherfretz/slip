@@ -233,7 +233,7 @@ fn a_right_edit_that_fails_for_a_refused_one_is_in_the_next_plan() {
     let mut files = beside_another(DEP).to_vec();
     files.retain(|(path, _)| *path != "other.h");
     files.extend([("other.h", other), ("more.cpp", more)]);
-    let end = ("refusal_free", 4, &[LOOK_STAYS][..], &["m.cpp", "more.cpp", "other.h"][..]);
+    let end = ("refusal_free", 5, &[LOOK_STAYS][..], &["m.cpp", "more.cpp", "other.h"][..]);
     ends("next", &main, &files, 94, end);
 }
 
@@ -281,8 +281,10 @@ fn an_opening_that_was_refused_beside_a_refused_edit_is_in_the_next_plan() {
              int beside() { return acme::one(); }\n",
         ),
     ]);
-    let stays = ["finding: legacy::one()", LOOK_STAYS];
-    ends("opening", main, &files, 106, ("refusal_free", 5, &stays, &["m.cpp", "other.h"]));
+    // The last image has the edits of the list again.
+    let look = LOOK_STAYS.replace("use of undeclared identifier 'l_square'", "expected identifier");
+    let stays = ["finding: legacy::one()", &*look];
+    ends("opening", main, &files, 106, ("refusal_free", 6, &stays, &["m.cpp", "other.h"]));
 }
 
 /// The type of `make` is in a declaration that stays, so `make` stays, and the
@@ -445,13 +447,14 @@ fn the_trial_is_a_judgment_of_the_first_search_if_one_more_is_left() {
 }
 
 /// Each link costs two judgments, since it breaks only when the one before it
-/// stays. The trial of the original texts and the search that it takes to keep
-/// back a concept after its user are paid once, however long the chain is.
+/// stays. The trial of the original texts, the search that it takes to keep back a
+/// concept after its user and the second try of a refused edit are paid once,
+/// however long the chain is.
 #[test]
 fn a_chain_of_stays_costs_the_same_for_each_link() {
     let end = |judgments| ("refusal_free".to_string(), judgments);
     for standard in &STANDARDS[1..] {
-        for (second, judged) in [(false, [4, 6, 8, 10]), (true, [6, 8, 10, 12])] {
+        for (second, judged) in [(false, [4, 6, 8, 10]), (true, [7, 9, 11, 13])] {
             let run = |length| run_chain(length, second, 40, standard);
             assert_eq!([1, 2, 3, 4].map(run), judged.map(end), "{standard} {second}");
         }
