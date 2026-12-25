@@ -78,6 +78,7 @@ int right() { std::pair<Arg, int> a, b; a.swap(b); return swaps == 1 ? 7 : 50; }
 int main() { return llvm::sys::std_swap::right(); }
 ",
     ),
+    // WP-795 has to change this end: `Arg` stays, and `right` moves.
     (
         "class_moves",
         "stay llvm::sys::class_moves::operator==",
