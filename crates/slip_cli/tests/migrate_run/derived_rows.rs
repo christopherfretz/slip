@@ -22,7 +22,10 @@
 //! stays (WP-636), and the run goes on. Where it publishes the rest of the
 //! program, the engine's end is `-+<after>`, which is what the program returned
 //! before, see [`Run::kept_by_the_engine`]; of no other program is anything
-//! published then.
+//! published then. `//held` lines name the units that stay for that, and no
+//! other unit of the program does. `//refused <exit> <row>` is of the image
+//! that the engine refused before that: what it returns, and the first row of
+//! verify, see [`Run::first_image_is_refused`].
 //! A program that something else refuses is so not taken for a proof of the
 //! gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
@@ -50,7 +53,7 @@ use slip_verify::run::RECORDED_PART_COUNTER;
 use super::*;
 
 use super::wp463_ladders::{report, rows};
-use super::wp584_operators::write_image;
+use super::wp584_operators::{write_image, write_image_to};
 use super::wp636_stays::gccs;
 
 /// The standard at which the site ladders and the judged engine run: the one
@@ -83,6 +86,10 @@ struct Program<'a> {
     /// Why it is kept, in the first two; empty where it is not.
     why: [&'a str; 2],
     stay: Vec<&'a str>,
+    /// The units that the engine keeps so that the rest is published.
+    held: Vec<&'a str>,
+    /// What the first image returns, which the engine refused, and the row.
+    refused: Option<(Exit, &'a str)>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
@@ -127,6 +134,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                     .split_once(" || ")
                     .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
+                held: Vec::new(),
+                refused: None,
                 causes: Vec::new(),
                 files: Vec::new(),
             });
@@ -136,6 +145,11 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
         let Some(program) = out.last_mut() else { continue };
         if line.starts_with("//stay ") {
             program.stay.push(&line[2..]);
+        } else if let Some(unit) = line.strip_prefix("//held ") {
+            program.held.push(unit);
+        } else if let Some(line) = line.strip_prefix("//refused ") {
+            let (code, row) = line.split_once(' ').unwrap();
+            program.refused = Some((exit(code), row));
         } else if let Some(cause) = line.strip_prefix("//cause ") {
             program.causes.push(cause);
         } else if let Some(file) = line.strip_prefix("//-- ") {
@@ -365,6 +379,9 @@ impl Run {
         }
         for p in &programs {
             assert!(p.rest.is_none_or(|rest| rest == p.before), "{}", p.name);
+            if !p.held.is_empty() {
+                self.first_image_is_refused(p, &image);
+            }
             for dir in [&src, &image] {
                 for mut compiler in [oracle::oracle().link()].into_iter().chain(gccs()) {
                     let units = p.files.iter().map(|(file, _)| file).filter(|file| is_source(file));
@@ -380,6 +397,57 @@ impl Run {
             }
         }
         programs.iter().map(|p| p.name).collect()
+    }
+
+    /// Verify refuses the first image of a program with the row that
+    /// `//refused` names, and what that image returns is written there too. A
+    /// name that depends on the standard library's version ends in `...`.
+    /// After that `//held` stays and nothing else of the program, so what is
+    /// in `published` is another image.
+    fn first_image_is_refused(&self, p: &Program<'_>, published: &Path) {
+        let ladders = report(&self.summary);
+        let stays = rows(ladders.get("judged_control").unwrap(), "stays");
+        let own = format!("::{}::", p.name);
+        let units: Vec<_> = stays.iter().flat_map(|stay| rows(stay, "units")).collect();
+        let mut units: Vec<_> = units.iter().map(|unit| get_str(unit, "name").unwrap()).collect();
+        units.retain(|unit| unit.contains(&own));
+        units.sort_unstable();
+        assert_eq!(units, p.held, "{}: the units that stay", p.name);
+
+        let mut readers = rows(stays[0].get("unpublished").unwrap(), "readers").iter();
+        let reader = readers.find(|reader| p.has(reader, "main")).unwrap();
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let id = |value: &Value, key| Digest::from_hex(get_str(value, key).unwrap()).unwrap();
+        let round = get_u64(&stays[0], "verify_round").unwrap();
+        let (plan, observer) = (id(&self.summary, "plan"), id(reader, "observer"));
+        let shard = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+        let (code, row) = p.refused.unwrap();
+        let first = rejecting(&Shard::from_bytes(&shard).unwrap());
+        let first = first.unwrap();
+        let named = row.strip_suffix("...").map_or(first == row, |start| first.starts_with(start));
+        assert!(named, "{}: {first}", p.name);
+
+        let mut images = rows(ladders, "blame").iter();
+        let image = images.find(|image| get_u64(image, "verify_round") == Some(round)).unwrap();
+        let dir = self.root.join(format!("refused-{}", p.name));
+        fs::create_dir_all(&dir).unwrap();
+        let refused = get_str(image, "overlay").unwrap();
+        let refused = write_image_to(&self.root, refused, &dir.join("src"));
+        let mut same = true;
+        for (file, original) in &p.files {
+            if !refused.join(file).exists() {
+                fs::copy(self.root.join("src").join(file), refused.join(file)).unwrap();
+            }
+            let text = |image: &Path| fs::read_to_string(image.join(file)).unwrap();
+            same &= text(&refused) == text(published);
+            if code == p.before {
+                // The values are equal by chance, so the text has to say it.
+                let all_move = original.replace("namespace llvm::sys {", "namespace llvm::msys {");
+                assert_eq!(text(&refused), all_move, "{}: the refused image", p.name);
+            }
+        }
+        assert!(!same, "{}: the refused image is published", p.name);
+        assert_eq!(exit(&dir, p, None), code, "{}: the refused image", p.name);
     }
 
     /// The names of the files that the run changes.
@@ -755,8 +823,10 @@ fn an_attempt_whose_holder_has_no_unit_rejects() {
 
 /// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).
 /// Without that unit the change is in an operand unit, or in no row.
+/// The engine keeps the function that only the move puts into the lookup, and
+/// the other one moves (WP-702).
 #[test]
-fn a_body_of_a_local_type_rejects() {
+fn a_changed_body_of_a_local_type_is_refused_and_the_rest_moves() {
     check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
 }
 
@@ -909,9 +979,11 @@ fn check_complete(tag: &str, fixture: &str) {
 }
 
 /// The constructor call that Kiln adds to an instantiated variable: the class
-/// says what it does, and the call makes no unit incomplete.
+/// says what it does, and the call makes no unit incomplete. Where the change
+/// is in the class itself, the engine keeps the function that only the move
+/// puts into the lookup, and the other one moves (WP-702).
 #[test]
-fn an_initialiser_added_on_use_is_compared_in_its_class() {
+fn a_changed_initialiser_added_on_use_is_refused_and_the_rest_moves() {
     check_complete("added", include_str!("derived_rows/added_initialisers.txt"));
 }
 
@@ -975,9 +1047,11 @@ fn known_lost_statement_expressions_in_types() {
     }
 }
 
-/// The value is equal by chance, and the image is refused all the same.
+/// The value is equal by chance, and the image is refused all the same. The
+/// engine publishes the rest of `lambda_never_run_23` without the function
+/// that only the move puts into the lookup (WP-702).
 #[test]
-fn a_call_that_resolves_to_another_function_rejects() {
+fn a_call_that_resolves_to_another_function_is_refused_and_the_rest_moves() {
     check("other-callee", include_str!("derived_rows/other_callee.txt"), kept);
 }
 

@@ -22,9 +22,9 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, Derived, FailedMapSurveys, FileSource, FoldContext, FoldError,
-    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PolicyBinding,
-    PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap,
-    verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
+    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, Physical,
+    PolicyBinding, PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold,
+    observers_to_remap, verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
 };
 
 fn d(n: u8) -> Digest {
@@ -9526,6 +9526,62 @@ fn wp466_only_physical_links_close_the_hand_listed_seed_set() {
             && default.stayer_units.contains(&d(6))
             && default.stayer_units.contains(&d(10))
     );
+}
+
+/// Fact kind 39 (`spec/migrate.md` §2.2, WP-702). The rows change no plan, of
+/// the judged control or of an ordinary run. A blob without them, as an older
+/// survey wrote it, gives the same plan and names no such lookup.
+#[test]
+fn wp702_unresolved_lookups_feed_no_stay_and_can_be_absent() {
+    use slip_model::migrate::unresolved::UnresolvedAdl;
+    let file = b"/src/a.h";
+    let keys = [d(1), d(2), d(3)];
+    let lookup = |site, found, bringer| UnresolvedAdl {
+        site,
+        found: UnitRef::Keyed(found),
+        bringers: BTreeSet::from([UnitRef::Keyed(bringer)]),
+    };
+    // Broken twice: the function moves, or the class. A function that no fact
+    // of the run names always stays.
+    let unresolved = [lookup(42, d(2), d(1)), lookup(43, d(1), d(3)), lookup(44, d(9), d(3))];
+    let unresolved = UnresolvedAdl::row(&unresolved.into_iter().collect());
+    let entities = keys
+        .iter()
+        .zip(["C1", "f", "C2"])
+        .map(|(&key, name)| owned(key, KeyKind::Class, &format!("legacy::{name}"), false))
+        .collect();
+    let rows = vec![OwnershipFact { entities, local: vec![] }.into_row(), members_row(&keys)];
+    let with: Vec<_> = rows.iter().cloned().chain([unresolved]).collect();
+    for physical in [true, false] {
+        let [without, with] = [rows.clone(), with.clone()].map(|rows| {
+            let mut store = BTreeMap::new();
+            let blob = put_blob(&mut store, &FactBlob::new(file.to_vec(), rows));
+            let shard = make_shard(d(20), true, vec![blob]);
+            let shards = VecShards { items: vec![(d(20), Some(shard))] };
+            let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+            opts.policy = Policy::parse("stay legacy::C1\n").unwrap();
+            opts.physical_only = physical;
+            fold(&shards, &store, &NoFiles, &mut opts).unwrap()
+        });
+        assert_eq!(with.stayer_units, [d(1)]);
+        assert_eq!(with.mover_units, [d(2), d(3)]);
+        assert_eq!(with.stayer_units, without.stayer_units);
+        assert_eq!(with.mover_units, without.mover_units);
+        assert_eq!(with.physical.is_some(), physical);
+        let (Some(with), Some(without)) = (with.physical, without.physical) else { continue };
+        let stays = |key: &Digest| *key != d(2) && *key != d(3);
+        let broken = with.apart(&stays).map(|(path, site, row)| {
+            assert_eq!(path, file);
+            (site, Physical::rejoin(row, &stays))
+        });
+        assert_eq!(
+            broken.collect::<Vec<_>>(),
+            [(42, vec![d(2)]), (43, vec![d(3)]), (44, vec![d(3)])]
+        );
+        assert_eq!(without.apart(&stays).count(), 0);
+        // No ladder reads them: `lookups` has the rows of kind 7 alone.
+        assert!(with.lookups.is_empty());
+    }
 }
 
 #[test]

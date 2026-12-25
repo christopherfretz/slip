@@ -4,7 +4,7 @@
 //! something of the shape and not of one cause.
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::rows;
-use super::wp636_stays::{answered, causes, control, same_value};
+use super::wp636_stays::{answered, causes, control, outcome_of_verify, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -115,10 +115,10 @@ fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
 
 /// The file compares two pairs, and the class stays while its `operator==`
 /// moves. A deduction in `<utility>` has no digest in either image, but the
-/// difference is what rejects the file. Its own movers stay, and `h` of the
-/// header that it reads moves.
+/// difference is what rejects the file. The operator stays with its class.
+/// Before WP-702 the whole file did.
 #[test]
-fn wp636_a_file_with_a_difference_stays_before_all_that_it_reads() {
+fn wp636_a_difference_keeps_only_the_operator_that_the_library_finds() {
     let h = "#pragma once\nnamespace legacy { inline int h() { return 1; } }\n";
     let main = "#include <utility>\n#include \"h.h\"
 namespace base { struct B { int k = 0; };
@@ -133,16 +133,20 @@ return !(std::make_pair(a, 1) == std::make_pair(b, 1)); }
 int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("wp636-difference-{standard}"));
-        let options = ["--judged-control"];
+        let declared = root.join("declared.decl");
+        let options =
+            ["--judged-control", "--closed-world", "--declared", declared.to_str().unwrap()];
         let files = [("h.h", h)];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let [stay] = &causes(&root, &summary)[..] else { panic!("{summary:?}") };
-        assert!(stay.starts_with("finding: DerivedChanged: all of m.cpp: "), "{stay}");
-        assert!(!stay.contains("legacy::h()"), "{stay}");
+        let stay = "lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &)";
+        assert_eq!(causes(&root, &summary), [stay]);
         let census = get_field(&summary, "stayer_census").unwrap();
-        assert_eq!(get_u64(census, "movers"), Some(1));
+        assert_eq!(get_u64(census, "movers"), Some(3));
         same_value(standard, &root, &summary, 7);
+        // The strict label still reads "not verified": the deduction has no
+        // digest. The run publishes what is accepted by outcome.
+        assert_eq!(outcome_of_verify(&root, &summary), "verified_by_outcome");
     }
 }
 
@@ -206,7 +210,7 @@ fn wp636_a_skipped_include_beside_a_shared_header_publishes_nothing() {
     );
 }
 
-const STREAM_H: &str = "#ifndef DEP_D_H
+pub(super) const STREAM_H: &str = "#ifndef DEP_D_H
 #define DEP_D_H
 #include <type_traits>
 #include <utility>
@@ -223,7 +227,7 @@ std::enable_if_t<!std::is_reference_v<S> && std::is_base_of_v<raw_stream, S>, S 
 ";
 /// A printer of another library, which looks for the stream's operator and
 /// takes the other branch if it is not viable.
-const KIT_H: &str = "#pragma once
+pub(super) const KIT_H: &str = "#pragma once
 #include <utility>
 namespace kit {
 struct sink { int n = 0; };
@@ -250,13 +254,16 @@ template <class T> int show(const T &v) {
 }
 ";
 
-const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\n};\n}\n";
+pub(super) const INFO_H: &str =
+    "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\n};\n}\n";
 
 /// What the printer tries first differs, and a deduction has no digest in
-/// either image. The file's own function stays, which cures neither. Then all
-/// that the file reads stays, and the file that is independent of it moves.
+/// either image. The class stays that the printer looks for. The file's own
+/// function moves, and so does the file that is independent of it. Before
+/// WP-702 the function stayed first, which cured nothing, and then all that
+/// the file reads.
 #[test]
-fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
+fn wp636_a_difference_keeps_only_the_class_that_the_library_looks_for() {
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"
 namespace legacy { static int q() { return kit::show(Info{3}); } }
 int main() { return legacy::q(); }\n";
@@ -264,23 +271,23 @@ int main() { return legacy::q(); }\n";
     let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", INFO_H), ("z.cpp", other)];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-difference-last-{standard}"));
-        let options = ["--judged-control"];
+        let declared = root.join("declared.decl");
+        let options =
+            ["--judged-control", "--closed-world", "--declared", declared.to_str().unwrap()];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let stays = [
-            "finding: DerivedChanged: all of m.cpp: legacy::q()",
-            "finding: DerivedChanged: all that m.cpp reads: legacy::Info",
-        ];
-        assert_eq!(causes(&root, &summary), stays);
+        assert_eq!(causes(&root, &summary), ["lookup_apart: legacy::Info"]);
         let census = get_field(&summary, "stayer_census").unwrap();
-        assert_eq!(get_u64(census, "movers"), Some(1));
+        assert_eq!(get_u64(census, "movers"), Some(2));
         same_value(standard, &root, &summary, 40);
+        // By outcome as above.
+        assert_eq!(outcome_of_verify(&root, &summary), "verified_by_outcome");
     }
 }
 
 /// The same two causes in a file that has no moving declaration of its own.
-/// All that it reads stays at once, a class that has no part in it too. A
-/// class that only another file reads moves.
+/// Before WP-702 all that it reads stayed at once. Now only the class stays
+/// that the printer looks for, and the two others move.
 #[test]
 fn wp636_a_class_that_the_rejected_file_does_not_read_moves() {
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"\n#include \"b.h\"
@@ -298,11 +305,9 @@ int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
         let options = ["--judged-control"];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let cause = "finding: DerivedChanged: all that m.cpp reads: ";
-        let stays = causes(&root, &summary);
-        assert_eq!(stays, [format!("{cause}legacy::Info; legacy::Other")]);
+        assert_eq!(causes(&root, &summary), ["lookup_apart: legacy::Info"]);
         let census = get_field(&summary, "stayer_census").unwrap();
-        assert_eq!(get_u64(census, "movers"), Some(1));
+        assert_eq!(get_u64(census, "movers"), Some(2));
         same_value(standard, &root, &summary, 42);
     }
 }

@@ -525,18 +525,22 @@ pub(super) fn judged_image(root: &Path, summary: &Value) -> PathBuf {
 
 /// Writes out the files that an image changes.
 pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
+    write_image_to(root, overlay, &root.join("image"))
+}
+
+/// Writes the changed files of an image to a directory that is not there yet.
+pub(super) fn write_image_to(root: &Path, overlay: &str, dir: &Path) -> PathBuf {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let id = Digest::from_hex(overlay).unwrap();
     let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
     let overlay = Overlay::from_bytes(&overlay).unwrap();
-    let dir = root.join("image");
-    fs::create_dir(&dir).unwrap();
+    fs::create_dir(dir).unwrap();
     for file in &overlay.files {
         let path = PathBuf::from(String::from_utf8(file.path.clone()).unwrap());
         let post = store.read_blob(&file.post.content).unwrap().unwrap();
         fs::write(dir.join(path.file_name().unwrap()), post).unwrap();
     }
-    dir
+    dir.to_path_buf()
 }
 
 /// Every reader is rejected by its own row, and Clang gives the image that

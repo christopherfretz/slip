@@ -433,7 +433,9 @@ template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) :
 template<class T> M<T> v;
 int g() { return v<E>.v; }
 int main() { return g(); }
-//== argument_variable_23 c++23 7 - derived_changed M<llvm::msys::argument_variable_23::E>::M(int)::<default_argument 0>
+//== argument_variable_23 c++23 7 -/-/-+7 derived_changed M<llvm::msys::argument_variable_23::E>::M(int)::<default_argument 0>
+//held llvm::sys::argument_variable_23::f(const llvm::msys::argument_variable_23::E &, int)
+//refused 50 derived_changed M<llvm::msys::argument_variable_23::E>::M(int)::<default_argument 0>
 namespace llvm::msys { namespace argument_variable_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
 namespace llvm::sys { namespace argument_variable_23 { inline int f(const msys::argument_variable_23::E&, int) { return 0; } inline int other() { return 1; } } }
 using E = llvm::msys::argument_variable_23::E;
@@ -481,7 +483,9 @@ template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
 template<class T> M<T> v;
 int g() { return v<E>.v; }
 int main() { return g(); }
-//== member_variable_23 c++23 7 - derived_changed M<llvm::msys::member_variable_23::E>::v::<default_argument 0>
+//== member_variable_23 c++23 7 -/-/-+7 derived_changed M<llvm::msys::member_variable_23::E>::v::<default_argument 0>
+//held llvm::sys::member_variable_23::f(const llvm::msys::member_variable_23::E &, int)
+//refused 50 derived_changed M<llvm::msys::member_variable_23::E>::v::<default_argument 0>
 namespace llvm::msys { namespace member_variable_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
 namespace llvm::sys { namespace member_variable_23 { inline int f(const msys::member_variable_23::E&, int) { return 0; } inline int other() { return 1; } } }
 using E = llvm::msys::member_variable_23::E;

@@ -579,6 +579,7 @@ fn map_shard_bytes() -> Vec<u8> {
 fn verify_shard() -> Shard {
     let site = |what: &str| Site {
         source: None,
+        refs: vec![],
         file: b"/a".to_vec(),
         line: 2,
         column: 5,
@@ -934,6 +935,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
 fn site(file: &[u8], line: u64, column: u64, node: &str, what: &str) -> Site {
     Site {
         source: None,
+        refs: vec![],
         file: file.to_vec(),
         line,
         column,

@@ -482,6 +482,9 @@ fn collect_ladder(
         {
             crate::verify_diagnostics::restore_sources(s.dir, s.plan, id, verdict);
         }
+        if evidence.inputs.is_some() {
+            evidence.differences(observer, &verdict.findings);
+        }
         return;
     }
     if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
