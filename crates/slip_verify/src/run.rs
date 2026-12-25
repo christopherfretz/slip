@@ -32,6 +32,7 @@ use std::fmt::Write as _;
 
 use slip_model::agreement::{How, RuleUse};
 use slip_model::declared::{Declared, ExistingLocal};
+use slip_model::differing::DifferingRow;
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
@@ -912,9 +913,11 @@ struct NotVerified {
     /// The rule of the tier that refused the observer: the `<rule>` of its
     /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
     tier_refused: Option<String>,
-    /// Its undecided rows, if the tier refused it for these alone and all are
-    /// equal in both images ([`EQUAL_UNDECIDED_COUNTER`]); else 0.
+    /// Its undecided rows that are equal in both images, if the tier refused it
+    /// for these and `differing_rows` alone ([`EQUAL_UNDECIDED_COUNTER`]); else 0.
     equal_undecided: u64,
+    /// Its shard's section 56 (WP-799).
+    differing_rows: Vec<DifferingRow>,
     /// Of a `mismatch`'s `derived_changed` findings, the expected
     /// consequences of declared changes ([`CONSEQUENCE_COUNTER`], §7.4).
     consequence: u64,
@@ -1111,10 +1114,10 @@ pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 /// written only when not 0.
 pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
 
-/// §7.2 (WP-794): of an observer that the tier refused, its undecided rows, if
-/// they are all that speaks against it and each is equal in both images
-/// ([`crate::outcome::equal_undecided`]); written only then. No verdict and no
-/// tier reads it.
+/// §7.2 (WP-794): of an observer that the tier refused, its undecided rows that
+/// are equal in both images, if nothing speaks against it but these and the
+/// rows of section 56 (WP-799, [`crate::outcome::undecided`]); written only
+/// then and when not 0. No verdict and no tier reads it.
 pub const EQUAL_UNDECIDED_COUNTER: &str = "verify.outcome.equal_undecided";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
@@ -2107,6 +2110,7 @@ impl Report {
                 notes: 0,
                 tier_refused: None,
                 equal_undecided: 0,
+                differing_rows: Vec::new(),
             },
             None,
             false,
@@ -2809,7 +2813,7 @@ impl Report {
         let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; FindingKind::COUNT], None);
-        let mut equal_undecided = 0;
+        let (mut equal_undecided, mut differing_rows) = (0, Vec::new());
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
@@ -2837,6 +2841,7 @@ impl Report {
                 tier_refused = ours.and_then(tier_refusal);
                 equal_undecided =
                     ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
+                differing_rows = ours.and_then(|s| s.differing_rows.clone()).unwrap_or_default();
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
@@ -2950,6 +2955,7 @@ impl Report {
                 notes: strict,
                 tier_refused,
                 equal_undecided,
+                differing_rows,
                 consequence,
                 consequence_only,
             },
@@ -3027,6 +3033,7 @@ impl Report {
                 notes: 0,
                 tier_refused: None,
                 equal_undecided: 0,
+                differing_rows: Vec::new(),
             },
             None,
             state == State::Unchanged,

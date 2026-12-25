@@ -140,7 +140,8 @@ impl Case {
         let (a, b) = ([&self.pre_group], [&self.post_group]);
         let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
-        outcome::equal_undecided(&self.findings, &pre, &post, pairs)
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs)?;
+        undecided.differing.is_empty().then_some(undecided.equal)
     }
 
     /// What each rule did not waive (§4 step 5 "What was not waived").

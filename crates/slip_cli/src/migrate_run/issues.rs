@@ -449,7 +449,6 @@ pub(super) mod tests {
             observer,
             main_path: files[0].as_bytes().to_vec(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: slip_model::Status::Ok,
             inputs: files.iter().map(|f| f.as_bytes().to_vec()).collect(),
             refusal_reasons: BTreeSet::new(),

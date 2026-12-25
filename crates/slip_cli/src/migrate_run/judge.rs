@@ -75,9 +75,9 @@ fn refused_by_verify(
     verdict: &publication::Verdict,
 ) -> BTreeSet<Digest> {
     let splits = super::issues::split_movers(report, fold, tracks);
-    let rejected = verdict.rejected.keys().chain(splits.keys());
-    let refused = verdict.unaccepted.iter().filter(|id| !verdict.undecided.contains_key(id));
-    rejected.chain(refused).copied().collect()
+    let refused = verdict.rejected.keys().chain(&verdict.unaccepted);
+    let refused = refused.filter(|id| !verdict.undecided.contains_key(id));
+    refused.chain(splits.keys()).copied().collect()
 }
 
 impl Default for Driver {
@@ -1149,7 +1149,6 @@ pub(super) mod tests {
             observer: pre,
             main_path: path.clone(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -1197,7 +1196,6 @@ pub(super) mod tests {
             observer,
             main_path: path.clone(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path]),
             refusal_reasons: BTreeSet::new(),
@@ -1259,7 +1257,6 @@ pub(super) mod tests {
             observer: reader,
             main_path: prior.0.clone(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([prior.0.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -1414,7 +1411,6 @@ pub(super) mod tests {
             observer,
             main_path: path.clone(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),

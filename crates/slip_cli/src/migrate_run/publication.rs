@@ -27,7 +27,7 @@ use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
 use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{
-    JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Unplaced,
+    JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Undecided, Unplaced,
 };
 use slip_verify::run::skipped_includes::Fold;
 
@@ -126,10 +126,11 @@ pub(super) struct Verdict {
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
-    /// The readers of `unaccepted` that only equal undecided rows speak
-    /// against, and how many of these each has. They stay in `unaccepted`
-    /// until [`Verdict::accept`]; an ordinary run has nothing that calls it.
-    pub undecided: BTreeMap<Digest, u64>,
+    /// The readers of `unaccepted` against which only rows speak that say what
+    /// a template could find, and these rows (WP-794, WP-799). They stay in
+    /// `unaccepted`, and in `rejected` for a row that differs, until
+    /// [`Verdict::accept`]; an ordinary run has nothing that calls it.
+    pub undecided: BTreeMap<Digest, Undecided>,
     /// The same readers, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
     /// Why each rejected or unverified reader is not verified.
@@ -197,6 +198,8 @@ impl Verdict {
     pub fn accept(&mut self, covered: &super::second::Covered) {
         let reader = covered.reader();
         self.unaccepted.remove(&reader);
+        // Verify has nothing else against a reader of `undecided`.
+        self.rejected.remove(&reader);
         self.unverified.remove(&reader);
         self.nomination_only.remove(&reader);
         self.held_back_by.remove(reader);
@@ -366,8 +369,11 @@ pub(super) fn verdict_of(
             (row.observer, Why { reasons, findings })
         })
         .collect();
-    let mut undecided = report.migration_equal_undecided();
-    undecided.retain(|id, _| !rejected.contains_key(id) && !no_pre_image.contains(id));
+    let mut undecided = report.migration_undecided();
+    undecided.retain(|id, rows| {
+        let by_these_rows = !rows.differing.is_empty() || !rejected.contains_key(id);
+        by_these_rows && !no_pre_image.contains(id)
+    });
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));

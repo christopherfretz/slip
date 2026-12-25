@@ -17,10 +17,11 @@
 //! [`Side::unstable`], `verify.traces.unstable`), and a finding that needs
 //! its trace has no `location`.
 
-use slip_digest::trace::{Trace, trace};
+use slip_digest::trace::{Trace, trace_with_sites};
 use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::differing::RowSites;
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
@@ -65,6 +66,8 @@ pub struct Side {
     /// The second writing panicked: the walk stopped tracing there, and
     /// the wanted units it had not traced have no trace.
     panicked: bool,
+    /// Where the asked rows happened (WP-799), sorted by key.
+    sites: Vec<(Digest, RowSites)>,
 }
 
 impl Side {
@@ -93,6 +96,16 @@ impl Side {
     fn name(&self, key: &Digest) -> Option<&str> {
         let start = self.names.partition_point(|(k, _)| k < key);
         self.names[start..].iter().take_while(|(k, _)| k == key).map(|(_, n)| n.as_str()).min()
+    }
+
+    /// [`Side::name`] of a wanted key or an asked row, as a finding has it.
+    pub fn shown_name(&self, key: &Digest) -> Option<&str> {
+        self.name(key).map(cut)
+    }
+
+    /// Where the asked row `key` happened, if this image has it.
+    pub fn sites_of(&self, key: &Digest) -> Option<&RowSites> {
+        self.sites.binary_search_by(|(k, _)| k.cmp(key)).ok().map(|i| &self.sites[i].1)
     }
 
     /// The units of `key`.
@@ -129,6 +142,7 @@ impl Side {
 /// key has, in which class of group, and which are indeterminate; the
 /// `tu` digest does not depend on detail. `skipped` is what that walk was
 /// told of skipped includes: without it the two walks' `tu` digests differ.
+/// `rows` (sorted, no duplicates) are the keys whose sites are asked (WP-799).
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -144,6 +158,7 @@ pub fn take(
     existing_openings: &[ExistingOpening],
     tokens: &[slip_model::declared::Token],
     keys: &[Digest],
+    rows: &[Digest],
 ) -> Side {
     let files = ReadOnlyFiles::new(files, input.sm, input.subject_path);
     let read_only = ReadOnly::files(&files);
@@ -162,7 +177,7 @@ pub fn take(
         tokens,
         owned_lists: false,
     };
-    let run = trace(input, &options, keys);
+    let run = trace_with_sites(input, &options, keys, rows);
     let wanted = |k: &Digest| keys.binary_search(k).is_ok();
     let output = run.output;
     let mut units: Vec<UnitAt> = Vec::new();
@@ -192,7 +207,7 @@ pub fn take(
             .filter(|(k, d)| traces.binary_search_by(|t| (&t.key, &t.digest).cmp(&(k, d))).is_err())
             .count() as u64
     };
-    let mut shown: Vec<Digest> = keys.to_vec();
+    let mut shown: Vec<Digest> = keys.iter().chain(rows).copied().collect();
     shown.extend(traces.iter().flat_map(|t| t.refs.iter().map(|r| r.key)));
     shown.sort_unstable();
     shown.dedup();
@@ -265,6 +280,7 @@ pub fn take(
         skipped_group_opener,
         unstable,
         panicked,
+        sites: run.sites,
     }
 }
 
@@ -644,6 +660,7 @@ mod tests {
             skipped_group_opener: None,
             unstable: 0,
             panicked: false,
+            sites: Vec::new(),
         }
     }
 

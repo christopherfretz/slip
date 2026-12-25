@@ -429,7 +429,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             observer: obs.id,
             main_path: obs.main.path.clone(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Failed,
             inputs: BTreeSet::new(),
             refusal_reasons: BTreeSet::new(),
@@ -634,8 +633,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
-    judge_driver.second =
-        second.map(|judge| second::Second::new(judge, &rule, &ownership, entities, released));
+    judge_driver.second = second.map(|judge| {
+        second::Second::new(judge, &rule, &ownership, entities, released, a.hold_unseen_rows)
+    });
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -2199,6 +2199,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let exceptions = [&*not_confirmed, &*not_compiled].concat();
     let (emitted_readers, compared) = images.readers(judged, a.records_only);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
+    let (released_rows, released) =
+        judged.map_or((Value::Null, Vec::new()), |id| images.released_rows(id, &selected));
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
@@ -2410,6 +2412,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("records_only".into(), Value::Bool(a.records_only)));
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
+            fields.push(("released_by_code_comparison".into(), released_rows));
             fields.push(("unconfirmed".into(), unconfirmed));
             for (name, lines) in
                 [("not_confirmed", &not_confirmed), ("not_compiled", &not_compiled)]
@@ -2467,7 +2470,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
-    for line in compared.iter().chain(&doubts).chain(&exceptions) {
+    for line in compared.iter().chain(&released).chain(&doubts).chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
@@ -4876,7 +4879,6 @@ mod tests {
             observer: content_digest(b"observer"),
             main_path: b"a.cpp".to_vec(),
             pending_sites: None,
-            differing_rows: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::new(),
             refusal_reasons: BTreeSet::new(),

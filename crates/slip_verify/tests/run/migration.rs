@@ -399,7 +399,7 @@ fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
         let mut report = report(closed_world, residue);
         add_parse(&mut report, 0, shard);
         let tiers: Vec<_> = report.acceptance().observers.iter().map(|o| o.tier).collect();
-        (report.migration_equal_undecided().remove(&d(1)), tiers)
+        (report.migration_undecided().remove(&d(1)).map(|rows| rows.equal), tiers)
     };
     let refused = ("verify.outcome.refused.r3", 1);
     let equal = (EQUAL_UNDECIDED_COUNTER, 1);

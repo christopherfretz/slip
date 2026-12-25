@@ -16,6 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod differing;
 mod expansions;
 mod pre_cache;
 
@@ -40,6 +41,7 @@ use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
+use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
@@ -536,29 +538,30 @@ fn compare_live(
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
+    let (mut equal_undecided, mut rows) = (None, Vec::new());
     if matches!(post.outcome, Some(Err(_))) {
         post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post, pairs);
-        // WP-794: no verdict and no tier reads it. A migration with ladders
-        // may ask the compiler about such an observer.
-        if comparison.recorded_part_differs == 0
-            && let Some(value) = equal_undecided(
-                &comparison.findings,
-                &g,
-                TierSide {
-                    digests: &pre_image.digests,
-                    keys: &pre_image.keys,
-                    counters: &pre.shard.counters,
-                },
-                TierSide {
-                    digests: &post.digests,
-                    keys: &post.outcome_keys,
-                    counters: &post.counters,
-                },
-                pairs,
-            )
-        {
-            let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
-            post.counters.push(Counter { name, value });
+        // WP-794, WP-799: no verdict and no tier reads it. A migration with
+        // ladders may ask the compiler about such an observer.
+        let open = undecided(
+            &comparison.findings,
+            &g,
+            TierSide {
+                digests: &pre_image.digests,
+                keys: &pre_image.keys,
+                counters: &pre.shard.counters,
+            },
+            TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+            pairs,
+        );
+        if let Some(outcome::Undecided { equal, differing }) = open {
+            if equal > 0 && (differing.is_empty() || walk.ladders) {
+                let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
+                equal_undecided = Some(Counter { name, value: equal });
+            }
+            if walk.ladders {
+                rows = differing.into_iter().cloned().collect();
+            }
         }
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
@@ -617,7 +620,7 @@ fn compare_live(
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
-    let trace = |wanted: &[Digest]| {
+    let trace = |wanted: &[Digest], rows: &[Digest]| {
         let side = locate::take(
             input,
             rules,
@@ -628,6 +631,7 @@ fn compare_live(
             active_openings,
             params.declared.tokens(),
             wanted,
+            rows,
         );
         (*side.tu() == post.digests.tu
             && witness.as_ref().is_some_and(|w| {
@@ -636,7 +640,11 @@ fn compare_live(
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        if let Some(post_side) = trace(&keys) {
+        let keys_of_rows: Vec<Digest> = rows.iter().filter_map(|f| f.key).collect();
+        if let Some(post_side) = trace(&keys, &keys_of_rows) {
+            if !rows.is_empty() {
+                post.differing_rows = differing::section(&rows, pre_side.as_ref(), &post_side);
+            }
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
@@ -672,14 +680,18 @@ fn compare_live(
             post.finding_causes.clear();
             post.operands_one_sided = 0;
             one_sided.clear();
+            equal_undecided = None;
             v = unverifiable("post-image: changed during the job", pre.id, rules_id);
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
         // Report-only: G3 failure omits post names without changing the verdict.
-        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys) };
+        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys, &[]) };
         locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
+    // Nothing speaks of an observer whose differing rows have no places.
+    post.counters
+        .extend(equal_undecided.filter(|_| rows.is_empty() || post.differing_rows.is_some()));
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
@@ -823,6 +835,8 @@ fn directive_recording(
     side: Side,
 ) -> Result<(), String> {
     options.decl_extents_only |= ladder;
+    // Which code is compiled decides about a row that differs (WP-799).
+    options.odr_uses |= ladder;
     check_directive_recording(options, ladder, side)
 }
 
@@ -1695,6 +1709,11 @@ fn pre_image(
                                     &[],
                                     &[],
                                     &keys,
+                                    &if ladder {
+                                        differing::candidates(&c.findings)
+                                    } else {
+                                        Vec::new()
+                                    },
                                 )
                             })
                         }
@@ -1795,6 +1814,8 @@ struct Post {
     relax_scope: Option<RelaxScope>,
     /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
+    /// Section 56 (WP-799): the rows that the compiled code may decide.
+    differing_rows: Option<Vec<DifferingRow>>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
     /// Step 3's one-sided indeterminate failed attempts whose attempt
@@ -2066,6 +2087,7 @@ impl Post {
             attempts: output.attempts,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
+            differing_rows: None,
             relaxed_stats: RelaxedStats::default(),
             indeterminate_attempts: Vec::new(),
             ownership_pending,
@@ -2130,6 +2152,7 @@ impl Post {
             attempts: _,
             relax_scope: _,
             relaxed,
+            differing_rows,
             relaxed_stats,
             indeterminate_attempts: _,
             ownership_pending,
@@ -2195,6 +2218,7 @@ impl Post {
         out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.differing_rows = differing_rows;
         out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
@@ -2496,18 +2520,18 @@ fn not_waived_of(
     outcome::not_waived_with_nominations(findings, &pre, &post, relaxed, attempts, nominations)
 }
 
-/// [`outcome::equal_undecided`] over each image's [`TierSide`].
-fn equal_undecided(
-    findings: &[Finding],
+/// [`outcome::undecided`] over each image's [`TierSide`].
+fn undecided<'f>(
+    findings: &'f [Finding],
     g: &[(GroupClass, Vec<u8>)],
     pre: TierSide<'_>,
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
-) -> Option<u64> {
+) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::equal_undecided(findings, &pre, &post, nominations)
+    outcome::undecided(findings, &pre, &post, nominations)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).

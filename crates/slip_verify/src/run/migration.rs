@@ -2,10 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod differing;
+
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
+
+use differing::CompiledHere;
+pub use differing::{JudgedRow, RowClass, Undecided};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
@@ -482,20 +487,23 @@ impl Report {
             .collect()
     }
 
-    /// The readers that verify does not accept for undecided rows alone, which
-    /// are equal in both images, each with the number of these rows (WP-794).
+    /// The readers that verify does not accept only for rows that say what a
+    /// template could find, each with these rows (WP-794, WP-799): undecided
+    /// ones that are equal in both images, and, in a shard with section 56,
+    /// ones that differ, with their class.
     ///
     /// They are NOT accepted: here, and in [`Report::acceptance`], which every
     /// other consumer reads. Only a comparison of what the compiler emits for
     /// the reader may accept one. A reason that bars the run and not the
     /// reader (stale, spelling, ownership) is left to the gates, as it is for
     /// an accepted reader.
-    pub fn migration_equal_undecided(&self) -> BTreeMap<Digest, u64> {
+    pub fn migration_undecided(&self) -> BTreeMap<Digest, Undecided> {
         if self.pattern_premise.requested && !self.closed_world_complete() {
             return BTreeMap::new();
         }
         let acceptance = self.acceptance();
         let refused = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+        let compiled = CompiledHere::of(self.not_verified.values().map(|e| &e.differing_rows[..]));
         let rows = refused.filter_map(|o| {
             let entry = self.not_verified.get(&o.position)?;
             let alone = o.reasons.iter().all(|reason| {
@@ -510,8 +518,13 @@ impl Report {
                 )
             });
             let mismatch = entry.state == State::Mismatch && entry.independent.is_none();
-            (mismatch && alone && entry.recorded == 0 && entry.equal_undecided > 0)
-                .then_some((o.observer, entry.equal_undecided))
+            // A recorded part that differs belongs to a row that differs.
+            let equal = entry.recorded == 0 && entry.equal_undecided > 0;
+            let differing = &entry.differing_rows;
+            (mismatch && alone && (equal || !differing.is_empty())).then(|| {
+                let differing = differing.iter().map(|row| compiled.judge(row)).collect();
+                (o.observer, Undecided { equal: entry.equal_undecided, differing })
+            })
         });
         rows.collect()
     }

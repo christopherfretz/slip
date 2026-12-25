@@ -45,6 +45,8 @@ fn key(
     // Only the ladder walk requests extents unconditionally. A non-ladder
     // obligation still bypasses this cache, as it did before WP-500.
     expected.decl_extents_only = ladder;
+    // The same walk alone asks which functions the unit uses (WP-799).
+    expected.odr_uses = ladder;
     if opts != expected {
         return None;
     }
