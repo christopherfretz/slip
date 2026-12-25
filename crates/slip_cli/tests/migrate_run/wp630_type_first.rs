@@ -123,23 +123,18 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
     let undeclared = "use of undeclared identifier 'legacy'";
+    // Before the pin of WP-802 these two were `undeclared` too. clang++ 19 gives both.
+    let template = "use 'template' keyword to treat 'AT' as a dependent template name";
+    let known_template = "use 'template' keyword to treat 'TB' as a dependent template name";
     let both = format!("{DECLARED}{OTHER}");
     let include = "#include \"dep/dep.h\"\n";
     for (tag, form, qualifier, name, space, dependency, message) in [
         ("base-alias", "base", "legacy::", "AL", "", "", undeclared),
-        ("base-template", "base", "legacy::", "AT<int>", "", "", undeclared),
-        ("known-template", "known", "legacy::", "TB<T>", "", "", undeclared),
+        ("base-template", "base", "legacy::", "AT<int>", "", "", template),
+        ("known-template", "known", "legacy::", "TB<T>", "", "", known_template),
         ("object-alias", "object", "legacy::", "AL", "", "", undeclared),
         ("stays", "base", "", "AL", "legacy", DECLARED, "use of undeclared identifier 'AL'"),
-        (
-            "stays-template",
-            "known",
-            "",
-            "TB<T>",
-            "legacy",
-            DECLARED,
-            "use 'template' keyword to treat 'TB' as a dependent template name",
-        ),
+        ("stays-template", "known", "", "TB<T>", "legacy", DECLARED, known_template),
         (
             "stays-other",
             "base",

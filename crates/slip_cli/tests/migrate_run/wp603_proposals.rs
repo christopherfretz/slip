@@ -2298,12 +2298,29 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}-{standard}", case.name);
         let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
-        let hint = if family.starts_with(KNOWN_WRONG) { FRONT_END_FIXED } else { "" };
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {hint}: {:?}", run.summary);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
         assert_eq!(noted.unwrap_or(0), case.strings, "{tag}");
+    }
+}
+
+/// The programs of [`changed_values_at`] whose image is refused: each keeps its value.
+/// `after` is what the image returned that was published for it before.
+fn kept_values_at(standard: &str, family: &str, cases: &[Changed]) {
+    for case in cases {
+        let tag = format!("wp603-{family}-{}-{standard}", case.name);
+        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
+        assert_eq!(
+            (run.stop(), run.patch.as_str()),
+            ("base_verified", ""),
+            "{tag}: {}",
+            case.after.0
+        );
+        wp636_stays::refused_an_image(&tag, &run.summary);
+        let before = (case.before.0, case.before.1.to_owned());
+        assert_eq!(values, [before.clone(), before], "{tag}");
     }
 }
 
@@ -2321,53 +2338,44 @@ fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
     changed_values("position", RUN_TIME_POSITION);
 }
 
-/// The family of the pins that Kiln WP-5556 and WP-656 turn around.
-const KNOWN_WRONG: &str = "known-wrong";
-const FRONT_END_FIXED: &str = "nothing is published any more. If the pinned front end has \
-     Kiln WP-5556, WP-656 turns this pin: the right end is a rejected reader";
-
-/// KNOWN WRONG RESULT, cause in the front end: for a column read inside a macro
-/// expansion it takes the position of the expansion's start instead of its end,
-/// which is what clang takes. Both readings agree, so verify cannot see
-/// that the value moved, and the image runs the other branch.
+/// A column read inside a macro expansion, tested at compile time. The value depends on a
+/// position that the edit moves, so it is a changed value: verify reports it, the reader is
+/// rejected and nothing is published, as in
+/// `wp603_a_position_read_at_compile_time_rejects_the_reader`.
 ///
-/// The right end: the value depends on a source position the edit moved, so it
-/// is a changed value. Verify reports it, the reader is rejected, and since no
-/// rung can cure it nothing is published, as in
-/// `wp603_a_position_read_at_compile_time_rejects_the_reader`. Kiln WP-5556
-/// corrects the position. WP-656 then turns this pin and the two below.
+/// The three tests of this family were known wrong results until Kiln WP-5556. The front
+/// end took the position of the expansion's start instead of its end, which is what clang
+/// takes. Both readings agreed, the image was published, and its value changed.
 #[test]
-fn wp603_known_wrong_result_position_of_the_expansions_start_instead_of_its_end() {
-    changed_values(KNOWN_WRONG, KNOWN_WRONG_POSITION);
+fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
+    kept_values_at("c++20", EXPANSION, EXPANSION_POSITION);
 }
 
-/// KNOWN WRONG RESULT, the same cause, in a dependent call. Only the judged
-/// search tries this call, because Kiln cannot tell who owns its name
-/// (`argument_writable`). Without that exception every reader here is rejected
-/// and nothing is published, which is the right end.
+/// The same in a dependent call. Only the judged search tries this call, because Kiln
+/// cannot tell who owns its name (`argument_writable`).
 #[test]
-fn wp603_known_wrong_result_position_in_a_dependent_call_of_an_argument() {
+fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader() {
     for standard in ["c++20", "c++23"] {
-        let family = format!("{KNOWN_WRONG}-dependent");
-        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_CALL);
-        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_LOCATION);
+        let family = format!("{EXPANSION}-dependent");
+        kept_values_at(standard, &family, EXPANSION_DEPENDENT_CALL);
+        kept_values_at(standard, &family, EXPANSION_DEPENDENT_LOCATION);
     }
     // `std::source_location` starts with C++20.
-    changed_values_at("c++17", &format!("{KNOWN_WRONG}-dependent"), KNOWN_WRONG_DEPENDENT_CALL);
+    kept_values_at("c++17", &format!("{EXPANSION}-dependent"), EXPANSION_DEPENDENT_CALL);
 }
 
-/// KNOWN WRONG RESULT, the same cause, in a call which does not depend on the
-/// template's parameter. It needs no exception: the search published these
-/// before it had one.
+/// The same in a call which does not depend on the template's parameter.
 #[test]
-fn wp603_known_wrong_result_position_in_a_plain_call_of_an_argument() {
+fn wp603_a_position_at_the_expansions_end_in_a_plain_call_rejects_the_reader() {
     for standard in ["c++20", "c++23"] {
-        let family = format!("{KNOWN_WRONG}-plain");
-        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_CALL);
-        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_LOCATION);
+        let family = format!("{EXPANSION}-plain");
+        kept_values_at(standard, &family, EXPANSION_PLAIN_CALL);
+        kept_values_at(standard, &family, EXPANSION_PLAIN_LOCATION);
     }
-    changed_values_at("c++17", &format!("{KNOWN_WRONG}-plain"), KNOWN_WRONG_PLAIN_CALL);
+    kept_values_at("c++17", &format!("{EXPANSION}-plain"), EXPANSION_PLAIN_CALL);
 }
+
+const EXPANSION: &str = "expansion";
 
 /// The same reads without a macro: verify compares the value and rejects it.
 #[test]
@@ -2520,7 +2528,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_POSITION: &[Changed] = &[Changed {
+const EXPANSION_POSITION: &[Changed] = &[Changed {
     name: "call",
     main: "namespace llvm { inline constexpr int pick(int c) { return c; } }
 #define ID(c) c
@@ -2532,7 +2540,7 @@ int main() { if constexpr (ID(llvm::pick(__builtin_COLUMN())) == 61) return 1; e
     strings: 0,
 }];
 
-const KNOWN_WRONG_DEPENDENT_CALL: &[Changed] = &[
+const EXPANSION_DEPENDENT_CALL: &[Changed] = &[
     Changed {
         name: "read-at-compile-time",
         main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
@@ -2603,7 +2611,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_DEPENDENT_LOCATION: &[Changed] = &[
+const EXPANSION_DEPENDENT_LOCATION: &[Changed] = &[
     Changed {
         name: "location-branch",
         main: "#include <source_location>
@@ -2654,7 +2662,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_PLAIN_CALL: &[Changed] = &[
+const EXPANSION_PLAIN_CALL: &[Changed] = &[
     Changed {
         name: "builtin",
         main: "namespace llvm { constexpr int nd(int c) { return c; } }
@@ -2683,7 +2691,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_PLAIN_LOCATION: &[Changed] = &[Changed {
+const EXPANSION_PLAIN_LOCATION: &[Changed] = &[Changed {
     name: "location",
     main: "#include <source_location>
 namespace llvm { constexpr int nd(int c) { return c; } }

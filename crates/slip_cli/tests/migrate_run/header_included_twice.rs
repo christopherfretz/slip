@@ -895,13 +895,15 @@ int p = f(Y(), 1L);
         first_finding_substr: "T::v",
     },
     TwoDeclCase {
+        // The conjunct that fails stands last: one behind it would leave the row
+        // without an account (`wp802_a_conjunct_behind_…`).
         name: "macro-emitting-two-overloads",
         files: &[(
             "h.cpp",
             "\
 struct Y { static constexpr bool v = true, w = true; };
 template <class T> concept C1 = T::v;
-template <class T> concept C2 = T::w && sizeof(T) < 100;
+template <class T> concept C2 = sizeof(T) < 100 && T::w;
 #define DEF(PICK, TAG) template <class T> requires PICK<T> auto f(T, TAG t) { return t; }
 DEF(C1, int)
 DEF(C2, int *)
@@ -915,7 +917,7 @@ int *p = f(Y(), &i);
             "\
 struct Y { static constexpr bool v = true, w = true; };
 template <class T> concept C1 = T::v;
-template <class T> concept C2 = !T::w && sizeof(T) < 100;
+template <class T> concept C2 = sizeof(T) < 100 && !T::w;
 #define DEF(PICK, TAG) template <class T> requires PICK<T> auto f(T, TAG t) { return t; }
 DEF(C1, int)
 DEF(C2, int *)
@@ -2478,6 +2480,44 @@ fn digest_subst_summary(case: &TwoDeclCase, standard: &str) -> ((u64, usize), u3
         ((collisions, subst_keys.len()), p.errors)
     })
     .expect("snippet parses")
+}
+
+/// The twin of `macro-emitting-two-overloads` with the conjunct that fails in front. Kiln
+/// WP-5745 gives a satisfaction no account if a conjunct stands behind an unsatisfied
+/// one, so the second declaration's row is `derived_indeterminate`. It was
+/// `derived_changed`. The image is refused before and after.
+#[test]
+fn wp802_a_conjunct_behind_an_unsatisfied_one_leaves_the_row_undecided() {
+    let case = TWO_DECL_CASES.iter().find(|c| c.name == "macro-emitting-two-overloads").unwrap();
+    let front = |body: &str| {
+        let body = body.replace("sizeof(T) < 100 && T::w", "T::w && sizeof(T) < 100");
+        body.replace("sizeof(T) < 100 && !T::w", "!T::w && sizeof(T) < 100")
+    };
+    for standard in CONCEPT_STANDARDS {
+        let root = test_root(&format!("two-decl-front-{standard}"));
+        let (pre, post) = (root.join("pre"), root.join("post"));
+        for (dir, files) in [(&pre, case.files), (&post, case.post_files)] {
+            fs::create_dir_all(dir).unwrap();
+            for (rel, body) in files {
+                let text = front(body);
+                assert_ne!(&text, body, "{rel}");
+                fs::write(dir.join(rel), text).unwrap();
+            }
+        }
+        let (code, out, err) =
+            run_hand_verify(&root.join("twin"), standard, case.main, &pre, &post, None);
+        assert_ne!(code, 0, "{standard}: {out}\n{err}");
+        let findings = verify_finding_rows(&out);
+        let second: Vec<_> = findings
+            .iter()
+            .filter(|(_, name)| name.contains(case.second_finding_substr))
+            .map(|(kind, _)| kind.as_str())
+            .collect();
+        assert!(
+            second.contains(&"derived_indeterminate") && !second.contains(&"derived_changed"),
+            "{standard}: {findings:?}"
+        );
+    }
 }
 
 /// Two declarations written at one source location (a twice-included header, a

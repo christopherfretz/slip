@@ -216,8 +216,9 @@ fn values(dir: &Path, standard: &str) -> Vec<Option<i32>> {
                 namespace yaml { int stays_yaml() { return 4; } } }\n\
                 void log_call(const char *, int) {}\nint user();\nint main() { return user(); }\n";
     fs::write(dir.join("value.cpp"), main).unwrap();
-    let gcc = super::wp630_known_base::both_gcc();
-    let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(|c| c.command()));
+    let gcc = wp630_known_base::both_gcc();
+    let compilers =
+        std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(oracle::Subject::command));
     let value = |mut compiler: std::process::Command| {
         compiler.env("PATH", std::env::var_os("PATH").unwrap());
         compiler.arg(format!("-std={standard}")).arg("-w");
