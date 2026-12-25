@@ -228,7 +228,7 @@ impl Engine<'_, '_> {
         &mut self,
         image: &Prepared,
         only: Option<Digest>,
-    ) -> Result<protocol::Judgment<Measured>> {
+    ) -> std::result::Result<protocol::Judgment<Measured>, SearchError> {
         image.frame.restore(self.p);
         let selected = match only {
             None => self.basis.selected,
@@ -267,6 +267,15 @@ impl Engine<'_, '_> {
             sites: &image.sites,
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
+        if !judged.verdict.missing.is_empty() {
+            if only.is_none() {
+                record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
+                self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
+                self.p.flush(self.basis, round, &self.counts, None)?;
+            }
+            report_missing_readers(self.err, self.basis, &judged.verdict.missing);
+            return Err(SearchError::Incomplete(Box::new(judged.verdict)));
+        }
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);

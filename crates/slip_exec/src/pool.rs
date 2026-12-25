@@ -145,6 +145,10 @@ pub struct Summary {
     /// The coordinator dispatch number (`Job::execution`) of each observer
     /// whose final shard came from an `End::Completed` attempt in this run.
     pub completed_executions: HashMap<Digest, u64>,
+    /// Observers whose final attempt ended without an answer from the worker
+    /// (crash, protocol violation, memory cap, or time limit), rather than a
+    /// completed shard or an explicit `Failed` answer.
+    pub lost_workers: Vec<Digest>,
 }
 
 /// What one observer's final shard says (WP-018).
@@ -404,6 +408,9 @@ struct JobState {
     status: Option<(Status, String)>,
     /// The `Job::execution` of the winning `End::Completed` attempt, if any.
     execution: Option<u64>,
+    /// True when the latest attempt ended via `Finish::Ended` (worker crash,
+    /// memory cap, or time limit) rather than `Done` or an explicit `Failed`.
+    worker_lost: bool,
 }
 
 struct Coordinator<'a> {
@@ -1148,6 +1155,7 @@ impl Coordinator<'_> {
         };
         // (requeue for a crash retry, message of a final failed shard)
         self.state[key].execution = None;
+        self.state[key].worker_lost = matches!(how, Finish::Ended(_));
         let (retry, failure) = match how {
             Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
                 record.end = End::Completed;
@@ -1324,7 +1332,13 @@ impl Coordinator<'_> {
             .zip(self.observers)
             .filter_map(|(s, o)| s.execution.map(|exec| (o.id, exec)))
             .collect();
-        Ok(Summary { run, run_path, statuses, ends, outcomes, completed_executions })
+        let lost_workers = self
+            .state
+            .iter()
+            .zip(self.observers)
+            .filter_map(|(s, o)| s.worker_lost.then_some(o.id))
+            .collect();
+        Ok(Summary { run, run_path, statuses, ends, outcomes, completed_executions, lost_workers })
     }
 
     /// The run did not finish (cancelled or an error): kills the workers,

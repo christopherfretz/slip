@@ -1,12 +1,19 @@
-//! Multi-pass `--site-ladders` worker loss and retry invariance tests.
+//! Worker-loss (`incomplete_verification`) and retry invariance tests for
+//! `--site-ladders` and `--judged-control`.
 //!
 //! 1. Losing a verify reader (by double crash or `--observer-timeout`) in any
-//!    comparison — pass 1, a later pass, the final `T(0)` gate, or a replay
-//!    recheck — must never silently publish a smaller patch as `refusal_free`.
-//!    It must either match the clean patch or stop with
+//!    comparison — pass 1, a later pass, the final `T(0)` gate, a replay
+//!    recheck, or an engine judgment — must never silently publish a smaller
+//!    patch as `refusal_free`. It must either match the clean patch (only when
+//!    an earlier pass step-back leaves the clean result unchanged) or stop with
 //!    `incomplete_verification`, name the missing reader in
-//!    `publication.missing`, and publish an empty patch.
-//! 2. Retrying a verify reader after an attempt-1 crash (after writing its
+//!    `publication.missing` and on stderr, account for every owned unit under
+//!    `stop:incomplete_verification`, and publish an empty patch.
+//! 2. Losing a plan map (`Phase::Map`, round 1) in `--judged-control` or an
+//!    unruled pre-image map (`Phase::Map`, `FIRST_JUDGE_ROUND`) in either mode
+//!    must likewise stop with `incomplete_verification`, name the missing
+//!    reader in `publication.missing` and on stderr, and publish nothing.
+//! 3. Retrying a verify reader after an attempt-1 crash (after writing its
 //!    sidecars) must preserve `placement_missing == false`, `unexplained == 0`,
 //!    and an identical patch and summary in both `--site-ladders` and
 //!    `--judged-control`.
@@ -22,9 +29,10 @@ mod proc;
 mod scratch;
 
 use slip_cli::args::{self, Invocation};
-use slip_exec::worker::{FRAME_MAX, read_frame, write_frame};
+use slip_exec::worker::{FRAME_MAX, ToWorker, read_frame, write_frame};
 use slip_model::json::{self, Value};
 use slip_model::{End, Phase, RunRecord};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
 use std::{env, fs};
@@ -91,9 +99,93 @@ fn drop_first_verify_reply(args: &[std::ffi::OsString]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Proxies one real `slip __worker` and fails (exit 1) or stalls (timeout)
+/// when a dispatched `Job` matches `spec` (`<phase>:<round>:<path_suffix>`).
+fn proxy_lose_job(args: &[std::ffi::OsString], spec: &str, slow: bool) -> ExitCode {
+    let mut parts = spec.splitn(3, ':');
+    let phase_spec = parts.next().unwrap_or("");
+    let round_spec = parts.next().unwrap_or("");
+    let suffix = parts.next().unwrap_or("");
+
+    let mut child = proc::program(env::current_exe().unwrap())
+        .args(args)
+        .env("LADDERS_LOSS_DRIVER", "1")
+        .env_remove("LADDERS_LOSE_SPEC")
+        .env_remove("LADDERS_SLOW")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut child_in = child.stdin.take().unwrap();
+    let mut child_out = child.stdout.take().unwrap();
+    let mut stdin = std::io::stdin().lock();
+    let mut stdout = std::io::stdout().lock();
+
+    // Forward `Ready`.
+    let Ok(Some(ready)) = read_frame(&mut child_out, FRAME_MAX) else {
+        let _ = child.wait();
+        return ExitCode::FAILURE;
+    };
+    if write_frame(&mut stdout, &ready).is_err() {
+        let _ = child.wait();
+        return ExitCode::FAILURE;
+    }
+
+    while let Ok(Some(frame)) = read_frame(&mut stdin, FRAME_MAX) {
+        let decoded = ToWorker::decode(&frame);
+        let expects_reply = matches!(decoded, Ok(ToWorker::Job(_)));
+        if let Ok(ToWorker::Job(job)) = decoded {
+            let phase_ok = match phase_spec {
+                "verify" => job.phase == Phase::Verify,
+                "map" => job.phase == Phase::Map,
+                _ => false,
+            };
+            let round_ok = match round_spec {
+                "any" => true,
+                "plan" => job.round == 1,
+                "pre" => job.round == (1_u64 << 63),
+                _ => false,
+            };
+            let path_ok = job.observer.main.path.ends_with(suffix.as_bytes());
+            if phase_ok && round_ok && path_ok {
+                drop(child_in);
+                drop(child_out);
+                let _ = child.kill();
+                let _ = child.wait();
+                if slow {
+                    std::thread::sleep(std::time::Duration::from_mins(10));
+                }
+                return ExitCode::FAILURE;
+            }
+        }
+        if write_frame(&mut child_in, &frame).is_err() {
+            break;
+        }
+        if expects_reply {
+            let Ok(Some(reply)) = read_frame(&mut child_out, FRAME_MAX) else {
+                break;
+            };
+            if write_frame(&mut stdout, &reply).is_err() {
+                break;
+            }
+        }
+    }
+    drop(child_in);
+    drop(child_out);
+    let _ = child.wait();
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if env::var_os("LADDERS_LOSS_DRIVER").is_some() {
+        if let Ok(spec) = env::var("LADDERS_LOSE_SPEC")
+            && !spec.is_empty()
+            && matches!(args::parse(&args), Ok(Invocation::Worker(_)))
+        {
+            return proxy_lose_job(&args, &spec, env::var_os("LADDERS_SLOW").is_some());
+        }
         let lost = env::var("LADDERS_LOSE").unwrap_or_default();
         let here = format!("verify-diagnostics-{lost}");
         if !lost.is_empty() && args.iter().any(|a| a.to_string_lossy().ends_with(&here)) {
@@ -113,13 +205,15 @@ fn main() -> ExitCode {
         return slip_exec::signals::finish(code);
     }
 
-    let cases: [(&str, fn()); 3] = [
+    let cases: [(&str, fn()); 5] = [
         ("later_pass_and_final_gate_worker_loss", test_later_pass_and_final_gate_worker_loss),
         ("replay_recheck_worker_loss", test_replay_recheck_worker_loss),
         (
             "verify_retry_after_first_attempt_crash_preserves_summary",
             test_verify_retry_after_first_attempt_crash_preserves_summary,
         ),
+        ("engine_verify_and_plan_map_worker_loss", test_engine_verify_and_plan_map_worker_loss),
+        ("pre_image_map_worker_loss_both_modes", test_pre_image_map_worker_loss_both_modes),
     ];
 
     if args.iter().any(|a| a == "--list") {
@@ -152,6 +246,7 @@ struct Got {
     stop: String,
     movers: u64,
     stayers: u64,
+    stayer_rules: BTreeMap<String, u64>,
     unexplained: u64,
     placement_missing: Option<bool>,
     missing: Vec<String>,
@@ -159,15 +254,36 @@ struct Got {
     replays: usize,
     pass_states: Vec<String>,
     patch: String,
+    stderr: String,
 }
 
-fn parse_summary(summary_path: &Path, patch_path: &Path) -> Got {
+fn parse_summary(summary_path: &Path, patch_path: &Path, stderr: String) -> Got {
     let s = json::parse(&fs::read(summary_path).unwrap()).unwrap();
     let last_round_obj = s.get("rounds").unwrap().as_array().unwrap().last().unwrap();
-    let gate = last_round_obj.get("publication").unwrap();
-    let missing =
-        gate.get("missing").unwrap().as_array().unwrap().iter().map(|v| format!("{v:?}")).collect();
+    let gate = last_round_obj.get("publication");
+    let missing = gate
+        .and_then(|g| g.get("missing"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|v| {
+                    v.get("main")
+                        .and_then(Value::as_str)
+                        .or_else(|| v.as_str())
+                        .map_or_else(|| format!("{v:?}"), str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let census = s.get("stayer_census").unwrap();
+    let mut stayer_rules = BTreeMap::new();
+    if let Some(Value::Object(entries)) = census.get("by_rule") {
+        for (k, v) in entries {
+            if let Some(n) = v.as_u64() {
+                stayer_rules.insert(k.clone(), n);
+            }
+        }
+    }
     let placement_missing = last_round_obj
         .get("site_ladders")
         .and_then(|l| l.get("placement_missing"))
@@ -186,23 +302,32 @@ fn parse_summary(summary_path: &Path, patch_path: &Path) -> Got {
         stop: s.get("stop_reason").unwrap().as_str().unwrap().to_owned(),
         movers: census.get("movers").and_then(Value::as_u64).unwrap_or(0),
         stayers: census.get("stayers").and_then(Value::as_u64).unwrap_or(0),
+        stayer_rules,
         unexplained: census.get("unexplained").and_then(Value::as_u64).unwrap_or(0),
         placement_missing,
         missing,
-        last_round: gate.get("verify_round").unwrap().as_u64().unwrap(),
+        last_round: gate.and_then(|g| g.get("verify_round")).and_then(Value::as_u64).unwrap_or(0),
         replays,
         pass_states,
         patch: fs::read_to_string(patch_path).unwrap(),
+        stderr,
     }
 }
 
-fn run_fixture(
+#[derive(Clone, Copy)]
+enum Loss<'a> {
+    None,
+    VerifyRound(u64),
+    Spec(&'a str),
+}
+
+fn run_fixture_with_loss(
     tag: &str,
     files: &[(&str, String)],
     units: &[&str],
     standard: &str,
     extra_args: &[&str],
-    lose: Option<u64>,
+    loss: Loss<'_>,
     slow: bool,
 ) -> Got {
     let root = scratch::Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
@@ -225,13 +350,19 @@ fn run_fixture(
 
     let mut cmd = proc::program(env::current_exe().unwrap());
     cmd.env("SLIP_HARNESS", "1").env("LADDERS_LOSS_DRIVER", "1");
-    if let Some(n) = lose {
-        cmd.env("LADDERS_LOSE", n.to_string());
+    match loss {
+        Loss::None => {}
+        Loss::VerifyRound(n) => {
+            cmd.env("LADDERS_LOSE", n.to_string());
+        }
+        Loss::Spec(spec) => {
+            cmd.env("LADDERS_LOSE_SPEC", spec);
+        }
     }
     cmd.args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     cmd.args(extra_args);
     if slow {
-        cmd.env("LADDERS_SLOW", "1").args(["--observer-timeout", "20"]);
+        cmd.env("LADDERS_SLOW", "1").args(["--observer-timeout", "10"]);
     }
     for (flag, name) in [
         ("--policy", "src/policy"),
@@ -246,9 +377,29 @@ fn run_fixture(
         cmd.arg(flag).arg(root.join(name));
     }
     let output = cmd.output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{tag}: {stderr}");
-    parse_summary(&root.join("summary"), &root.join("patch"))
+    parse_summary(&root.join("summary"), &root.join("patch"), stderr)
+}
+
+fn run_fixture(
+    tag: &str,
+    files: &[(&str, String)],
+    units: &[&str],
+    standard: &str,
+    extra_args: &[&str],
+    lose: Option<u64>,
+    slow: bool,
+) -> Got {
+    run_fixture_with_loss(
+        tag,
+        files,
+        units,
+        standard,
+        extra_args,
+        lose.map_or(Loss::None, Loss::VerifyRound),
+        slow,
+    )
 }
 
 fn test_later_pass_and_final_gate_worker_loss() {
@@ -275,10 +426,13 @@ fn test_later_pass_and_final_gate_worker_loss() {
         run_fixture("ladders-gate-clean", &files, &["m.cpp", "b.cpp"], "c++23", &args, None, false);
     assert_eq!(clean.stop, "refusal_free", "{clean:?}");
     assert_eq!(clean.movers, 4, "{clean:?}");
+    let total_owned = clean.movers + clean.stayers;
+    assert_eq!(total_owned, 5, "expected 5 owned units in two-reader fixture: {clean:?}");
     assert!(!clean.patch.is_empty());
     let count = clean.last_round - (1_u64 << 63);
     assert!(count >= 2, "expected multiple verify rounds including final gate: {clean:?}");
 
+    let expected_rules = BTreeMap::from([("stop:incomplete_verification".to_owned(), total_owned)]);
     let mut incomplete_seen = 0usize;
     for slow in [false, true] {
         let range = if slow { count..=count } else { 0..=count };
@@ -301,9 +455,21 @@ fn test_later_pass_and_final_gate_worker_loss() {
                     !got.missing.is_empty(),
                     "slow={slow} lost={n}/{count}: publication.missing must name lost reader: {got:?}"
                 );
+                assert!(
+                    got.stderr.contains("incomplete verification: missing reader"),
+                    "slow={slow} lost={n}/{count}: stderr must name missing reader: {got:?}"
+                );
                 assert_eq!(
                     got.movers, 0,
                     "slow={slow} lost={n}/{count}: unpublished run must report 0 movers: {got:?}"
+                );
+                assert_eq!(
+                    got.stayers, total_owned,
+                    "slow={slow} lost={n}/{count}: every owned unit must be a stayer: {got:?}"
+                );
+                assert_eq!(
+                    got.stayer_rules, expected_rules,
+                    "slow={slow} lost={n}/{count}: stayers must be attributed to stop:incomplete_verification: {got:?}"
                 );
                 incomplete_seen += 1;
             } else {
@@ -349,6 +515,7 @@ fn test_replay_recheck_worker_loss() {
     assert_eq!(clean.pass_states, ["banked", "stepped_back"], "{clean:?}");
     assert_eq!(clean.replays, 1, "clean run must exercise a replay recheck: {clean:?}");
     assert!(!clean.patch.is_empty());
+    let total_owned = clean.movers + clean.stayers;
 
     // The clean run's final verify round is the replay recheck itself.
     let recheck_n = clean.last_round - (1_u64 << 63);
@@ -370,7 +537,20 @@ fn test_replay_recheck_worker_loss() {
         !lost.missing.is_empty(),
         "replay recheck loss must name missing reader in publication.missing: {lost:?}"
     );
+    assert!(
+        lost.stderr.contains("incomplete verification: missing reader"),
+        "replay recheck loss must report missing reader on stderr: {lost:?}"
+    );
     assert_eq!(lost.movers, 0, "replay recheck loss must report 0 movers: {lost:?}");
+    assert_eq!(
+        lost.stayers, total_owned,
+        "replay recheck loss must mark all owned units as stayers: {lost:?}"
+    );
+    assert_eq!(
+        lost.stayer_rules,
+        BTreeMap::from([("stop:incomplete_verification".to_owned(), total_owned)]),
+        "replay recheck loss must attribute stayers to stop:incomplete_verification: {lost:?}"
+    );
     assert_eq!(lost.replays, 1, "loss must occur during the replay recheck: {lost:?}");
 }
 
@@ -467,12 +647,118 @@ fn test_verify_retry_after_first_attempt_crash_preserves_summary() {
             verify_run_had_crash_then_complete(&root.join("store")),
             "{mode_name}: test must non-vacuously trigger a verify crash + retry"
         );
-        let retried = parse_summary(&root.join("summary"), &root.join("patch"));
+        let retried =
+            parse_summary(&root.join("summary"), &root.join("patch"), stderr.into_owned());
         assert_eq!(retried.stop, clean.stop, "{mode_name}: {retried:?}");
         assert_eq!(retried.movers, clean.movers, "{mode_name}: {retried:?}");
         assert_eq!(retried.stayers, clean.stayers, "{mode_name}: {retried:?}");
         assert_eq!(retried.unexplained, 0, "{mode_name}: {retried:?}");
         assert_eq!(retried.placement_missing, Some(false), "{mode_name}: {retried:?}");
         assert_eq!(retried.patch, clean.patch, "{mode_name}: retried patch differs from clean");
+    }
+}
+
+fn assert_incomplete_for(got: &Got, ctx: &str, expected_unit: &str, total_owned: u64) {
+    assert_eq!(got.stop, "incomplete_verification", "{ctx}: {got:?}");
+    assert!(got.patch.is_empty(), "{ctx}: incomplete_verification must publish empty patch");
+    assert_eq!(got.movers, 0, "{ctx}: unpublished run must report 0 movers: {got:?}");
+    assert_eq!(got.stayers, total_owned, "{ctx}: all owned units must stay: {got:?}");
+    assert_eq!(
+        got.stayer_rules,
+        BTreeMap::from([("stop:incomplete_verification".to_owned(), total_owned)]),
+        "{ctx}: stayers must be attributed to stop:incomplete_verification: {got:?}"
+    );
+    assert!(
+        got.missing.iter().any(|m| m.ends_with(expected_unit)),
+        "{ctx}: publication.missing must name {expected_unit}: {got:?}"
+    );
+    assert!(
+        got.stderr.contains("incomplete verification: missing reader")
+            && got.stderr.contains(expected_unit),
+        "{ctx}: stderr must report missing reader {expected_unit}: {got:?}"
+    );
+}
+
+fn two_reader_files() -> [(&'static str, String); 4] {
+    let header =
+        "namespace legacy {\nstruct A { int v = 1; };\ninline int f(A a) { return a.v + 2; }\n}\n";
+    let a_cpp = "#include \"h.h\"\nint main() { legacy::A a; return legacy::f(a); }\n";
+    let z_cpp = "#include \"h.h\"\nint other() { legacy::A a; return legacy::f(a); }\n";
+    [
+        ("h.h", header.to_owned()),
+        ("a.cpp", a_cpp.to_owned()),
+        ("z.cpp", z_cpp.to_owned()),
+        ("policy", String::new()),
+    ]
+}
+
+fn test_engine_verify_and_plan_map_worker_loss() {
+    let files = two_reader_files();
+    let args = ["--judged-control", "--judge-rounds", "10"];
+    let clean = run_fixture_with_loss(
+        "engine-loss-clean",
+        &files,
+        &["a.cpp", "z.cpp"],
+        "c++23",
+        &args,
+        Loss::None,
+        false,
+    );
+    assert_eq!(clean.stop, "refusal_free", "{clean:?}");
+    assert_eq!(clean.movers, 2, "{clean:?}");
+    assert_eq!(clean.stayers, 0, "{clean:?}");
+    assert!(!clean.patch.is_empty());
+
+    for unit in ["a.cpp", "z.cpp"] {
+        for slow in [false, true] {
+            let spec = format!("verify:any:/{unit}");
+            let got = run_fixture_with_loss(
+                &format!("engine-verify-loss-{unit}-{slow}"),
+                &files,
+                &["a.cpp", "z.cpp"],
+                "c++23",
+                &args,
+                Loss::Spec(&spec),
+                slow,
+            );
+            assert_incomplete_for(&got, &format!("engine verify {unit} slow={slow}"), unit, 2);
+        }
+    }
+
+    for slow in [false, true] {
+        let got = run_fixture_with_loss(
+            &format!("engine-plan-map-loss-{slow}"),
+            &files,
+            &["a.cpp", "z.cpp"],
+            "c++23",
+            &args,
+            Loss::Spec("map:plan:/z.cpp"),
+            slow,
+        );
+        assert_incomplete_for(&got, &format!("engine plan map z.cpp slow={slow}"), "z.cpp", 2);
+    }
+}
+
+fn test_pre_image_map_worker_loss_both_modes() {
+    let files = two_reader_files();
+    for (mode_name, mode_flag) in [("ladders", "--site-ladders"), ("engine", "--judged-control")] {
+        let args = [mode_flag, "--judge-rounds", "10"];
+        for slow in [false, true] {
+            let got = run_fixture_with_loss(
+                &format!("pre-image-loss-{mode_name}-{slow}"),
+                &files,
+                &["a.cpp", "z.cpp"],
+                "c++23",
+                &args,
+                Loss::Spec("map:pre:/a.cpp"),
+                slow,
+            );
+            assert_incomplete_for(
+                &got,
+                &format!("{mode_name} pre-image map a.cpp slow={slow}"),
+                "a.cpp",
+                2,
+            );
+        }
     }
 }

@@ -1305,7 +1305,10 @@ impl Projection {
         let mut refutations = std::mem::take(&mut self.trace.refutations);
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
-        let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
+        let pre_missing = pre_judgment_missing(basis, driver, err)?;
+        let complete = unplanned(basis).is_empty()
+            && basis.selected.len() == basis.plan.observers.len()
+            && pre_missing.is_empty();
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
@@ -1333,6 +1336,12 @@ impl Projection {
                 return Ok(self.plan_again(basis.round, basis_id, round, counts, judges));
             }
             if !complete {
+                if !pre_missing.is_empty() {
+                    report_missing_readers(err, basis, &pre_missing);
+                    stop = "incomplete_verification";
+                    gate =
+                        Some(publication::Verdict { missing: pre_missing, ..Default::default() });
+                }
                 break;
             }
             let (id, set, unchanged) = match self.edits(basis, initial.take())? {
@@ -1439,6 +1448,7 @@ impl Projection {
                 );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
                 if !verdict.missing.is_empty() {
+                    report_missing_readers(err, basis, &verdict.missing);
                     self.summarize(self.evidence.len(), self.trials.records.len());
                     if choosing {
                         record(&mut counts, &checked, round, cpu, overlay_id, &blame);
@@ -1802,12 +1812,48 @@ fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
     failed.map(|t| t.observer).collect()
 }
 
-/// Every reader has a survey, and each one with a plan has a pre-image to
-/// compare with.
-fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
-    Ok(basis.selected.len() == basis.plan.observers.len()
-        && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
-        && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
+/// Readers whose plan map worker was lost (crash, timeout, OOM, cancel, or
+/// missing shard), as opposed to readers whose map completed with a semantic
+/// plan refusal.
+fn lost_map_readers(basis: &Basis<'_>) -> BTreeSet<Digest> {
+    basis.tracks.iter().filter(|t| t.final_map_worker_lost()).map(|t| t.observer).collect()
+}
+
+/// Readers missing a survey, a lost plan map, or an unruled pre-image map
+/// before any judgment runs. Non-empty means the run cannot judge safely and
+/// must end with `incomplete_verification` naming these readers.
+fn pre_judgment_missing(
+    basis: &Basis<'_>,
+    driver: &mut Driver,
+    err: &mut dyn Write,
+) -> Result<BTreeSet<Digest>> {
+    let mut missing = lost_map_readers(basis);
+    let semantic_unplanned: BTreeSet<_> = unplanned(basis).difference(&missing).copied().collect();
+    missing
+        .extend(basis.tracks.iter().filter(|t| t.round0_status != Status::Ok).map(|t| t.observer));
+    for id in basis.pre_image_gaps(driver, err)? {
+        if !semantic_unplanned.contains(&id) {
+            missing.insert(id);
+        }
+    }
+    Ok(missing)
+}
+
+/// Names each reader missing a survey, plan map, pre-image, or verify answer
+/// on stderr.
+pub(super) fn report_missing_readers(
+    err: &mut dyn Write,
+    basis: &Basis<'_>,
+    missing: &BTreeSet<Digest>,
+) {
+    for id in missing {
+        let name = basis
+            .tracks
+            .iter()
+            .find(|t| t.observer == *id)
+            .map_or_else(|| id.to_string(), |t| String::from_utf8_lossy(&t.main_path).into_owned());
+        let _ = writeln!(err, "slip: migrate run: incomplete verification: missing reader {name}");
+    }
 }
 
 fn record(

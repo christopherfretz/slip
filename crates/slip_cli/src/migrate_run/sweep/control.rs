@@ -141,10 +141,27 @@ struct Engine<'a, 'b> {
     outside: BTreeSet<Digest>,
 }
 
+enum SearchError {
+    Failure(Failure),
+    Incomplete(Box<publication::Verdict>),
+}
+
+impl From<Failure> for SearchError {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+enum ControlOutcome {
+    Searched(Box<protocol::Outcome<Prepared, Measured>>),
+    Refused(Refused),
+    Incomplete(Box<publication::Verdict>),
+}
+
 impl protocol::Driver for Engine<'_, '_> {
     type Image = Prepared;
     type Evidence = Measured;
-    type Error = Failure;
+    type Error = SearchError;
 
     fn identity(&self, image: &Prepared) -> protocol::ImageId {
         image.id
@@ -154,7 +171,10 @@ impl protocol::Driver for Engine<'_, '_> {
         &image.files
     }
 
-    fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
+    fn judge(
+        &mut self,
+        image: &Prepared,
+    ) -> std::result::Result<protocol::Judgment<Measured>, SearchError> {
         self.evaluate(image, None)
     }
 
@@ -167,7 +187,7 @@ impl protocol::Driver for Engine<'_, '_> {
         image: &Prepared,
         reader: protocol::Digest,
         _: &protocol::Judgment<Measured>,
-    ) -> Result<protocol::Retry<Measured>> {
+    ) -> std::result::Result<protocol::Retry<Measured>, SearchError> {
         // The gate folds all readers. A different answer of one of them
         // cannot correct the fold it was part of.
         let again = self.evaluate(image, Some(Digest(reader)))?;
@@ -178,13 +198,21 @@ impl protocol::Driver for Engine<'_, '_> {
         })
     }
 
-    fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+    fn propose(
+        &mut self,
+        c: &Control,
+        ledger: &protocol::Ledger,
+    ) -> std::result::Result<Vec<Unit>, SearchError> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        Ok(self.next_units(&c.judgment.evidence, ledger)?)
     }
 
-    fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
+    fn project(
+        &mut self,
+        c: &Control,
+        units: &[Unit],
+    ) -> std::result::Result<Option<Prepared>, SearchError> {
         let deltas = units.iter().flat_map(|u| &u.deltas);
         if !self.apply(&c.judgment.evidence.frame, deltas) {
             return Ok(None);
@@ -194,7 +222,10 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
-    fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+    fn search(
+        &mut self,
+        first: Prepared,
+    ) -> std::result::Result<protocol::Outcome<Prepared, Measured>, SearchError> {
         #[cfg(test)]
         audit::start();
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
@@ -221,7 +252,8 @@ pub(super) fn run(
 ) -> Result<Outcome> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
-    let complete = complete_map(basis, driver, err)?;
+    let pre_missing = pre_judgment_missing(basis, driver, err)?;
+    let complete = basis.selected.len() == basis.plan.observers.len() && pre_missing.is_empty();
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
@@ -244,69 +276,42 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first = if complete {
-        engine.prepare(Some(first_id))?
+    let searched = if complete {
+        match engine.prepare(Some(first_id))? {
+            Ok(first) => match engine.search(first) {
+                Ok(result) => ControlOutcome::Searched(Box::new(result)),
+                Err(SearchError::Incomplete(verdict)) => ControlOutcome::Incomplete(verdict),
+                Err(SearchError::Failure(failure)) => return Err(failure),
+            },
+            Err(why) => ControlOutcome::Refused(why),
+        }
     } else {
-        Err("incomplete_verification".into())
-    };
-    let searched = match first {
-        Ok(first) => Ok(engine.search(first)?),
-        Err(why) => Err(why),
+        if !pre_missing.is_empty() {
+            report_missing_readers(engine.err, basis, &pre_missing);
+        }
+        ControlOutcome::Refused("incomplete_verification".into())
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
-    if let Ok(result) = &searched
+    if let ControlOutcome::Searched(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
-    let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
-    let mut refutations = Vec::new();
-    let mut trace;
-    let stop = match searched {
-        Err(Refused { stop, why }) => {
-            trace = no_image(stop, why);
-            stop
+    let (stop, mut trace, winner, held, gate, refutations) = match searched {
+        ControlOutcome::Refused(Refused { stop, why }) => {
+            let gate = (!pre_missing.is_empty())
+                .then(|| publication::Verdict { missing: pre_missing, ..Default::default() });
+            (stop, no_image(stop, why), None, BTreeMap::new(), gate, Vec::new())
         }
-        Ok(mut result) => {
-            trace = protocol::report(&result);
-            if let Value::Object(fields) = &mut trace {
-                let unavailable = unavailable.iter().map(|(delta, why)| (&steps[delta].0, &**why));
-                fields.extend(left_out(&outside, unavailable));
-            }
-            let mut stop = result.stop.as_str();
-            if let Some(c) = result.control.take() {
-                let rejected = c.rejected();
-                if let Value::Object(fields) = &mut trace {
-                    let m = &c.judgment.evidence;
-                    fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
-                    fields.extend(m.unchanged(basis)?);
-                }
-                let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
-                let m = answer.evidence;
-                m.frame.restore(&mut p);
-                p.last_round = m.verdict.verify_round;
-                if result.stop == protocol::Stop::Published {
-                    let image = c.image;
-                    basis.publish(&image.set, image.set_id)?;
-                    p.placement = m.evidence;
-                    stop = if image.unchanged { "base_verified" } else { "refusal_free" };
-                    held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
-                    winner = Some(Winner {
-                        carried: None,
-                        set_id: image.set_id,
-                        set: image.set,
-                        final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
-                        sites: image.choices.into_iter().collect(),
-                        rejected: None,
-                    });
-                } else if let Value::Object(fields) = &mut trace {
-                    let why = m.unpublished(&rejected, basis.tracks, &p);
-                    fields.push(("unpublished".into(), why));
-                }
-                gate = Some(m.verdict);
-                refutations = m.refutations;
-            }
-            stop
+        ControlOutcome::Incomplete(verdict) => {
+            let trace = json_obj(vec![
+                ("stop", Value::Str("incomplete_verification".into())),
+                ("judgments", json_u64(judges)),
+            ]);
+            ("incomplete_verification", trace, None, BTreeMap::new(), Some(*verdict), Vec::new())
+        }
+        ControlOutcome::Searched(result) => {
+            settle_searched(*result, &mut p, basis, &outside, &unavailable, &steps, stopped)?
         }
     };
     if let Value::Object(fields) = &mut trace {
@@ -319,6 +324,67 @@ pub(super) fn run(
         fields.push(("judged_control".into(), trace));
     }
     Ok(Outcome::Done(Box::new(pass)))
+}
+
+type SettledSearch = (
+    &'static str,
+    Value,
+    Option<Winner>,
+    BTreeMap<Digest, Hold>,
+    Option<publication::Verdict>,
+    Vec<crate::migrate_run::issues::Issue>,
+);
+
+fn settle_searched(
+    mut result: protocol::Outcome<Prepared, Measured>,
+    p: &mut Projection,
+    basis: &Basis<'_>,
+    outside: &BTreeSet<Digest>,
+    unavailable: &BTreeMap<Delta, String>,
+    steps: &BTreeMap<Delta, (Site, Rung)>,
+    stopped: compare::Stopped,
+) -> Result<SettledSearch> {
+    let (mut winner, mut held, mut gate, mut refutations) =
+        (None, BTreeMap::new(), None, Vec::new());
+    let mut trace = protocol::report(&result);
+    if let Value::Object(fields) = &mut trace {
+        let unavailable = unavailable.iter().map(|(delta, why)| (&steps[delta].0, &**why));
+        fields.extend(left_out(outside, unavailable));
+    }
+    let mut stop = result.stop.as_str();
+    if let Some(c) = result.control.take() {
+        let rejected = c.rejected();
+        if let Value::Object(fields) = &mut trace {
+            let m = &c.judgment.evidence;
+            fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+            fields.extend(m.unchanged(basis)?);
+        }
+        let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
+        let m = answer.evidence;
+        m.frame.restore(p);
+        p.last_round = m.verdict.verify_round;
+        if result.stop == protocol::Stop::Published {
+            let image = c.image;
+            basis.publish(&image.set, image.set_id)?;
+            p.placement = m.evidence;
+            stop = if image.unchanged { "base_verified" } else { "refusal_free" };
+            held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
+            winner = Some(Winner {
+                carried: None,
+                set_id: image.set_id,
+                set: image.set,
+                final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
+                sites: image.choices.into_iter().collect(),
+                rejected: None,
+            });
+        } else if let Value::Object(fields) = &mut trace {
+            let why = m.unpublished(&rejected, basis.tracks, p);
+            fields.push(("unpublished".into(), why));
+        }
+        gate = Some(m.verdict);
+        refutations = m.refutations;
+    }
+    Ok((stop, trace, winner, held, gate, refutations))
 }
 
 /// The report of a search that had no first image.

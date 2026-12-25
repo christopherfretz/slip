@@ -288,6 +288,7 @@ struct UnitRound {
     withdrawal_start: Option<u64>,
     refusal_reasons: BTreeSet<String>,
     map_failure: Option<String>,
+    map_worker_lost: bool,
     rq_emitted: BTreeMap<String, u64>,
     rq_retained: BTreeMap<String, u64>,
     rq_dropped: BTreeMap<String, u64>,
@@ -299,6 +300,9 @@ impl UnitTrack {
     fn decode_plan_shard(&mut self, round: u64, shard: Option<Vec<u8>>) -> Result<Option<Shard>> {
         let Some(bytes) = shard else {
             self.map_failed("map_missing", "missing map shard".to_owned());
+            if let Some(round) = self.rounds.last_mut() {
+                round.map_worker_lost = true;
+            }
             return Ok(None);
         };
         Shard::from_bytes(&bytes).map(Some).map_err(|e| {
@@ -312,6 +316,10 @@ impl UnitTrack {
 
     fn final_map_failure(&self) -> Option<&str> {
         self.rounds.last()?.map_failure.as_deref()
+    }
+
+    fn final_map_worker_lost(&self) -> bool {
+        self.rounds.last().is_some_and(|round| round.map_worker_lost)
     }
 
     fn mark_withheld_edits(&mut self, cause: &str) {
@@ -861,6 +869,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let round_peaks = WorkerPeaks::from_run(&map_summary.run);
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);
         plan_peaks.sum = plan_peaks.sum.max(round_peaks.sum);
+        let map_worker_lost: BTreeSet<Digest> = map_summary.lost_workers.iter().copied().collect();
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
@@ -967,6 +976,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     "map_failed"
                 };
                 track.map_failed(cause, shard.outcome.message.clone());
+                if map_worker_lost.contains(&obs.id)
+                    && let Some(evidence) = track.rounds.last_mut()
+                {
+                    evidence.map_worker_lost = true;
+                }
             }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
@@ -1325,14 +1339,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     state,
                     next_bank.as_ref().or(bank.as_ref()).map(|b| b.id),
                 );
-                let incomplete = result.stop == "incomplete_verification"
-                    || result.gate.as_ref().is_some_and(|v| !v.missing.is_empty());
-                if incomplete {
-                    "incomplete_verification".clone_into(&mut result.stop);
+                if result.stop == "incomplete_verification" {
                     bank = None;
                     final_edit_set = None;
-                    final_judged = None;
-                    final_declared = None;
                     final_fold = None;
                 } else if bank.is_some() && next_bank.is_none() {
                     (tracks, frozen) = saved_tracks.take().expect("banked tracks");
@@ -1455,7 +1464,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             write_round_record(a.rounds_dir.as_deref(), rounds.last().expect("recorded pass"))?;
-            if final_stop_reason != "incomplete_verification" || frames.is_empty() {
+            if final_stop_reason != "incomplete_verification" {
                 final_fold = Some(reported);
             }
             if advance {
@@ -2116,10 +2125,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 final_edit_set = None;
                 final_judged = None;
-                final_declared = None;
                 if checked.verdict.missing.is_empty() {
                     "verify_rejected".clone_into(&mut final_stop_reason);
                 } else {
+                    sweep::report_missing_readers(err, &basis, &checked.verdict.missing);
                     "incomplete_verification".clone_into(&mut final_stop_reason);
                     final_fold = None;
                 }
