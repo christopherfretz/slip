@@ -474,6 +474,17 @@ fn wp789_remove_tree_removes_a_read_only_tree() {
     slip_run::remove_tree(&corpus, &src).unwrap();
     assert!(!src.exists());
     assert!(corpus.join("kept").is_dir());
+
+    // The limit: a top directory that may not be searched is left as it is.
+    let src = sealed_tree(&f);
+    chmod(&src, 0o600);
+    let e = slip_run::remove_tree(&corpus, &src).unwrap_err();
+    let left = mode(&src);
+    chmod(&src, 0o755);
+    assert!(e.starts_with("cannot open ") && e.contains(slip_run::LOCK_FILE), "{e}");
+    assert_eq!(left, 0o600);
+    // So that the scratch directory can go.
+    slip_run::remove_tree(&corpus, &src).unwrap();
 }
 
 // spec/landed/harness/WP-789.md: only directories of the tree change their
