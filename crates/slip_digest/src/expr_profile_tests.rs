@@ -439,6 +439,10 @@ const PAIR_CEILINGS: &[(&str, usize)] = &[
     // WP-772: `indeterminate/_/local-alias-reflected`, a template argument that
     // reflects a block-scope alias, which has no key (2 of 106 320).
     ("Unaccounted(\"key/local\")", 1),
+    // WP-772: `indeterminate/_/reflected-c-linkage`, a reflection of a function
+    // or variable that two namespaces declare with C language linkage (34 of
+    // 106 482).
+    ("Unsupported(\"kiln/reflected-c-linkage\")", 1),
     ("UndeclaredLocal", 5),
     ("Unsupported(\"local/closure-owner\")", 5),
     ("Unsupported(\"local/lambda-in-type\")", 1),

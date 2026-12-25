@@ -113,18 +113,28 @@ impl Ran {
         );
     }
 
-    /// Nothing is published, and a row says what changed.
-    fn refuses(&self) {
+    fn counts(&self, moved: usize, stay: usize) {
+        let counts = format!(", {moved} movers, {stay} stayers,");
+        assert!(self.at.contains(&counts), "{counts} {}", self.at);
+    }
+
+    /// Nothing is published, and a row says what changed. `cause` is that of the
+    /// undecided rows beside it, if there are any.
+    fn refuses(&self, cause: Option<&str>) {
         let ended = ["rejected", "base_verified", "verify_rejected"].contains(&&self.stop[..]);
         assert!(ended && self.image.is_none() && self.changed, "{}", self.at);
-        assert!(self.causes.is_empty(), "{:?}: {}", self.causes, self.at);
+        let mut causes: Vec<_> = self.causes.iter().map(|(name, _)| &name[..]).collect();
+        causes.dedup();
+        assert_eq!(causes, cause.as_slice(), "{}", self.at);
     }
 
     /// The engine leaves `readers` in `legacy`, each for a decided change, and
-    /// publishes the rest. `migrated` has the value of the image, 7.
-    fn leaves(&self, readers: &[&str]) {
+    /// publishes the rest, `moved` declarations. The value of the program and of
+    /// the image is 7 (`migrated`).
+    fn leaves(&self, readers: &[&str], moved: usize) {
         assert!(self.stop == "refusal_free" && self.image.is_some(), "{}", self.at);
         assert_eq!(self.stays.units, readers, "{}", self.at);
+        self.counts(moved, readers.len());
         assert!(self.stays.has("Changed "), "{}", self.at);
         assert!(!self.stays.has("Indeterminate "), "{:?}: {}", self.stays.evidence, self.at);
     }
@@ -286,7 +296,7 @@ fn a_qualified_type_is_right_in_every_form() {
     }
 }
 
-/// A loss of the engine, ten programs: each of the five forms `dep::Class`,
+/// Ten programs, each of the five forms `dep::Class`,
 /// `dep::Enum`, `dep::Alias`, `dep::Tmpl<int>` and `dep::Outer::Inner` in a
 /// parameter's type and in a variable's, inside `legacy`. After the move `dep`
 /// is `acme::dep` there, which has all five. The engine does not offer the
@@ -294,7 +304,7 @@ fn a_qualified_type_is_right_in_every_form() {
 /// leaves the function or the variable in `legacy` and publishes the rest, as
 /// it does for the same type as an argument without a reflection.
 #[test]
-fn known_loss_a_type_whose_qualifier_is_taken_in_the_destination_keeps_its_user() {
+fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_stays() {
     let dep = qualifier_taken();
     for place in PLACES {
         let user = |argument: &str| match place {
@@ -304,12 +314,12 @@ fn known_loss_a_type_whose_qualifier_is_taken_in_the_destination_keeps_its_user(
         for (n, form) in FORMS[..5].iter().enumerate() {
             let main = qualified("dep", &[form], &[place], true, "^^");
             let ran = migrated(&format!("shadowed-{place}-{n}"), ENGINE, &dep, &main);
-            ran.leaves(&[&user(&format!("^^{}", form.replace('@', "dep")))]);
+            ran.leaves(&[&user(&format!("^^{}", form.replace('@', "dep")))], 1);
         }
         // The class as an argument without a reflection.
         let main = qualified("dep", &FORMS[..1], &[place], true, "");
         let ran = migrated(&format!("shadowed-type-{place}"), ENGINE, &dep, &main);
-        ran.leaves(&[&user("dep::Class")]);
+        ran.leaves(&[&user("dep::Class")], 1);
     }
 }
 
@@ -394,8 +404,10 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         assert_ne!(before, after);
         let tag = format!("taken-{name}");
         let users = ["legacy::S", "legacy::a", "legacy::c()", "legacy::d"];
-        migrated(&tag, ENGINE, dep, &main).leaves(&users);
-        migrated(&tag, ORDINARY, dep, &main).refuses();
+        migrated(&tag, ENGINE, dep, &main).leaves(&users, 2);
+        // `AX<^^@>`: a substitution by a reflection has no account.
+        let undecided = Some("unaccounted substitution/unaccounted");
+        migrated(&tag, ORDINARY, dep, &main).refuses(undecided);
         let ran = migrated(&tag, LADDERS, dep, &main);
         let image = ran.image.as_deref().expect(&ran.at);
         assert!(image.contains("acme { struct M {}; }"), "{}", ran.at);
@@ -413,8 +425,8 @@ fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
         template <class U> struct W { static constexpr int v = Q<^^U>; };\n\
         namespace legacy {\nconstexpr int a = W<Dep>::v;\nM m;\n}\n\
         int main() { return legacy::a; }\n";
-    migrated("dependent", ENGINE, dep, main).leaves(&["legacy::a"]);
-    migrated("dependent", ORDINARY, dep, main).refuses();
+    migrated("dependent", ENGINE, dep, main).leaves(&["legacy::a"], 2);
+    migrated("dependent", ORDINARY, dep, main).refuses(None);
     let ran = migrated("dependent", LADDERS, dep, main);
     let image = ran.image.as_deref().expect(&ran.at);
     assert!(image.contains("namespace legacy { constexpr int a = W<Dep>::v; }"), "{}", ran.at);
@@ -515,25 +527,34 @@ fn known_loss_a_reflection_of_the_moved_namespace_is_refused() {
     }
 }
 
-/// A loss without a wrong row: the image the planner writes for a
-/// specialisation of a variable template does not parse. The engine leaves in
-/// `legacy` what has the reflection or uses it, and moves the alias template
-/// that is left. The other modes publish nothing.
+/// The image the planner writes for a specialisation of a variable template
+/// does not parse.
+fn reflected_variable_specialisation() -> String {
+    reflects("template <class T> extern int object;\n", &["object<int>"])
+}
+
+/// The engine leaves in `legacy` what has the reflection and what uses it, by
+/// the diagnostics of that image, and moves the alias template that is left.
+/// The two other declarations that stay are `object` and `Q`.
+#[test]
+fn a_reflected_specialisation_of_a_variable_template_stays_with_its_users() {
+    let ran = migrated("variable-stays", ENGINE, "", &reflected_variable_specialisation());
+    assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
+    let kept =
+        ["Q<^^legacy::object>", "V", "X", "all()", "f"].map(|name| format!("legacy::{name}"));
+    assert_eq!(ran.stays.units, kept, "{}", ran.at);
+    ran.counts(1, 7);
+    assert!(ran.stays.has("diagnostic "), "{:?}: {}", ran.stays.evidence, ran.at);
+}
+
+/// A loss without a wrong row, in the modes that leave nothing in place.
 #[test]
 fn known_loss_a_specialisation_of_a_variable_template_is_not_moved() {
-    let main = reflects("template <class T> extern int object;\n", &["object<int>"]);
-    for mode in EVERY_MODE {
+    for mode in [LADDERS, ORDINARY] {
+        let main = reflected_variable_specialisation();
         let ran = migrated("variable-specialisation", mode, "", &main);
+        assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
         assert!(!ran.changed, "{}", ran.at);
-        if mode != ENGINE {
-            assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
-            continue;
-        }
-        assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
-        let kept =
-            ["Q<^^legacy::object>", "V", "X", "all()", "f"].map(|name| format!("legacy::{name}"));
-        assert_eq!(ran.stays.units, kept, "{}", ran.at);
-        assert!(ran.stays.has("diagnostic "), "{:?}: {}", ran.stays.evidence, ran.at);
     }
 }
 
@@ -570,6 +591,8 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
                 let evidence = &ran.stays.evidence;
                 assert!(ran.stays.has("Changed "), "{evidence:?}: {}", ran.at);
                 assert!(evidence.iter().any(|row| row.contains(cause)), "{evidence:?}: {}", ran.at);
+                let kept = ["Has", "X", "f", "f", "h()"].map(|name| format!("legacy::{name}"));
+                assert_eq!(ran.stays.units, kept, "{}", ran.at);
             }
         }
     }

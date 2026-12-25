@@ -3028,9 +3028,11 @@ pinned in `wp609_gate` as known wrong:
   of an array of variable length (WP-644 records it).
 
 A reflection of a type or of an entity (`^^e`) as a template argument is
-recorded (`digest-kinds.md` §10.8, WP-772), so a program that depends on which
-specialisation it makes is refused in every mode
-(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`).
+recorded (`digest-kinds.md` §10.8, WP-772), so no mode publishes an image in
+which it makes another specialisation
+(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`). The
+engine leaves the reader in the old namespace and publishes the rest, if
+anything is left.
 
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
@@ -3043,17 +3045,23 @@ specialisation it makes is refused in every mode
 - the moved namespace itself (`^^legacy`) has no row either, so the planned
   image keeps the name and does not parse;
 - a specialisation of a variable template in the moved namespace
-  (`^^object<int>`) is not moved, since the planned image does not parse;
+  (`^^object<int>`) is not moved, since the planned image does not parse. The
+  engine leaves it and what uses it in place; the other modes publish nothing;
 - a type whose qualifier finds a namespace of the destination after the move
-  (`dep::Class` where `acme::dep` has a `Class` too) is refused by the engine,
-  with a reflection and without: it does not offer the spelling `::dep::Class`
-  for a name that has a qualifier already;
+  (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
+  namespace, with a reflection and without: the engine does not offer the
+  spelling `::dep::Class` for a name that has a qualifier already;
 - a reflection of a function or a variable with C language linkage that two
   namespaces declare is undecided, whether the image is right or wrong: the
   front end has one reflection for both declarations, g++ 16.1 one for each. The
   engine and the ladders publish no image that moves the declaration that has
-  it. The ordinary mode publishes it and names the file as not verified. With
-  declarations in one namespace, as those of a system function, it is decided;
+  it. The ordinary mode publishes it, also when it is wrong, and names the file
+  as not verified. With declarations in one namespace, as those of a system
+  function, it is decided;
+- a reflection of a name that a using-declaration introduces is rejected by the
+  front end, and the run ends. That is right where the using-declarator is not
+  reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
+  loss where only an inline namespace is between (`using v1::cv;`);
 - a reflection substituted into an alias template, a constraint or a partial
   specialisation has no account of the substitution, which the front end gives
   for a value. Such a file is accepted by its outcome: every mode publishes the
