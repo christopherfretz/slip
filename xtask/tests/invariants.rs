@@ -12,6 +12,9 @@
 #![allow(clippy::many_single_char_names)]
 
 mod common;
+#[path = "../../crates/slip_kiln/tests/common/work_root.rs"]
+#[allow(dead_code)]
+mod work_root;
 
 use common::Fixture;
 use slip_exec::store::{Access, Store};
@@ -554,17 +557,35 @@ fn store_with_lock(f: &Fixture, rel: &str) -> (PathBuf, std::fs::File) {
 }
 
 /// Whether `dir`'s lock is free within a few seconds. A file closed here
-/// can stay locked for a moment: a child another test spawns holds a copy
-/// of every descriptor between its fork and its exec.
+/// without unlocking can stay locked for a moment: a child another test spawns
+/// holds a copy of every descriptor between its fork and its exec.
 fn unlocked_soon(dir: &Path) -> bool {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while slip_run::in_use(dir) == Ok(true) {
+    loop {
+        match slip_run::in_use(dir) {
+            Ok(false) => return true,
+            Ok(true) if std::time::Instant::now() <= end => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Removes `dir` under `under`, retrying within the same limit in case an
+/// external lock holder's descriptor lingered briefly across a fork.
+fn removed_soon(under: &Path, dir: &Path) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        slip_run::remove_tree(under, dir).unwrap();
+        if !dir.exists() {
+            return true;
+        }
         if std::time::Instant::now() > end {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    slip_run::in_use(dir) == Ok(false)
 }
 
 // §6.6, §9.1: `remove_tree` leaves a directory whose lock is held (a
@@ -583,8 +604,7 @@ fn s6_6_remove_tree_skips_a_locked_store() {
     assert!(live.join("migrate-store/VERSION").is_file(), "a held store is not removed");
     drop(lock);
     assert!(unlocked_soon(&live));
-    slip_run::remove_tree(&corpus, &live).unwrap();
-    assert!(!live.exists(), "a store whose lock is free is removed");
+    assert!(removed_soon(&corpus, &live), "a store whose lock is free is removed");
 
     let (stale, _unlocked) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-2");
     slip_run::remove_tree(&corpus, &stale).unwrap();
@@ -609,11 +629,8 @@ fn s6_6_a_created_dir_is_locked_until_its_creator_removes_it() {
     assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
     slip_run::remove_tree(&corpus, &dir).unwrap();
     assert!(!dir.exists(), "its creator removes it");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
-        assert!(std::time::Instant::now() < deadline, "its creator released the lock");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    assert!(other.try_lock().is_ok(), "its creator released the lock");
+    let _ = other.unlock();
 }
 
 /// The child process of `s6_6_the_lock_drops_when_its_holder_exits`: it
@@ -656,8 +673,183 @@ fn s6_6_the_lock_drops_when_its_holder_exits() {
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     assert!(unlocked_soon(&dir), "its lock went with it");
-    slip_run::remove_tree(&corpus, &dir).unwrap();
-    assert!(!dir.exists());
+    assert!(removed_soon(&corpus, &dir), "its directory goes once unlocked");
+}
+
+// §6.6: `in_use` must explicitly unlock its probe file before closing it so
+// that a child forked concurrently by another thread cannot hold the
+// duplicated descriptor before exec and make the next read see a free lock
+// as held.
+#[test]
+fn s6_6_in_use_reads_free_lock_under_concurrent_forks() {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let f = Fixture::empty("inv-lock-forks");
+    let (dir, _unlocked) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-5");
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut spawners = Vec::with_capacity(4);
+    for _ in 0..4 {
+        let stop = Arc::clone(&stop);
+        spawners.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = Command::new("true").status();
+            }
+        }));
+    }
+    let mut held = 0u64;
+    for _ in 0..20_000 {
+        if slip_run::in_use(&dir).unwrap() {
+            held += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for h in spawners {
+        h.join().unwrap();
+    }
+    assert_eq!(held, 0, "a free lock must not read as held across concurrent forks");
+}
+
+/// Runs `work` while four threads spawn `true` in a loop; returns its answer
+/// and the number of children spawned.
+fn under_forks<T>(work: impl FnOnce() -> T) -> (T, u64) {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let stop = Arc::new(AtomicBool::new(false));
+    let count = Arc::new(AtomicU64::new(0));
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (stop, count) = (Arc::clone(&stop), Arc::clone(&count));
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if Command::new("true").status().is_ok() {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        })
+        .collect();
+    let out = work();
+    stop.store(true, Ordering::Relaxed);
+    for t in threads {
+        t.join().unwrap();
+    }
+    (out, count.load(Ordering::Relaxed))
+}
+
+/// `remove_tree` unlocks its lock file explicitly before returning, so another
+/// open descriptor on the lock file acquires it on the first `try_lock` even
+/// while other threads fork concurrently.
+#[test]
+fn s6_6_remove_tree_releases_lock_before_returning_under_concurrent_forks() {
+    use std::fs::{self, File, TryLockError};
+    let f = Fixture::empty("inv-remove-forks");
+    f.write("corpus/migrate/.keep", "");
+    let corpus = f.path("corpus");
+    let (held, spawned) = under_forks(|| {
+        let mut held = 0u32;
+        for i in 0..400 {
+            let dir = corpus.join(format!("migrate/a-b-7-{i}"));
+            if i % 2 == 0 {
+                slip_run::create_locked_dir(&dir).unwrap();
+            } else {
+                fs::create_dir(&dir).unwrap();
+                fs::write(dir.join(slip_run::LOCK_FILE), "").unwrap();
+            }
+            let other = File::open(dir.join(slip_run::LOCK_FILE)).unwrap();
+            slip_run::remove_tree(&corpus, &dir).unwrap();
+            assert!(!dir.exists());
+            held += u32::from(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        }
+        held
+    });
+    assert!(spawned > 0);
+    assert_eq!(held, 0, "remove_tree lock outlived its return");
+}
+
+/// `work_root::sweep_folding` unlocks explicitly before closing so `sweep`
+/// does not skip a free twin directory under concurrent forks.
+#[test]
+fn s6_6_work_root_sweep_after_folding_sweep_under_concurrent_forks() {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+    let f = Fixture::empty("inv-work-root-sweeps");
+    let ordinary = f.path("ordinary");
+    let folding = f.path("folding");
+    let keep_ord = ordinary.join("keep");
+    let keep_fold = folding.join("keep");
+    fs::create_dir_all(&keep_ord).unwrap();
+    fs::create_dir_all(&keep_fold).unwrap();
+    let held = File::create(keep_ord.join(work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+    let stale = SystemTime::now() - Duration::from_mins(1);
+    let ended_ord = ordinary.join("ended");
+    let ended_fold = folding.join("ended");
+    let (missed, spawned) = under_forks(|| {
+        let mut missed = 0u32;
+        for _ in 0..400 {
+            fs::create_dir_all(&ended_ord).unwrap();
+            fs::create_dir_all(&ended_fold).unwrap();
+            File::create(ended_ord.join(work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+            File::open(&ended_fold).unwrap().set_modified(stale).unwrap();
+            let folded =
+                work_root::sweep_folding(&folding, &keep_fold, &ordinary, work_root::STALE);
+            assert_eq!(folded.len(), 1);
+            let swept = work_root::sweep(&ordinary, &keep_ord, work_root::STALE);
+            if swept.is_empty() {
+                missed += 1;
+                let _ = fs::remove_dir_all(&ended_ord);
+            }
+        }
+        missed
+    });
+    let _ = held.unlock();
+    assert!(spawned > 0);
+    assert_eq!(missed, 0, "work_root::sweep missed a free directory under concurrent forks");
+}
+
+/// `work_root::sweep` unlocks explicitly before closing so `sweep_folding`
+/// (called right after `work_root_or` in `folding_root_or`) removes the folding
+/// sibling when `sweep` leaves the ordinary twin behind for a recent kept failure.
+#[test]
+fn s6_6_work_root_folding_sweep_after_sweep_under_concurrent_forks() {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+    let f = Fixture::empty("inv-work-root-sweep-order");
+    let ordinary = f.path("ordinary");
+    let folding = f.path("folding");
+    let keep_ord = ordinary.join("keep");
+    let keep_fold = folding.join("keep");
+    let ended_ord = ordinary.join("ended");
+    let ended_fold = folding.join("ended");
+    fs::create_dir_all(&keep_ord).unwrap();
+    fs::create_dir_all(&keep_fold).unwrap();
+    fs::create_dir_all(&ended_ord).unwrap();
+    let held = File::create(keep_ord.join(work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+    let stale = SystemTime::now() - Duration::from_mins(1);
+    File::create(ended_ord.join(work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+    File::create(ended_ord.join(".kept-failure")).unwrap();
+    let (missed, spawned) = under_forks(|| {
+        let mut missed = 0u32;
+        for _ in 0..400 {
+            fs::create_dir_all(&ended_fold).unwrap();
+            File::open(&ended_fold).unwrap().set_modified(stale).unwrap();
+            let swept = work_root::sweep(&ordinary, &keep_ord, work_root::STALE);
+            assert!(swept.is_empty(), "a recent kept failure stays");
+            let folded =
+                work_root::sweep_folding(&folding, &keep_fold, &ordinary, work_root::STALE);
+            missed += u32::from(folded.is_empty());
+        }
+        missed
+    });
+    let _ = held.unlock();
+    assert!(spawned > 0);
+    assert_eq!(
+        missed, 0,
+        "work_root::sweep_folding missed a free twin after sweep under concurrent forks"
+    );
 }
 
 // ----------------------------------------------------- §9.1 compare_runs
