@@ -10,6 +10,7 @@
 //!
 //! - the walk gave it no determinate key ([`rows`] forms none itself, so it
 //!   changes nothing the walk decided);
+//! - it is a static local: these have no key;
 //! - it has no symbol, or the emission query cannot say so;
 //! - its name has a number that the front end gives in the order in which it
 //!   writes the names ([`AnonIds::take_order_dependent_ids`]): in this order
@@ -38,6 +39,7 @@ struct Missed {
     indeterminate: u64,
     unnamed: u64,
     numbered: u64,
+    static_local: u64,
     panicked: u64,
 }
 
@@ -50,7 +52,14 @@ pub(crate) fn rows(w: &Walk<'_>) -> (Vec<SymbolRow>, Vec<Counter>) {
     let mut missed = Missed::default();
     for d in ast.decls.ids() {
         let roles = roles(ast.decls.get(d).kind());
-        if roles.is_empty() || w.entity(d) != d || !has_symbol(ast, d) {
+        if roles.is_empty() || w.entity(d) != d {
+            continue;
+        }
+        if ast.is_static_local(d) && !ast.is_block_scope_extern(d) {
+            missed.static_local += 1;
+            continue;
+        }
+        if !has_symbol(ast, d) {
             continue;
         }
         let key = match w.known_key(d) {
@@ -102,6 +111,7 @@ fn counters(rows: u64, missed: &Missed) -> Vec<Counter> {
         ("indeterminate", missed.indeterminate),
         ("unnamed", missed.unnamed),
         ("numbered", missed.numbered),
+        ("static_local", missed.static_local),
         ("panicked", missed.panicked),
     ]
     .into_iter()

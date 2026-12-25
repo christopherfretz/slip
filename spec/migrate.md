@@ -97,7 +97,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=36`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=38`, `41`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1282,6 +1282,49 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 (hi - lo)`), `u8 flags`, `u8 complete`. The writer reads no byte of the
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
+
+#### Kind 41 — `symbols` (`FACT_KIND_SYMBOLS`, WP-713)
+
+The only row of the blob that section 57 of a shard names (`model.md` §8);
+it is in no `facts` section. The front end's linkage names of the
+functions, variables and classes of one parse, by the keys of the digest
+walk of that parse.
+
+```
+Symbols   := rows: list<SymbolRow>          strictly ascending by (key, role, symbol)
+SymbolRow := key:    digest
+             role:   u8
+             symbol: bytes                  not empty
+```
+
+| role | |
+|---|---|
+| 0 | declaration: of a function that is no constructor or destructor, or of a variable |
+| 1, 2, 3 | the complete, the base and the deleting variant of a constructor or destructor (deleting: of a destructor only) |
+| 4 | the comdat that the variants share |
+| 5 | vtable of a class with virtual functions or virtual bases |
+| 6 | VTT of a class with virtual bases |
+| 7, 8 | `type_info` and its name, of a class |
+
+Another role is malformed. A symbol is a proposal for the name that the
+compiler writes at the command's clang level, and nothing corrects it: what
+is not in the compiler's text joins nothing there. A row does not say that
+the unit defines the entity, only that it can name it. An entity without a
+row has none for one of the reasons that the counters `digest.symbols.*`
+give:
+
+| counter | the entity has no row because |
+|---|---|
+| `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one |
+| `static_local` | a static local has no key |
+| `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
+| `unnamed` | the front end cannot write its name |
+| `panicked` | the front end stopped while it made the name |
+
+`rows` counts the rows. An entity that has no symbol (a template, a deleted
+or immediate function, an invalid declaration) is not counted. The absence
+of the section says that nothing is known of the symbols of the parse,
+never that none changed.
 
 #### Kind 36 — `macro_openings` (`FACT_KIND_MACRO_OPENINGS`, WP-426)
 

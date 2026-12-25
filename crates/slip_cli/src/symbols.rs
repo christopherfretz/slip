@@ -1,6 +1,6 @@
 //! The front end's symbols beside a shard (section 57 of `spec/model.md`
 //! §8, WP-713): the source's from a map job without a request, the image's
-//! from a verify job. Both are by the keys of the source.
+//! from a verify job.
 
 use slip_model::migrate::FactBlob;
 use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
@@ -13,8 +13,41 @@ pub(crate) fn publish(store: &Store, main: &[u8], rows: &[SymbolRow]) -> Result<
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
 }
 
-/// The rows of `shard`, `None` when its job recorded none.
-pub(crate) fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> {
+/// The rows of one unit's source and image, by the keys of the source.
+#[derive(Debug)]
+pub(crate) struct Sides {
+    pub source: Vec<SymbolRow>,
+    pub image: Vec<SymbolRow>,
+}
+
+/// The rows of `image`, a verify shard, and of `source`, the map shard with
+/// the content id `source_id`. `None` when a side has no rows or the two
+/// do not belong together: then nothing is known of the unit's symbols, and
+/// no name of it may be paired.
+///
+/// Rows join by key only when verify compared these two shards, so `source`
+/// is the shard that the verdict of `image` names. The survey's shard of
+/// the same source is another one: it walks under the rule `from` to `to`,
+/// for the facts of the fold, while verify maps the image from `to` back to
+/// `from` and compares it with a walk of the source under no rule. In the
+/// survey's rows a mover has its new key, and so has an entity that the
+/// destination already holds.
+pub(crate) fn sides(
+    store: &Store,
+    (source, source_id): (&Shard, Digest),
+    image: &Shard,
+) -> Result<Option<Sides>, String> {
+    let compared = image.verdict.as_ref().is_some_and(|v| v.pre == source_id);
+    if !compared || source.observer != image.observer {
+        return Ok(None);
+    }
+    let (Some(source), Some(image)) = (read(store, source)?, read(store, image)?) else {
+        return Ok(None);
+    };
+    Ok(Some(Sides { source, image }))
+}
+
+fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> {
     let Some(id) = &shard.symbols else {
         return Ok(None);
     };
