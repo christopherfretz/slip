@@ -158,7 +158,7 @@ fn refuses(
         let found: Vec<_> = found.map(|u| get_str(u, "name").unwrap()).collect();
         assert_eq!(found, Vec::from_iter(why.0), "{at}");
     }
-    assert_eq!(findings(&ran, options), BTreeSet::from_iter(why.1.iter().copied()), "{at}");
+    assert_eq!(findings(&ran, options), why.1.iter().copied().collect(), "{at}");
 }
 
 /// The findings of `m.cpp` in the first rejected image, by the names of the
