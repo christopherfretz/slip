@@ -813,10 +813,12 @@ fn wp730_an_owned_or_unreadable_unit_with_the_instantiation_stops_the_run() {
     }
 }
 
-/// A header that the build writes skips a group by its own macro. Its group
-/// is read as it is, as text of the build or as a read-only file.
+/// A header skips a group by its own macro. As a read-only file it does not
+/// stop the change. As a file that the build writes it does, in the judged
+/// modes: its macro counts as owned, and a skipped group that reads one
+/// refuses the reader, with a template or without.
 #[test]
-fn wp730_a_configuration_header_that_skips_a_group_does_not_stop_the_change() {
+fn wp730_known_cost_a_rebuilt_header_that_skips_a_group_stops_the_judged_modes() {
     let config = "#pragma once
 #define CHECKS 0
 #if CHECKS
@@ -847,7 +849,14 @@ extern int disabled;
     rebuilt.options = vec!["--rebuilt", "$SRC/gen"];
     let read_only = files("dep/cfg/cfg.h", "cfg/cfg.h");
     for standard in STANDARDS {
-        rebuilt.ran("config-rebuilt", standard, &[]).publishes(2);
+        for (mode, stop) in [(ENGINE, "base_verified"), (LADDERS, "reader_not_accepted")] {
+            let ran = rebuilt.ran_in("config-rebuilt", standard, mode);
+            ran.has_no_patch(stop);
+            let pending = get_field(&ran.summary, "carried_pending_by_cause").unwrap();
+            let cause = pending.get("unsupported ownership/skipped-group-reads-owned-macro");
+            assert_eq!(cause, Some(&Value::Int(1)), "{standard} {mode:?}");
+        }
+        rebuilt.ran_in("config-rebuilt", standard, &[]).publishes(2);
         read_only.ran("config-read-only", standard, &[]).publishes(2);
     }
 }
