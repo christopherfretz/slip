@@ -147,7 +147,7 @@ int main() { return legacy::call(legacy::A{}); }",
             stop: "base_verified",
             stays: &[
                 "finding: legacy::call",
-                "finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)",
+                "lookup_apart: legacy::A; lookup_apart: legacy::f(void *)",
             ],
             value: 9,
         },
