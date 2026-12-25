@@ -723,7 +723,7 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
         .replace("namespace legacy", "namespace acme")
         .replace("public Fn", "public ::legacy::Fn");
     let gcc = both_gcc();
-    let user = Stay { units: &["legacy::User"], why: "diagnostic", changes: &[] };
+    let user = Stay { units: &["legacy::User"], why: "refused_name", changes: &[] };
     for standard in STANDARDS {
         for (mode, stop) in [
             (FIRST, "budget_exhausted"),

@@ -225,15 +225,15 @@ inline int u{i}(Wide x) {{ return {from}; }}
     let main = "int k();
 int main() { return legacy::f3(1) + legacy::u3(legacy::Wide{4}) + k() == 9 ? 3 : 1; }\n";
     let mut files = with_main(&[WIDE, PUT, &left.concat()].concat(), main);
-    let uses: String = links.clone().map(|i| format!("#define D{i}() g{i}()\n")).collect();
-    let right: String =
-        links.skip(1).map(|i| format!("int g{i}() {{ return D{}(); }}\n", i - 1)).collect();
+    let uses: Vec<_> = links.clone().map(|i| format!("#define D{i}() g{i}()\n")).collect();
+    let right = links.skip(1).map(|i| format!("int g{i}() {{ return D{}(); }}\n", i - 1));
+    let right = right.collect::<Vec<_>>().concat();
     let other = format!(
         "#include \"only.h\"
 namespace legacy {{\nint spare() {{ return 2; }}\nint g0() {{ return K(); }}\n{right}}}
 int k() {{ return legacy::spare() + legacy::g3(); }}\n"
     );
-    files.extend([(ONLY_H, [ONLY, &uses].concat()), ("k.cpp", other)]);
+    files.extend([(ONLY_H, [ONLY, &uses.concat()].concat()), ("k.cpp", other)]);
     files
 }
 

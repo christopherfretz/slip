@@ -357,6 +357,37 @@ fn is_refused(run: &Run, tag: &str, kept: &[&[&str]], reason: &str, file: &[&str
     assert!(matches!(run.stop(), "base_verified" | "refusal_free"), "{tag}: {:?}", run.summary);
 }
 
+/// With the units `kept` staying, the image was still wrong: a reader refused
+/// it for a `reason`. The plan refuses to write the name at that place, and
+/// `last`, which it refers to, stays (WP-787). `movers` move. Without that the
+/// rest of the file would stay.
+fn one_more_stays(
+    run: &Run,
+    tag: &str,
+    kept: &[&[&str]],
+    reason: &str,
+    (last, movers): (&str, usize),
+) {
+    let all = stays(&run.summary);
+    let Some(((units, "refused_name", mains), first)) = all.split_last() else {
+        panic!("{tag}: {all:?}")
+    };
+    assert_eq!(first.iter().map(|s| &s.0[..]).collect::<Vec<_>>(), kept, "{tag}");
+    assert_eq!((&units[..], &mains[..]), (&[last][..], &["m.cpp"][..]), "{tag}");
+    assert_eq!(run.side("movers").len(), movers, "{tag}");
+    // The rejection of the image in which only `kept` stays.
+    let last = rows(control(&run.summary), "stays").last().unwrap();
+    assert!(rows(last, "files").is_empty(), "{tag}: {last:?}");
+    let [reader] = rows(last.get("unpublished").unwrap(), "readers") else {
+        panic!("{tag}: {last:?}")
+    };
+    assert!(get_str(reader, "main").unwrap().ends_with("/m.cpp"), "{tag}: {reader:?}");
+    let mut reasons = rows(reader, "rows").iter().map(|r| get_str(r, "reason").unwrap());
+    assert!(reasons.any(|r| r == reason), "{tag}: {reader:?}");
+    let stop = if movers == 0 { "base_verified" } else { "refusal_free" };
+    assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+}
+
 /// A read-only header whose macro names `B`, and a `B` of the destination.
 fn header(more: &str, macro_text: &str, size: u32) -> String {
     format!(
@@ -402,8 +433,9 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none: that image is refused, and then the whole file stays. The
-/// program returns 5, and the wrong image of the first two returns 9.
+/// function or none: that image is refused. In the first two the function that
+/// the macro names stays then. In the third no plan names it, and the whole
+/// file stays. The program returns 5, and the wrong image of the first two 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
@@ -442,7 +474,11 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            let kept: &[&[&str]] = &[&["legacy::f()"]];
+            match file {
+                [one] => one_more_stays(&run, name, kept, reason, (one, 0)),
+                _ => is_refused(&run, name, kept, reason, file),
+            }
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
@@ -650,11 +686,14 @@ namespace acme { namespace ext { inline int z() { return 9; } } }
 ";
 const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 
-/// The rejection names no moving unit, only a place in one. That unit stays,
-/// and what is beside it moves. The next program is the same one, with a macro
-/// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9. In
-/// the last two programs `g` moves with that overload, and the value stays 9.
+/// The rejection names no moving unit, only a place in one, and the plan
+/// refuses no name there. That unit stays, and what is beside it moves. The
+/// next program is the same one, with a macro of the read-only header in that
+/// unit. It calls the overload that moves, and with the unit staying it would
+/// call the other one: 5 instead of 9. That image is refused. The plan refuses
+/// the name in the macro in the first two programs, so that overload stays too
+/// and the rest moves (WP-787). In the third the whole file stays. In the last
+/// two `g` moves with that overload, and the value stays 9.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
@@ -749,7 +788,14 @@ int main() { return legacy::g(); }\n";
             let file = ["legacy::pick(int)", "legacy::unrelated()"];
             let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
             let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
-            is_refused(&wrong, name, &steps, "finding", &file);
+            if name == "opening" {
+                is_refused(&wrong, name, &steps, "finding", &file);
+                continue;
+            }
+            one_more_stays(&wrong, name, &steps, "finding", ("legacy::pick(int)", 1));
+            let moved = "+namespace acme { int unrelated() { return 0; } }";
+            assert!(wrong.patch.lines().any(|l| l == moved), "{name}: {}", wrong.patch);
+            gcc_agrees(standard, &wrong);
         }
     }
 }
@@ -779,7 +825,7 @@ int g() { return legacy::f(); }
         assert_eq!(right.code, 2);
         assert_eq!(
             stays(&right.summary),
-            [(vec![f], "split", vec!["m.cpp"]), (vec![go], "diagnostic", vec!["m.cpp"])]
+            [(vec![f], "split", vec!["m.cpp"]), (vec![go], "refused_name", vec!["m.cpp"])]
         );
         let judgments =
             rows(control(&right.summary), "stays").iter().map(|s| get_u64(s, "judgments"));
@@ -787,7 +833,7 @@ int g() { return legacy::f(); }
         assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
         let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
         assert_eq!(wrong.code, 7);
-        is_refused(&wrong, "two", &[&[f], &[go]], "finding", &["legacy::pick(int)"]);
+        one_more_stays(&wrong, "two", &[&[f], &[go]], "finding", ("legacy::pick(int)", 1));
     }
 }
 
