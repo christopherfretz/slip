@@ -1,6 +1,6 @@
 //! The front end's symbols (`slip_model::migrate::symbols`, WP-713): the
-//! linkage names under which the compiler can write the functions and the
-//! variables of the translation unit, by the keys of the walk.
+//! linkage names under which the compiler can write the functions, the
+//! variables and the classes of the translation unit, by the keys of the walk.
 //!
 //! The names are `kiln_abi`'s, in the forms its code generator uses, at the
 //! command's clang level. Nothing here corrects one: a name the compiler
@@ -18,11 +18,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit};
+use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol};
 use slip_kiln::kiln::abi::mangle::{
-    AnonIds, Structor, mangle_decl, mangle_structor, mangle_structor_comdat,
+    AnonIds, Structor, mangle_class_special, mangle_decl, mangle_structor, mangle_structor_comdat,
 };
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_model::Counter;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
@@ -65,6 +65,9 @@ pub(crate) fn rows(w: &Walk<'_>) -> (Vec<SymbolRow>, Vec<Counter>) {
             }
         };
         for &role in roles {
+            if !has_role(ast, d, role) {
+                continue;
+            }
             let made = catch_unwind(AssertUnwindSafe(|| name(ast, &mut names, d, role)));
             match made {
                 Err(_) => {
@@ -120,12 +123,31 @@ fn roles(kind: DeclKind) -> &'static [SymbolRole] {
         DeclKind::CXXDestructor => {
             &[R::CompleteStructor, R::BaseStructor, R::DeletingStructor, R::StructorComdat]
         }
+        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+            &[R::Vtable, R::Vtt, R::TypeInfo, R::TypeInfoName]
+        }
         _ => &[],
     }
 }
 
-/// Whether the function or variable `d` can have a symbol. The emission
-/// query answers for a function. For a variable, one that is not templated,
+/// Whether the entity `d`, which has a symbol, has the one of `role`: a
+/// class without virtual functions or bases has no vtable, and one without
+/// virtual bases no VTT. Where they are defined does not matter: a unit
+/// that only uses the class names them too.
+fn has_role(ast: &Ast, d: DeclId, role: SymbolRole) -> bool {
+    let holds = |what: fn(DefinitionBits) -> bool| {
+        ast.definition(d).and_then(|c| ast.decls.record(c)).is_some_and(|r| what(r.defn))
+    };
+    match role {
+        SymbolRole::Vtable => holds(DefinitionBits::is_dynamic),
+        SymbolRole::Vtt => holds(|b| b.contains(DefinitionBits::HAS_VIRTUAL_BASES)),
+        _ => true,
+    }
+}
+
+/// Whether the entity `d` can have a symbol. The emission query answers for
+/// a function, and for a class whether it is one of the program: that it is
+/// not dynamic leaves its `type_info`. For a variable, one that is not templated,
 /// not automatic and formed without an error can.
 fn has_symbol(ast: &Ast, d: DeclId) -> bool {
     if failed_substitution(ast, d) != FailedSubst::No {
@@ -135,6 +157,14 @@ fn has_symbol(ast: &Ast, d: DeclId) -> bool {
     if ast.decls.function(d).is_some() {
         let emission = ast.fn_emission(d, options);
         return !matches!(emission, Emission::NoSymbol(_) | Emission::Unknown(_));
+    }
+    if ast.decls.record(d).is_some() {
+        let emission = ast.vtable_emission(d, options);
+        return match emission {
+            Emission::NoSymbol(why) => why == NoSymbol::NotDynamic,
+            Emission::Unknown(_) => false,
+            _ => true,
+        };
     }
     !ast.redecls_of(d).any(|r| {
         let r = ast.decls.get(r);
@@ -153,5 +183,9 @@ fn name(ast: &Ast, names: &mut AnonIds, d: DeclId, role: SymbolRole) -> String {
         SymbolRole::BaseStructor => mangle_structor(ast, names, d, Structor::Base),
         SymbolRole::DeletingStructor => mangle_structor(ast, names, d, Structor::Deleting),
         SymbolRole::StructorComdat => mangle_structor_comdat(ast, names, d),
+        SymbolRole::Vtable => mangle_class_special(ast, names, "_ZTV", d),
+        SymbolRole::Vtt => mangle_class_special(ast, names, "_ZTT", d),
+        SymbolRole::TypeInfo => mangle_class_special(ast, names, "_ZTI", d),
+        SymbolRole::TypeInfoName => mangle_class_special(ast, names, "_ZTS", d),
     }
 }

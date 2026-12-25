@@ -192,6 +192,7 @@ pub(crate) fn map_script_job(
         false,
         Some(&mut state.loaded),
         base_img.as_ref().map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
+        None,
     )
 }
 
@@ -482,6 +483,7 @@ impl Task for MapTask {
             base_img
                 .as_ref()
                 .map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
+            (transform.is_none() && files.is_none()).then_some(store),
         )
     }
 }
@@ -576,7 +578,7 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None)
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None, None)
 }
 
 /// Kiln recording options for plain / judge / transform map passes (WP-482).
@@ -698,6 +700,7 @@ fn map_shard_with_reach_net(
     reach_net: bool,
     mut script: Option<&mut transform::LoadedScript<'_>>,
     base_image: Option<(Digest, Digest, &Overlay, &Store)>,
+    symbols: Option<&Store>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -712,7 +715,7 @@ fn map_shard_with_reach_net(
         reach_net,
         tokens: &[],
         owned_lists: false,
-        symbols: true,
+        symbols: symbols.is_some(),
     };
     let identity = |path: &[u8]| path.to_vec();
     let parse = map_parse_options(
@@ -841,6 +844,10 @@ fn map_shard_with_reach_net(
             )?;
             shard.counters.extend(owned_counters);
             shard.owned_lists = Some(section);
+        }
+        if let Some(store) = symbols {
+            shard.symbols =
+                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
@@ -1567,6 +1574,7 @@ fn map_shard_migrate_plan(
         plain.round = crate::migrate_run::pre_lane(round);
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        plain.symbols = Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {
             units: output
@@ -2302,7 +2310,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
+                .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -2367,7 +2376,8 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
+                .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard

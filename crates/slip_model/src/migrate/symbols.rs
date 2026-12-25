@@ -7,7 +7,7 @@ use super::{Decoder, Digest, Encoder, Error, FactRow, malformed};
 pub const FACT_KIND_SYMBOLS: u64 = 41;
 
 /// Which symbol of an entity a row names. The set is closed: what has no
-/// role here (a guard, a vtable, a thunk) has no row.
+/// role here (a guard, a construction vtable, a thunk) has no row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SymbolRole {
     /// Of a function that is no constructor or destructor, or of a variable.
@@ -17,15 +17,24 @@ pub enum SymbolRole {
     DeletingStructor = 3,
     /// The comdat that the variants of a constructor or destructor share.
     StructorComdat = 4,
+    /// The four of a class.
+    Vtable = 5,
+    Vtt = 6,
+    TypeInfo = 7,
+    TypeInfoName = 8,
 }
 
 impl SymbolRole {
-    pub const ALL: [SymbolRole; 5] = [
+    pub const ALL: [SymbolRole; 9] = [
         SymbolRole::Declaration,
         SymbolRole::CompleteStructor,
         SymbolRole::BaseStructor,
         SymbolRole::DeletingStructor,
         SymbolRole::StructorComdat,
+        SymbolRole::Vtable,
+        SymbolRole::Vtt,
+        SymbolRole::TypeInfo,
+        SymbolRole::TypeInfoName,
     ];
 
     pub fn name(self) -> &'static str {
@@ -35,6 +44,10 @@ impl SymbolRole {
             SymbolRole::BaseStructor => "base_structor",
             SymbolRole::DeletingStructor => "deleting_structor",
             SymbolRole::StructorComdat => "structor_comdat",
+            SymbolRole::Vtable => "vtable",
+            SymbolRole::Vtt => "vtt",
+            SymbolRole::TypeInfo => "type_info",
+            SymbolRole::TypeInfoName => "type_info_name",
         }
     }
 }

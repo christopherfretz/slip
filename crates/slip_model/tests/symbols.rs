@@ -30,7 +30,7 @@ fn rows_round_trip_in_a_fact_blob() {
 }
 
 #[test]
-fn a_role_is_one_of_five() {
+fn a_role_is_one_of_nine() {
     let bytes = |role: u8| {
         let mut b = vec![1];
         b.extend([7; 32]);
@@ -41,7 +41,7 @@ fn a_role_is_one_of_five() {
         let at = u8::try_from(i).unwrap();
         assert_eq!(SymbolRow::read(&bytes(at)).unwrap(), [row(7, role, b"f")], "{}", role.name());
     }
-    assert!(SymbolRow::read(&bytes(5)).is_err());
+    assert!(SymbolRow::read(&bytes(9)).is_err());
 }
 
 #[test]
