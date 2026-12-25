@@ -393,3 +393,65 @@ template <class T> struct S { friend struct Flag<(sizeof(T{} < 1) > 0)>; static 
         }
     }
 }
+
+/// An operator or a function that arrives names `&other::Reg<char>::r`, whose
+/// initializer changes a counter. Both images instantiate that variable, with
+/// equal units; the substitution or the call only does it earlier, so it is
+/// initialized first. The order is unspecified ([basic.start.dynamic]/1) and
+/// verify does not compare it (`spec/verify.md`, "The order of start-up"): a
+/// function template (`function`), an assertion with such a candidate
+/// (`assertion`) and one with such an operand (`operand`) are published.
+/// clang++ 19 and g++ 13 give the same values, at C++17 and C++23.
+#[test]
+fn wp782_known_limit_an_operand_can_change_the_order_of_start_up() {
+    let other = "namespace other {
+inline int count = 0;
+template <class T> struct Reg { static int r; };
+template <class T> int Reg<T>::r = (count = count * 2 + (int)sizeof(T));
+template <class T> struct Ch { using c = char; };
+struct W {}; constexpr bool operator<(W, long) { return true; }
+}\n";
+    let own = "struct K { int k = 0; }; constexpr bool operator<(K a, K b) { return a.k < b.k; }\n";
+    let candidate =
+        "template <class T, bool = (&other::Reg<typename other::Ch<T>::c>::r != nullptr)>
+constexpr bool operator<(T, long) { return true; }\n";
+    let operand = "template <class T> constexpr auto make(int, T) { return (char)(&other::Reg<char>::r != nullptr); }\n";
+    for (name, arriving, template, zero) in [
+        (
+            "function",
+            candidate,
+            "template <class T> constexpr int f() { return T{} < 1 ? 0 : 1; }\n",
+            "acme::f<other::W>()",
+        ),
+        (
+            "assertion",
+            candidate,
+            "template <class T> struct S { static_assert(T{} < 1); static constexpr int v = 0; };\n",
+            "acme::S<other::W>::v",
+        ),
+        (
+            "operand",
+            operand,
+            "template <class A, unsigned long N> struct Arr { static constexpr bool ok = N == 1; };
+template <class T> constexpr char make(T, long) { return 1; }
+template <class T> struct S {
+  static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok); static constexpr int v = 0;
+};\n",
+            "acme::S<int>::v",
+        ),
+    ] {
+        let body = format!(
+            "int z = {zero}; int *a = &other::Reg<int>::r, *b = &other::Reg<char>::r;
+return z + other::count + K().k + (a == b);"
+        );
+        let program = arrives(&format!("{own}{arriving}"), other, template, &body);
+        for standard in ENDS {
+            for mode in MODES {
+                let ran = program.ran_in(&format!("start-{name}"), standard, mode);
+                let values = (&ran.before[..], ran.after.as_deref());
+                let case = format!("{name} {standard} {mode:?}");
+                assert_eq!(values, (&[9, 9][..], Some(&[6, 6][..])), "{case}");
+            }
+        }
+    }
+}

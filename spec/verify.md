@@ -2787,6 +2787,9 @@ that is written only inside one is in the operand unit alone: in
 arrives can be selected and have the same size. The assertion then still
 holds. If `make` has an effect, that is in what the call instantiates, which
 has units of its own: one that only the post-image has, or one that differs.
+The order of start-up is not covered: when the call names a variable that both
+images instantiate, its unit is equal and only its place in that order changes
+(§8, "The order of start-up").
 An accepted pair of assertions is recorded under `k'`; the class is recorded
 only if it differs in more than its list. Without an instantiation the site of
 the assertion has no row, and the closed world decides (§9.3).
@@ -6038,7 +6041,13 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   compiler of the compilation database.
 - **The order of start-up** (WP-631). An earlier instantiation can also change
   the order in which instantiated variables are initialized; §4 step 1b does
-  not look at that, and such an image can be accepted (WP-631).
+  not look at that, and such an image can be accepted (WP-631). The same holds
+  for a candidate that a template gains, in the closed world: its substitution,
+  or the call that selects it, can instantiate a variable earlier than the code
+  that did so before, and both images have equal units. So it is for a function
+  template (WP-730), for the condition of a `static_assert` and for an operand
+  that only its operand unit holds (WP-782). The order is unspecified
+  ([basic.start.dynamic]/1), so neither image is wrong.
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of
