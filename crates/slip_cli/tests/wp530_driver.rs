@@ -375,9 +375,11 @@ int h() { return legacy::g(); }
         let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
         assert_eq!(built::judged_texts(&root, judged(&summary), sites), texts, "{summary:?}");
 
-        // `n.cpp` has no part in the rejection, and its step is made again.
-        let first = [(0, 1), (1, 3), (1, 3), (0, 4), (0, 4)];
-        let more = [(0, 1), (2, 3), (2, 3), (0, 4), (1, 5), (1, 5)];
+        // `n.cpp` has no part in the rejection, and its step is made again. The
+        // fourth judgment is the trial of the original texts, the last of the
+        // first search. It is refused too, so the steps stay the same.
+        let first = [(0, 1), (1, 3), (1, 4), (0, 5), (0, 5)];
+        let more = [(0, 1), (2, 3), (2, 4), (0, 5), (1, 6), (1, 6)];
         let ends = [
             (&files, "base_verified", &[][..], &first[..]),
             (&with_apart, "refusal_free", &["accepted"], &more),
@@ -389,7 +391,8 @@ int h() { return legacy::g(); }
             assert_eq!(audits, after(searches));
             let [stay] = rows(judged(&summary), "stays") else { panic!("{summary:?}") };
             // The first search's: those of the second one are in the control.
-            assert_eq!(stay.get("judgments").unwrap().as_u64(), Some(3));
+            assert_eq!(stay.get("judgments").unwrap().as_u64(), Some(4));
+            assert_eq!(stay.get("original_text_judgments").unwrap().as_u64(), Some(1));
             let units = rows(stay, "units").iter();
             let mut held: Vec<_> = units.map(|u| [field(u, "name"), field(u, "reason")]).collect();
             held.sort_unstable();
