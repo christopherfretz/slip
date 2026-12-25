@@ -57,3 +57,61 @@ fn zz_the_three_modes_can_agree_beside_a_refused_opening() {
         assert_eq!(get_u64(census, "movers"), Some(7), "{mode:?}");
     }
 }
+
+/// Red for `0f.h`. Another reader has a header that declares `pick` too. The
+/// lost reaches have one row for each function and type, that of the first
+/// file by name, so `Frag` stays alone only if `a.h` comes first. With `0f.h`
+/// all that `m.cpp` reads stays, `Kind` too.
+#[test]
+fn zz_the_name_of_a_header_of_another_reader_changes_nothing() {
+    let gcc = gcc("a function that stays and is declared in two headers");
+    let frag = "#pragma once\nnamespace legacy {\nstruct Frag { int a = 1; };\n}\n";
+    let again = "#pragma once\n#include \"frag.h\"\nnamespace legacy {\n\
+                 int pick(const Frag &);\nstruct Zed { int z = 0; };\n}\n";
+    let main = "#include \"a.h\"\nnamespace other {\ninline int pick(...) { return 1; }\n\
+                template <class T> int ask(const T &t) { return pick(t); }\n}\n\n\
+                int main() { return other::ask(legacy::Frag{}); }\n";
+    for name in ["z.h", "0f.h"] {
+        let pick = "inline int pick(const Frag &) { return 3; }\n";
+        let mut files = header(&[FN, pick].concat(), true);
+        files[0].1 = files[0].1.replace(KIND, &[KIND, "#include \"frag.h\"\n"].concat());
+        let other = format!("#include \"{name}\"\nint g() {{ return legacy::Zed{{}}.z; }}\n");
+        files.extend([("frag.h", frag.into()), (name, again.into()), ("m.cpp", main.into())]);
+        files.push(("n.cpp", other));
+        for standard in STANDARDS {
+            let ran = run("zz-name", &files, standard, ENGINE, gcc.as_slice());
+            let last = Some((vec!["legacy::Frag"], "adl_reach_lost", vec!["m.cpp"]));
+            assert_eq!(stays(&ran.summary).pop(), last, "{name} {standard}");
+        }
+    }
+}
+
+/// Green, and the only test that `out_of_reach` asks for the function's file:
+/// `m.cpp` is refuted, and does not read `b.h`. So `Pal` moves, though the
+/// function that is found through it stays in `b.h`.
+#[test]
+fn zz_a_type_of_a_file_that_the_rejected_reader_does_not_read_moves() {
+    let gcc = gcc("two functions that stay, each for its own reader");
+    let type_of = |name: &str| {
+        format!("#pragma once\nnamespace legacy {{\nstruct {name} {{ int a = 1; }};\n}}\n")
+    };
+    let cut = |name: &str, own: &str| {
+        let function = format!("inline int pick(const {name} &) {{ return 3; }}\n");
+        let text = header(&[FN, &function].concat(), true)[0].1.clone();
+        text.replace(KIND, &format!("{KIND}#include \"{own}\"\n"))
+    };
+    let main = "#include \"a.h\"\nnamespace other {\ninline int pick(...) { return 1; }\n\
+                template <class T> int ask(const T &t) { return pick(t); }\n}\n\
+                int main() { return other::ask(legacy::Frag{}); }\n";
+    let mut files = header(FN, true);
+    files[0].1 = cut("Frag", "frag.h");
+    files.push(("b.h", cut("Pal", "pal.h")));
+    files.extend([("frag.h", type_of("Frag")), ("pal.h", type_of("Pal"))]);
+    files.push(("m.cpp", main.into()));
+    files.push(("n.cpp", "#include \"b.h\"\nint g() { return legacy::Pal{}.a; }\n".into()));
+    for standard in STANDARDS {
+        let ran = run("zz-file", &files, standard, ENGINE, gcc.as_slice());
+        let kept = [(vec!["legacy::Frag"], "adl_reach_lost", vec!["m.cpp"])];
+        assert_eq!(stays(&ran.summary), kept, "{standard}");
+    }
+}
