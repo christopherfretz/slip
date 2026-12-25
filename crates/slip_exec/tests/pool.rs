@@ -1051,6 +1051,7 @@ fn s6_cap_alone_fails() {
     check_run(&s, &r.store, &obs, 1);
     let rs = records_of(&s.run, &obs[0]);
     assert_eq!(rs.iter().map(|j| (j.attempt, j.end)).collect::<Vec<_>>(), [(1, End::KilledMemory)]);
+    assert_eq!(s.lost_workers, [obs[0].id], "a reader killed for memory on its last attempt is lost");
     assert_eq!(rs[0].peak_rss, 200 * MIB);
     let shard = shard_of(&r.store, &obs[0]);
     assert_eq!(shard.outcome.status, Status::Failed);
@@ -1083,6 +1084,7 @@ fn s6_cap_retry_alone() {
             rs.iter().map(|j| (j.attempt, j.end)).collect::<Vec<_>>(),
             [(1, End::KilledMemory), (2, End::KilledMemory)]
         );
+        assert!(s.lost_workers.contains(&o.id), "a reader capped twice is lost");
         let retry = &rs[1];
         let is_retry = |j: &slip_model::Job| j.observer == o.id && j.attempt == 2;
         for other in s.run.jobs.iter().filter(|j| !is_retry(j)) {
