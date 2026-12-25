@@ -1,23 +1,19 @@
-//! A dependent call, resolved by argument-dependent lookup where its
-//! template is instantiated, that chooses another function or none in the
-//! image. The call stays, and its function or its argument's type moves.
+//! With `--site-ladders` a dependent call, resolved by argument-dependent
+//! lookup where its template is instantiated, can choose another function or
+//! none: the call stays, and its function or its argument's type moves. The
+//! template as written compares equal. A `derived_changed` row on an
+//! instantiated entity says that it changed, and the publication gate rejects
+//! the image (WP-609).
 //!
 //! These are the wrong images of WP-620's measurement. All but one hold no
-//! `using enum`; that one has a twin without it, which is as wrong. Verify
-//! refuses each image for a `derived_changed` row on an instantiated entity.
-//! With `--site-ladders` no reader with such a row is accepted, so nothing is
-//! published (WP-571).
-//!
-//! KNOWN WRONG, not a wanted result: the ordinary run publishes the two images
-//! in which the argument's type moves. Its publication gate does not count the
-//! row. The owner is WP-609. When its gate counts the row, that expectation
-//! changes.
+//! `using enum`; that one has a twin without it.
 
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
+use super::wp636_stays::causes;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -268,7 +264,7 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
 /// Two migrations of all programs, a file each, at each standard: with ladders
 /// and without.
 #[test]
-fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
+fn a_staying_call_that_finds_another_function_is_refused() {
     let programs = programs();
     let mut main = "extern \"C\" int printf(const char *, ...);\n".to_owned();
     let (mut calls, mut policy, mut destination) = (String::new(), String::new(), String::new());
@@ -294,35 +290,30 @@ fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
     let all = |value: i32| -> Vec<String> {
         programs.iter().map(|(name, ..)| format!("{name} {value}")).collect()
     };
-    let mut names: Vec<_> = programs.iter().map(|(name, ..)| format!("{name}.cpp")).collect();
-    names.sort();
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("lost-calls-{standard}"));
         let options = ["--site-ladders"];
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &options, standard);
         assert_eq!(printed(&root, standard, "pre", false), all(7), "{standard}");
-        assert_eq!(get_str(&summary, "stop_reason"), Some("reader_not_accepted"), "{standard}");
-        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{standard}");
-        let listed = get_field(&summary, "not_accepted").unwrap();
-        let readers = get_field(listed, "readers").and_then(Value::as_array).unwrap();
-        let mut refused = Vec::new();
-        for reader in readers {
-            let reason = get_field(reader, "reason").unwrap();
-            assert_eq!(get_str(reason, "kind"), Some("derived_changed"), "{standard}: {reader:?}");
-            let file = Path::new(get_str(reader, "main").unwrap()).file_name().unwrap();
-            refused.push(file.to_str().unwrap().to_owned());
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
+        // Not a run that proposed nothing: the gate rejected every image, or
+        // the judge pinned the function that the call lost.
+        let census = summary.get("stayer_census").unwrap();
+        let rows = census.get("rows").and_then(Value::as_array).unwrap();
+        let text = |row: &Value, key: &str| row.get(key).unwrap().as_str().unwrap().to_owned();
+        for (name, ..) in &programs {
+            let stopped = rows.iter().any(|row| {
+                text(row, "name").starts_with(&format!("legacy::{name}::"))
+                    && ["S6:pin", "S8:verify_rejected"].contains(&text(row, "rule").as_str())
+            });
+            assert!(stopped, "{standard}, {name}: {rows:?}");
         }
-        assert_eq!(refused, names, "{standard}");
 
+        // Without ladders the call moves with its template. Until WP-609 the
+        // programs with `DESTINATION` were published, and printed 50.
         let root = test_root(&format!("lost-calls-ordinary-{standard}"));
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
-        let known_wrong: Vec<_> = programs
-            .iter()
-            .map(|(name, outside, ..)| {
-                format!("{name} {}", if outside == DESTINATION { 50 } else { 7 })
-            })
-            .collect();
-        assert_eq!(printed(&root, standard, "post", true), known_wrong, "{standard}: {summary:?}");
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
 }
 
@@ -366,12 +357,18 @@ int g() { return legacy::add(legacy::T{0}); }
 /// expectations round. `by_clang` is the value of the image with Clang. With
 /// GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
+    wrong_value(&format!("start-up-{tag}"), dep, main, by_clang);
+}
+
+/// Every mode publishes an image whose program returns `by_clang`, or 50 with
+/// GCC, and the sources return 7.
+fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
-    let gcc = gcc(&format!("the order at start-up ({tag})"));
+    let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
         for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
-            let at = format!("start-up-{tag}-{standard}{}", mode.concat());
+            let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
             let options = [mode, &["--declared", &declared]].concat();
@@ -428,6 +425,72 @@ template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
 ";
     variable_order("template", variables, ["v<int>", "v<long>"]);
+}
+
+/// `touch` in the destination takes a `K<int>`. After the move the call finds
+/// it and rejects it, and has to instantiate `K<int>` to do so. The call
+/// itself selects the same function as before.
+#[test]
+fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value() {
+    let dep = "#pragma once
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int *b = &St<long>::v;
+int *a = &St<int>::v;
+int z = sizeof(K<int>);
+int main() { return n; }
+";
+    start_up_order("rejected-candidate", dep, main, 50);
+}
+
+/// `touch` as in the test above, but `K<int>` defines the friend `flag`. The
+/// image could evaluate `flag` where `pf` asks for that, and return 50. No code
+/// runs at the start. Every mode published that image until the record of the
+/// friends that an instantiation defines (WP-631). Now none publishes anything,
+/// and with the engine the class stays for it.
+#[test]
+fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
+    let dep = "#pragma once
+struct Tag {};
+constexpr int flag(Tag);
+template <class T> struct K { friend constexpr int flag(Tag) { return 1; } };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+inline int seven() { return 7; }
+inline int fifty() { return 50; }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int (*const pf)() = __builtin_constant_p(flag(Tag{})) ? fifty : seven;
+int z = sizeof(K<int>);
+int main() { return pf(); }
+";
+    for standard in ["c++20", "c++23"] {
+        // The engine is first, so that its own row fails if it publishes.
+        for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+            let at = format!("rejected-candidate-friend-{standard}{}", mode.concat());
+            let root = test_root(&at);
+            let extra = [("dep/dep.h", dep)];
+            let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!(patch.is_empty(), "{at}: {patch}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
+            assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
+            if mode == ["--judged-control"] {
+                let stay = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
+                assert_eq!(causes(&root, &summary), [stay], "{at}");
+            }
+        }
+    }
 }
 
 /// After the move, the call of `hit` has to look into `K<int>`, and that
@@ -497,4 +560,18 @@ int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
     attribute_order("section", ["long", template, main], 7);
+}
+
+/// KNOWN WRONG, not a wanted result (`spec/verify.md` section 8, names in
+/// strings the toolchain resolves). The assembler name of `wk` is the mangled
+/// name of `legacy::f`. The function moves, the string stays, and the linker
+/// leaves the weak symbol at zero instead of failing.
+#[test]
+fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return 7; } }
+extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
+int main() { return wk ? wk() : 50; }
+";
+    wrong_value("weak-assembler-name", "#pragma once\n", main, 50);
 }

@@ -1,2 +1,4 @@
+# `<order>`: the body of `L::m` is in no unit (WP-611).
+indeterminate <order>
 indeterminate f()
 indeterminate f()::<operands>

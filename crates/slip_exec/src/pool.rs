@@ -439,7 +439,7 @@ struct Coordinator<'a> {
     peak_rss_sum: u64,
 }
 
-/// The optional fields of protocol 6 (§5.2), the same for every job of a run:
+/// The optional fields of protocol 7 (§5.2), the same for every job of a run:
 /// what [`run_with`] puts in each [`Job`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobExtra {

@@ -1,0 +1,478 @@
+//! Multi-pass `--site-ladders` worker loss and retry invariance tests.
+//!
+//! 1. Losing a verify reader (by double crash or `--observer-timeout`) in any
+//!    comparison — pass 1, a later pass, the final `T(0)` gate, or a replay
+//!    recheck — must never silently publish a smaller patch as `refusal_free`.
+//!    It must either match the clean patch or stop with
+//!    `incomplete_verification`, name the missing reader in
+//!    `publication.missing`, and publish an empty patch.
+//! 2. Retrying a verify reader after an attempt-1 crash (after writing its
+//!    sidecars) must preserve `placement_missing == false`, `unexplained == 0`,
+//!    and an identical patch and summary in both `--site-ladders` and
+//!    `--judged-control`.
+//!
+//! Re-execs itself as the driver and the workers, as `wp477_worker_loss` does.
+#![forbid(unsafe_code)]
+
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+#[path = "../../../tests/common/scratch.rs"]
+mod scratch;
+
+use slip_cli::args::{self, Invocation};
+use slip_exec::worker::{FRAME_MAX, read_frame, write_frame};
+use slip_model::json::{self, Value};
+use slip_model::{End, Phase, RunRecord};
+use std::path::Path;
+use std::process::{ExitCode, Stdio};
+use std::{env, fs};
+
+const DEFS: &str = "namespace legacy { struct Arg { int v; }; template<class T> int f(T*, Arg* a = nullptr){ return a ? a->v : 5; } }
+namespace legacy { namespace { template<class T> int loc(T*, Arg* a = nullptr){ return a ? a->v : 5; } } }
+#define FUN ::legacy::f
+";
+const SHARED: &str = "static int use(){ auto a = FUN(legacy::h()); return FUN(legacy::k(a)); }
+static int more(){ int x = 0; return legacy::loc(&x); }
+";
+const HEAD: &str = "#include \"defs.h\"
+namespace legacy { inline int* h(){ return nullptr; } }
+namespace legacy { template<class T> int* k(T){ return nullptr; } }
+";
+
+const KEYED_MAIN: &str = "#include \"defs.h\"
+namespace legacy { inline int* h(){return nullptr;} }
+namespace legacy { inline int* k(int){return nullptr;} }
+namespace sub { namespace acme { struct Z; int k(Z); int k(Z, Z); }
+#include \"shared.h\"
+}
+namespace legacy { struct Arg {}; }
+int foo() { legacy::Arg a; return f(&a); }
+int main() { return 0; }
+";
+const KEYED_B: &str = "#include \"defs.h\"
+namespace legacy { inline int* h(){return nullptr;} }
+namespace legacy { inline int* k(int){return nullptr;} }
+namespace sub { namespace acme { int h(); int k(int); }
+#include \"shared.h\"
+}
+";
+const KEYED_DEFS: &str = "namespace legacy { struct Key { int v; }; template<class T> int f(T*, Key* k = nullptr){return k ? k->v : 2;} }\n";
+const KEYED_SHARED: &str = "#define FUN ::legacy::f
+static int use(){ auto a = FUN(legacy::h()); return FUN(legacy::k(a)); }\n";
+
+/// Runs the real `slip __worker` on attempt 1 so it executes the full verify
+/// job and writes its attempt-1 sidecars, forwards `Ready` to the coordinator,
+/// waits for the worker's `Done` frame, and then exits 1 without delivering
+/// `Done` — reproducing a post-sidecar reply loss that forces a retry.
+fn drop_first_verify_reply(args: &[std::ffi::OsString]) -> ExitCode {
+    let mut child = proc::program(env::current_exe().unwrap())
+        .args(args)
+        .env("LADDERS_LOSS_DRIVER", "1")
+        .env_remove("LADDERS_CRASH_ONCE_MARKER")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut child_out = child.stdout.take().unwrap();
+    let mut out = std::io::stdout().lock();
+    // Forward `Ready` so the coordinator dispatches the first `Job`.
+    if let Ok(Some(ready)) = read_frame(&mut child_out, FRAME_MAX) {
+        let _ = write_frame(&mut out, &ready);
+    }
+    // Wait for the real worker to finish the job (writing its sidecars) and
+    // emit `Done`, then swallow `Done` and exit non-zero so the coordinator
+    // marks attempt 1 `End::Crashed` and retries attempt 2.
+    let _ = read_frame(&mut child_out, FRAME_MAX);
+    drop(child_out);
+    let _ = child.wait();
+    ExitCode::FAILURE
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if env::var_os("LADDERS_LOSS_DRIVER").is_some() {
+        let lost = env::var("LADDERS_LOSE").unwrap_or_default();
+        let here = format!("verify-diagnostics-{lost}");
+        if !lost.is_empty() && args.iter().any(|a| a.to_string_lossy().ends_with(&here)) {
+            if env::var_os("LADDERS_SLOW").is_some() {
+                std::thread::sleep(std::time::Duration::from_mins(10));
+            }
+            return ExitCode::FAILURE;
+        }
+        if let Ok(marker) = env::var("LADDERS_CRASH_ONCE_MARKER")
+            && let Ok(Invocation::Worker(a)) = args::parse(&args)
+            && a.verify_diagnostics_dir.is_some()
+            && fs::OpenOptions::new().write(true).create_new(true).open(&marker).is_ok()
+        {
+            return drop_first_verify_reply(&args);
+        }
+        let code = slip_cli::run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
+        return slip_exec::signals::finish(code);
+    }
+
+    let cases: [(&str, fn()); 3] = [
+        ("later_pass_and_final_gate_worker_loss", test_later_pass_and_final_gate_worker_loss),
+        ("replay_recheck_worker_loss", test_replay_recheck_worker_loss),
+        (
+            "verify_retry_after_first_attempt_crash_preserves_summary",
+            test_verify_retry_after_first_attempt_crash_preserves_summary,
+        ),
+    ];
+
+    if args.iter().any(|a| a == "--list") {
+        for (name, _) in cases {
+            println!("{name}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "--ignored") {
+        return ExitCode::SUCCESS;
+    }
+    let filters: Vec<String> = args
+        .iter()
+        .filter_map(|a| a.to_str())
+        .filter(|a| !a.starts_with('-'))
+        .map(str::to_owned)
+        .collect();
+    for (name, func) in cases {
+        if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
+            continue;
+        }
+        func();
+        println!("test {name} ... ok");
+    }
+    ExitCode::SUCCESS
+}
+
+#[derive(Debug)]
+struct Got {
+    stop: String,
+    movers: u64,
+    stayers: u64,
+    unexplained: u64,
+    placement_missing: Option<bool>,
+    missing: Vec<String>,
+    last_round: u64,
+    replays: usize,
+    pass_states: Vec<String>,
+    patch: String,
+}
+
+fn parse_summary(summary_path: &Path, patch_path: &Path) -> Got {
+    let s = json::parse(&fs::read(summary_path).unwrap()).unwrap();
+    let last_round_obj = s.get("rounds").unwrap().as_array().unwrap().last().unwrap();
+    let gate = last_round_obj.get("publication").unwrap();
+    let missing =
+        gate.get("missing").unwrap().as_array().unwrap().iter().map(|v| format!("{v:?}")).collect();
+    let census = s.get("stayer_census").unwrap();
+    let placement_missing = last_round_obj
+        .get("site_ladders")
+        .and_then(|l| l.get("placement_missing"))
+        .and_then(Value::as_bool);
+    let replays = s.get("replays").and_then(Value::as_array).map_or(0, <[Value]>::len);
+    let pass_states = s
+        .get("passes")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| p.get("state").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    Got {
+        stop: s.get("stop_reason").unwrap().as_str().unwrap().to_owned(),
+        movers: census.get("movers").and_then(Value::as_u64).unwrap_or(0),
+        stayers: census.get("stayers").and_then(Value::as_u64).unwrap_or(0),
+        unexplained: census.get("unexplained").and_then(Value::as_u64).unwrap_or(0),
+        placement_missing,
+        missing,
+        last_round: gate.get("verify_round").unwrap().as_u64().unwrap(),
+        replays,
+        pass_states,
+        patch: fs::read_to_string(patch_path).unwrap(),
+    }
+}
+
+fn run_fixture(
+    tag: &str,
+    files: &[(&str, String)],
+    units: &[&str],
+    standard: &str,
+    extra_args: &[&str],
+    lose: Option<u64>,
+    slow: bool,
+) -> Got {
+    let root = scratch::Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let cc = oracle::oracle().as_command_word().display();
+    let dir = src.display();
+    let db: Vec<String> = units
+        .iter()
+        .map(|f| {
+            format!(
+                r#"{{"directory":"{dir}","file":"{dir}/{f}","arguments":["{cc}","-std={standard}","-I{dir}","-c","{dir}/{f}"]}}"#
+            )
+        })
+        .collect();
+    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+
+    let mut cmd = proc::program(env::current_exe().unwrap());
+    cmd.env("SLIP_HARNESS", "1").env("LADDERS_LOSS_DRIVER", "1");
+    if let Some(n) = lose {
+        cmd.env("LADDERS_LOSE", n.to_string());
+    }
+    cmd.args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    cmd.args(extra_args);
+    if slow {
+        cmd.env("LADDERS_SLOW", "1").args(["--observer-timeout", "20"]);
+    }
+    for (flag, name) in [
+        ("--policy", "src/policy"),
+        ("--db", "src/compile_commands.json"),
+        ("--owned", "src"),
+        ("--store", "store"),
+        ("--summary", "summary"),
+        ("--relative-to", "src"),
+        ("--vfs", "vfs"),
+        ("--patch", "patch"),
+    ] {
+        cmd.arg(flag).arg(root.join(name));
+    }
+    let output = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{tag}: {stderr}");
+    parse_summary(&root.join("summary"), &root.join("patch"))
+}
+
+fn test_later_pass_and_final_gate_worker_loss() {
+    let body = |acme: &str, main: &str| {
+        format!(
+            "{HEAD}namespace sub {{ namespace acme {{ {acme} }}\n#include \"shared.h\"\n}}\n{main}\n"
+        )
+    };
+    let files = [
+        ("defs.h", DEFS.to_owned()),
+        ("shared.h", SHARED.to_owned()),
+        (
+            "m.cpp",
+            body(
+                "struct Z; int k(Z); int k(Z, Z);",
+                "int other(); int main(){ return sub::use() * 10 + 1 + other(); }",
+            ),
+        ),
+        ("b.cpp", body("int h(); int k(int);", "int other(){ return 1 + sub::use(); }")),
+        ("policy", String::new()),
+    ];
+    let args = ["--site-ladders", "--judge-rounds", "10", "--passes", "3"];
+    let clean =
+        run_fixture("ladders-gate-clean", &files, &["m.cpp", "b.cpp"], "c++23", &args, None, false);
+    assert_eq!(clean.stop, "refusal_free", "{clean:?}");
+    assert_eq!(clean.movers, 4, "{clean:?}");
+    assert!(!clean.patch.is_empty());
+    let count = clean.last_round - (1_u64 << 63);
+    assert!(count >= 2, "expected multiple verify rounds including final gate: {clean:?}");
+
+    let mut incomplete_seen = 0usize;
+    for slow in [false, true] {
+        let range = if slow { count..=count } else { 0..=count };
+        for n in range {
+            let got = run_fixture(
+                &format!("ladders-gate-loss-{slow}-{n}"),
+                &files,
+                &["m.cpp", "b.cpp"],
+                "c++23",
+                &args,
+                Some(n),
+                slow,
+            );
+            if got.stop == "incomplete_verification" {
+                assert!(
+                    got.patch.is_empty(),
+                    "slow={slow} lost={n}/{count}: incomplete_verification must publish empty patch"
+                );
+                assert!(
+                    !got.missing.is_empty(),
+                    "slow={slow} lost={n}/{count}: publication.missing must name lost reader: {got:?}"
+                );
+                assert_eq!(
+                    got.movers, 0,
+                    "slow={slow} lost={n}/{count}: unpublished run must report 0 movers: {got:?}"
+                );
+                incomplete_seen += 1;
+            } else {
+                assert_eq!(
+                    got.patch, clean.patch,
+                    "slow={slow} lost={n}/{count}: lost reader silently changed patch: {got:?}"
+                );
+            }
+            if n == count {
+                assert_eq!(
+                    got.stop, "incomplete_verification",
+                    "final gate loss (slow={slow}) must stop with incomplete_verification: {got:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        incomplete_seen >= 2,
+        "expected pass-2 and final-gate losses to trigger incomplete_verification"
+    );
+}
+
+fn test_replay_recheck_worker_loss() {
+    let files = [
+        ("m.cpp", KEYED_MAIN.to_owned()),
+        ("b.cpp", KEYED_B.to_owned()),
+        ("defs.h", KEYED_DEFS.to_owned()),
+        ("shared.h", KEYED_SHARED.to_owned()),
+        ("policy", "stay legacy::Arg\n".to_owned()),
+    ];
+    let args =
+        ["--site-ladders", "--judge-rounds", "8", "--passes", "2", "--no-old-spelling-aliases"];
+    let clean = run_fixture(
+        "ladders-replay-clean",
+        &files,
+        &["m.cpp", "b.cpp"],
+        "c++17",
+        &args,
+        None,
+        false,
+    );
+    assert_eq!(clean.stop, "refusal_free", "{clean:?}");
+    assert_eq!(clean.pass_states, ["banked", "stepped_back"], "{clean:?}");
+    assert_eq!(clean.replays, 1, "clean run must exercise a replay recheck: {clean:?}");
+    assert!(!clean.patch.is_empty());
+
+    // The clean run's final verify round is the replay recheck itself.
+    let recheck_n = clean.last_round - (1_u64 << 63);
+    let lost = run_fixture(
+        "ladders-replay-loss",
+        &files,
+        &["m.cpp", "b.cpp"],
+        "c++17",
+        &args,
+        Some(recheck_n),
+        false,
+    );
+    assert_eq!(
+        lost.stop, "incomplete_verification",
+        "lost reader at replay recheck must stop with incomplete_verification: {lost:?}"
+    );
+    assert!(lost.patch.is_empty(), "replay recheck loss must publish nothing");
+    assert!(
+        !lost.missing.is_empty(),
+        "replay recheck loss must name missing reader in publication.missing: {lost:?}"
+    );
+    assert_eq!(lost.movers, 0, "replay recheck loss must report 0 movers: {lost:?}");
+    assert_eq!(lost.replays, 1, "loss must occur during the replay recheck: {lost:?}");
+}
+
+fn verify_run_had_crash_then_complete(store: &Path) -> bool {
+    let runs_dir = store.join("runs");
+    let Ok(entries) = fs::read_dir(&runs_dir) else { return false };
+    for entry in entries.flatten() {
+        let Ok(sub) = fs::read_dir(entry.path()) else { continue };
+        for file in sub.flatten() {
+            let Ok(bytes) = fs::read(file.path()) else { continue };
+            let Ok(run) = RunRecord::from_bytes(&bytes) else { continue };
+            if run.run.phase == Phase::Verify {
+                let had_crash = run.jobs.iter().any(|j| j.end == End::Crashed);
+                let had_done = run.jobs.iter().any(|j| j.end == End::Completed);
+                if had_crash && had_done {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn test_verify_retry_after_first_attempt_crash_preserves_summary() {
+    let header =
+        "namespace legacy {\nstruct A { int v = 1; };\ninline int f(A a) { return a.v + 2; }\n}\n";
+    let a_cpp = "#include \"h.h\"\nint main() { legacy::A a; return legacy::f(a); }\n";
+    let z_cpp = "#include \"h.h\"\nint other() { legacy::A a; return legacy::f(a); }\n";
+    let files = [
+        ("h.h", header.to_owned()),
+        ("a.cpp", a_cpp.to_owned()),
+        ("z.cpp", z_cpp.to_owned()),
+        ("policy", String::new()),
+    ];
+
+    for (mode_name, mode_flag) in [("ladders", "--site-ladders"), ("engine", "--judged-control")] {
+        let args = [mode_flag, "--judge-rounds", "10"];
+        let clean = run_fixture(
+            &format!("retry-clean-{mode_name}"),
+            &files,
+            &["a.cpp", "z.cpp"],
+            "c++23",
+            &args,
+            None,
+            false,
+        );
+        assert_eq!(clean.stop, "refusal_free", "{mode_name}: {clean:?}");
+        assert_eq!(clean.movers, 2, "{mode_name}: {clean:?}");
+        assert_eq!(clean.stayers, 0, "{mode_name}: {clean:?}");
+        assert_eq!(clean.unexplained, 0, "{mode_name}: {clean:?}");
+        assert_eq!(clean.placement_missing, Some(false), "{mode_name}: {clean:?}");
+
+        // Keep Scratch alive while checking store/runs for End::Crashed + End::Completed.
+        let root = scratch::Scratch::in_test_root_or_temp(&format!("retry-crash-{mode_name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        for (name, text) in &files {
+            fs::write(src.join(name), text).unwrap();
+        }
+        let cc = oracle::oracle().as_command_word().display();
+        let dir = src.display();
+        let db = ["a.cpp", "z.cpp"].map(|f| {
+            format!(
+                r#"{{"directory":"{dir}","file":"{dir}/{f}","arguments":["{cc}","-std=c++23","-I{dir}","-c","{dir}/{f}"]}}"#
+            )
+        });
+        fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+
+        let mut cmd = proc::program(env::current_exe().unwrap());
+        cmd.env("SLIP_HARNESS", "1")
+            .env("LADDERS_LOSS_DRIVER", "1")
+            .env("LADDERS_CRASH_ONCE_MARKER", root.join("crashed-once"))
+            .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
+            .args(args);
+        for (flag, name) in [
+            ("--policy", "src/policy"),
+            ("--db", "src/compile_commands.json"),
+            ("--owned", "src"),
+            ("--store", "store"),
+            ("--summary", "summary"),
+            ("--relative-to", "src"),
+            ("--vfs", "vfs"),
+            ("--patch", "patch"),
+        ] {
+            cmd.arg(flag).arg(root.join(name));
+        }
+        let output = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{mode_name} retry: {stderr}");
+        assert!(
+            verify_run_had_crash_then_complete(&root.join("store")),
+            "{mode_name}: test must non-vacuously trigger a verify crash + retry"
+        );
+        let retried = parse_summary(&root.join("summary"), &root.join("patch"));
+        assert_eq!(retried.stop, clean.stop, "{mode_name}: {retried:?}");
+        assert_eq!(retried.movers, clean.movers, "{mode_name}: {retried:?}");
+        assert_eq!(retried.stayers, clean.stayers, "{mode_name}: {retried:?}");
+        assert_eq!(retried.unexplained, 0, "{mode_name}: {retried:?}");
+        assert_eq!(retried.placement_missing, Some(false), "{mode_name}: {retried:?}");
+        assert_eq!(retried.patch, clean.patch, "{mode_name}: retried patch differs from clean");
+    }
+}

@@ -1054,6 +1054,9 @@ pub(super) fn replay(
         }
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
         log.sweeps += 1;
+        if !checked.verdict.missing.is_empty() {
+            return Ok(None);
+        }
         if checked.clean {
             basis.publish(&candidate.set, candidate.image.edits)?;
             return Ok(Some(candidate));

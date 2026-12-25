@@ -2,6 +2,7 @@
 //! calling both. Replay the published image in a fresh verify store.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp636_stays::answered;
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
 
@@ -16,6 +17,9 @@ void check(const char*, int);
 ";
 const FIRST: &str = "void first(){ CALL(1); }\n";
 const SECOND: &str = "void second(){ CALL(1L); }\n";
+/// What stays when the judged control has rejected an image for `both.cpp`.
+const STAYS: &str = "finding: Changed: all that both.cpp reads: \
+legacy::choose(int); legacy::choose(long); legacy::other()";
 
 fn run(root: &Path, header: &str, readers: [&str; 3]) -> Value {
     let summary = migrate(root, header, readers, "--site-ladders", "c++20");
@@ -182,11 +186,14 @@ fn wp549_one_reader_rebinding_a_nested_call_refutes_the_body_write() {
 void both(){ CALL(1L); NEST(short(1)); }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
-        for (loop_, stop) in [("--site-ladders", "base_verified"), ("--judged-control", "rejected")]
-        {
+        for loop_ in ["--site-ladders", "--judged-control"] {
             let root = test_root("wp549-rebound");
             let summary = migrate(&root, OVERLOADS, [FIRST, SECOND, both], loop_, standard);
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{standard}");
+            if loop_ == "--judged-control" {
+                let first = ["both.cpp: finding: Changed"];
+                answered(&root, &summary, &first, "base_verified", &[STAYS]);
+            }
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             assert!(patch.is_empty(), "{patch}");
             assert_eq!(get_u64(&summary, "alias_count"), Some(0));
@@ -234,14 +241,21 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
     let string = "#define STR(x) #x\n#define TEXT(x) STR(x)\n\
                   const char *shown() { return TEXT(CALL(1)); }\n";
     let calls = "void both(){ CALL(short(1)); }\n";
-    let (answered, unanswered) = (format!("{short}{calls}"), format!("{short}{string}{calls}"));
+    let (one_answer, unanswered) = (format!("{short}{calls}"), format!("{short}{string}{calls}"));
     for standard in ["c++20", "c++23"] {
         for loop_ in ["--site-ladders", "--judged-control"] {
             let at = format!("{standard} {loop_}");
-            let [(plain, _), (found, name)] = [&answered, &unanswered].map(|both| {
+            let programs = [
+                (&one_answer, "both.cpp: finding: Changed"),
+                (&unanswered, "both.cpp: finding: Changed x2"),
+            ];
+            let [(plain, _), (found, name)] = programs.map(|(both, first)| {
                 let root = test_root("wp549-names");
                 let readers = [FIRST, SECOND, both];
                 let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
+                if loop_ == "--judged-control" {
+                    answered(&root, &summary, &[first], "base_verified", &[STAYS]);
+                }
                 selected_by_the_last_reader(&root, &summary)
             });
             assert!(name.contains("missing or unresolved selection"), "{at}: {name}");
@@ -262,7 +276,17 @@ fn selected_by_the_last_reader(root: &Path, summary: &Value) -> (Digest, String)
     let found = id(evidence, "found");
     assert_ne!(found, id(evidence, "key"));
     let same = |r: &Value| get_str(r, "found") == get_str(evidence, "found");
-    assert!(rows(summary, "refutations").iter().any(same), "{summary:?}");
+    // The judged control has it with the rejection that a stay answers.
+    let stays = report(summary).get("judged_control").map(|control| rows(control, "stays"));
+    let of_run = rows(summary, "refutations");
+    let named = match stays {
+        Some(stays) => {
+            assert!(of_run.is_empty(), "{of_run:?}");
+            rows(stays[0].get("unpublished").unwrap(), "issues")
+        }
+        None => of_run,
+    };
+    assert!(named.iter().any(same), "{summary:?}");
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let round = get_u64(first, "verify_round").unwrap();
     let shard = reader(&store, id(summary, "plan"), round, summary, "both.cpp");

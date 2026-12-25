@@ -736,10 +736,10 @@ captured to the attempt's log file.
 
 | Direction | Message | Fields |
 |---|---|---|
-| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>` |
+| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>`, `execution: uv` |
 | to worker | `Exit = 2` | — |
 | to worker | `Image = 3` | `dev: uv`, `ino: uv`, `digest: digest` |
-| to coordinator | `Ready = 1` | `protocol: uv` (6), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (7), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
 | to coordinator | `Done = 4` | same fields as tag 2, followed by `frontend_runs: uv`, `pre_cached: bool`, `snapshot_bytes: uv` |
@@ -754,6 +754,14 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
            | overlay = 1: digest            content id of an OVLY container in the job's store (spec/edits.md §7.1)
 RootMap   := subject: path, post: path
 ```
+
+**Protocol 7.** Added `execution: uv` after `base_image` on `Job`. The
+coordinator assigns a strictly increasing per-run execution id (starting at 1)
+to every attempt it dispatches and records the winning id for each observer
+whose final shard came from an `End::Completed` attempt in
+`Summary::completed_executions`. Verify workers tag per-attempt diagnostic,
+ladder and placement sidecars with `execution` so an evicted or retried
+attempt cannot overwrite or corrupt the winning attempt's sidecars.
 
 **Protocol 6.** WP-464 (M4) added `base_image: opt<digest>` after `files` on `Job` (`spec/edits.md` §8.7.3). When present (Map phase only; refused on Verify),
 `base_image` names an `IMAG` container in the job's store (`images/<id>.imag`)
@@ -1071,7 +1079,7 @@ pub struct Options { pub jobs: usize, pub admission: admission::Config, pub obse
                      pub image_identity: Option<ImageIdentity> }
 impl Options { pub fn new(jobs: usize, admission: admission::Config) -> Options; }   // the others at their defaults
 pub struct Summary { pub run: RunRecord, pub run_path: PathBuf, pub statuses: [u64; 4], pub ends: [u64; 5],
-                     pub outcomes: Vec<ObserverOutcome> }
+                     pub outcomes: Vec<ObserverOutcome>, pub completed_executions: HashMap<Digest, u64> }
 pub struct ObserverOutcome { pub observer: Digest, pub status: Status, pub message: String }
 pub enum PoolError { Store(StoreError), Io(io::Error), Refused(&'static str), Cancelled }   // Display, Error, From<StoreError>, From<io::Error>
 pub fn run(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64,

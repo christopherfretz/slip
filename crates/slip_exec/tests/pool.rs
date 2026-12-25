@@ -2041,5 +2041,55 @@ fn completed_executions_tracks_winning_attempt_across_eviction_and_retry() {
     assert_eq!(s.completed_executions.get(&obs[1].id), None);
 }
 
+/// A worker that answers `Done` and exits 0 while its output pipe delivery is
+/// delayed past 1 s (simulated by a forked stdout holder that delivers the
+/// `Done` frame 1.5 s after the direct child exits) must finish in a single
+/// `End::Completed` attempt rather than being misclassified as `End::Crashed`
+/// and retried.
+#[test]
+fn reply_arriving_over_one_second_after_worker_exit_completes_in_one_attempt() {
+    let dir = scratch("reap-pipe-grace");
+    let worker = shell_worker(
+        fake_worker(1),
+        r#"exec python3 -c '
+import os, struct, subprocess, sys, time
+proc = subprocess.Popen(sys.argv[1:], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
+def read_frame(f):
+    hdr = f.read(4)
+    if len(hdr) < 4:
+        return None
+    (n,) = struct.unpack("<I", hdr)
+    body = f.read(n)
+    return hdr + body
+ready = read_frame(proc.stdout)
+assert ready is not None
+os.write(1, ready)
+done = read_frame(proc.stdout)
+assert done is not None
+proc.stdout.close()
+rc = proc.wait()
+if os.fork() == 0:
+    os.close(0)
+    os.close(2)
+    time.sleep(1.5)
+    os.write(1, done)
+    os._exit(0)
+os._exit(rc)
+' "$@""#,
+        &[],
+    );
+    let obs = observers(&["ok"]);
+    let opts = options(1, config(0, None));
+    let sampler = FakeSampler::new(Mode::Real);
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    let jobs = records_of(&s.run, &obs[0]);
+    assert_eq!(jobs.len(), 1, "expected 1 attempt without spurious retry: {jobs:#?}");
+    assert_eq!(jobs[0].end, End::Completed, "expected End::Completed: {jobs:#?}");
+    assert_eq!(s.statuses, [1, 0, 0, 0]);
+    assert_eq!(s.completed_executions.get(&obs[0].id), Some(&1));
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

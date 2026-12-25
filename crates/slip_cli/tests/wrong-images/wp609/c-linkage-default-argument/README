@@ -1,0 +1,5 @@
+WRONG IMAGE (WP-609, the program WP-567 found published): `cf` is one C-linkage function, which the
+read-only header redeclares in `acme` with a default argument. `legacy::cf(t)` is not valid with one
+argument and `acme::cf(t)` is, so `app::f<int>` takes the other branch. clang++-19: both compile;
+exit code 4 before, 3 after. The one changed row is the `requires` expression of `app::f<int>`. The
+publication gate let such a row pass before WP-609.

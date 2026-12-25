@@ -36,7 +36,7 @@
 //! | `no-shard` | answers `Done` with a shard id that is not in the store, without publishing, exits 0 |
 //! | `late-output` | as `ok`; after `serve` returns (on `Exit` or end of input) writes `late output\n` to standard output, exits 0 |
 //!
-//! The worker speaks protocol 6 (`spec/exec.md` §5.2). Every shard it makes
+//! The worker speaks protocol 7 (`spec/exec.md` §5.2). Every shard it makes
 //! echoes the job's two fields of protocol 2 in counters, each present
 //! only when its field is: `fake.transform` (the first byte of the
 //! transform's id); `fake.post.pre`, `fake.post.declared` (the first byte
@@ -134,7 +134,7 @@ fn ok_shard(job: &Job) -> Shard {
     }
 }
 
-/// `fake.jobs = 1` and the job's protocol 6 fields, ascending by name.
+/// `fake.jobs = 1` and the job's protocol 7 fields, ascending by name.
 fn echo(job: &Job) -> Vec<Counter> {
     let mut out = vec![("fake.jobs", 1)];
     if let Some(img) = &job.base_image {

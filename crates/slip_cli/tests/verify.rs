@@ -13,9 +13,15 @@
 //! structs, namespaces, calls, overloads, enums), except where a test is
 //! about an indeterminate unit.
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
+#[path = "verify/failed_lookup.rs"]
+mod failed_lookup;
+#[path = "common/failed_lookup.rs"]
+mod failed_lookup_programs;
 #[path = "verify/injected_friend.rs"]
 mod injected_friend;
 #[path = "../../../tests/common/oracle.rs"]
@@ -80,8 +86,14 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+#[path = "verify/wp611_older_store.rs"]
+mod wp611_older_store;
+#[path = "verify/wp623_image.rs"]
+mod wp623_image;
 #[path = "verify/wp630_failed_attempts.rs"]
 mod wp630_failed_attempts;
+#[path = "verify/wp734_attribute_tag.rs"]
+mod wp734_attribute_tag;
 
 use std::collections::BTreeMap;
 use std::io::Read;
