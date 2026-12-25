@@ -655,9 +655,8 @@ is a **dependency entity** if
     edited. Where the edit leaves the directives of its files as they were, any
     other directive turns only after one of these did, so the reader is
     already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
-    `__INCLUDE_LEVEL__` where a file of the reader was edited, and a
-    definition that `pop_macro` gives back when an edit wrote one of that
-    name.
+    `__INCLUDE_LEVEL__` where a file of the reader was edited. `pop_macro`
+    gives back the definition that was pushed, so an edit of that one counts.
   - *What an edit takes away.* A `#define` that an edit removes, comments out
     or undefines leaves nothing to read in the after image. So the directives
     of each edited file are listed for its text before and after, by the front
