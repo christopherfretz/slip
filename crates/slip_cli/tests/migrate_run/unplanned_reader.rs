@@ -595,7 +595,11 @@ fn with_own_callee(mut program: Program) -> Program {
     const DETAIL: &str = "namespace detail { template <class T> T twist(T &t) { return t; } }\n";
     for (path, text) in &mut program.files {
         match *path {
-            "dep/dep.h" => *text += &format!("namespace acme {{ {DETAIL} }}\n"),
+            "dep/dep.h" => {
+                for part in ["namespace acme { ", DETAIL, "}\n"] {
+                    text.push_str(part);
+                }
+            }
             "opt.h" => {
                 *text = text
                     .replace("namespace legacy {\n", &format!("namespace legacy {{\n{DETAIL}"))

@@ -3294,25 +3294,17 @@ impl Report {
         is_stale
     }
 
-    /// The `spellings` and `rule_use` of an `ok` shard the state table
-    /// accepted as `state`, of the observer at plan position `index`; the
-    /// reason if the fold refuses the section (the shard is then not this
-    /// run's, and nothing of it is read). An unverifiable shard's post-image
-    /// may not be the run's (§9.3, §10.6): its sections are checked (by
-    /// `ours` and the overlay's fold), not folded. `no_edit` as in
-    /// `record_state`. `Ok(true)` when the observer is stale (it recorded a
-    /// stale pair).
-    fn read_sections(
+    /// The `spellings` of a shard that `read_sections` reads: folded with
+    /// `fold`, else checked.
+    fn fold_spellings(
         &mut self,
         index: u64,
         observer: &Digest,
         main: &[u8],
         s: &Shard,
-        (state, no_edit): (State, bool),
-    ) -> Result<bool, String> {
-        let mut is_stale = false;
+        (fold, no_edit): (bool, bool),
+    ) -> Result<(), String> {
         let position = usize::try_from(index).unwrap_or(usize::MAX);
-        let fold = matches!(state, State::Verified | State::Mismatch);
         if let (Some(o), Some(section)) = (&mut self.overlay, &s.spellings)
             && !o.fold.is_empty()
         {
@@ -3338,6 +3330,28 @@ impl Report {
                 return Err(refused_spellings(&e));
             }
         }
+        Ok(())
+    }
+
+    /// The `spellings` and `rule_use` of an `ok` shard the state table
+    /// accepted as `state`, of the observer at plan position `index`; the
+    /// reason if the fold refuses the section (the shard is then not this
+    /// run's, and nothing of it is read). An unverifiable shard's post-image
+    /// may not be the run's (§9.3, §10.6): its sections are checked (by
+    /// `ours` and the overlay's fold), not folded. `no_edit` as in
+    /// `record_state`. `Ok(true)` when the observer is stale (it recorded a
+    /// stale pair).
+    fn read_sections(
+        &mut self,
+        index: u64,
+        observer: &Digest,
+        main: &[u8],
+        s: &Shard,
+        (state, no_edit): (State, bool),
+    ) -> Result<bool, String> {
+        let mut is_stale = false;
+        let fold = matches!(state, State::Verified | State::Mismatch);
+        self.fold_spellings(index, observer, main, s, (fold, no_edit))?;
         // Section 44 (WP-180 fix round 4): a fact about the post-image, read
         // whatever the verdict (`ours` refused it under no rule), after
         // the one check that can refuse the shard.
