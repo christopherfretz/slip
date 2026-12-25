@@ -64,8 +64,9 @@ pub(super) struct Driver {
 }
 
 /// The readers that verify does not accept, which the second judge is not
-/// asked about, apart from those that verify cannot decide (WP-794). A stale row of a split mover counts: such an image has the
-/// mover in both places, and no map of names fits it.
+/// asked about, apart from those that verify cannot decide (WP-794). A stale
+/// row of a split mover counts: such an image has the mover in both places,
+/// and no map of names fits it.
 fn refused_by_verify(
     report: &slip_verify::run::Report,
     (fold, tracks): (&super::FoldOutput, &[UnitTrack]),
