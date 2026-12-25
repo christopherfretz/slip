@@ -25,6 +25,8 @@ mod local_types;
 mod pins;
 #[path = "template_lookups/programs.rs"]
 mod programs;
+#[path = "template_lookups/zz_assertions.rs"]
+mod zz_assertions;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: &[&str] = &["--judged-control"];

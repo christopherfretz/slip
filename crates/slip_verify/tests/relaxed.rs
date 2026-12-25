@@ -1545,6 +1545,8 @@ struct Listed {
     alternates: Vec<Alternate>,
     exemptions: [Vec<Digest>; 3],
     closed_world: bool,
+    /// Failed attempts of the pre-image: the key, the digest and the holder.
+    attempts: Vec<slip_model::relaxed::AttemptFeed>,
 }
 
 impl Listed {
@@ -1568,6 +1570,7 @@ impl Listed {
             alternates: vec![],
             exemptions: Default::default(),
             closed_world: true,
+            attempts: vec![],
         }
     }
 
@@ -1581,6 +1584,17 @@ impl Listed {
 
     /// The keys accepted, and the kind and key of each finding.
     fn compare(self) -> (Vec<Digest>, Vec<(FindingKind, Digest)>) {
+        let found = self.found();
+        let findings = found.findings.iter().map(|f| (f.kind, f.key.unwrap())).collect();
+        (found.accepted.iter().map(|a| a.key).collect(), findings)
+    }
+
+    fn counts(self) -> (u64, u64) {
+        let found = self.found();
+        (found.only_pre, found.only_post)
+    }
+
+    fn found(self) -> slip_verify::compare::Comparison {
         let [pre, post] = &self.relaxed;
         let cx = RelaxedContext {
             pre,
@@ -1590,7 +1604,7 @@ impl Listed {
             namespace_rule_used: true,
             closed_world: self.closed_world,
             claim_holds: &|_| true,
-            pre_attempts: &[],
+            pre_attempts: &self.attempts,
             post_attempts: &[],
         };
         let [changed, created, removed] = self.exemptions;
@@ -1600,8 +1614,7 @@ impl Listed {
         let found =
             compare_groups_full(&before, &after, &self.alternates, &exemptions, Some(&cx)).unwrap();
         assert_eq!(found.relaxed_stats.accepted, found.accepted.len() as u64);
-        let findings = found.findings.iter().map(|f| (f.kind, f.key.unwrap())).collect();
-        (found.accepted.iter().map(|a| a.key).collect(), findings)
+        found
     }
 }
 
@@ -1701,6 +1714,69 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
         change(&mut listed);
         assert_eq!(listed.compare(), (vec![], findings), "{name}");
     }
+}
+
+/// Conditions of the pairing that no row above breaks (WP-782).
+#[test]
+fn zz_wp782_conditions_that_no_row_breaks() {
+    use FindingKind::{Added, Changed, Removed};
+    let refused = || vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))];
+    let class = |l: &mut Listed, after: usize, units: Vec<Unit>| {
+        let side = if after == 1 { &mut l.post } else { &mut l.pre };
+        side[0] = group(GroupClass::Declared, b"/a.h", units);
+    };
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, l: Listed, want: (Vec<Digest>, Vec<(FindingKind, Digest)>)| {
+        let got = l.compare();
+        if got != want {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    };
+    let mut l = Listed::new();
+    class(&mut l, 0, vec![u(1, 0x21), u(1, 0x23), u(10, 0x31)]);
+    check("two units of the class before", l, (vec![], refused()));
+    let mut l = Listed::new();
+    class(&mut l, 1, vec![u(1, 0x22), u(1, 0x23), u(11, 0x32)]);
+    check("two units of the class after", l, (vec![], refused()));
+    let mut l = Listed::new();
+    l.exemptions[2] = vec![d(10)];
+    check("a removal that is declared", l, (vec![], vec![(Changed, d(1)), (Added, d(11))]));
+    let mut l = Listed::new();
+    l.derived(&[(d(11), 0x34, 0)], &[]);
+    check("derived before", l, (vec![], vec![(Changed, d(1)), (Changed, d(11)), (Removed, d(10))]));
+    let mut l = Listed::new();
+    for (i, u) in l.relaxed.iter_mut().enumerate() {
+        let site = if i == 0 { set_site(false, 1, false, vec![]) } else { l_site() };
+        u[0].sites.push(site);
+    }
+    check("the class differs in another site that passes", l, (vec![d(1), d(11)], vec![]));
+    for (name, holder) in [("the old assertion", 10), ("the class", 1)] {
+        let mut l = Listed::new();
+        l.derived(&[(d(0x60), 0x61, Unit::SUBSTITUTION_ATTEMPT)], &[]);
+        l.attempts = vec![slip_model::relaxed::AttemptFeed {
+            key: d(0x60),
+            digest: d(0x61),
+            holders: Ok(vec![d(holder)]),
+            outers: vec![],
+        }];
+        check(&format!("an attempt that {name} holds"), l, (vec![d(11)], vec![]));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn l_site() -> RelaxedSite {
+    let gained =
+        SetElem { ref_bytes: b"op".to_vec(), key: Some(d(0x50)), scoped: SCOPED_NON_MOVING };
+    set_site(false, 1, false, vec![gained])
+}
+
+/// The operand units of the pairs are not counted, however their keys sort.
+#[test]
+fn zz_wp782_operand_units_are_not_counted() {
+    let [gone, new] = [10, 11].map(|k| slip_model::keys::Key::operands_of(d(k)).id());
+    let mut l = Listed::new();
+    l.derived(&[(gone, 0x40, 4)], &[(new, 0x40, 4)]);
+    assert_eq!(l.counts(), (0, 0));
 }
 
 fn make_declared(rules: Vec<Rule>) -> Declared {
