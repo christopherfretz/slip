@@ -2372,7 +2372,9 @@ The observer is **verified** when there is no finding.
      are present and 0, and no key of either walk carries a sentinel cause
      of a table that is not whole or keys that are off
      (`substitution/off`, `/prefix-keys`, `/module-keys`,
-     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
+     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`), or the
+     cause of a lookup whose set can lack a candidate
+     (`/lookup-incomplete`): the same one can be missing in both images.
    - Every indeterminate key of either walk is a finding, and every
      finding outside the matched pairs has an indeterminate key in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.

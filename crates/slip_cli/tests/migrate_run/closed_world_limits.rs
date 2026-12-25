@@ -1,7 +1,7 @@
 //! Right images that no run publishes without `--closed-world`, as only
 //! undecided rows that are equal in both images speak against them (the
-//! `*_limit_*` tests of `wp569_limits.rs`, `wp584_control.rs` and
-//! `wp584_readers.rs`). Here the same programs run in the closed world
+//! `*_limit_*` tests of `wp569_limits.rs`, `wp584_control.rs`,
+//! `wp584_operators.rs` and `wp584_readers.rs`). Here the same programs run in the closed world
 //! (`spec/landed/migrate/WP-794.md`), each beside a program whose image is wrong.
 
 use super::emitted_images::{Compiler, Ran, clang, gccs};
@@ -12,10 +12,11 @@ use super::wp463_ladders::rows;
 use super::wp569_limits::{DEP, LAMBDA, NOT_REACHED, header_with, instantiation};
 use super::wp584_compilers::movers;
 use super::wp584_control::{SYS, bound_by_operator};
+use super::wp584_operators::print_conversion;
 use super::wp584_readers::{
     APART, DESTROYS, LAMBDA_ASSERT, LAMBDA_ENUM, LAMBDA_INSTANTIATION, MOVES, USES,
 };
-use super::wp636_stays::causes;
+use super::wp636_stays::{causes, first_rejection};
 use super::*;
 
 const STANDARD: &str = "c++23";
@@ -172,6 +173,86 @@ fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
     let library = format!("{}{DESTROYS}", dep("k"));
     let case = Case::new("destroys-asks", &[("dep/dep.h", &library), ("m.cpp", &asks(&main))]);
     wrong_with_gcc(&case, "/m.cpp", &ByGcc::Returns(50));
+}
+
+/// The program of `wp584_limit_a_substitution_in_the_standard_library_is_undecided`.
+fn prints() -> Case {
+    let [unit, main] = print_conversion();
+    Case::new("prints", &[("u00.cpp", &unit), ("m.cpp", &main)])
+}
+
+/// The program of [`prints`] that also asks a trait of the standard library
+/// whether a generic lambda can be called. The lambda calls `k`, of which the
+/// new namespace has one that GCC takes for a second candidate: then the call
+/// is ambiguous and the answer is no. Clang says yes before and after. The
+/// trait's substitution is a row that is equal in both images, as all others.
+fn prints_and_asks() -> Case {
+    let [unit, main] = print_conversion();
+    let (class, end) = ("struct Arg00 {", "== \"v1\"; }(); }");
+    assert!(unit.contains(class) && unit.contains(end));
+    let unit = unit
+        .replace(class, "struct Arg00 : ::B {")
+        .replace(end, "== \"v1\"; }() && std::is_invocable_v<decltype((t)), const Arg00 &>; }");
+    let unit = format!(
+        "#include <type_traits>
+#include \"dep/dep.h\"
+constexpr auto t = [](auto x) -> decltype(k({{}}, x), char()) {{ return 0; }};
+{unit}"
+    );
+    Case::new("prints-asks", &[("dep/dep.h", &dep("k")), ("u00.cpp", &unit), ("m.cpp", &main)])
+}
+
+/// GCC 14. No GCC 13 here: where GCC 14 is installed too, the front end reads
+/// its library, and a compiler that reads another one decides nothing
+/// (`library mismatch`, `spec/landed/migrate/WP-713.md` §7).
+fn newer_gcc() -> Option<Compiler> {
+    let gccs = gccs("the standard library in the closed world");
+    gccs.into_iter().find(|gcc| gcc.name == "gcc-14")
+}
+
+/// The right program is published. With GCC the image of [`prints_and_asks`]
+/// is wrong, and the comparison is what refuses it.
+#[test]
+fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
+    let [right, wrong] = [prints(), prints_and_asks()];
+    for mode in MODES {
+        for compiler in [clang()].into_iter().chain(newer_gcc()) {
+            published(&closed(&right, &compiler, mode), &compiler, "/u00.cpp", 3);
+        }
+        let Some(gcc) = newer_gcc() else { continue };
+        let ran = closed(&wrong, &gcc, mode);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert_eq!(movers(&ran.summary), Some(0), "{}", ran.at);
+        assert_eq!(value(&gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
+        if mode == ENGINE {
+            // The search goes on after that refusal and finds nothing to publish.
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"), "{}", ran.at);
+            let first = first_rejection(&ran.summary);
+            let [reader] = &first[..] else { panic!("{}: {first:?}", ran.at) };
+            assert!(reader.starts_with(&format!("u00.cpp: unverified: {OTHER}")), "{reader}");
+            assert!(reader.contains("acme::right00()"), "{reader}");
+        } else {
+            left_open(&ran, OTHER);
+            let stop = Some("reader_not_accepted");
+            assert_eq!(get_str(&ran.summary, "stop_reason"), stop, "{}", ran.at);
+        }
+    }
+}
+
+/// A STATED LIMIT, not wanted behaviour. A database that names Clang publishes
+/// [`prints_and_asks`]: 7 before and after with Clang, 50 after with GCC. The
+/// database's compiler decides, as in [`wrong_with_gcc`].
+#[test]
+fn known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_published() {
+    let case = prints_and_asks();
+    for mode in MODES {
+        let ran = closed(&case, &clang(), mode);
+        let image = published(&ran, &clang(), "/u00.cpp", 3);
+        for gcc in gccs("a library trait in the closed world") {
+            assert_eq!(value(&gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
+            assert_eq!(value(&gcc, STANDARD, &image, "-O0"), 50, "{}", ran.at);
+        }
+    }
 }
 
 /// The lambda in the argument of an explicit instantiation, of

@@ -406,8 +406,10 @@ fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
     let kept = vec![Tier::NotAccepted];
     assert_eq!(listed(false, false, shard(&[refused, equal])), (Some(1), kept.clone()));
     let recorded = (RECORDED_PART_COUNTER, 1);
+    let not_whole = ("verify.outcome.refused.r5", 1);
     let none = [
         ("the count is missing", listed(false, false, shard(&[refused]))),
+        ("a set or a table is not whole", listed(false, false, shard(&[not_whole]))),
         ("a recorded part differs", listed(false, false, shard(&[refused, equal, recorded]))),
         // The other reader of the two is missing.
         ("no closed world", listed(true, false, shard(&[refused, equal]))),

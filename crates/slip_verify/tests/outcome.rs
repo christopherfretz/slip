@@ -332,6 +332,7 @@ fn s4_step5_r5_needs_whole_tables_and_held_instantiations() {
         "unaccounted substitution/incomplete",
         "unaccounted substitution/local",
         "unaccounted substitution/kind",
+        LOOKUP_INCOMPLETE,
     ] {
         let mut c = Case::good();
         c.pre[0].causes = vec![cause.to_owned()];
@@ -1190,6 +1191,34 @@ fn wp492_clear_pair_and_pending_default_each_need_their_own_rule() {
 /// WP-794: undecided rows count as equal only if all that both walks recorded
 /// of them is equal, and if nothing else speaks against the observer. Each case
 /// takes back one of these conditions.
+/// The cause of a lookup whose set can lack a candidate.
+const LOOKUP_INCOMPLETE: &str = "unaccounted substitution/lookup-incomplete";
+
+/// A row with [`LOOKUP_INCOMPLETE`] is never an equal row, whatever the other
+/// image has: the same candidate can be missing in both. The reader is not
+/// listed for the comparison of what its compiler emits, but refused by R5
+/// (`wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted`).
+#[test]
+fn wp794_a_lookup_set_that_can_lack_a_candidate_is_no_equal_row() {
+    type Causes = &'static [&'static str];
+    let only: Causes = &[LOOKUP_INCOMPLETE];
+    let beside: Causes = &[UNACC, LOOKUP_INCOMPLETE];
+    let plain: Causes = &[UNACC];
+    let case = |pre: Causes, post: Causes| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, pre, "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = vec![facts(1, post, "vector"), facts(2, &[DIVERGED], "map")];
+        c
+    };
+    assert_eq!(case(plain, plain).equal_undecided(&[]), Some(2));
+    let marked = [(only, only), (beside, beside), (only, plain), (plain, only), (beside, plain)];
+    for (pre, post) in marked {
+        let c = case(pre, post);
+        assert_eq!(c.equal_undecided(&[]), None, "{pre:?} {post:?}");
+        assert_eq!(c.run().unwrap_err().rule(), "r5", "{pre:?} {post:?}");
+    }
+}
+
 #[test]
 fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     use slip_model::verdict::{ClearedNomination, DirectiveSite};

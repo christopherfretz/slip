@@ -641,15 +641,29 @@ fn wp584_a_class_that_moves_with_its_functions_is_published() {
     moves_together("c++17", &["print-conversion"]);
 }
 
+/// The program that copies to an `std::ostream_iterator`.
+fn prints() -> Vec<Program> {
+    let mut programs = all();
+    programs.retain(|p| p.name == "print-conversion");
+    assert_eq!(programs.len(), 1);
+    programs
+}
+
+/// `u00.cpp` and `m.cpp` of [`prints`].
+pub(super) fn print_conversion() -> [String; 2] {
+    let mut files = files(&prints(), false);
+    [files.units.remove(0).1, files.main]
+}
+
 /// A STATED LIMIT, not wanted behaviour. Since C++20 the range forms of
 /// `<algorithm>` and `<iterator>` have substitutions that verify cannot
 /// account for. Every row is one of these, equal before and after. No other
 /// row stands in the way of this image (WP-619). No edit is the cause, so all
-/// that the reader reads stays, and nothing is left to publish.
+/// that the reader reads stays, and nothing is left to publish. In the closed
+/// world the comparison decides the reader (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
-    let mut programs = all();
-    programs.retain(|p| p.name == "print-conversion");
+    let programs = prints();
     let run = |rounds: u64, mark: &str| {
         let tag = format!("substitution-{mark}");
         run_within(&rounds.to_string(), &tag, "c++23", &programs, false)

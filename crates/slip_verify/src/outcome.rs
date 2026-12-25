@@ -52,7 +52,12 @@ pub const OPERANDS: &str = "operands";
 
 /// The causes a substitution sentinel stands for (R5): its table is not
 /// whole, or its keys are off. `unkeyed` is the one sentinel R3 waives.
-const NOT_WHOLE: [&str; 7] = [
+///
+/// `lookup-incomplete` is no sentinel: the front end marks one lookup whose set
+/// can lack a candidate, and it can lack the same one in both images. A row
+/// with it shows nothing by being equal, so its reader is refused here and is
+/// not one of [`equal_undecided`]: no compiler is asked about it.
+const NOT_WHOLE: [&str; 8] = [
     "unaccounted substitution/off",
     "unaccounted substitution/prefix-keys",
     "unaccounted substitution/module-keys",
@@ -60,6 +65,7 @@ const NOT_WHOLE: [&str; 7] = [
     "unaccounted substitution/incomplete",
     "unaccounted substitution/local",
     "unaccounted substitution/kind",
+    "unaccounted substitution/lookup-incomplete",
 ];
 
 /// The counters R5 reads on both shards; each must be present and 0.
