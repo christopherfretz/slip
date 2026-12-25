@@ -131,6 +131,22 @@ fn wp713_a_new_name_that_another_function_had_has_no_place() {
     }
 }
 
+/// Of a function that left its old name to another one the front end tells
+/// only one side. That is no denial of the old name, so the new one is open.
+#[test]
+fn wp713_an_entity_with_a_row_on_one_side_leaves_the_new_name_open() {
+    use Unplaced::{NoName, OtherName};
+    let of = |rows: &[(u8, &str)]| plain(rows);
+    for (before, after, why) in [
+        (of(&[(1, "_Za")]), of(&[]), NoName),
+        (of(&[]), of(&[(1, "_Zb")]), OtherName),
+        (of(&[(1, "_Za")]), of(&[(2, "_Zb")]), OtherName),
+    ] {
+        let found = placed(&["_Za"], &["_Za", "_Zb"], &before, &after);
+        assert_eq!(found, (vec![], left(&[("_Zb", why)])));
+    }
+}
+
 /// A symbol that is local where it stands is compared by what it points to;
 /// one that other files see is not.
 #[test]

@@ -67,26 +67,60 @@ fn wp713_a_label_of_the_compiler_is_compared_by_what_it_stands_for() {
     assert_eq!(lost.lost.len(), 1, "{:?}", lost.lost);
 }
 
-/// Two constructors of one class, and two locals of one name, stay apart.
+/// A symbol stands in an operand, alone or in a name that the compiler makes
+/// of it. The assembler takes `$` as a part of a name, and in front of one as
+/// that of the instruction.
 #[test]
-fn wp713_symbols_that_a_demangler_reads_the_same_keep_apart() {
-    let text = "\t.globl\t_ZN1SC1Ev\n_ZN1SC1Ev:\n\tret\n\t.globl\t_ZN1SC2Ev\n_ZN1SC2Ev:\n\tret\n";
-    let read = |names: &[&str]| Ok(names.iter().map(|_| "S::S()".to_owned()).collect());
-    let names = Demangled::of(text, read).unwrap().0;
-    assert_eq!(names.len(), 2);
-    assert_ne!(names["_ZN1SC1Ev"], names["_ZN1SC2Ev"]);
-    let two = "_Zx:\n_Zxy:\n";
-    let read = |names: &[&str]| Ok(names.iter().map(|_| "f()::v".to_owned()).collect());
-    let names = Demangled::of(two, read).unwrap().0;
-    assert_eq!(names["_Zx"], "f()::v{1 of 2}");
-    assert_eq!(unnumbered(&names["_Zxy"]), "f()::v");
+fn wp713_a_symbol_is_a_whole_word() {
+    let of = |line: &str| words(line).map(str::to_owned).collect::<Vec<_>>();
+    for (line, want) in [
+        ("\tcall\t_Zf@PLT", &["_Zf"][..]),
+        ("\tmovq\t$_Zv+16, _Zw(%rip)", &["_Zv", "_Zw"]),
+        ("\t.section\t.text._Zf,\"axG\",@progbits,_Zf,comdat", &[".text._Zf", "_Zf"]),
+        ("\t.quad\tDW.ref._ZTI1S", &["DW.ref._ZTI1S"]),
+        ("\tleaq\t_ZN1fUlvE$_0clEv(%rip), %rax", &["_ZN1fUlvE$_0clEv"]),
+        ("_Zf.cold:", &["_Zf.cold"]),
+        // What the text says, what it is called for a debugger, a comment and
+        // a label of the compiler.
+        ("\t.string\t\"_Zf\"", &[]),
+        ("\t.size\t_Zf, .-_Zf", &[]),
+        ("\t.long\t5 # _Zf", &[]),
+        ("\tleaq\t.L_Zf(%rip), %rax", &[]),
+    ] {
+        assert_eq!(of(line), want, "{line}");
+    }
 }
 
-/// A demangler that leaves a line out is an error, not another name.
 #[test]
-fn wp713_a_short_answer_of_the_demangler_is_an_error() {
-    let read = |_: &[&str]| Ok(Vec::new());
-    assert!(Demangled::of("_Zx:\n", read).is_err());
+fn wp713_a_made_name_holds_the_longest_symbol_that_is_known() {
+    let known = |s: &str| ["_Zf", "_Zf.part.0"].contains(&s);
+    let of = |word| inside(word, known).map(|(a, b)| &word[a..b]);
+    assert_eq!(of(".text._Zf"), Some("_Zf"));
+    assert_eq!(of(".rodata._Zf.str1.1"), Some("_Zf"));
+    assert_eq!(of(".text.unlikely._Zf.part.0"), Some("_Zf.part.0"));
+    assert_eq!(of(".text._Zfx"), None);
+    assert_eq!(of(".text.f"), None);
+}
+
+/// Every place of a name is written by the names of the image, and one that
+/// the image does not have keeps its bytes.
+#[test]
+fn wp713_a_text_is_written_with_the_names_of_the_image() {
+    let text = |name: &str| {
+        format!(
+            "\t.section\t.text.{name},\"axG\",@progbits,{name},comdat\n\t.weak\t{name}\n\
+             \t.type\t{name}, @function\n{name}:\n\tcall\t{name}\n\tcall\t_Zfx\n\tret\n"
+        )
+    };
+    let names = Names::from([("_Zf".to_owned(), Name::Changed("_Zg".to_owned()))]);
+    let found = emitted(&text("_Zf"), &names);
+    let image = read(&text("_Zg"));
+    // For a report each side keeps the name that it is written with.
+    let symbol = |name: &str| format!("symbol: Some({name:?})");
+    let entities = format!("{:?}", found.entities);
+    assert!(entities.contains(&symbol("_Zf")));
+    assert_eq!(entities.replace(&symbol("_Zf"), &symbol("_Zg")), format!("{:?}", image.entities));
+    assert_eq!(format!("{:?}", found.attributes), format!("{:?}", image.attributes));
 }
 
 /// g++ writes the flags of a section the first time only. The same constant

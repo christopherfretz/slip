@@ -1,9 +1,9 @@
-//! Which of the names a compiler wrote have moved
+//! Which of the names that a compiler printed have moved
 //! (`spec/landed/migrate/WP-713.md` §2).
 //!
-//! The names are read from demangled text, which is provisional: the front
-//! end is to read a mangled name into its parts. Whatever the text does not
-//! settle is no answer, never a guess.
+//! For the text of `__PRETTY_FUNCTION__` alone, which holds the names of its
+//! function as the compiler prints them. No symbol is read. Whatever the text
+//! does not settle is no answer, never a guess.
 
 use std::collections::{BTreeMap, BTreeSet};
 
