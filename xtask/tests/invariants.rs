@@ -554,17 +554,35 @@ fn store_with_lock(f: &Fixture, rel: &str) -> (PathBuf, std::fs::File) {
 }
 
 /// Whether `dir`'s lock is free within a few seconds. A file closed here
-/// can stay locked for a moment: a child another test spawns holds a copy
-/// of every descriptor between its fork and its exec.
+/// without unlocking can stay locked for a moment: a child another test spawns
+/// holds a copy of every descriptor between its fork and its exec.
 fn unlocked_soon(dir: &Path) -> bool {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while slip_run::in_use(dir) == Ok(true) {
+    loop {
+        match slip_run::in_use(dir) {
+            Ok(false) => return true,
+            Ok(true) if std::time::Instant::now() <= end => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Removes `dir` under `under`, retrying within the same limit in case an
+/// external lock holder's descriptor lingered briefly across a fork.
+fn removed_soon(under: &Path, dir: &Path) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        slip_run::remove_tree(under, dir).unwrap();
+        if !dir.exists() {
+            return true;
+        }
         if std::time::Instant::now() > end {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    slip_run::in_use(dir) == Ok(false)
 }
 
 // §6.6, §9.1: `remove_tree` leaves a directory whose lock is held (a
@@ -583,8 +601,7 @@ fn s6_6_remove_tree_skips_a_locked_store() {
     assert!(live.join("migrate-store/VERSION").is_file(), "a held store is not removed");
     drop(lock);
     assert!(unlocked_soon(&live));
-    slip_run::remove_tree(&corpus, &live).unwrap();
-    assert!(!live.exists(), "a store whose lock is free is removed");
+    assert!(removed_soon(&corpus, &live), "a store whose lock is free is removed");
 
     let (stale, _unlocked) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-2");
     slip_run::remove_tree(&corpus, &stale).unwrap();
@@ -656,8 +673,41 @@ fn s6_6_the_lock_drops_when_its_holder_exits() {
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     assert!(unlocked_soon(&dir), "its lock went with it");
-    slip_run::remove_tree(&corpus, &dir).unwrap();
-    assert!(!dir.exists());
+    assert!(removed_soon(&corpus, &dir), "its directory goes once unlocked");
+}
+
+// §6.6: `in_use` must explicitly unlock its probe file before closing it so
+// that a child forked concurrently by another thread cannot hold the
+// duplicated descriptor before exec and make the next read see a free lock
+// as held.
+#[test]
+fn s6_6_in_use_reads_free_lock_under_concurrent_forks() {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let f = Fixture::empty("inv-lock-forks");
+    let (dir, _unlocked) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-5");
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut spawners = Vec::with_capacity(4);
+    for _ in 0..4 {
+        let stop = Arc::clone(&stop);
+        spawners.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = Command::new("true").status();
+            }
+        }));
+    }
+    let mut held = 0u64;
+    for _ in 0..20_000 {
+        if slip_run::in_use(&dir).unwrap() {
+            held += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for h in spawners {
+        h.join().unwrap();
+    }
+    assert_eq!(held, 0, "a free lock must not read as held across concurrent forks");
 }
 
 // ----------------------------------------------------- §9.1 compare_runs
