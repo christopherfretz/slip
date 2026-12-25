@@ -544,6 +544,7 @@ impl Judge {
             read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let moved = moved(observer, &more)?;
         let known = known(observer)?;
+        super::compare::ZZ.with(|z| *z.borrow_mut() = format!("{}\t{}\tmain", observer.id, String::from_utf8_lossy(&observer.main.path)));
         let mut found = compare(&source.text, &after.text, known.symbols.both(), &moved);
         // The front end names nothing in a file that it did not read.
         if let Verdict::NoAnswer { why, .. } = &mut found.verdict
@@ -634,6 +635,7 @@ impl Judge {
             side.map_err(|e| format!("{of} without optimisation: {e}"))
         };
         let (source, after) = (side(None, "source")?, side(Some(image), "image")?);
+        super::compare::ZZ.with(|z| *z.borrow_mut() = format!("{}\t{}\tplain", observer.id, String::from_utf8_lossy(&observer.main.path)));
         let plain = compare(&source.text, &after.text, known.symbols.both(), moved);
         if !matches!(plain.verdict, Verdict::Equal | Verdict::Strings) {
             return Ok(Some(match settle(plain, Same::default()) {

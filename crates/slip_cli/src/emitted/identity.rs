@@ -175,12 +175,51 @@ pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_
             names.insert(symbol.to_owned(), name);
         }
     }
+    if std::env::var_os("ZZ713_PAIR").is_some() {
+        let left = |of: &BTreeSet<&str>| -> Vec<String> {
+            let no = |s: &&&str| out.unplaced.get(**s) == Some(&Unplaced::NoName);
+            of.iter().filter(no).map(|s| (*s).to_owned()).collect()
+        };
+        let (a, b) = (left(&gone), left(&new));
+        if !a.is_empty() && !b.is_empty() {
+            let (a, b) = (zz_keys(a), zz_keys(b));
+            for (key, was) in &a {
+                let Some(now) = b.get(key) else { continue };
+                let ([was], [now]) = (&was[..], &now[..]) else { continue };
+                out.unplaced.remove(was);
+                out.unplaced.remove(now);
+                out.source.insert(was.clone(), Name::Changed(now.clone()));
+                out.image.insert(now.clone(), Name::Kept(now.clone()));
+                out.pairs.insert(was.clone(), now.clone());
+            }
+        }
+    }
     for (names, rows) in [(&out.source, &before), (&out.image, &after)] {
         for (symbol, name) in names {
             let (Name::Kept(now) | Name::Changed(now)) = name else { continue };
             let keys = rows.ids(symbol).map(|(key, _)| *key);
             out.keys.entry(now.clone()).or_default().extend(keys);
         }
+    }
+    out
+}
+
+fn zz_keys(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
+    let tool = "/usr/bin/llvm-cxxfilt-19";
+    let mut child = std::process::Command::new(tool)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = child.stdin.take().unwrap();
+    let text = names.join("\n") + "\n";
+    let writes = std::thread::spawn(move || std::io::Write::write_all(&mut to, text.as_bytes()));
+    let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    writes.join().unwrap().unwrap();
+    let mut out = BTreeMap::<String, Vec<String>>::new();
+    for (name, read) in names.into_iter().zip(said.lines()) {
+        let key = read.replace("5mason", "4llvm").replace("mason", "llvm");
+        out.entry(key).or_default().push(name);
     }
     out
 }

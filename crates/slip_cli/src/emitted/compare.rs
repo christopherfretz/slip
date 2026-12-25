@@ -192,6 +192,7 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
 /// functions.
 pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved) -> Comparison {
     let mut names = identity(&Symbols::of(source), &Symbols::of(image), rows);
+    zz_log(source, image, rows, &names);
     let p = asm::emitted(source, &names.source);
     let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
@@ -224,6 +225,57 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved)
         out.verdict = Verdict::Strings;
     }
     out
+}
+
+thread_local! { pub(crate) static ZZ: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+pub(crate) fn zz_write(text: &str) {
+    use std::io::Write;
+    static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(path) = std::env::var("ZZ713_LOG") else { return };
+    let _lock = FILE.lock();
+    let mut f = std::fs::File::options().append(true).create(true).open(path).unwrap();
+    f.write_all(text.as_bytes()).unwrap();
+}
+fn zz_log(source: &str, image: &str, rows: Sides<'_>, names: &super::identity::Identity) {
+    let who = ZZ.with(|z| z.borrow().clone());
+    let mut out = format!("C\t{who}\t{}\t{}\t{}\t{}\n", rows.0.len(), rows.1.len(), names.pairs.len(), names.unplaced.len());
+    let texts = [Symbols::of(source), Symbols::of(image)];
+    let sets = [source, image].map(|t| {
+        let shown: std::collections::HashSet<&str> = t.lines().filter_map(|l| l.trim().split_once(char::is_whitespace)).filter(|(n, _)| matches!(*n, ".globl" | ".global" | ".weak" | ".comm")).map(|(_, s)| s.split(',').next().unwrap().trim()).collect();
+        let set: std::collections::HashSet<&str> = t.lines().filter_map(|l| l.trim().strip_prefix(".set")).filter_map(|l| l.split(',').next()).map(str::trim).collect();
+        let labels: std::collections::HashSet<&str> = t.lines().filter_map(|l| l.strip_suffix(':')).collect();
+        (shown, set, labels)
+    });
+    let head = |s: &str| s.split_once('I').map_or(s, |(h, _)| h).to_owned();
+    let mut near: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if !names.unplaced.is_empty() {
+        for row in rows.0.iter().chain(rows.1) {
+            let Ok(s) = std::str::from_utf8(&row.symbol) else { continue };
+            if texts.iter().any(|t| t.all.contains(s)) { continue }
+            near.entry(head(s)).or_default().push(s.to_owned());
+        }
+    }
+    for (symbol, why) in &names.unplaced {
+        let mut at = String::new();
+        for ((t, n), (shown, set, labels)) in texts.iter().zip(["s", "i"]).zip(&sets) {
+            if t.all.contains(&**symbol) {
+                at += n;
+                if set.contains(&**symbol) { at += "A"; }
+                if shown.contains(&**symbol) { at += "g"; }
+                if labels.contains(&**symbol) { at += "d"; }
+            }
+        }
+        let near = near.get(&head(symbol)).map(|all| all.iter().take(3).cloned().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        out += &format!("S\t{who}\t{at}\t{symbol}\t{}\t{near}\n", why.why());
+    }
+    for ((all, (_, set, _)), n) in [&names.source, &names.image].into_iter().zip(&sets).zip(["s", "i"]) {
+        for (symbol, name) in all {
+            if *name == super::asm::Name::Local && set.contains(&**symbol) {
+                out += &format!("L\t{who}\t{n}\t{symbol}\n");
+            }
+        }
+    }
+    zz_write(&out);
 }
 
 /// The first entity that uses another local object or function than before,

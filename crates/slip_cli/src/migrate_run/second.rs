@@ -379,6 +379,19 @@ impl Second {
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
+        {
+            let mut out = format!("IMAGE\t{id}\t{}\t{}\n", basis.selection.len(), answers.len());
+            for (o, a) in &answers {
+                let main = basis.selected.iter().find(|x| x.id == *o).map_or(String::new(), |x| String::from_utf8_lossy(&x.main.path).into_owned());
+                let (what, first, why) = match a {
+                    Answer::Refused { why, first, .. } => ("refused", first.clone().unwrap_or_default(), why.clone()),
+                    Answer::Same(_) => ("equal", String::new(), String::new()),
+                    _ => ("other", String::new(), String::new()),
+                };
+                out += &format!("A\t{o}\t{main}\t{what}\t{first}\t{}\n", why.replace(['\n', '\t'], " "));
+            }
+            super::super::emitted::zz_write(&out);
+        }
         let said = images.said.entry(id).or_default();
         for (observer, answer) in &answers {
             let Answer::Refused { why, first, movers: keys } = answer else { continue };
