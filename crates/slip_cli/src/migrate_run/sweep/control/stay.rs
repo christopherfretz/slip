@@ -8,6 +8,9 @@ use super::{
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
+use crate::migrate_run::sweep::site;
+use slip_model::edits::Stance;
+use slip_model::{Phase, Shard};
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -45,8 +48,8 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
-        // The units that are named come first, then those around the names,
-        // then whole files.
+        // The units that are named come first, then what a name that no edit
+        // can write refers to, the units around the names, whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
@@ -55,13 +58,7 @@ impl Projection {
             units.clone_from(&m.units);
         }
         if units.is_empty() {
-            units.clone_from(&m.around);
-            // An error can cause others, so the first one is tried alone. If
-            // its reader has errors after that, then they are all taken: each
-            // stay costs a plan.
-            let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
-            units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
-            self.trace.erred.extend(m.errors.keys());
+            units = self.around(m, rejected, Self::refused_names(basis, m, rejected, movers));
         }
         if units.is_empty() {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
@@ -105,6 +102,77 @@ impl Projection {
         ]));
         self.pin_related(&units, round);
         Some(round)
+    }
+
+    /// What is to stay for the errors and differences that name no unit. Each
+    /// stay costs a plan, so it has something for each reader with errors.
+    ///
+    /// An error can cause others, so the first one of a reader is tried alone.
+    /// If the reader has errors after that, then they are all taken. A refusal
+    /// comes before what is around the error, and names all that any use of its
+    /// text needs: a macro's body has one refusal for all its uses. So if it
+    /// names a unit around an error of the reader, only such units are taken.
+    fn around(
+        &mut self,
+        m: &Measured,
+        rejected: &protocol::Readers,
+        mut named: BTreeMap<Digest, BTreeSet<Digest>>,
+    ) -> Units {
+        let mut units = Units::new();
+        if named.is_empty() {
+            units.clone_from(&m.around);
+        }
+        for reader in rejected.iter().map(|&id| Digest(id)) {
+            let all = self.trace.erred.contains(&reader);
+            let near = |key: &Digest| match m.errors.get(&reader) {
+                Some(errors) => errors.contains(key) && (all || m.around.contains_key(key)),
+                None => m.around.contains_key(key),
+            };
+            let mut own = named.remove(&reader).unwrap_or_default();
+            if own.is_empty() {
+                let errors = m.errors.get(&reader).into_iter().flatten();
+                units.extend(errors.filter(|&key| near(key)).map(|&key| (key, "diagnostic")));
+            } else if own.iter().any(near) {
+                own.retain(near);
+            } else {
+                units.extend(own.into_iter().map(|key| (key, "refused_name")));
+                continue;
+            }
+            units.extend(own.into_iter().map(|key| (key, "refused_name")));
+            if m.errors.contains_key(&reader) {
+                self.trace.erred.insert(reader);
+            }
+        }
+        units
+    }
+
+    /// The movers that the plan of each rejected reader names where it refuses
+    /// to write a name, at a place that an error or a difference refutes.
+    /// Another reader can read the same text and find something else, so each
+    /// reader's own refusal is read. One without a shard refused nothing.
+    fn refused_names(
+        basis: &Basis<'_>,
+        m: &Measured,
+        rejected: &protocol::Readers,
+        movers: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, BTreeSet<Digest>> {
+        let mut named = BTreeMap::<Digest, BTreeSet<Digest>>::new();
+        for reader in rejected.iter().map(|&id| Digest(id)) {
+            let read = basis.store.read_shard(&basis.plan_id, Phase::Map, basis.round, &reader);
+            let Some(bytes) = read.ok().flatten() else { continue };
+            let Some(edits) = Shard::from_bytes(&bytes).ok().and_then(|shard| shard.edits) else {
+                continue;
+            };
+            for c in edits.claims.iter().filter(|c| c.stance == Stance::Refuse) {
+                let at = site(&edits.files[c.file as usize].path, c.lo, c.hi);
+                let keys = c.subjects.iter().filter(|key| movers.contains(key)).copied();
+                if m.failures.contains(&at) {
+                    named.entry(reader).or_default().extend(keys);
+                }
+            }
+        }
+        named.retain(|_, keys| !keys.is_empty());
+        named
     }
 
     /// The report of the units that stayed, and of those that could not.

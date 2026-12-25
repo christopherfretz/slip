@@ -3,8 +3,9 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, moved, same_value};
 use super::*;
+use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LIB: &str = "#include \"t.h\"
@@ -74,6 +75,20 @@ fn rejected(main: &str, stays: &str, run: &Run) {
 }
 
 const BOX_AND_TAKE: &str = "legacy::Box; legacy::detail::Take(int); legacy::detail::Take(long)";
+
+/// The control rejected an image with the rows `first`. Then only the two
+/// overloads that the refused name can select stay (WP-787), and the rest is
+/// published, with the program's value.
+fn overloads_stay(first: &[&str], overloads: [&str; 2], standard: &str, run: &Run) {
+    let stays = overloads.map(|name| format!("refused_name: legacy::detail::{name}")).join("; ");
+    answered(&run.root, &run.summary, first, "refusal_free", &[&stays]);
+    let kept: BTreeSet<_> = pinned(run).into_iter().collect();
+    let expected = overloads.map(|name| format!("legacy::detail::{name}"));
+    assert_eq!(kept, expected.iter().map(String::as_str).collect(), "{}", run.patch);
+    assert_eq!(moved(&run.summary), 1, "{}", run.patch);
+    assert!(!run.patch.contains("+#define"), "{}", run.patch);
+    same_value(standard, &run.root, &run.summary, 0);
+}
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
@@ -153,8 +168,13 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
         ),
     ] {
         for standard in STANDARDS {
-            let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
-            rejected(reader, BOX_AND_TAKE, &run(name, standard, &header, units, true));
+            let engine = run(name, standard, &header, units, true);
+            if name == "third" {
+                let first = ["c.cpp: finding: Changed"];
+                overloads_stay(&first, ["Take(int)", "Take(long)"], standard, &engine);
+            } else {
+                rejected("b.cpp", BOX_AND_TAKE, &engine);
+            }
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
             assert!(!run.patch.contains("+#define"), "{name} {standard}: {}", run.patch);
@@ -273,10 +293,8 @@ int other() { return g<legacy::Box<int>>(); }\n",
     for standard in STANDARDS {
         // The conversions of the call in the template are a row of their own.
         let first = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged"];
-        let stays = "finding: Changed: all that b.cpp reads: \
-                     legacy::Box; legacy::detail::Take; legacy::detail::Take";
         let engine = run("dependent", standard, &header, units, true);
-        answered(&engine.root, &engine.summary, &first, "base_verified", &[stays]);
+        overloads_stay(&first, ["Take", "Take"], standard, &engine);
         let run = run("dependent", standard, &header, units, false);
         assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         assert!(!run.patch.contains("+#define"), "{standard}: {}", run.patch);

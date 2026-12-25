@@ -4,7 +4,7 @@ use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
 use super::wp636_stays::{
-    Then, answered, causes, first_answer, parts, rejection, same_value, stays,
+    Then, answered, causes, first_answer, moved, parts, rejection, same_value, stays,
 };
 use super::*;
 
@@ -37,7 +37,12 @@ fn check(family: &str, cases: &[Case]) {
     for Case { name, main, extra, policy, first, then } in cases {
         let run = |rounds, mark: &str| {
             let tag = format!("wp584-{family}-{name}-{mark}");
-            migrate_within(rounds, &tag, main, extra, policy, &["--judged-control"], None)
+            let run =
+                migrate_within(rounds, &tag, main, extra, policy, &["--judged-control"], None);
+            if (*name, mark) == ("other-file-moves", "stays") {
+                assert_eq!(moved(&run.summary), 1, "{tag}");
+            }
+            run
         };
         let tag = format!("{family}-{name}");
         if !then.stays.is_empty() {
@@ -763,7 +768,7 @@ int g() { return legacy::S{}.n; }")],
         then: Then {
             stop: "base_verified",
             stays: &[
-                "diagnostic: legacy::go()",
+                "refused_name: legacy::go()",
                 "unverified: Indeterminate: all of m.cpp: legacy::(anonymous namespace)::S",
             ],
             value: 0,
@@ -784,7 +789,7 @@ int main() { return legacy::go() - 3 ; }",
             stop: "base_verified",
             stays: &[
                 "split: legacy::(anonymous namespace)::f()",
-                "diagnostic: legacy::go()",
+                "refused_name: legacy::go()",
             ],
             value: 0,
         },
@@ -806,7 +811,7 @@ int g() { return legacy::f2(); }")],
             stop: "base_verified",
             stays: &[
                 "split: legacy::(anonymous namespace)::f()",
-                "diagnostic: legacy::go()",
+                "refused_name: legacy::go()",
             ],
             value: 0,
         },
@@ -827,7 +832,7 @@ int g() { return legacy::f(); }")],
             stop: "refusal_free",
             stays: &[
                 "split: legacy::(anonymous namespace)::f()",
-                "diagnostic: legacy::go()",
+                "refused_name: legacy::go()",
             ],
             value: 0,
         },
@@ -848,9 +853,7 @@ int g() { return legacy::keep(); }")],
             stop: "base_verified",
             stays: &[
                 "split: legacy::(anonymous namespace)::f()",
-                "diagnostic: legacy::go()",
-                "diagnostic: use of undeclared identifier 'f': \
-                 all of b.cpp: legacy::(anonymous namespace)::f()",
+                "refused_name: legacy::(anonymous namespace)::f(); refused_name: legacy::go()",
             ],
             value: 0,
         },
@@ -1537,8 +1540,7 @@ int main() { return S::f(); }";
         "m.cpp: diagnostic: use of undeclared identifier 'S'",
         "m.cpp: diagnostic: use of undeclared identifier 'sys'",
     ];
-    let stays = "diagnostic: use of undeclared identifier 'sys': \
-                 all that m.cpp reads: llvm::sys::fs::f()";
+    let stays = "refused_name: llvm::sys::fs::f()";
     answered(&run.root, &run.summary, &first, "rejected", &[stays]);
     let c = report(&run.summary).get("judged_control").unwrap();
     assert_eq!(rejection(c.get("unpublished").unwrap()), first);

@@ -2,7 +2,7 @@
 //! Kiln pin to `69eb598d4`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
 use super::wp463_ladders::{report, rows};
-use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp630_known_base::{both_gcc, migrated_with, only_this_stays};
 use super::wp636_stays::stays;
 use super::*;
 
@@ -118,8 +118,9 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// again when what the name finds stays, so no pin helps, and the whole file stays,
 /// also `k`, which has nothing to do with the name.
 ///
-/// The judged engine ends as at the pin before: it moves the first program and
-/// publishes nothing of the three others, whose name it cannot respell (WP-671).
+/// The judged engine moves the first program. Of the three others, whose name it
+/// cannot respell (WP-671), it rejects the image. Then only what the name finds
+/// stays (WP-787), and `k` moves.
 ///
 /// At the pin before, the first program moved and returned 4. Of the three others
 /// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
@@ -214,8 +215,9 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             wp343_verified(&tag, &report, &patch);
         } else {
-            let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-            assert_eq!(rejected(&tag, &summary, &patch), [row], "{tag}");
+            only_this_stays(&tag, &summary, "legacy::In::Base", 1);
+            assert!(patch.contains("+namespace acme { int k()"), "{tag}: {patch}");
+            assert!(!patch.contains("acme::In"), "{tag}: {patch}");
         }
     }
 }

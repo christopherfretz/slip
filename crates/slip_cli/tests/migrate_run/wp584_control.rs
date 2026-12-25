@@ -9,7 +9,7 @@ use super::wp571_split::{
 use super::wp584_compilers::code_at;
 use super::wp584_operators::judged_image;
 use super::wp636_stays::{
-    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays,
+    Then, answered, bounded, first_answer, first_answer_of, first_search, moved, parts, stays,
 };
 use super::*;
 
@@ -164,7 +164,8 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
-/// The ladder loop pins here. The control has no step left and stops.
+/// The ladder loop pins here. The control has no step left and stops. With
+/// judgments left `f` stays, and the rest is published.
 #[test]
 fn wp584_no_rung_left_is_a_stop_and_not_a_pin() {
     let source = "namespace legacy { int f() { return 0; } }
@@ -174,16 +175,14 @@ int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let run = |rounds, mark: &str| {
-        migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", JUDGED, None)
+        let run =
+            migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", JUDGED, None);
+        assert_eq!(moved(&run.summary), if mark == "stays" { 2 } else { 0 }, "{mark}");
+        run
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["diagnostic: use of undeclared identifier 'legacy': \
-                      all of m.cpp: legacy::S; legacy::f(); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refused_name: legacy::f()"], value: 0 },
         parts,
         run,
     );

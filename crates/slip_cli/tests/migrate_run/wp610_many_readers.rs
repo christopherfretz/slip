@@ -63,6 +63,10 @@ const CHANGED: &[&str] = &["b.cpp: finding: Changed"];
 const TAKE_STAYS: Outcome<'_> = Stays(COMPARED, CHANGED, BOTH_STAY);
 const BOTH_STAY: &str = "finding: Changed: all that b.cpp reads: \
 legacy::detail::Take(int); legacy::detail::Take(long)";
+/// The plan of the rejected reader refuses the name, and what it can select
+/// stays (WP-787).
+const NAMES_STAY: &str = "refused_name: legacy::detail::Take(int); \
+refused_name: legacy::detail::Take(long)";
 /// No reader finds the old namespace.
 const NO_LEGACY: &[&str] = &[
     "b.cpp: diagnostic: use of undeclared identifier 'legacy'",
@@ -230,11 +234,6 @@ fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
 int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     let stays = "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)";
     let stays = Stays(DIGEST, CHANGED, stays);
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     for (name, declared, units, outcome) in [
         ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], stays),
         ("one-inner", one, [MAIN, INNER, int], Moves(&["INNER", "EXPECT_TAKE"])),
@@ -247,7 +246,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
                 "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
                 "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
             ],
-            Stays(NOT_WRITTEN, NO_LEGACY, &all),
+            Stays(NOT_WRITTEN, NO_LEGACY, NAMES_STAY),
         ),
     ] {
         Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, outcome }.check();
@@ -323,17 +322,12 @@ fn wp610_a_dependent_call_with_a_better_match() {
         format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
     let b = format!("{SHORT}{template}int b() {{ return d(short(1)) + d(1L); }}\n");
     let c = format!("{template}int c() {{ return d(1L); }}\n");
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     // The conversions of the call in the template are rows of their own.
     let changed = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged x2"];
-    let dependent = Stays(COMPARED, &changed, BOTH_STAY);
+    let dependent = Stays(COMPARED, &changed, NAMES_STAY);
     for (name, units, outcome) in [
         ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], dependent),
-        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, &all)),
+        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, NAMES_STAY)),
     ] {
         Program { name, header: &format!("{STR}{TWO}"), units, outcome }.check();
     }

@@ -374,7 +374,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             &qualified[..],
             used,
             broken,
-            ("base_verified", &["diagnostic: legacy::f"]),
+            ("base_verified", &["refused_name: legacy::f"]),
         ),
         (
             "lost-read",

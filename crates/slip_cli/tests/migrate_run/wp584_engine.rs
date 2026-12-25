@@ -8,7 +8,7 @@ use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_with
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
 use super::wp636_stays::{
-    Then, answered, bounded, causes, first_answer, first_answer_of, parts, stays,
+    Then, answered, bounded, causes, first_answer, first_answer_of, moved, parts, same_value, stays,
 };
 use super::*;
 
@@ -378,13 +378,31 @@ fn ends_without_a_step(
 ) -> Rejected {
     let (root, summary) = no_image("40", tag, main, extra, policy);
     answered(&root, &summary, first, "base_verified", &[kept]);
-    let pins = stays(&summary).iter().map(|stay| stay.0.len() as u64).sum();
-    assert_eq!(get_u64(&summary, "pins_added"), Some(pins), "{tag}");
-    rejected_by(rows(control(&summary), "stays")[0].get("unpublished").unwrap())
+    one_stay(tag, &summary)
+}
+
+/// The rows that the one stay of this run answers.
+fn one_stay(tag: &str, summary: &Value) -> Rejected {
+    let pins = stays(summary).iter().map(|stay| stay.0.len() as u64).sum();
+    assert_eq!(get_u64(summary, "pins_added"), Some(pins), "{tag}");
+    rejected_by(rows(control(summary), "stays")[0].get("unpublished").unwrap())
 }
 
 /// Runs the control, which publishes nothing.
 fn no_image(
+    rounds: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> (case_scratch::Scratch, Value) {
+    let (root, summary) = judged(rounds, tag, main, extra, policy);
+    assert!(rows(&summary, "changed_files").is_empty(), "{tag}");
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
+    (root, summary)
+}
+
+fn judged(
     rounds: &str,
     tag: &str,
     main: &str,
@@ -397,15 +415,13 @@ fn no_image(
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
     let options = if has { &rebuilt[..] } else { JUDGED };
     let summary = run_with_standard(&root, rounds, main, policy, extra, options, "c++23");
-    assert!(rows(&summary, "changed_files").is_empty(), "{tag}");
-    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
     (root, summary)
 }
 
 /// The macro's parameter is the new namespace's name, so its body cannot
 /// name it. Only an import of the old spelling helps, which the control
-/// does not have. With 26 such headers one reader has a row for each. All that
-/// the readers read stays.
+/// does not have. With 26 such headers one reader has a row for each. The
+/// functions with those names stay, all at once, and the others move.
 #[test]
 fn wp584_a_name_that_needs_an_import_stays() {
     let header = |i: usize| {
@@ -434,12 +450,9 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             let mut expected = vec![("m.cpp".to_owned(), vec![at(0)])];
             let lost = "no member named 'Name0' in namespace 'legacy'";
             let mut first = vec![format!("m.cpp: diagnostic: {lost}")];
-            let of_main = format!("diagnostic: {lost}: all that m.cpp reads");
-            let mut kept = format!("{of_main}: ");
             if n > 1 {
                 let lost = "use of undeclared identifier 'legacy'";
                 first.push(format!("others.cpp: diagnostic: {lost} x{}", n - 1));
-                kept = format!("{of_main}; diagnostic: {lost}: all that others.cpp reads: ");
                 files.push(("others.cpp".into(), (1..n).map(user).collect()));
                 let mut every: Vec<_> = (1..n).map(at).collect();
                 every.sort_unstable();
@@ -447,19 +460,31 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             }
             let files: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let tag = format!("wp584-imports-{n}-{name}");
-            let mut names: Vec<_> = (0..n)
-                .flat_map(|i| {
-                    [format!("Name{i}(int)"), format!("extra{i}()"), format!("other{i}()")]
-                })
-                .filter(|name| name != "other0()")
-                .map(|name| format!("legacy::{name}"))
-                .collect();
-            names.sort_unstable();
-            kept.push_str(&names.join("; "));
+            let mut kept: Vec<_> =
+                (0..n).map(|i| format!("refused_name: legacy::Name{i}(int)")).collect();
+            kept.sort_unstable();
             let first: Vec<_> = first.iter().map(String::as_str).collect();
             let policy = "stay legacy::other0\n";
-            let left = ends_without_a_step(&tag, &user(0), &files, policy, &first, &kept);
-            assert_eq!(left, expected, "{tag}");
+            let (root, summary) = judged("40", &tag, &user(0), &files, policy);
+            answered(&root, &summary, &first, "refusal_free", &[&kept.join("; ")]);
+            assert_eq!(one_stay(&tag, &summary), expected, "{tag}");
+            assert_eq!(rows(&summary, "changed_files").len(), n, "{tag}");
+            // `other0` stays by the policy.
+            assert_eq!(moved(&summary), 2 * n as u64 - 1, "{tag}");
+            // Each value is 1, and `result` is what this function returns.
+            let mut values: Vec<_> = (0..n).map(|i| format!("value{i}")).collect();
+            if name == "harm" {
+                values.push("result".into());
+            }
+            let caller = format!(
+                "int Name0(double) {{ return 5; }}\nextern int {};\n\
+                 int main() {{ return {}; }}\n",
+                values.join(", "),
+                values.join(" + ")
+            );
+            fs::write(root.join("src/caller.cpp"), caller).unwrap();
+            let value = i32::try_from(n).unwrap() + if name == "harm" { 5 } else { 0 };
+            same_value("c++23", &root, &summary, value);
         }
     }
 }
@@ -480,8 +505,8 @@ fn wp584_what_a_generated_file_with_two_directives_names_stays() {
         "m.cpp: diagnostic: use of undeclared identifier 'A'",
         "m.cpp: diagnostic: use of undeclared identifier 'sub'",
     ];
-    let kept = "diagnostic: unknown type name 'A': all that m.cpp reads: \
-                legacy::A; legacy::B; legacy::C; legacy::sub::f(legacy::C &)";
+    let kept = "refused_name: legacy::A; refused_name: legacy::B; refused_name: legacy::C; \
+                refused_name: legacy::sub::f(legacy::C &)";
     let policy = "stay legacy::spare\n";
     let header = "namespace acme { int x; }
 namespace legacy { int spare(){return 2;} }
@@ -640,16 +665,14 @@ fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
 }
 
 /// Without `F` the fold has a plan. `make(int)` stays before the first
-/// judgment, and the call, whose set is then divided, keeps the file.
+/// judgment. The call, whose set is then divided, keeps the other overload, and
+/// nothing is left that could move.
 #[test]
 fn wp726_a_call_of_a_definition_that_stays_before_a_judgment_keeps_its_file() {
     for standard in ["c++17", "c++20", "c++23"] {
         let (_, run) = read_again("read-once", standard, "");
         assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
-        let stays = [
-            "opening: legacy::make(int)",
-            "finding: Changed: all of m.cpp: legacy::make(const char *)",
-        ];
+        let stays = ["opening: legacy::make(int)", "refused_name: legacy::make(const char *)"];
         assert_eq!(causes(&run.root, &run.summary), stays, "{standard}");
     }
 }

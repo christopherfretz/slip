@@ -307,7 +307,8 @@ pub(super) fn run(
         let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(with_linker));
         for mut compiler in compilers {
             let program = ran.root.join("prog");
-            compiler.arg(format!("-std={standard}")).arg(&include).arg(dir.join("m.cpp"));
+            compiler.arg(format!("-std={standard}")).arg(&include);
+            compiler.args(units.iter().map(|unit| dir.join(unit)));
             let out = compiler.arg("-o").arg(&program).output().unwrap();
             assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
             let code = proc::program(&program).status().unwrap().code();
@@ -721,7 +722,7 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
         .replace("namespace legacy", "namespace acme")
         .replace("public Fn", "public ::legacy::Fn");
     let gcc = both_gcc();
-    let user = Stay { units: &["legacy::User"], why: "diagnostic", changes: &[] };
+    let user = Stay { units: &["legacy::User"], why: "refused_name", changes: &[] };
     for standard in STANDARDS {
         for (mode, stop) in [
             (FIRST, "budget_exhausted"),

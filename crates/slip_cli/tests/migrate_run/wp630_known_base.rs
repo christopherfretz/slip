@@ -2,6 +2,7 @@
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
 use super::wp584_compilers::code_at;
+use super::wp630_kiln_pin::first_rejected;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::wp636_stays::refused_an_image;
 use super::*;
@@ -273,9 +274,13 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
                 let clang = if form != "this" && base == "Hides" { 50 } else { 4 };
                 let value = [vec![4; gcc.len()], vec![clang]].concat();
                 if form == "written" {
-                    assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                     refused_an_image(&tag, &summary);
                     assert!(values.iter().all(|row| *row == value), "{tag}: {values:?}");
+                    if base == "Hides" {
+                        assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                    } else {
+                        only_this_stays(&tag, &summary, "legacy::B", 2);
+                    }
                     continue;
                 }
                 assert_eq!(stop, Some("refusal_free"), "{tag}");
@@ -302,6 +307,17 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
     }
 }
 
+/// The engine has rejected an image, and what the refused name finds is all that
+/// stays (WP-787). The other units, `moving` of them, move.
+pub(super) fn only_this_stays(tag: &str, summary: &Value, unit: &str, moving: u64) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    let undeclared = ("diagnostic", "use of undeclared identifier 'legacy'");
+    assert_eq!(first_rejected(tag, summary), [undeclared], "{tag}");
+    assert_eq!(wp636_stays::moved(summary), moving, "{tag}");
+    let kept = (vec![unit], "refused_name", vec!["a.cpp"]);
+    assert_eq!(wp636_stays::stays(summary), [kept], "{tag}");
+}
+
 /// GCC 13, if the host has it, and GCC 14.
 pub(super) fn both_gcc() -> Vec<oracle::Subject> {
     let gcc13 = oracle::find_subject(&["g++-13"]);
@@ -324,9 +340,9 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 ///
 /// So neither spelling is right for every type, and a global qualifier proves nothing
 /// either. `slip verify` says `verified` for both. The name gets no proposal, whether the
-/// dependent base stands first or last. The engine publishes nothing. With `acme` the
-/// site ladders move the rest and keep `l.legacy::Base::m()`, which a using-declaration
-/// makes valid. With `legacy` they publish nothing.
+/// dependent base stands first or last. With `acme` the site ladders move the rest and
+/// keep `l.legacy::Base::m()`, which a using-declaration makes valid. The engine lets
+/// `Base` stay, and the rest moves too (WP-787). With `legacy` both publish nothing.
 ///
 /// These programs turned round with the pin move. At Kiln `93c1f65b6` both modes
 /// published `l.acme::Base::m()` and `p->acme::Base::m()`, so Clang's value changed in
@@ -360,11 +376,17 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         migrated_with(&gcc, &tag, standard, options, &source, "");
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(values[0], row(before), "{tag}");
-                    if mode == "engine" || member == "legacy" {
+                    if mode == "engine" {
+                        refused_an_image(&tag, &summary);
+                    }
+                    if member == "legacy" {
                         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
-                        if mode == "engine" {
-                            refused_an_image(&tag, &summary);
-                        }
+                        continue;
+                    }
+                    if mode == "engine" {
+                        only_this_stays(&tag, &summary, "legacy::Base", 2);
+                        assert!(!patch.contains("acme::Base::m()"), "{tag}: {patch}");
+                        assert_eq!(values[1], row(1), "{tag}");
                         continue;
                     }
                     assert_eq!(stop, Some("refusal_free"), "{tag}");
