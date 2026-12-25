@@ -474,17 +474,17 @@ fn the_original_texts_never_take_the_last_judgment() {
 }
 
 /// A KNOWN LIMIT, not wanted behaviour. The budget is enough for the stays of
-/// the chain, but not for the trial of the original texts and the one search
-/// more that a refused edit can cost. The run then publishes nothing and says
+/// the chain, but not for the trial of the original texts, the one search more
+/// that a refused edit can cost and its second try. The run then publishes nothing and says
 /// what the trial took. With a few judgments more it publishes.
 #[test]
 fn limit_a_tight_budget_ends_a_chain_after_the_trial_of_the_original_texts() {
     let ends = [
         (false, 8, "budget_exhausted", 8),
         (false, 9, "refusal_free", 9),
-        (true, 9, "budget_exhausted", 9),
         (true, 10, "budget_exhausted", 10),
-        (true, 11, "refusal_free", 11),
+        (true, 11, "budget_exhausted", 11),
+        (true, 12, "refusal_free", 12),
     ];
     for standard in &STANDARDS[1..] {
         for (second, budget, stop, judgments) in ends {
