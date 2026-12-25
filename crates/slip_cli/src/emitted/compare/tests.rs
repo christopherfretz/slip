@@ -184,7 +184,7 @@ fn printing(function_name: &str, size: &str, text: &str, more: &str) -> String {
 const OLD: &str = "legacy::f() == 4";
 
 /// The changed texts by the symbol of what uses them.
-fn texts<'a>(found: &'a Comparison) -> Vec<(Option<&'a str>, &'a str, &'a str, u64)> {
+fn texts(found: &Comparison) -> Vec<(Option<&str>, &str, &str, u64)> {
     let all = found.texts.iter().flat_map(|(at, texts)| texts.iter().map(move |t| (at, t)));
     all.map(|(at, (t, n))| (at.as_deref(), &*t.before, &*t.after, *n)).collect()
 }
@@ -266,14 +266,14 @@ fn wp713_a_number_that_follows_the_length_of_a_text_differs() {
         assert_eq!(said(&source, &same, &map).verdict, Verdict::Strings);
         let new = "acme::f() == 4";
         let image = printing("_ZN4acme1fEv", &size(new.len() + end), new, "");
-        let part = format!("${}, %esi", OLD.len() + end);
+        let part = format!("the operand {} became {}", OLD.len() + end, new.len() + end);
         differs(&said(&source, &image, &map), "_ZN4acme1fEv", &part);
     }
     // The assembler's escapes: four letters before and three now.
     for (old, new) in [("a\\\\nb", "a\\nb"), ("ab\\0011", "a\\0011"), ("\\x41bcd", "\\x41bc")] {
         let source = printing("_ZN6legacy1fEv", &size(4), old, "");
         let image = printing("_ZN4acme1fEv", &size(3), new, "");
-        differs(&said(&source, &image, &map), "_ZN4acme1fEv", "4, %esi` became `movl $3");
+        differs(&said(&source, &image, &map), "_ZN4acme1fEv", "the operand 4 became 3");
     }
 }
 

@@ -71,18 +71,21 @@ impl Rest {
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines.iter().zip(&b.lines).all(|(x, y)| self.line(&a.symbol, x, y))
+                    && a.lines
+                        .iter()
+                        .zip(&b.lines)
+                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
             })
     }
 
-    fn line(&mut self, symbol: &Option<String>, a: &str, b: &str) -> bool {
+    fn line(&mut self, symbol: Option<&str>, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
         let Some(texts) = asm::string_differences(a, b) else { return false };
         self.0.extend(texts.iter().map(|t| {
             let (before, after) = (t.before.to_owned(), t.after.to_owned());
-            (symbol.clone(), Text { before, after, of_function: t.of_function })
+            (symbol.map(str::to_owned), Text { before, after, of_function: t.of_function })
         }));
         true
     }
@@ -125,6 +128,9 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
     };
     match (a, b) {
         (Some(a), Some(b)) => {
+            if let Some((a, b)) = one_number(&a, &b) {
+                return format!("the operand {a} became {b}");
+            }
             let (a, b) = from_difference(&a, &b);
             format!("`{a}` became `{b}`")
         }
@@ -133,6 +139,24 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
         (Some(a), None) => format!("`{}` is gone", shown(&a)),
         (None, Some(b)) => format!("`{}` is new", shown(&b)),
     }
+}
+
+/// The operands of two instructions that differ in one number alone, which is
+/// neither an address nor part of a name.
+fn one_number<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+    let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let digits = a.as_bytes()[..same].iter().rev().take_while(|c| c.is_ascii_digit()).count();
+    let start = same - digits;
+    // Not every assembler marks a number that stands for itself.
+    let before = a.get(..start)?;
+    let plain = !a.contains(['(', '[', '.']) && before.ends_with([' ', '\t', ',']);
+    if !plain && !before.ends_with(['$', '#']) {
+        return None;
+    }
+    let (a, b) = (a.get(start..)?, b.get(start..)?);
+    let split = |s: &'a str| s.split_at(s.bytes().take_while(u8::is_ascii_digit).count());
+    let ((n, rest), (m, other)) = (split(a), split(b));
+    (rest == other && !n.is_empty() && !m.is_empty()).then_some((n, m))
 }
 
 /// A line for a report: one line of bounded length.
