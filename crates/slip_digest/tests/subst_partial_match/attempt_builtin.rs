@@ -323,6 +323,18 @@ const NO_UNIT: &str = "place/no-holder-unit";
 type Place = (&'static str, bool, &'static str, Result<&'static str, &'static str>);
 
 const LOCAL_PLACES: &[Place] = &[
+    (
+        "prototype parameter of a local alias",
+        false,
+        "ALT\nint f() { using F = int(char (*)[~A + 9]); F *p = nullptr; return !p; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "prototype parameter of a local pointer",
+        false,
+        "ALT\nint f() { int (*p)(char (*)[~A + 9]) = nullptr; return !p; }",
+        Ok("outer::f()"),
+    ),
     ("variable", false, "ALT\nint f() { int x = ~A; return x; }", Ok("outer::f()")),
     ("array bound", false, "ALT\nint f() { char x[~A + 9]; return sizeof(x); }", Ok("outer::f()")),
     (
@@ -687,6 +699,24 @@ const OWN_PLACES: &[Place] = &[
 /// signature of a friend that names a specialisation. The unit of the class or
 /// of the namespace around them is not taken for a holder.
 const UNHELD_PLACES: &[Place] = &[
+    (
+        "prototype parameter at namespace scope",
+        false,
+        "ALT\nextern int (*p)(char (*)[~A + 9]);",
+        Err(NO_UNIT),
+    ),
+    (
+        "prototype parameter of an alias",
+        false,
+        "ALT\nusing Fn = int(char (*)[~A + 9]);",
+        Err(NO_UNIT),
+    ),
+    (
+        "prototype parameter of a parameter",
+        false,
+        "ALT\nint f(int (*p)(char (*)[~A + 9])) { return !p; }",
+        Err(NO_UNIT),
+    ),
     ("lambda in enumerator", false, "ALT\nenum { X = [] { return ~A; }() };", Err(NO_UNIT)),
     (
         "lambda in base",
