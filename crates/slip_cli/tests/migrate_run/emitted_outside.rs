@@ -275,8 +275,8 @@ fn wp713_commands_that_cannot_be_asked_are_released_by_their_program() {
     assert!(left.said.contains(why), "{}", left.said);
 }
 
-/// §9: what `--only` leaves out is not compared, and the run says how many
-/// readers that are, and which.
+/// §9: what `--only` leaves out is not compared. The run says how many
+/// readers that are, and which, and publishes nothing.
 #[test]
 fn wp713_the_readers_that_only_leaves_out_are_named() {
     let path = clang().path;
@@ -291,12 +291,13 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
             (path, &["-O2"], "../third.S"),
         ],
     };
-    for (tag, only, count) in [("some", Some("--only=m.cpp"), 2), ("all", None, 0)] {
-        let root = place(&format!("only-{tag}"), &clang(), "c++20", "");
+    let runs = [("some", Some("--only=m.cpp"), 2), ("all", None, 0)];
+    for ((tag, only, count), mode) in runs.into_iter().flat_map(|r| LADDERS.map(|m| (r, m))) {
+        let root = place(&format!("only-{tag}"), &clang(), "c++20", mode);
         let only = |_: &Path| only.map(str::to_owned).into_iter().collect();
-        let left = program.run(&root, (LADDERS[0], "c++20"), only, |_| {});
-        assert_eq!(left.code, 0, "{}", left.said);
-        assert!(left.patch.contains("namespace acme"), "{}", left.said);
+        let left = program.run(&root, (mode, "c++20"), only, |_| {});
+        assert_eq!(left.code, if count == 0 { 0 } else { 3 }, "{}", left.said);
+        assert_eq!(left.patch.contains("namespace acme"), count == 0, "{}", left.said);
         let line = "not compared: 2 reader(s) that --only or --limit leaves out\n";
         assert_eq!(left.said.contains(line), count == 2, "{}", left.said);
         let listed = match left.summary().get("not_selected") {
