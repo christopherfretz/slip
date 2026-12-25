@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
-use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
+use slip_model::{DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Shard, Status};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
@@ -197,6 +197,9 @@ pub struct MigrationReport {
     pub observers: Vec<MigrationVerdict>,
     /// One result per candidate site, parallel to [`JudgeInput::sites`].
     pub sites: Vec<SiteAnswer>,
+    /// By site that has one: the readers of the place that were not asked,
+    /// because no edit reaches them.
+    pub base_readers: BTreeMap<PhysicalSite, BTreeSet<Digest>>,
     /// Readers with a determinate rejection that has no exact site association.
     pub unattributed: BTreeSet<Digest>,
     /// An edited ambiguity candidate with all competing declarations unchanged.
@@ -238,15 +241,52 @@ pub(super) struct ObserverRow {
     diagnostics: Option<PhysicalErrors>,
 }
 
+/// The overlay files among the inputs of an image parse, and whether each was
+/// read with the bytes of the image.
+fn post_scope(overlay: &Overlay, inputs: &[FileRef]) -> (BTreeSet<usize>, bool) {
+    let (mut read, mut known) = (BTreeSet::new(), true);
+    for input in inputs {
+        if let Ok(i) = overlay.files.binary_search_by(|f| f.path.cmp(&input.path)) {
+            let post = &overlay.files[i].post;
+            if (post.size, post.content) == (input.size, input.content) {
+                read.insert(i);
+            } else {
+                known = false;
+            }
+        }
+    }
+    (read, known)
+}
+
+fn all_unchanged(overlay: &Overlay, files: &BTreeSet<usize>) -> bool {
+    files.iter().all(|&i| overlay.files[i].pre == overlay.files[i].post)
+}
+
+/// The obligations of `overlay` that are not asked of `observer`, whose image
+/// parse read `inputs` and which no edit reaches (`spec/verify.md` §10.2,
+/// WP-798): the places that a migration asks of named readers only, and not
+/// of this one. No obligation if a file that the image parse read is changed.
+pub(super) fn not_asked<'a>(
+    overlay: &'a Overlay,
+    observer: &'a Digest,
+    inputs: Option<&[FileRef]>,
+) -> Option<impl Fn(usize) -> bool + use<'a>> {
+    let (read, known) = post_scope(overlay, inputs?);
+    (known && all_unchanged(overlay, &read)).then_some(move |index| {
+        let index = index as u64;
+        let from = overlay.spelling_roles.partition_point(|role| role.spelling < index);
+        let mut roles =
+            overlay.spelling_roles[from..].iter().take_while(|r| r.spelling == index).peekable();
+        roles.peek().is_some() && roles.all(|r| r.candidate_only && r.observer != *observer)
+    })
+}
+
 impl ObserverRow {
     fn at_base(&self, overlay: &OverlayRun) -> bool {
         self.no_edit
             && self.post_scope_known
             && matches!(self.state, State::Verified | State::Mismatch | State::Unchanged)
-            && self.post_files.iter().all(|&index| {
-                let file = &overlay.overlay.files[index];
-                file.pre == file.post
-            })
+            && all_unchanged(&overlay.overlay, &self.post_files)
     }
 
     pub(super) fn new(
@@ -259,17 +299,7 @@ impl ObserverRow {
         let mut post_files = BTreeSet::new();
         let mut post_scope_known = state == State::Unchanged;
         if let (Some(overlay), Some(inputs)) = (overlay, post.and_then(|s| s.inputs.as_deref())) {
-            let files = &overlay.overlay.files;
-            post_scope_known = true;
-            for file in inputs {
-                if let Ok(i) = files.binary_search_by(|f| f.path.cmp(&file.path)) {
-                    if files[i].post.size == file.size && files[i].post.content == file.content {
-                        post_files.insert(i);
-                    } else {
-                        post_scope_known = false;
-                    }
-                }
-            }
+            (post_files, post_scope_known) = post_scope(&overlay.overlay, inputs);
         }
         let compared = matches!(state, State::Verified | State::Mismatch)
             || (state == State::Unchanged && post.is_some());
@@ -832,6 +862,7 @@ impl Report {
             failed_spellings,
             observers,
             sites: sites.answers,
+            base_readers: sites.base_readers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
             ambiguity_candidates,
             parsed_readers,
@@ -990,6 +1021,7 @@ struct CheckedSites<'a> {
     rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
     attributed_parse_errors: AttributedErrors,
     answers: Vec<SiteAnswer>,
+    base_readers: BTreeMap<PhysicalSite, BTreeSet<Digest>>,
     unknown_scope: bool,
 }
 
@@ -1071,9 +1103,13 @@ impl<'a> CheckedSites<'a> {
                 }) {
                     additional.push(id);
                     answer = SiteAnswer::Refuted;
-                } else if row.saw_spelling(slots) && !row.at_base(overlay) {
-                    // WP-798: a reader that no edit reaches reads the base
-                    // program, where every kept name means what it meant.
+                } else if row.saw_spelling(slots) {
+                    if row.at_base(overlay) {
+                        // WP-798: it reads the base program, where every
+                        // name means what it meant.
+                        self.base_readers.entry(physical.clone()).or_default().insert(id);
+                        continue;
+                    }
                     additional.push(id);
                     if answer == SiteAnswer::Confirmed {
                         answer = SiteAnswer::Unobserved;

@@ -1209,6 +1209,16 @@ struct OverlayRun {
     fold: Fold,
     residue_paths: BTreeSet<Vec<u8>>,
     residue_observers: BTreeSet<Digest>,
+    /// By plan position: the observers with an answer that was left out
+    /// because no edit reaches them (§10.3), and how many each has.
+    base_readers: BTreeMap<u64, BaseReader>,
+}
+
+#[derive(Clone, Debug)]
+struct BaseReader {
+    observer: Digest,
+    main: Vec<u8>,
+    obligations: u64,
 }
 
 /// A file's identity on the file system: device and inode, links followed
@@ -1875,6 +1885,7 @@ impl Report {
                 .iter()
                 .flat_map(|site| site.observers.iter().copied())
                 .collect(),
+            base_readers: BTreeMap::new(),
         }));
     }
 
@@ -2715,8 +2726,9 @@ impl Report {
         let accepted = judged.verdict.is_some();
         // `Some(stale)` when the sections were read.
         let mut read = None;
+        let no_edit = pre.is_some_and(|pre| self.edit_reaches(observer, pre).is_none());
         if let (Some(s), true) = (ours, accepted) {
-            match self.read_sections(index, observer, main, s, judged.state) {
+            match self.read_sections(index, observer, main, s, (judged.state, no_edit)) {
                 Ok(stale) => read = Some(stale),
                 Err(e) => {
                     judged = Judged::failed(None);
@@ -2729,7 +2741,6 @@ impl Report {
         let strict = self.fold_notes(index, main, ours, judged.state);
         // Rule U (§5.5): only the comparison's verdict is replaced, after
         // every section was read as for the job's own verdict.
-        let no_edit = pre.is_some_and(|pre| self.edit_reaches(observer, pre).is_none());
         let unchanged = match (pre, ours) {
             (Some(pre), Some(post))
                 if no_edit && matches!(judged.state, State::Verified | State::Mismatch) =>
@@ -3288,15 +3299,16 @@ impl Report {
     /// reason if the fold refuses the section (the shard is then not this
     /// run's, and nothing of it is read). An unverifiable shard's post-image
     /// may not be the run's (§9.3, §10.6): its sections are checked (by
-    /// `ours` and the overlay's fold), not folded. `Ok(true)` when the
-    /// observer is stale (it recorded a stale pair).
+    /// `ours` and the overlay's fold), not folded. `no_edit` as in
+    /// `record_state`. `Ok(true)` when the observer is stale (it recorded a
+    /// stale pair).
     fn read_sections(
         &mut self,
         index: u64,
         observer: &Digest,
         main: &[u8],
         s: &Shard,
-        state: State,
+        (state, no_edit): (State, bool),
     ) -> Result<bool, String> {
         let mut is_stale = false;
         let position = usize::try_from(index).unwrap_or(usize::MAX);
@@ -3306,12 +3318,21 @@ impl Report {
         {
             let inputs = s.inputs.as_deref().unwrap_or(&[]);
             if fold {
-                match o.fold.add_first(position, inputs, section) {
-                    Ok(true) => {
-                        self.firsts.insert(position, (*observer, main.to_vec()));
-                    }
-                    Ok(false) => {}
-                    Err(e) => return Err(refused_spellings(&e)),
+                let not_asked = no_edit
+                    .then(|| migration::not_asked(&o.overlay, observer, s.inputs.as_deref()))
+                    .flatten();
+                let not_asked = |i| not_asked.as_ref().is_some_and(|not_asked| not_asked(i));
+                let added = o
+                    .fold
+                    .add_except(position, inputs, section, not_asked)
+                    .map_err(|e| refused_spellings(&e))?;
+                if added.first {
+                    self.firsts.insert(position, (*observer, main.to_vec()));
+                }
+                if added.not_asked > 0 {
+                    let (observer, main) = (*observer, main.to_vec());
+                    let row = BaseReader { observer, main, obligations: added.not_asked };
+                    o.base_readers.insert(index, row);
                 }
             } else if let Err(e) = o.fold.check(inputs, section) {
                 return Err(refused_spellings(&e));
@@ -5009,11 +5030,23 @@ impl Report {
                 obj(fields)
             })
             .collect();
-        obj(vec![
+        let mut fields = vec![
             ("obligations", uv(outcomes.len() as u64)),
             ("passed", uv(passed)),
             ("failed", Value::Array(failed)),
-        ])
+        ];
+        if !o.base_readers.is_empty() {
+            let row = |r: &BaseReader| {
+                obj(vec![
+                    ("observer", digest(&r.observer)),
+                    ("main", bytes(&r.main)),
+                    ("obligations", uv(r.obligations)),
+                ])
+            };
+            let rows = o.base_readers.values().map(row).collect();
+            fields.push(("base_readers", Value::Array(rows)));
+        }
+        obj(fields)
     }
 
     /// §7.1 from `plan` to `exemption`: the caller adds `wall`, `peak_rss`,
@@ -6020,6 +6053,18 @@ impl Report {
             if failed.len() > TEXT_MAX {
                 let _ =
                     writeln!(out, "spelling: {} more (see the report)", failed.len() - TEXT_MAX);
+            }
+            for r in o.base_readers.values().take(TEXT_MAX) {
+                let _ = writeln!(
+                    out,
+                    "spelling base reader {} obligations {}",
+                    path(&r.main),
+                    r.obligations
+                );
+            }
+            if o.base_readers.len() > TEXT_MAX {
+                let more = o.base_readers.len() - TEXT_MAX;
+                let _ = writeln!(out, "spelling base reader: {more} more (see the report)");
             }
         }
     }

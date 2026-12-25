@@ -87,6 +87,15 @@ enum Mark {
     Failed(usize),
 }
 
+/// What [`Fold::add_except`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Added {
+    /// The observer is now the `first` of some obligation's failure.
+    pub first: bool,
+    /// How many of its answers were left out.
+    pub not_asked: u64,
+}
+
 impl Fold {
     /// A fold over the obligations of `overlay`: its `spellings`, then the
     /// members of its head obligations (WP-385), in order.
@@ -137,22 +146,27 @@ impl Fold {
         inputs: &[FileRef],
         section: &Spellings,
     ) -> Result<(), String> {
-        self.add_first(position, inputs, section).map(|_| ())
+        self.add_except(position, inputs, section, |_| false).map(|_| ())
     }
 
-    /// [`Fold::add`], and whether `position` is now the `first` of some
-    /// obligation's failure.
-    pub(crate) fn add_first(
+    /// [`Fold::add`], but an answer to an obligation that is `not_asked` of
+    /// this observer counts as not seen.
+    pub(crate) fn add_except(
         &mut self,
         position: usize,
         inputs: &[FileRef],
         section: &Spellings,
-    ) -> Result<bool, String> {
+        not_asked: impl Fn(usize) -> bool,
+    ) -> Result<Added, String> {
         let marks = self.marks(inputs, section)?;
-        let mut first = false;
+        let mut added = Added::default();
         for (i, mark) in marks {
             let slot = &mut self.slots[i];
             match mark {
+                Mark::Held | Mark::Failed(_) if not_asked(i) => {
+                    slot.not_seen = slot.not_seen.saturating_add(1);
+                    added.not_asked += 1;
+                }
                 Mark::NotSeen => slot.not_seen = slot.not_seen.saturating_add(1),
                 Mark::Held => slot.held = true,
                 Mark::Incomplete => slot.incomplete = true,
@@ -166,7 +180,7 @@ impl Fold {
                                 found: f.found,
                                 name: f.name.clone(),
                             });
-                            first = true;
+                            added.first = true;
                         }
                         Some(g) => {
                             g.observers = g.observers.saturating_add(1);
@@ -176,14 +190,14 @@ impl Fold {
                                 g.first = position;
                                 g.found = f.found;
                                 g.name.clone_from(&f.name);
-                                first = true;
+                                added.first = true;
                             }
                         }
                     }
                 }
             }
         }
-        Ok(first)
+        Ok(added)
     }
 
     /// Whether [`Fold::add`] would accept the section, changing nothing:

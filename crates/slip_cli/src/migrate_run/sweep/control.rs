@@ -33,6 +33,7 @@ struct Frame {
     trials: Trials,
     withdrawal: withdraw::Withdrawal,
     checked_slots: BTreeMap<Site, SiteAnswer>,
+    base_readers: BTreeMap<Site, BTreeSet<Digest>>,
     pins: BTreeSet<Digest>,
     held: BTreeMap<Digest, Hold>,
 }
@@ -50,6 +51,7 @@ impl Frame {
             trials,
             withdrawal,
             checked_slots,
+            base_readers,
             pins,
             held,
             // Facts of the map. No comparison writes them.
@@ -83,6 +85,7 @@ impl Frame {
             trials: trials.clone(),
             withdrawal: withdrawal.clone(),
             checked_slots: checked_slots.clone(),
+            base_readers: base_readers.clone(),
             pins: pins.clone(),
             held: held.clone(),
         }
@@ -98,6 +101,7 @@ impl Frame {
             trials,
             withdrawal,
             checked_slots,
+            base_readers,
             pins,
             held,
         } = self;
@@ -109,6 +113,7 @@ impl Frame {
         p.trials.clone_from(trials);
         p.withdrawal.clone_from(withdrawal);
         p.checked_slots.clone_from(checked_slots);
+        p.base_readers.clone_from(base_readers);
         p.pins.clone_from(pins);
         p.held.clone_from(held);
     }

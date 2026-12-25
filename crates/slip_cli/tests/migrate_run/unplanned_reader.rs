@@ -6,7 +6,7 @@
 //! root collides with the class it names, and `only` has to stay beside the
 //! destination's own `only`. Each program runs in the engine and with the site
 //! ladders, at C++17 and C++23, with `g++-13` as the command. The values are
-//! those of clang++ and g++ 13.
+//! those of clang++ and g++ 13. `slip verify` accepts every published image.
 
 use std::collections::BTreeSet;
 
@@ -140,7 +140,9 @@ fn migrate(
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
     let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
-    let summary = run_configured(&root, "20", main, "", &files, mode.1, |db| {
+    let declared = root.join("declared");
+    let options = [mode.1, &["--declared", declared.to_str().unwrap()]].concat();
+    let summary = run_configured(&root, "20", main, "", &files, &options, |db| {
         let raw = fs::read_to_string(db).unwrap();
         let clang = oracle::oracle().as_command_word().to_str().unwrap();
         let raw = raw.replace(clang, gcc.path().to_str().unwrap());
@@ -191,6 +193,52 @@ fn unobserved(summary: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The report of `slip verify` over the published image, which it accepts.
+fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
+    let plan = get_str(summary, "plan").unwrap();
+    let mut parse = os(&["parse", "-j", "1", "--plan", plan]);
+    parse.extend(["--store".into(), root.join("store").into()]);
+    let (code, out, err) = run_slip_env(&parse, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let overlay = get_str(summary, "overlay").unwrap();
+    let mut verify = os(&["verify", "-j", "1", "--plan", plan, "--overlay", overlay]);
+    let report = root.join("verify.json");
+    for (flag, path) in [("--store", "store"), ("--declared", "declared")] {
+        verify.extend([flag.into(), root.join(path).into()]);
+    }
+    verify.extend(["--report".into(), report.clone().into()]);
+    if harness {
+        let units = get_field(summary, "units").and_then(Value::as_array).unwrap();
+        let ids: Vec<_> = units.iter().map(|unit| get_str(unit, "observer").unwrap()).collect();
+        fs::write(root.join("readers"), ids.join("\n")).unwrap();
+        verify.extend(["--harness-selection".into(), root.join("readers").into()]);
+    }
+    let (code, out, err) = run_slip_env(&verify, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let report = json::parse(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{tag}: {out}");
+    if harness {
+        assert_eq!(get_field(&report, "run_wide_failure"), Some(&Value::Bool(false)), "{tag}");
+    }
+    report
+}
+
+/// The readers that `slip verify` names as reached by no edit.
+fn left_out(report: &Value) -> BTreeSet<String> {
+    let rows = get_field(report, "spellings").and_then(|s| get_field(s, "base_readers"));
+    let rows = rows.and_then(Value::as_array).unwrap_or_default();
+    rows.iter().map(|row| get_str(row, "observer").unwrap().to_owned()).collect()
+}
+
+/// The same readers, as the run named them at its places.
+fn judged_left_out(summary: &Value) -> BTreeSet<String> {
+    let round = get_field(summary, "rounds").and_then(Value::as_array).unwrap().last().unwrap();
+    let sites = get_field(round, "site_ladders").and_then(|ladders| get_field(ladders, "sites"));
+    let sites = sites.and_then(Value::as_array).unwrap().iter();
+    let readers = sites.filter_map(|site| get_field(site, "base_readers")?.as_array());
+    readers.flatten().map(|id| id.as_str().unwrap().to_owned()).collect()
+}
+
 /// Runs the program once. It has to end as `stop`, with every place answered.
 /// What is published has the value it had. `None` if nothing is.
 fn published(
@@ -208,6 +256,9 @@ fn published(
         return None;
     }
     assert!(patch.contains(program.writes), "{tag}\n{patch}");
+    for harness in [false, true] {
+        assert_eq!(left_out(&verified(&root, &summary, harness, &tag)), judged_left_out(&summary));
+    }
     let before = value(&root, "src", std);
     apply(&root);
     assert_eq!((before, value(&root, "src", std)), (7, 7), "{tag}\n{patch}");
@@ -478,6 +529,65 @@ const TAKE: &str = "namespace acme { template <class T> T take(T &t) { return t;
 fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
     let mut program = unedited_reader_shares_it("unedited", "", TAKE, true);
     program.writes = "namespace acme { struct X";
+    publishes(&program, "legacy");
+}
+
+/// Both readers make the object, and only `main` reads the header of `X`. The
+/// kept call names a function under the old root, so `two` has no key for it.
+/// `opt.h` is in the image for the call into the destination. `slip verify`
+/// refused the published image once, as it did not ask whether an edit
+/// reaches `two`.
+#[test]
+fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
+    let program = Program {
+        name: "verify",
+        ladders: "refusal_free",
+        writes: "namespace acme { struct X",
+        files: vec![
+            (
+                "dep/occ.h",
+                "#pragma once\nnamespace acme {\nstruct S { int q; };\n\
+                 template <class T> struct Opt { int q; };\n\
+                 namespace detail { template <class T> T twist(T &t) { return T{}; } }\n\
+                 inline int fix(bool) { return 0; }\n}\n"
+                    .to_owned(),
+            ),
+            (
+                "opt.h",
+                "#pragma once\n#include \"dep/occ.h\"\nnamespace legacy {\n\
+                 namespace detail { template <class T> T twist(T &t) { return t; } }\n\
+                 struct S { int n; };\ntemplate <class T> struct Opt {\n  T v;\n  \
+                 Opt(T &&y) : v(detail::twist(y)) {}\n  \
+                 int get() const { return v.n + acme::fix(false); }\n};\n}\n"
+                    .to_owned(),
+            ),
+            ("x.h", "#pragma once\nnamespace legacy { struct X { int n; }; }\n".to_owned()),
+            (
+                "m.cpp",
+                format!(
+                    "#include \"x.h\"\n#include \"opt.h\"\nint two();\nint main() {{ {USE} \
+                     return o.get() + legacy::X{{0}}.n + two(); }}\n"
+                ),
+            ),
+            (
+                "two.cpp",
+                "#include \"opt.h\"\nint two() { legacy::S s{4}; \
+                 legacy::Opt<legacy::S> o(static_cast<legacy::S &&>(s)); return o.get(); }\n"
+                    .to_owned(),
+            ),
+        ],
+    };
+    for std in STANDARDS {
+        for mode in MODES {
+            let (root, summary, _) = migrate(&program, mode, std);
+            let named = left_out(&verified(&root, &summary, false, std));
+            assert_eq!(named, judged_left_out(&summary), "{} {std}", mode.0);
+            let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
+            let two = units.iter().find(|u| get_str(u, "main").unwrap().ends_with("/two.cpp"));
+            let two = get_str(two.unwrap(), "observer").unwrap().to_owned();
+            assert_eq!(named, BTreeSet::from([two]), "{} {std}", mode.0);
+        }
+    }
     publishes(&program, "legacy");
 }
 
