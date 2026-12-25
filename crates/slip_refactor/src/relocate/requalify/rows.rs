@@ -709,6 +709,28 @@ impl<'u, 'c> Classifier<'u, 'c> {
         })
     }
 
+    /// The aliases and the written using-directives that the name ending at `terminal`
+    /// goes through, and those that their targets go through in turn.
+    pub(super) fn led_through(&self, terminal: WrittenRefId) -> BTreeSet<DeclId> {
+        let wr = &self.ast.written_refs;
+        let (mut out, mut names) = (BTreeSet::new(), vec![terminal]);
+        while let Some(name) = names.pop() {
+            for id in self.chain_of(name).into_iter().flatten() {
+                let routes = wr.routes(id);
+                let steps = routes.iter().flat_map(|route| self.ast.qual_steps(route));
+                let directives = steps.filter_map(|&step| self.written_udir(step));
+                let found = self.found(id, wr.get(id)).unwrap_or_default();
+                let alias = |d: &DeclId| self.ast.decls.get(*d).kind() == DeclKind::NamespaceAlias;
+                for d in directives.chain(found.into_iter().filter(alias)) {
+                    if out.insert(d) {
+                        names.extend(self.targets.get(&d));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The unit whose text writes reference `id` ([`holder::writer_unit_of`]).
     pub(super) fn writer_unit_of(
         &self,

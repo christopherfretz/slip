@@ -303,4 +303,37 @@ mod tests {
         other.target = path("legacy");
         assert_eq!(decide(&[vec![alias("L", 10, &[1])], vec![other]], "other", &[]), []);
     }
+
+    /// A use without a key that only a re-declaration reaches keeps the alias.
+    #[test]
+    fn a_keyless_use_behind_a_redeclaration_keeps_the_alias() {
+        let mut second = alias("L", 30, &[]);
+        second.reached_unkeyed = true;
+        assert_eq!(decide(&[vec![alias("L", 10, &[1]), second]], "other", &[]), []);
+    }
+
+    /// Two aliases with one name in two namespaces of one file are decided apart.
+    #[test]
+    fn one_name_in_two_namespaces_is_two_aliases() {
+        let mut second = alias("L", 30, &[9]);
+        second.context = Some(path("y"));
+        assert_eq!(decide(&[vec![alias("L", 10, &[1]), second]], "other", &[]), [(10, 1)]);
+    }
+
+    /// Two observers that join a line to two first lines: the earlier one counts.
+    #[test]
+    fn a_line_joins_the_least_first_line() {
+        let x = vec![alias("L", 10, &[9]), alias("L", 30, &[])];
+        let y = vec![alias("L", 20, &[1]), alias("L", 30, &[2])];
+        assert_eq!(decide(&[x, y], "other", &[]), [(20, 1)]);
+    }
+
+    /// A re-declaration that another observer reads with another target keeps the alias.
+    #[test]
+    fn a_redeclaration_with_another_target_keeps_the_alias() {
+        let mut other = alias("L", 30, &[]);
+        other.target = path("legacy::in::sub");
+        let both = vec![alias("L", 10, &[1]), alias("L", 30, &[])];
+        assert_eq!(decide(&[both, vec![other]], "other", &[]), []);
+    }
 }

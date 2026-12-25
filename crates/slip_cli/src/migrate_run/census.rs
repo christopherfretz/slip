@@ -42,6 +42,35 @@ pub(super) fn check_mover_writes(
     Ok(())
 }
 
+/// The units that the readers of a plan declare at a written name, and what its
+/// edits and refusals decide.
+#[derive(Default)]
+pub(super) struct Unwritten {
+    declared: BTreeSet<Digest>,
+    decided: BTreeSet<Digest>,
+}
+
+impl Unwritten {
+    pub(super) fn observe(
+        &mut self,
+        sites: &[super::SiteProposal],
+        edits: Option<&slip_model::edits::Edits>,
+    ) {
+        // A reader that failed planned nothing, which says nothing.
+        let Some(edits) = edits.filter(|e| e.failure.is_none()) else { return };
+        self.declared.extend(sites.iter().filter_map(|site| site.declaration));
+        self.decided.extend(edits.claims.iter().flat_map(|c| &c.subjects));
+        self.decided.extend(edits.insertions.iter().flat_map(|c| &c.subjects));
+    }
+
+    /// The movers that a name declares and no edit writes. A specialization has no
+    /// opening, and its name can be a using-declaration's, which is no write of it.
+    pub(super) fn movers(&self, movers: &[Digest]) -> Vec<Digest> {
+        let bare = |k: &&Digest| self.declared.contains(k) && !self.decided.contains(k);
+        movers.iter().filter(bare).copied().collect()
+    }
+}
+
 /// Only needed on a fold error. Count the same owned units as the fold
 /// from available survey evidence, once per key (file-scoped for locals).
 /// A reader which never supplied valid facts contributes no invented keys.

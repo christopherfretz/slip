@@ -71,6 +71,15 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    /// The survey, for another plan.
+    pub fn into_survey(self) -> blame::Survey {
+        self.survey
+    }
+
+    pub fn turn_aliases(&mut self, plan: &FoldOutput) -> Result<()> {
+        self.survey.turn_aliases(plan)
+    }
+
     pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
         if enabled {
             self.survey.old_components = std::mem::take(&mut table.old_components);

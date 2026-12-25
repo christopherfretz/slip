@@ -876,8 +876,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .then(ResidueProposals::default);
         let mut sweep =
             a.site_ladders.then(|| sweep::Sweep::new(std::mem::take(&mut ladder_survey)));
+        if let Some(pass) = &mut sweep {
+            pass.turn_aliases(&fold_out)?;
+        }
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
         let mut chains = census.then(requal_chains::Census::default);
+        let mut unwritten = census::Unwritten::default();
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
@@ -934,6 +938,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 }
                 tally.add(&sites);
+                unwritten.observe(&sites, shard.edits.as_ref());
                 // A bringer holder keeps no name past a bringer; the filter
                 // only makes the set's growth plain.
                 let keeps: BTreeSet<Digest> =
@@ -1026,6 +1031,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         let _ = fs::remove_dir_all(&sites_dir);
+
+        // A unit that nothing in the plan writes stays, and the rest is planned
+        // again. They are movers, so this ends.
+        let unwritten = unwritten.movers(&fold_out.mover_units);
+        if !unwritten.is_empty() {
+            for &key in &unwritten {
+                pinned_by.entry(key).or_default().insert("unwritten_name".into());
+            }
+            pins.adopted.extend(unwritten);
+            if let Some(pass) = sweep {
+                ladder_survey = pass.into_survey();
+            }
+            sweep_replans += 1;
+            continue;
+        }
 
         let failed: BTreeSet<_> = tracks
             .iter()

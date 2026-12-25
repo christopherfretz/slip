@@ -11,7 +11,8 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
+    FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -47,6 +48,11 @@ pub(super) struct Survey {
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+    /// The end of each namespace alias by its start.
+    aliases: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
+    /// The aliases that name the movers' view in the image, each with the unit
+    /// that holds it there. Such an alias moves with that unit and stays with it.
+    turned: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
 }
 
@@ -86,6 +92,13 @@ impl Survey {
                     members.extend(opening.members);
                 }
             }
+            if let Some(row) = blob.row(FACT_KIND_ALIASES) {
+                let aliases = self.aliases.entry(blob.file.clone()).or_default();
+                for alias in AliasesFact::from_bytes(row).map_err(malformed)?.aliases {
+                    let hi = aliases.entry(alias.lo).or_default();
+                    *hi = alias.hi.max(*hi);
+                }
+            }
             if let Some(row) = blob.row(FACT_KIND_ROOT_ENTITIES) {
                 for e in RootEntitiesFact::from_bytes(row).map_err(malformed)?.entities {
                     self.units.entry(e.key).or_default().insert(e.unit);
@@ -93,6 +106,36 @@ impl Survey {
             }
         }
         Ok(())
+    }
+
+    /// Take the plan's aliases at the movers' view, and drop those of the plan
+    /// before it.
+    pub fn turn_aliases(&mut self, plan: &slip_reduce::fold::FoldOutput) -> Result<()> {
+        self.turned.clear();
+        for (path, part) in &plan.file_parts {
+            let Some(row) = part.extension(BASIS_EXT_ALIASES) else { continue };
+            let moves = AliasMoves::from_bytes(row).map_err(|e| Failure::Input(e.to_string()))?;
+            let ends = self.aliases.get(path);
+            let turned = self.turned.entry(path.clone()).or_default();
+            for alias in moves.entries {
+                let Some(&hi) = ends.and_then(|ends| ends.get(&alias.lo)) else { continue };
+                let lo = alias.lo;
+                turned.extend(alias.subjects.iter().map(|&(key, _)| MemberUnit { lo, hi, key }));
+            }
+        }
+        Ok(())
+    }
+
+    /// The places of the turned aliases that `key` holds.
+    pub fn turned_by(&self, key: Digest) -> Vec<Value> {
+        let all = self.turned.iter().flat_map(|(path, held)| held.iter().map(move |a| (path, a)));
+        let held = all.filter(|(_, alias)| alias.key == key);
+        held.map(|(path, a)| location(&super::sweep::site(path, a.lo, a.hi))).collect()
+    }
+
+    /// What `path` declares: its member units and its turned aliases.
+    fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
+        [&self.members, &self.turned].into_iter().filter_map(|all| all.get(path)).flatten()
     }
 
     /// The smallest declarations of `path` around an offset before the edits,
@@ -104,7 +147,7 @@ impl Survey {
         movers: &BTreeSet<Digest>,
     ) -> BTreeSet<Digest> {
         let around = |m: &&MemberUnit| (m.lo..m.hi).contains(&offset);
-        let members = || self.members.get(path).into_iter().flatten().filter(around);
+        let members = || self.declared(path).filter(around);
         let least = members().map(|m| m.hi - m.lo).min();
         members()
             .filter(|m| Some(m.hi - m.lo) == least)
@@ -119,8 +162,7 @@ impl Survey {
         path: &'a [u8],
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
-        let members = self.members.get(path).into_iter().flatten();
-        members.map(|m| m.key).filter(|key| movers.contains(key))
+        self.declared(path).map(|m| m.key).filter(|key| movers.contains(key))
     }
 
     /// The units that a finding of a reader names or lies in. A finding that

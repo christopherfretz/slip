@@ -70,11 +70,17 @@ impl Projection {
             return None;
         }
         let rows = units.iter().map(|(key, why)| {
-            json_obj(vec![
+            let mut row = vec![
                 ("key", Value::Str(key.to_string())),
                 ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
                 ("reason", Value::Str((*why).into())),
-            ])
+            ];
+            // They keep their target with it.
+            let aliases = self.survey.turned_by(*key);
+            if !aliases.is_empty() {
+                row.push(("aliases", Value::Array(aliases)));
+            }
+            json_obj(row)
         });
         let rows = Value::Array(rows.collect());
         let files = files.into_iter().map(|file| {
