@@ -225,14 +225,12 @@ fn an_opening_that_is_refused_again_stays_whole() {
         c.1.push_str("namespace legacy {\nclass High;\nint size(const High &);\n}\n");
         files
     };
-    let ghost = low("  friend class Ghost;\n");
     let first = format!("{NAMED}, + Low");
     let both = format!("a.h: High (stay_not_honoured), {WHOLE}");
-    let again = shared(LISTED, &[&ghost, OTHER].concat(), "", " + legacy::Low().l", 3);
-    kept("again", &again, &[ASSUME], &[&first, WHOLE], &["c.h", "m.cpp"], NOTHING);
-    let more = with_high(LISTED, &[&ghost, OTHER, high].concat());
-    kept("again-more", &more, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"], NOTHING);
     let lists = [LISTED, &LISTED.replace("list.def", "low.def")].concat();
+    let mut again = shared(&lists, &[&low(""), OTHER].concat(), "", " + legacy::Low().l", 3);
+    again.push(("low.def", "ITEM(Low)\nITEM(Other)\n#undef ITEM\n".into()));
+    kept("again", &again, &[ASSUME], &[&first, WHOLE], &["c.h", "m.cpp"], NOTHING);
     let mut chain = with_high(&lists, &[&low(""), high, OTHER].concat());
     chain.push(("low.def", "ITEM(Low)\nITEM(High)\n#undef ITEM\n".into()));
     kept("again-named", &chain, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"], NOTHING);
@@ -243,6 +241,14 @@ fn an_opening_that_is_refused_again_stays_whole() {
             assert_eq!(run.out.matches(&line).count(), 1, "{}", run.out);
         }
     }
+    // A class that only a friend line of `Low` names stays with `Low` (WP-740).
+    // That refuses nothing, and the rest of the opening moves.
+    let ghost = low("  friend class Ghost;\n");
+    let first = format!("{NAMED}, + Ghost, + Low");
+    let friend = shared(LISTED, &[&ghost, OTHER].concat(), "", " + legacy::Low().l", 3);
+    kept("friend", &friend, &[ASSUME], &[&first], &REST, NOTHING);
+    let more = with_high(LISTED, &[&ghost, OTHER, high].concat());
+    kept("friend-more", &more, &[ASSUME], &[&first], &REST, NOTHING);
 }
 
 /// `a.h` is the only opening of `Mask`, so every use keeps its old name and it
@@ -267,7 +273,9 @@ fn a_named_class_with_no_other_opening_holds_back_nothing_tied_to_it() {
 }
 
 /// Were `Mask` to stay first, `Ghosted` would stay with it. That would divide
-/// the opening of `n.h` and cost `Third` and `Fourth` another plan.
+/// the opening of `n.h`, where one text declares it with `Third` and `Fourth`,
+/// and cost those two another plan. A class that only a friend line names would
+/// stay with `Ghosted` and divide nothing (WP-740).
 #[test]
 fn a_named_class_with_no_other_opening_costs_no_other_file() {
     let sum =
@@ -286,7 +294,14 @@ class Third {\npublic:\n  int t = 1;\n};\nclass Fourth {\npublic:\n  int t = 1;\
 int legacy::size(const Fourth &m) { return m.t; }\n";
     main.1 = main.1.replace("int main", &format!("{sizes}int main"));
     let rest = ["c.h", "k.h", "m.cpp", "n.h"];
-    kept("named-next", &files, &[ASSUME], &[WHOLE], &rest, NOTHING);
+    let ordinary: End = ("refusal_free", &["k.h", "m.cpp", "n.h"]);
+    kept("named-next", &files, &[ASSUME], &[WHOLE], &rest, ordinary);
+    let n = files.iter_mut().find(|f| f.0 == "n.h").unwrap();
+    n.1 = n.1.replace("  friend class Ghost;\n", "").replace(
+        "namespace legacy {\n",
+        "#define THREE class Ghosted; class Third; class Fourth;\nnamespace legacy {\nTHREE\n",
+    );
+    kept("named-next-text", &files, &[ASSUME], &[WHOLE], &rest, NOTHING);
 }
 
 /// STATED LIMIT. The directive also declares `Mask` and `Leaf`, whose only

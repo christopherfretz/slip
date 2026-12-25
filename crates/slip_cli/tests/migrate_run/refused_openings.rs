@@ -41,6 +41,9 @@ typedef struct Opaque *Ref;
 ";
 pub(super) const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";
 pub(super) const MASK: &str = "class Mask {\npublic:\n  int bits = 1;\n};\n";
+/// `MASK` with its members defined elsewhere.
+const MEMBERS_APART: &str =
+    "class Mask {\npublic:\n  Mask(int);\n  int get() const;\n  int bits;\n};\n";
 pub(super) const SPECIAL: &str =
     "template <> struct Info<Mask> { static int id() { return 2; } };\n";
 /// `SPECIAL` as it is published.
@@ -140,8 +143,7 @@ int main() { legacy::Mask m; return legacy::read(m) * outside(m) * legacy::size(
 /// The members of `Mask` are defined in an opening of `m.cpp`, which holds
 /// nothing else. The program returns 3.
 pub(super) fn defined_apart(body: &str, after_table: bool) -> Files {
-    let mask = "class Mask {\npublic:\n  Mask(int);\n  int get() const;\n  int bits;\n};\n";
-    let mut files = header(&body.replace(MASK, mask), after_table);
+    let mut files = header(&body.replace(MASK, MEMBERS_APART), after_table);
     files.push((
         "m.cpp",
         "#include \"a.h\"\nnamespace legacy {\nMask::Mask(int n) : bits(n) {}
@@ -443,22 +445,25 @@ fn the_movers_of_a_directive_that_also_writes_a_stayer_stay() {
     }
 }
 
-/// No declaration but a friend's names `Ghost`. Its class stays and `Ghost`
-/// moves, although one text writes both, so no cut can part them. With a
-/// declaration of its own `Ghost` stays too, and the opening is split.
+/// No declaration but a friend's names `Ghost`, so one text writes the class
+/// that stays and the name. `Ghost` stays with its class, as it does with a
+/// declaration of its own, and the opening is split after them.
 #[test]
-fn the_movers_beside_a_class_that_only_a_friend_declaration_names_stay() {
+fn a_class_that_only_a_friend_declaration_names_stays_with_its_class() {
     let tied = TIED.replace("  friend", "  friend class Ghost;\n  friend");
-    let files = used(&[&tied, FN, MASK].concat(), false);
-    for (tag, extra) in [("friend-only", &[][..]), ("friend-only-assumed", &[ASSUME])] {
-        kept(tag, &files, extra, &[NONE], &["b.h", "c.h", "m.cpp"], ("refusal_free", &[]));
+    let only = [&tied, FN].concat();
+    let declared = ["class Ghost;\n", &only].concat();
+    for (tag, stays, extra) in [
+        ("friend-only", &only, &[][..]),
+        ("friend-only-assumed", &only, &[ASSUME]),
+        ("friend-declared", &declared, &[]),
+    ] {
+        let files = used(&[stays, MASK].concat(), false);
+        published(tag, &files, extra, &ALL, Some(&split(false, ["", stays, MASK])));
     }
-    let stays = ["class Ghost;\n", &tied, FN].concat();
-    let declared = used(&[&stays, MASK].concat(), false);
-    let a = split(false, ["", &stays, MASK]);
-    published("friend-declared", &declared, &[], &ALL, Some(&a));
-    let alone = defined_apart(&[&tied, FN, MASK].concat(), false);
-    kept("friend-alone", &alone, &[], &[NONE], &[], ("refusal_free", &[]));
+    let alone = defined_apart(&[&only, MASK].concat(), false);
+    let a = split(false, ["", &only, MASK]).replace(MASK, MEMBERS_APART);
+    published("friend-alone", &alone, &[], &["a.h", "m.cpp"], Some(&a));
 }
 
 /// The opening of `m.cpp` holds no stayer, but no spelling defines the members

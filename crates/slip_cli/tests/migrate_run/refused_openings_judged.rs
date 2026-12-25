@@ -9,7 +9,7 @@
 //! No published image here is wrong. That nothing is published is a STATED LIMIT
 //! and not wanted behaviour.
 use super::refused_openings::{
-    ASSUME, ENGINE, FIRST, FN, Files, LADDERS, LISTED, MASK, SPECIAL, STANDARDS, TIED,
+    ALL, ASSUME, ENGINE, FIRST, FN, Files, LADDERS, LISTED, MASK, SPECIAL, STANDARDS, TIED,
     defined_apart, header, run, used,
 };
 use super::wp463_ladders::{report, rows};
@@ -73,14 +73,22 @@ fn limit_a_directive_with_a_mover_and_a_stayer_ends_the_search_with_two_passes()
     }
 }
 
-/// No declaration but a friend's names `Ghost`. Its class stays and `Ghost`
-/// moves, although one text writes both, so no cut can part them.
+/// No declaration but a friend's names `Ghost`. It stays with the class whose
+/// text writes it (WP-740), so the opening is cut after them with two passes too.
 #[test]
-fn limit_a_class_that_only_a_friend_declaration_names_ends_the_search_with_two_passes() {
+fn a_class_that_only_a_friend_declaration_names_ends_no_search_with_two_passes() {
     let tied = TIED.replace("  friend", "  friend class Ghost;\n  friend");
     let files = used(&[&tied, FN, MASK].concat(), false);
+    let gcc = both_gcc();
     for (tag, extra) in [("friend-only", &[][..]), ("friend-only-assumed", &[ASSUME])] {
-        refused(tag, &files, extra, NAMED);
+        for standard in STANDARDS {
+            let ladders = run(tag, &files, standard, &[LADDERS, extra, &TWO].concat(), &gcc);
+            let what = format!("{tag} {standard}");
+            assert_eq!(report(&ladders.summary).get("unwritten_openings"), Some(&Value::Null));
+            assert_eq!(ladders.refused(), [""; 0], "{what}");
+            assert_eq!(ladders.stop(), "refusal_free", "{what}");
+            assert_eq!(ladders.published(&files), ALL, "{what}");
+        }
     }
 }
 
