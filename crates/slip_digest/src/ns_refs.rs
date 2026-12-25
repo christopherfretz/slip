@@ -1169,12 +1169,15 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether `d` is a block-scope using-directive whose namespace has two
-    /// view keys, one of them `want` and formed without a cause (A5,
-    /// WP-613): its nominee unit then compares equal by either
+    /// Whether `d` is a block-scope using-directive or namespace alias whose
+    /// namespace has two view keys, one of them `want` and formed without a
+    /// cause (A5, WP-785): its nominee unit then compares equal by either
     /// ([`nominee_alternates`]).
-    pub(crate) fn ns_block_directive_has(&mut self, d: DeclId, want: &Digest) -> bool {
-        if self.ast.decls.get(d).kind() != DeclKind::UsingDirective
+    pub(crate) fn ns_block_nominee_has(&mut self, d: DeclId, want: &Digest) -> bool {
+        if !matches!(
+            self.ast.decls.get(d).kind(),
+            DeclKind::UsingDirective | DeclKind::NamespaceAlias
+        )
             || self.directive_scope(d).is_some()
         {
             return false;

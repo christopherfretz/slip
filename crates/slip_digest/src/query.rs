@@ -394,11 +394,11 @@ impl<'a> Keys<'a> {
         self.w.ns_whole_key(d)
     }
 
-    /// A5: whether block-scope directive `d` names a namespace of two view
-    /// keys by `want`.
-    pub(crate) fn ns_block_directive_has(&mut self, d: DeclId, want: &Digest) -> bool {
+    /// A5: whether the block-scope directive or alias `d` names a namespace of
+    /// two view keys by `want`.
+    pub(crate) fn ns_block_nominee_has(&mut self, d: DeclId, want: &Digest) -> bool {
         self.w.ensure_ns_table();
-        self.w.ns_block_directive_has(d, want)
+        self.w.ns_block_nominee_has(d, want)
     }
 
     /// The key itself (digest §3): `key(e)?.id() == key_id(e)?`, and the

@@ -1236,9 +1236,9 @@ impl Check<'_, '_> {
     /// qualifier of an unresolved name, of a concept-id, the scope of a
     /// using-declaration) the single key R1 writes there, never with
     /// `Ref::views`; at a using-directive's or alias's target a whole
-    /// reading's key, and at a block-scope directive's either view key of a
-    /// namespace that has two (WP-613); at the qualifier of any other resolved name any view
-    /// key of `ns` (nothing is written there; the next piece decides).
+    /// reading's key, and at one at block scope either view key of a namespace
+    /// that has two (WP-785); at the qualifier of any other resolved name any
+    /// view key of `ns` (nothing is written there; the next piece decides).
     /// `Err` with the key found (`None`: none, or not one) when not.
     fn namespace(
         &mut self,
@@ -1256,7 +1256,7 @@ impl Check<'_, '_> {
         match p.role {
             Role::UsingDirective | Role::NamespaceAlias => {
                 let Some(d) = self.referring_decl(p, ns)? else { return Err(None) };
-                if self.keys.ns_block_directive_has(d, &want) && !self.walk().collides(&want) {
+                if self.keys.ns_block_nominee_has(d, &want) && !self.walk().collides(&want) {
                     return Ok(());
                 }
                 let k = self.keys.ns_whole_key(d);
