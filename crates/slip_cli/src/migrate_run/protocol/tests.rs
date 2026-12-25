@@ -1874,8 +1874,8 @@ fn a_last_image_that_harms_or_cures_nobody_is_given_up_whole() {
     }
 }
 
-/// Nobody asks for them if every reader accepts, if the budget is spent, or if
-/// the search ended for another reason. An image that cannot be made, one of
+/// Nobody asks for them if every reader accepts, if no judgment would be left
+/// after them, or if the search ended for another reason. An image that cannot be made, one of
 /// another plan and the control's own one cost no judgment.
 #[test]
 fn the_last_units_cost_nothing_where_they_cannot_help() {
@@ -1884,13 +1884,21 @@ fn the_last_units_cost_nothing_where_they_cannot_help() {
     let out = lab.go();
     assert_eq!((out.stop, out.judgments, lab.asked_last), (Stop::Published, 1, 0));
 
-    for (budget, asked, judgments) in [(1, 0, 1), (2, 1, 2)] {
+    let rejected = (Stop::Rejected, "nothing_to_propose");
+    let ends = [
+        (1, 0, 1, (Stop::BudgetExhausted, "budget")),
+        // The last one is for the plan that the caller makes next.
+        (2, 0, 1, rejected),
+        (3, 1, 2, rejected),
+    ];
+    for (budget, asked, judgments, end) in ends {
         let mut lab = with_last(two_readers, vec![], vec![unit(0)]);
         let first = lab.image(0);
         let readers = two_readers(0).into_keys().collect();
         let out = run(&mut lab, first, readers, budget).unwrap();
-        assert_eq!((out.judgments, lab.asked_last), (judgments, asked));
-        assert_eq!((out.stop, out.forward_stop), (Stop::BudgetExhausted, "budget"));
+        assert_eq!((out.judgments, lab.asked_last), (judgments, asked), "{budget}");
+        assert_eq!(out.last_judgments, judgments - 1, "{budget}");
+        assert_eq!((out.stop, out.forward_stop), end, "{budget}");
     }
 
     for odd in [Some(Odd::Refused), Some(Odd::OtherPlan), None] {

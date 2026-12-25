@@ -294,3 +294,145 @@ fn a_declaration_that_stays_does_so_with_its_cause() {
         same_value(standard, &root, &summary, 7);
     }
 }
+
+/// The concept `{name}` stays, as it is declared by one macro together with a
+/// function that stays. Whether `call` is found for a type decides its value.
+fn concept(n: usize, name: &str, call: &str) -> String {
+    format!(
+        "#pragma once\n\
+         #define BOTH_{name}{n} template <class T> concept {name}{n} = \
+         requires(const T &t) {{ {call}{n}(t, 0); }}; void keep{name}{n}();\n\
+         namespace legacy {{\nBOTH_{name}{n}\n}}\n"
+    )
+}
+
+/// The files, the policy and `main` of a chain of `length`. Link `n` asks
+/// whether `probe{n}` is found for the type `X{n-1}` of the link before. That
+/// changes when the one stays and the other moves, so each link breaks for the
+/// stay of the link before it, and then its own type stays. With `second` it
+/// asks for `look{n}` too, in a source of its own.
+fn chain(length: usize, second: bool) -> (Vec<(String, String)>, String, String) {
+    let mut files =
+        vec![("x0.h".into(), "#pragma once\nnamespace acme { struct X0 {}; }\n".into())];
+    let (mut policy, mut main, mut sum) = (String::new(), String::new(), String::new());
+    for n in 1..=length {
+        let last = n - 1;
+        let x = if n == 1 { "acme::X0".into() } else { format!("X{last}") };
+        let includes = |name: &str| format!("#include \"x{last}.h\"\n#include \"{name}{n}.h\"\n");
+        files.extend([
+            (
+                format!("x{n}.h"),
+                format!("#pragma once\nnamespace legacy {{ struct X{n} {{}}; }}\n"),
+            ),
+            (format!("c{n}.h"), concept(n, "C", "probe")),
+            (
+                format!("v{n}.cpp"),
+                format!(
+                    "{}namespace legacy {{\nstruct X{n};\nint probe{n}(const {x} &, int);\n\
+                     template <class T> constexpr int v{n} = C{n}<T> ? 50 : 7;\n\
+                     int g{n}() {{ return v{n}<{x}>; }}\n}}\n\
+                     void legacy::keepC{n}() {{}}\nint got{n}() {{ return legacy::g{n}(); }}\n",
+                    includes("c")
+                ),
+            ),
+        ]);
+        policy += &format!("stay legacy::keepC{n}\n");
+        main += &format!("int got{n}();\n");
+        sum += &format!(" + got{n}()");
+        if !second {
+            continue;
+        }
+        files.extend([
+            (format!("d{n}.h"), concept(n, "D", "look")),
+            (
+                format!("w{n}.cpp"),
+                format!(
+                    "{}namespace legacy {{\nint look{n}(const {x} &, int);\n\
+                     template <class T> int f{n}(T) {{ return 7; }}\n\
+                     template <D{n} T> int f{n}(T) {{ return 50; }}\n\
+                     int e{n}() {{ return f{n}({x}{{}}); }}\n}}\n\
+                     void legacy::keepD{n}() {{}}\nint saw{n}() {{ return legacy::e{n}(); }}\n",
+                    includes("d")
+                ),
+            ),
+        ]);
+        policy += &format!("stay legacy::keepD{n}\n");
+        main += &format!("int saw{n}();\n");
+        sum += &format!(" + saw{n}()");
+    }
+    main = format!(
+        "#include \"other.h\"\n{main}int main() {{ return (legacy::other(3){sum}) % 100; }}\n"
+    );
+    files.push(("other.h".into(), OTHER.into()));
+    (files, policy, main)
+}
+
+/// How a run of [`chain`] with `budget` judgments ends, and how many it took.
+/// `other` moves in what is published, whatever stays.
+fn run_chain(length: usize, second: bool, budget: u64, standard: &str) -> (String, u64) {
+    let (files, policy, main) = chain(length, second);
+    let files: Vec<_> = files.iter().map(|(path, text)| (&**path, &**text)).collect();
+    let tag = format!("original-text-chain-{length}-{second}-{budget}-{standard}");
+    let root = test_root(&tag);
+    let (rounds, engine) = (budget.to_string(), ["--judged-control"]);
+    let summary = run_with_standard(&root, &rounds, &main, &policy, &files, &engine, standard);
+    // The first link has 7 for each source, and each other link 50.
+    let sources = if second { 2 } else { 1 };
+    let value = (3 + sources * (7 + 50 * (length - 1))) % 100;
+    same_value(standard, &root, &summary, value.try_into().unwrap());
+    let stop = get_str(&summary, "stop_reason").unwrap().to_string();
+    let read = |name| fs::read_to_string(root.join(name)).unwrap_or_default();
+    let moved = read("final.patch").contains("namespace acme { inline int other");
+    assert_eq!(moved, stop == "refusal_free", "{tag}");
+    let took = "1 judgment(s) of the budget went to trials of original texts: \
+                a larger --judge-rounds may publish\n";
+    assert_eq!(read("stdout").contains(took), stop == "budget_exhausted", "{tag}");
+    (stop, get_u64(&summary, "judge_rounds").unwrap())
+}
+
+/// Each link costs two judgments, since it breaks only when the one before it
+/// stays. The trial of the original texts and the search that it takes to keep
+/// back a concept after its user are paid once, however long the chain is.
+#[test]
+fn a_chain_of_stays_costs_the_same_for_each_link() {
+    let end = |judgments| ("refusal_free".to_string(), judgments);
+    for standard in &STANDARDS[1..] {
+        for (second, judged) in [(false, [4, 6, 8, 10]), (true, [6, 8, 10, 12])] {
+            let run = |length| run_chain(length, second, 40, standard);
+            assert_eq!([1, 2, 3, 4].map(run), judged.map(end), "{standard} {second}");
+        }
+    }
+}
+
+/// The last judgment of a budget is for the plan after a stay and not for the
+/// original texts, so two judgments are enough to publish what is beside.
+#[test]
+fn the_original_texts_never_take_the_last_judgment() {
+    for standard in &STANDARDS[1..] {
+        for second in [false, true] {
+            let end = run_chain(4, second, 2, standard);
+            assert_eq!(end, ("refusal_free".into(), 2), "{standard} {second}");
+        }
+    }
+}
+
+/// A KNOWN LIMIT, not wanted behaviour. The budget is enough for the stays of
+/// the chain, but not for the trial of the original texts and the one search
+/// more that a refused edit can cost. The run then publishes nothing and says
+/// what the trial took. With a few judgments more it publishes.
+#[test]
+fn limit_a_tight_budget_ends_a_chain_after_the_trial_of_the_original_texts() {
+    let ends = [
+        (false, 8, "budget_exhausted", 8),
+        (false, 9, "refusal_free", 9),
+        (true, 9, "budget_exhausted", 9),
+        (true, 10, "budget_exhausted", 10),
+        (true, 11, "refusal_free", 11),
+    ];
+    for standard in &STANDARDS[1..] {
+        for (second, budget, stop, judgments) in ends {
+            let end = run_chain(4, second, budget, standard);
+            assert_eq!(end, (stop.into(), judgments), "{standard} {second} {budget}");
+        }
+    }
+}

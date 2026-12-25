@@ -60,6 +60,7 @@ pub fn run<D: Driver>(
         ledger: Ledger::default(),
         generations: vec![],
         judgments: 0,
+        last_judgments: 0,
         reuses: 0,
         reader_retries: 0,
         states: vec![State::First],
@@ -215,9 +216,10 @@ impl<D: Driver> Search<'_, D> {
     }
 
     /// One judgment at most: the trial is not split if it fails, and nothing is
-    /// proposed after it.
+    /// proposed after it. It never takes the last one of the budget: if it
+    /// fails, then the caller needs that one for another plan.
     fn last_resort(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
-        if control.rejected().is_empty() {
+        if control.rejected().is_empty() || self.out.judgments + 1 >= self.budget {
             return Ok(());
         }
         let offered = self.driver.last_resort(control, &self.out.ledger)?;
@@ -262,16 +264,13 @@ impl<D: Driver> Search<'_, D> {
             trial.declined = Some(why);
             self.out.ledger.decline(&batch, why);
         }
-        // As for any other trial that took the last judgment.
-        if self.spent() && !self.contradicted {
-            self.out.forward_stop = "budget";
-        }
+        self.out.last_judgments = self.out.judgments - before;
         self.out.generations.push(Generation {
             control: Some(control.id),
             accepted: control.accepted.clone(),
             proposed: batch,
             trials: vec![trial],
-            judgments: self.out.judgments - before,
+            judgments: self.out.last_judgments,
             rejected: control.rejected(),
             untargeted: 0,
         });

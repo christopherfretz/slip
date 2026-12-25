@@ -499,6 +499,7 @@ fn ended(
         ledger: protocol::Ledger::default(),
         generations: vec![],
         judgments: 1,
+        last_judgments: 0,
         reuses: 0,
         reader_retries: 0,
         states: vec![],
@@ -776,6 +777,26 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// A run that the trial of the original texts left without a judgment says so.
+#[test]
+fn the_text_says_what_the_original_texts_took_from_a_spent_budget() {
+    let printed = |stop: &str, originals: u64| {
+        let ladders = format!(
+            r#"{{"judged_control": {{"stop": "{stop}", "judgments": 1,
+                "original_text_judgments": {originals}}}}}"#
+        );
+        let mut out = Vec::new();
+        text(&mut out, &slip_model::json::parse(ladders.as_bytes()).unwrap(), false);
+        String::from_utf8(out).unwrap()
+    };
+    let spent = "judged control: budget_exhausted, 1 judgment(s)\n";
+    let took = "1 judgment(s) of the budget went to trials of original texts: \
+                a larger --judge-rounds may publish\n";
+    assert_eq!(printed("budget_exhausted", 1), format!("{spent}{took}"));
+    assert_eq!(printed("budget_exhausted", 0), spent);
+    assert_eq!(printed("published", 1), "judged control: published, 1 judgment(s)\n");
 }
 
 /// The readers are in the summary by their ids. In the text they are by path:

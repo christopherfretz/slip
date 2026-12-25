@@ -156,8 +156,8 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
-    /// The units of one last trial, when nothing else is left to propose and a
-    /// reader is still rejected. They are tried all at once and only once. The
+    /// The units of one last trial, when nothing else is left to propose, a
+    /// reader is still rejected and the budget has a judgment to spare after it. They are tried all at once and only once. The
     /// search takes the image if it cures a reader and harms none.
     fn last_resort(
         &mut self,
@@ -271,6 +271,8 @@ pub struct Outcome<I, E> {
     pub ledger: Ledger,
     pub generations: Vec<Generation>,
     pub judgments: u64,
+    /// How many of them the last trial took: one at most.
+    pub last_judgments: u64,
     pub reuses: u64,
     pub reader_retries: u64,
     pub states: Vec<State>,

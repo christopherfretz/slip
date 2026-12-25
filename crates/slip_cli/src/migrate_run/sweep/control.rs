@@ -267,6 +267,9 @@ pub(super) fn run(
         Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
     };
+    if let Ok(result) = &searched {
+        engine.p.trace.originals_judged += result.last_judgments;
+    }
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
@@ -324,6 +327,7 @@ pub(super) fn run(
         }
     };
     if let Value::Object(fields) = &mut trace {
+        fields.push(("original_text_judgments".into(), json_u64(p.trace.originals_judged)));
         fields.extend(p.stayed());
     }
     let gate = (gate, refutations);
@@ -381,6 +385,14 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let nothing = unchanged && field(control, "stop") == "published";
     let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
+    let originals = control.get("original_text_judgments").and_then(Value::as_u64);
+    if let Some(n @ 1..) = originals.filter(|_| stop == "budget_exhausted") {
+        let _ = writeln!(
+            out,
+            "{n} judgment(s) of the budget went to trials of original texts: \
+             a larger --judge-rounds may publish"
+        );
+    }
     if nothing
         && let Some(stay) = rows(control, "stays").first()
         && let Some(why) = stay.get("unpublished")
