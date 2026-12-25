@@ -1,0 +1,7 @@
+#ifndef TOK
+#define TOK(X)
+#endif
+TOK(ka)
+TOK(kb)
+TOK(kc)
+#undef TOK
