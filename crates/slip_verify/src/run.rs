@@ -546,6 +546,17 @@ impl MapShard {
     }
 }
 
+/// THROWAWAY. The readers of a run ([`Report::trial_counts`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TrialCounts {
+    /// `verified`, `unchanged`, or by outcome.
+    pub accepted: u64,
+    /// A `mismatch` outside the outcome tier.
+    pub refused: u64,
+    pub not_parsed: u64,
+    pub no_answer: u64,
+}
+
 /// What [`state`] knows of a shard.
 struct Judged<'s> {
     state: State,
@@ -3823,6 +3834,23 @@ impl Report {
                 row.observer == *observer
                     && !self.pattern_residue().get(pos).is_some_and(|r| r.cannot_waive)
             })
+    }
+
+    /// THROWAWAY. How many readers verify accepts, each by itself.
+    pub fn trial_counts(&self) -> TrialCounts {
+        let mut out = TrialCounts {
+            accepted: (self.accepted.len() + self.by_outcome.len()) as u64,
+            ..TrialCounts::default()
+        };
+        for (_, entry) in self.not_verified.iter().filter(|(p, _)| !self.by_outcome.contains_key(p))
+        {
+            *match entry.state {
+                State::Mismatch => &mut out.refused,
+                State::NotParsed => &mut out.not_parsed,
+                _ => &mut out.no_answer,
+            } += 1;
+        }
+        out
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {

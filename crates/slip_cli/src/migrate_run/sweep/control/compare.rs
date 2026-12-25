@@ -320,7 +320,12 @@ impl Engine<'_, '_> {
         }
         if only.is_none() {
             record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
-            self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
+            let mut judgment = judged.blame.json(round, &overlay_id, &checked, &report);
+            let counts = self.accepted_readers(&compared, &readers);
+            if let Value::Object(fields) = &mut judgment {
+                fields.push(("accepted_readers".into(), counts));
+            }
+            self.p.blame.push(judgment);
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
@@ -503,6 +508,36 @@ impl Engine<'_, '_> {
             answers.insert(id.0, reader);
         }
         answers
+    }
+
+    /// THROWAWAY. The readers of this judgment that verify accepts, by its
+    /// own word on each. The engine passes none for its outcome while a
+    /// reader does not parse, so its number is given beside it.
+    fn accepted_readers(
+        &mut self,
+        &gate::Compared { report, round, .. }: &gate::Compared<'_>,
+        readers: &Answers,
+    ) -> Value {
+        let counts = report.trial_counts();
+        let passed = readers.values().filter(|r| r.accepted).count();
+        let _ = writeln!(
+            self.err,
+            "round {round}: accepted {} of {}, refused {}, not parsed {}, no answer {}; the \
+             engine passes {passed}",
+            counts.accepted,
+            readers.len(),
+            counts.refused,
+            counts.not_parsed,
+            counts.no_answer
+        );
+        json_obj(vec![
+            ("readers", json_u64(readers.len() as u64)),
+            ("accepted", json_u64(counts.accepted)),
+            ("refused", json_u64(counts.refused)),
+            ("not_parsed", json_u64(counts.not_parsed)),
+            ("no_answer", json_u64(counts.no_answer)),
+            ("passed_by_the_engine", json_u64(passed as u64)),
+        ])
     }
 
     /// Reject the readers that every rule above lets pass and verify does
