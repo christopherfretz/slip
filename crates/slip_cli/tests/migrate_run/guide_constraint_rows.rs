@@ -62,8 +62,9 @@ fn forms() -> Vec<(&'static str, String)> {
             with(CONSTRUCTOR, "template <class... X> tuple(X...) requires (dc<X> && ...);"),
         ),
         ("written-guide-beside", with(DEDUCED, &format!("tuple(int) -> tuple<int>;\n{DEDUCED}"))),
-        // At Clang level 19 this one has no recorded name either: it changes
-        // with WP-774 at level 22 only (`run_with_gcc`).
+        // At Clang level 19 the class's own check has the recorded names, and
+        // the guide's equal check has none: this one changes with WP-774 at
+        // level 22 only (`run_with_gcc`).
         ("aggregate", aggregate),
     ]
 }
@@ -209,7 +210,11 @@ fn a_synthesized_guides_constraint_leaves_only_the_missing_account() {
 /// A judged run of `source` with g++ 13 as the compiler of the database. Slip
 /// then parses at Clang level 22, and the guide of a constrained class has the
 /// names of its constraint recorded. With Clang 19 as the compiler it parses at
-/// level 19, where the front end records none for it.
+/// level 19. The names of the aggregate's constraint are then recorded for the
+/// class, whose constraint is checked first; the guide's check of the same
+/// constraint with the same arguments is answered from a cache and records
+/// nothing. A guide whose constructor has its own constraint, or is a template,
+/// does get names at level 19.
 fn run_with_gcc(tag: &str, standard: &str, source: &str) -> (Value, String) {
     let root = test_root(tag);
     let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
