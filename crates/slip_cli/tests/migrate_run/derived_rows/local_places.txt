@@ -2,7 +2,8 @@ Where the call that selects is written (WP-800). A call of `pick` finds the
 owned function, and after the move it also tries a template of the same name that a
 read-only file has in the destination. In the `right_` programs that template
 drops out, so the call means what it did, and all of them move. In the `wrong_`
-twins it is the better one, and the value changes from 1 to 2. Main before
+twins it is the better one, and the value changes from 1 to 2
+(in `never_called` only the function does). Main before
 WP-800 refused the right ones as well where the call is in a declaration without
 a unit of its own (a local variable, a lambda, a member of a local class).
 `right_concept_lambda` has the call in a concept: it is published in the ordinary

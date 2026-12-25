@@ -8,8 +8,9 @@ around it writes the call in place, so verify asks the units of that function
 and accepts the pair (WP-800). In the `wrong_` twins the length of the string
 chooses the overload: 50 before the move, 7 after, and that function is not the
 same. The two `a_local_class` lose a template that argument-dependent lookup
-found; the ordinary run and the ladders keep the wrong one before verify is asked,
-and the engine refuses it by its row. `right_d_local` tries one more; its wrong twins find a function besides.
+found. The ordinary run refuses the plan of the wrong one, the ladders pin its
+call after verify refused it, and the engine's row is given. `right_d_local`
+tries one more; its wrong twins find a function besides.
 //== control_holder c++17 7 7
 namespace llvm::sys { namespace control_holder { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_holder::f(); }
