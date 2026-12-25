@@ -602,8 +602,10 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &twins {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            // An owned template stays, and its caller moves without it. The
-            // operator of a read-only one is not named by the refusal.
+            // An owned template stays, and its caller moves without it (of the
+            // overloads, the other template does). Where the template is
+            // read-only the refusal names no unit, or the caller alone, and
+            // everything stays.
             match (name.strip_suffix("-owned").unwrap_or(name), name.ends_with("-read-only")) {
                 ("read-only" | "read-only-opened" | "written", _) | (_, true) => ran.rejects(),
                 ("specialization", _) => ran.goes_on(&[("legacy::has", "finding")]),
