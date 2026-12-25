@@ -214,7 +214,8 @@ inline int use() { return MADE().n; }\n}\n";
 #[test]
 fn limit_an_error_elsewhere_ends_the_ladders_and_not_the_engine() {
     let gcc = both_gcc();
-    let six: String = (0..6).map(|i| format!("struct T{i} {{ int a = {i}; }};\n")).collect();
+    let class = |i| format!("struct T{i} {{ int a = {i}; }};\n");
+    let six: String = (0..6).map(class).collect();
     let tied = "struct T0 { int a = 0; };\nstruct T1 { int a = 0; };
 class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; };\n";
     for (tag, files, moved, stay) in [
@@ -251,12 +252,12 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
 fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
     let each = |text: fn(usize) -> String| (0..6).map(text).collect::<String>();
     let types = each(|i| format!("struct T{i} {{ int a = {i}; }};\n"));
-    let uses = each(|i| format!(" + legacy::T{i}{{}}.a"));
+    let sum = each(|i| format!(" + legacy::T{i}{{}}.a"));
     let concept = "template <class T> concept HasBits = requires(T t) { t.bits; };\n";
     let mut files = header(&[FN, MASK, concept].concat(), true);
     let main = format!(
         "int legacy::cc(const Mask &m) {{ return hb(m); }}
-int main() {{ return legacy::cc(legacy::Mask()) - 18{uses} + legacy::Z{{}}.z; }}\n"
+int main() {{ return legacy::cc(legacy::Mask()) - 18{sum} + legacy::Z{{}}.z; }}\n"
     );
     let user = "#pragma once\n#include \"a.h\"\n#include \"c.h\"\n#include \"t.h\"
 namespace legacy {\ntemplate <HasBits T> int hb(const T &t) { return t.bits + 5; }\n}\n";
