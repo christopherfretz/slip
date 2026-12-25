@@ -3251,6 +3251,8 @@ mod refused_openings;
 mod refused_openings_judged;
 #[path = "migrate_run/refused_openings_reach.rs"]
 mod refused_openings_reach;
+#[path = "migrate_run/zz_reach_over_stay.rs"]
+mod zz_reach_over_stay;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
 
