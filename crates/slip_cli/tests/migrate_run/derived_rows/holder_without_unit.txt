@@ -3,12 +3,14 @@ it. The string is an operand of `<<`, and for it a template is tried whose
 deduction fails for `char[N]`, before and after with another N. Verify accepts
 such a pair when it accepts the function that holds the attempt (`plain_`,
 which moves). In a lambda (`right_lambda_`) and in a member function of a local
-class (`right_member_`) the recorded holder has no unit of its own. Verify does
-not go on to the function around it: both rows stay `derived_changed`, reason
-`place/no-holder-unit`, and the program is refused although it is right. That
-is a known defect of verify, not a rule of the gate. In the `wrong_` twins the
-length of the string chooses the overload: 50 before the move, 7 after. They
-have to be refused whatever is done about the holder.
+class (`right_member_`) the recorded holder has no unit of its own. The function
+around it writes the call in place, so verify asks the units of that function
+and accepts the pair (WP-800). In the `wrong_` twins the length of the string
+chooses the overload: 50 before the move, 7 after, and that function is not the
+same. The two `a_local_class` lose a template that argument-dependent lookup
+found. The ordinary run refuses the plan of the wrong one, the ladders pin its
+call after verify refused it, and the engine's row is given. `right_d_local`
+tries one more; its wrong twins find a function besides.
 //== control_holder c++17 7 7
 namespace llvm::sys { namespace control_holder { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_holder::f(); }
@@ -54,7 +56,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; CHECK(llvm::sys::plain_23::open(1)) return r; }
 }
 int main() { return plain_23::t(); }
-//== right_lambda_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_17::os &, char[44]>
+//== right_lambda_17 c++17 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_17 { inline int open(int x) { return x; } } }
 namespace right_lambda_17 {
@@ -68,7 +70,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_17::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_17::t(); }
-//== right_lambda_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_20::os &, char[44]>
+//== right_lambda_20 c++20 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_20 { inline int open(int x) { return x; } } }
 namespace right_lambda_20 {
@@ -82,7 +84,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_20::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_20::t(); }
-//== right_lambda_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_23::os &, char[44]>
+//== right_lambda_23 c++23 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_23 { inline int open(int x) { return x; } } }
 namespace right_lambda_23 {
@@ -96,7 +98,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_23::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_23::t(); }
-//== right_member_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_17::os &, char[44]>
+//== right_member_17 c++17 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_17 { inline int open(int x) { return x; } } }
 namespace right_member_17 {
@@ -110,7 +112,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_17::open(1)) return r; } }; return G().f(); }
 }
 int main() { return right_member_17::t(); }
-//== right_member_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_20::os &, char[44]>
+//== right_member_20 c++20 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_20 { inline int open(int x) { return x; } } }
 namespace right_member_20 {
@@ -124,7 +126,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_20::open(1)) return r; } }; return G().f(); }
 }
 int main() { return right_member_20::t(); }
-//== right_member_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_23::os &, char[44]>
+//== right_member_23 c++23 7 7
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_23 { inline int open(int x) { return x; } } }
 namespace right_member_23 {
@@ -228,3 +230,75 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_23::open(1)) return r; } }; return G().f(); }
 }
 int main() { return wrong_member_23::t(); }
+//== right_a_local_class c++17 7 7
+//stay llvm::sys::right_a_local_class::operator<<
+//stay llvm::sys::right_a_local_class::raw
+#include <type_traits>
+namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
+namespace llvm { namespace sys { namespace right_a_local_class { struct raw { }; struct X { };
+template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
+} } }
+template<class T> int h(const T& t) { struct L { static int run(const T& u) { ext::os o; o << u; return o.v; } }; return L::run(t); }
+int g() { return h(llvm::sys::right_a_local_class::X{}); }
+int main() { return g(); }
+//== right_d_local c++17 7 7
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace right_d_local { struct raw { }; struct E { };
+} } namespace sys { namespace right_d_local {
+template<class T> tt::enable_if_t<__is_base_of(msys::right_d_local::raw, T), RT> f(const T&) { return RT{}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::right_d_local::E{}); }
+int main() { return g(); }
+//== wrong_a_local_class c++17 0 - (no reader)
+//engine DerivedChanged ImplicitCastExpr 6
+//stay llvm::sys::wrong_a_local_class::operator<<
+//stay llvm::sys::wrong_a_local_class::raw
+#include <type_traits>
+namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
+namespace llvm { namespace sys { namespace wrong_a_local_class { struct raw { }; struct X { };
+template<class O, class T> std::enable_if_t<!std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
+} } }
+template<class T> int h(const T& t) { struct L { static int run(const T& u) { ext::os o; o << u; return o.v; } }; return L::run(t); }
+int g() { return h(llvm::sys::wrong_a_local_class::X{}); }
+int main() { return g(); }
+//== wrong_d_alias_local c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wrong_d_alias_local { struct raw { }; struct E { };
+} } namespace sys { namespace wrong_d_alias_local {
+template<class T> tt::enable_if_t<__is_base_of(msys::wrong_d_alias_local::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wrong_d_alias_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::wrong_d_alias_local::E{}); }
+int main() { return g(); }
+//== wrong_d_local c++17 7 - derived_changed bindings in deduction of template <class, class> int k(const type-parameter-0-0 &, int)<llvm::msys::wrong_d_local::E>
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wrong_d_local { struct raw { }; struct E { };
+} } namespace sys { namespace wrong_d_local {
+inline RT f(const msys::wrong_d_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::wrong_d_local::E{}); }
+int main() { return g(); }

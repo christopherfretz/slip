@@ -1166,7 +1166,7 @@ pub(super) fn collect(
         // fixed point, so a tie of a tied entity (a hidden friend's block-scope
         // declaration: `C` writes `f`, `f` writes `x`) is recorded at `C`'s spans too.
         if !ties.by_class.is_empty() {
-            expand_ties(&mut st.members_set, &ties.by_class);
+            expand_ties(&mut st.members_set, ties);
         }
         if !ties.unkeyed_by_class.is_empty() {
             for m in &st.members_set {
@@ -2192,16 +2192,11 @@ fn merge_macro_shared_spans(st: &mut OpeningState) {
 /// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
 /// MF-H1) at that unit's spans, to a fixed point: a tied entity's own ties are recorded
 /// there as well. `O((M + T) log M)` for `M` members and `T` added rows.
-fn expand_ties(members: &mut BTreeSet<MemberUnit>, by_class: &HashMap<Digest, BTreeSet<Digest>>) {
-    let mut work: Vec<MemberUnit> =
-        members.iter().filter(|m| by_class.contains_key(&m.key)).cloned().collect();
-    while let Some(m) = work.pop() {
-        for &key in by_class.get(&m.key).into_iter().flatten() {
-            let row = MemberUnit { lo: m.lo, hi: m.hi, key };
-            if members.insert(row.clone()) && by_class.contains_key(&key) {
-                work.push(row);
-            }
-        }
+fn expand_ties(members: &mut BTreeSet<MemberUnit>, ties: &FriendTies) {
+    let rows: Vec<MemberUnit> =
+        members.iter().filter(|m| ties.by_class.contains_key(&m.key)).cloned().collect();
+    for m in rows {
+        ties.visit_tied(m.key, |key| members.insert(MemberUnit { lo: m.lo, hi: m.hi, key }));
     }
 }
 

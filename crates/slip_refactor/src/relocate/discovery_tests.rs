@@ -227,3 +227,79 @@ fn check_written_snapshot(case: &str, directive: &str) {
         .unwrap();
     result.expect("full parse");
 }
+
+/// WP-800: what the planner takes for written in the text of another unit. An entity that
+/// the unit declares at namespace scope too is not, so the write of the function does not
+/// cover it when the write of that declaration is lost; the facts tie it all the same. The
+/// ties are followed to the end: a class, a friend defined in it, a declaration in its body.
+#[test]
+fn the_planner_takes_only_what_is_declared_at_block_scope_alone() {
+    let tied = |body: &str, unit: &str, standard: &str| -> [Vec<String>; 2] {
+        let scratch = Scratch::in_test_root_or_temp("wp800-written-elsewhere").unwrap();
+        let files = [("a.cpp", body.as_bytes())];
+        let tree = Tree::new(&scratch, "case", &files).unwrap();
+        let own = Ownership {
+            owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+            readonly: vec![],
+            rebuilt: vec![],
+        };
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        let observer = tree.observer("a.cpp", standard, &[]);
+        let (_, all) = tree
+            .parse(&observer, &options, |parsed| {
+                assert_eq!(parsed.errors(), 0);
+                let path = |f| parsed.real_path(f).unwrap_or_default().to_vec();
+                let (ast, sm) = (parsed.ast(), parsed.sm());
+                let input = slip_digest::Input {
+                    ast,
+                    sm,
+                    subject_path: &path,
+                    inclusions: parsed.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let (mut ns, mut files) = (NsCache::new(&rule), FileCache::new(&own, &path));
+                let mut names = BTreeMap::new();
+                for d in ast.decls.ids() {
+                    let e = keys.entity(d);
+                    if ns.under_from(ast, e)
+                        && let Some(k) = unit_key(ast, sm, &mut keys, &mut files, e)
+                    {
+                        // A block-scope declaration is displayed without its namespace.
+                        let name = slip_digest::display_name(ast, e);
+                        names.insert(k, name.replace("legacy::", ""));
+                    }
+                }
+                let start = *names.iter().find(|(_, n)| *n == unit).expect(unit).0;
+                let of = |ties: &FriendTies| {
+                    let mut seen = BTreeSet::new();
+                    ties.visit_tied(start, |k| seen.insert(k));
+                    let mut found: Vec<_> = seen.iter().map(|k| names[k].clone()).collect();
+                    found.sort();
+                    found
+                };
+                let planner = written_elsewhere(parsed, &mut keys, &mut ns, &mut files).unwrap();
+                let facts = decl_only_ties(parsed, &mut keys, &mut ns, &mut files, None).unwrap();
+                [of(&planner), of(&facts)]
+            })
+            .unwrap();
+        all.expect("a parse")
+    };
+    for standard in ["c++17", "c++20", "c++23"] {
+        let alone = "namespace legacy { inline int f() { int g(); return 1; } }\n";
+        assert_eq!(tied(alone, "f()", standard), [["g()"]; 2], "{standard}");
+        for both in [
+            format!("namespace legacy {{ int g(); }}\n{alone}"),
+            format!("{alone}namespace legacy {{ int g(); }}\n"),
+        ] {
+            let [planner, facts] = tied(&both, "f()", standard);
+            assert!(planner.is_empty(), "{standard}: {planner:?}");
+            assert_eq!(facts, ["g()"], "{standard}");
+        }
+        let friend = "namespace legacy {\n\
+                      struct S { friend int h(S) { extern int v; int g(); return 1; } };\n}\n";
+        let all = ["g()", "h(S)", "v"];
+        assert_eq!(tied(friend, "S", standard), [all; 2], "{standard}");
+    }
+}

@@ -40,6 +40,7 @@
 //! program that is there at several standards the line of C++23 is compared,
 //! and the ends that its other lines have for these two modes are not.
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -85,6 +86,10 @@ struct Program<'a> {
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
+    /// The first finding of the engine's first judgment: the kind, the node and
+    /// its line. For a program that the other modes keep without giving up its
+    /// reader, so that `why` has no row.
+    engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
     /// `../<program>_<file>`.
     files: Vec<(String, String)>,
@@ -128,6 +133,7 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                     .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
                 causes: Vec::new(),
+                engine_row: None,
                 files: Vec::new(),
             });
             continue;
@@ -138,6 +144,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
             program.stay.push(&line[2..]);
         } else if let Some(cause) = line.strip_prefix("//cause ") {
             program.causes.push(cause);
+        } else if let Some(row) = line.strip_prefix("//engine ") {
+            program.engine_row = Some(row);
         } else if let Some(file) = line.strip_prefix("//-- ") {
             let (dir, file) = file.strip_prefix("../").map_or(("", file), |f| ("../", f));
             program.files.push((format!("{dir}{}_{file}", program.name), String::new()));
@@ -443,6 +451,15 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
+/// The first finding of a reader that the judged engine rejected.
+fn first_finding(reader: &Value) -> Option<String> {
+    let row = rows(reader, "rows").iter().find(|r| get_str(r, "reason") == Some("finding"))?;
+    let evidence = get_field(row, "evidence")?;
+    let at = get_field(evidence, "pre")?;
+    let [kind, node] = [get_str(evidence, "kind")?, get_str(at, "node")?];
+    Some(format!("{kind} {node} {}", get_u64(at, "line")?))
+}
+
 /// What the judged engine does with all programs of a database at once: how many
 /// readers its first judgment refuses, and the files that it publishes in the
 /// end. A refused program keeps what its readers read (WP-636) and is
@@ -563,6 +580,11 @@ fn check_with(
         if again == 0 {
             let first = (rejected.len(), run.published_files());
             assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
+            for p in left.iter().filter(|p| p.engine_row.is_some()) {
+                let reader = rejected.iter().find(|(reader, _)| p.has(reader, "main"));
+                let row = reader.and_then(|(reader, _)| first_finding(reader));
+                assert_eq!(row.as_deref(), p.engine_row, "{tag}: {}", p.name);
+            }
         }
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());
@@ -737,20 +759,85 @@ fn a_candidate_met_in_one_image_only_rejects() {
     });
 }
 
-/// Verify does not accept a failed attempt whose holder has no unit of its
-/// own, a lambda or a member function of a local class. The `right_` programs
-/// are refused for it, a known defect; their `wrong_` twins must stay so.
+/// A failed attempt in a lambda or in a member function of a local class,
+/// which have no unit of their own, is judged with the function that writes
+/// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
-fn an_attempt_whose_holder_has_no_unit_rejects() {
+fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
-        if p.name.starts_with("plain_") {
-            moved(p)
-        } else if p.name.starts_with("right_") {
-            lost(p)
-        } else {
-            kept(p)
-        }
+        if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
+}
+
+/// The programs of `fixture` at `standard`, in all three modes. What the engine
+/// publishes also returns the same with GCC 14, and with GCC 13 where it is
+/// installed.
+fn check_standard(tag: &str, fixture: &str, standard: &str, right: impl Fn(&Program<'_>) -> bool) {
+    let mut programs = programs(fixture);
+    programs.retain(|p| p.name.ends_with(standard) || p.name.starts_with("control_"));
+    let tag = format!("{tag}-{standard}");
+    check_with(&tag, &programs, &programs, right);
+    if oracle::find_subject(&["g++-13"]).is_none() {
+        let said =
+            format!("\n*** SKIPPED: {tag}, the values with GCC 13. No g++-13 on PATH. ***\n");
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
+    programs.retain(|p| p.after[2] == After::Published(p.before));
+    let all: Vec<_> = programs.iter().collect();
+    let root = test_root(&format!("{tag}-gcc"));
+    let run = Run::new(root.join("engine"), &all, &["--judged-control"]);
+    assert_eq!(run.kept_by_the_engine(&all).len(), all.len(), "{tag}");
+}
+
+/// The same wherever a call can be written.
+fn local_places(standard: &str) {
+    let fixture = include_str!("derived_rows/local_places.txt");
+    check_standard("local-places", fixture, standard, |p| match p.name {
+        name if name.starts_with("right_concept_lambda") => p.after[2] == After::Held,
+        name if name.starts_with("right_list_only_pick") => {
+            p.after == [After::Kept, After::Published(p.before), After::Published(p.before)]
+        }
+        name if name.starts_with("right_") => moved(p),
+        _ => p.after[2] == After::Kept,
+    });
+}
+
+/// A function or variable that only a body declares moves with the text of that
+/// body, and does not stop the run of its reader or of the others.
+fn block_scope(standard: &str) {
+    check_standard("block-scope", include_str!("derived_rows/block_scope.txt"), standard, |p| {
+        p.after == [After::Published(p.before); 3]
+    });
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_17() {
+    block_scope("17");
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_20() {
+    block_scope("20");
+}
+
+#[test]
+fn a_block_scope_declaration_moves_with_its_function_23() {
+    block_scope("23");
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_17() {
+    local_places("17");
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_20() {
+    local_places("20");
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_23() {
+    local_places("23");
 }
 
 /// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).

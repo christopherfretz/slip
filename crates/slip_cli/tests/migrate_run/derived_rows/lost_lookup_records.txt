@@ -44,17 +44,6 @@ namespace ext { struct big { char c[50]; }; }
 template<class T> struct sw<T, decltype((void)(std::declval<ext::os&>() << std::declval<const T&>()))> { static constexpr int v = sizeof(std::declval<ext::os&>() << std::declval<const T&>()); };
 int g() { return sw<llvm::sys::r_a_match_size::X>::v; }
 int main() { return g(); }
-//== r_a_local_class c++17 7 - derived_changed bindings in alias std::enable_if_t<false, ext::os &>
-//stay llvm::sys::r_a_local_class::operator<<
-//stay llvm::sys::r_a_local_class::raw
-#include <type_traits>
-namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
-namespace llvm { namespace sys { namespace r_a_local_class { struct raw { }; struct X { };
-template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
-} } }
-template<class T> int h(const T& t) { struct L { static int run(const T& u) { ext::os o; o << u; return o.v; } }; return L::run(t); }
-int g() { return h(llvm::sys::r_a_local_class::X{}); }
-int main() { return g(); }
 //== r_m_tmpl_bool c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
 namespace tt {
 template<class T> T&& declval();
@@ -196,23 +185,6 @@ struct B { virtual int go() = 0; };
 template<class T> struct I : B { int go() override { return sw<T>::v; } };
 B* mk() { static I<llvm::msys::r_m_virt::E> i; return &i; }
 int g() { return mk()->go(); }
-int main() { return g(); }
-//== r_d_local c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
-namespace tt {
-template<class T> T&& declval();
-template<bool, class T = void> struct enable_if { };
-template<class T> struct enable_if<true, T> { using type = T; };
-template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
-}
-struct RT { char c[50]; int v = 50; };
-namespace llvm { namespace msys { namespace r_d_local { struct raw { }; struct E { };
-} } namespace sys { namespace r_d_local {
-template<class T> tt::enable_if_t<__is_base_of(msys::r_d_local::raw, T), RT> f(const T&) { return RT{}; }
-} } }
-template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
-template<class T> int k(const T&, long) { return 7; }
-template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
-int g() { return h(llvm::msys::r_d_local::E{}); }
 int main() { return g(); }
 //== r_d_ctor_type_head c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
 namespace tt {

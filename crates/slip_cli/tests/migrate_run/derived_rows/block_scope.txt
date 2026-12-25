@@ -1,0 +1,323 @@
+A function or `extern` variable that a body declares, and nothing at namespace scope
+(WP-800). It is a member of the namespace around the function, so it moves with the text
+of that function, and the write that moves the text covers it. Before WP-800 one such
+declaration stopped the run of every reader (`internal error: ... reported movers`).
+`right_two_readers` has an ordinary call beside one in a block-scope declaration.
+//== control_block_scope c++17 7 7
+namespace llvm::sys { namespace control_block_scope { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_block_scope::f(); }
+//== right_function_17 c++17 1 1
+namespace llvm::sys { namespace right_function_17 {
+inline int f() { int g(); return 1; }
+} }
+int main() { return llvm::sys::right_function_17::f(); }
+//== right_variable_17 c++17 1 1
+namespace llvm::sys { namespace right_variable_17 {
+inline int f() { extern int v; return 1; }
+} }
+int main() { return llvm::sys::right_variable_17::f(); }
+//== right_member_17 c++17 1 1
+namespace llvm::sys { namespace right_member_17 {
+struct C { int f() { extern int zz(); return 1; } };
+} }
+int main() { return llvm::sys::right_member_17::C{}.f(); }
+//== right_friend_17 c++17 1 1
+namespace llvm::sys { namespace right_friend_17 {
+struct S { friend int h(S) { int g(); return 1; } };
+inline int f() { return h(S{}); }
+} }
+int main() { return llvm::sys::right_friend_17::f(); }
+//== right_template_17 c++17 1 1
+namespace llvm::sys { namespace right_template_17 {
+template <class T> int f(T x) { int g(T); return x; }
+} }
+int main() { return llvm::sys::right_template_17::f(1); }
+//== right_lambda_17 c++17 1 1
+namespace llvm::sys { namespace right_lambda_17 {
+inline int f(int i = [] { int g(); return 1; }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_17::f(); }
+//== right_default_17 c++17 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_default_17 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_default_17_dep.h"
+namespace llvm::sys { namespace right_default_17 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(int = pick(A{}, 1)); return 1; }
+} }
+int main() { return llvm::sys::right_default_17::f(); }
+//== right_parameter_17 c++17 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_parameter_17 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_parameter_17_dep.h"
+namespace llvm::sys { namespace right_parameter_17 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(char (*)[pick(A{}, 1) * 8]); return 1; }
+} }
+int main() { return llvm::sys::right_parameter_17::f(); }
+//== right_lambda_default_17 c++17 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_lambda_default_17 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_lambda_default_17_dep.h"
+namespace llvm::sys { namespace right_lambda_default_17 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f(int i = [] { int g(int = pick(A{}, 1)); return pick(A{}, 1); }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_default_17::f(); }
+//== right_two_readers_17 c++17 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_two_readers_17 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_two_readers_17_dep.h"
+namespace llvm::sys { namespace right_two_readers_17 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { return pick(A{}, 1); }
+} }
+int main() { return llvm::sys::right_two_readers_17::f(); }
+//== right_defined_here_17 c++17 1 1
+namespace llvm::sys { namespace right_defined_here_17 {
+inline int f() { int g(); return g(); }
+int g() { return 1; }
+} }
+int main() { return llvm::sys::right_defined_here_17::f(); }
+//== right_defined_there_17 c++17 1 1
+//-- main.cpp
+namespace llvm::sys { namespace right_defined_there_17 {
+inline int f() { int g(); return g(); }
+} }
+int main() { return llvm::sys::right_defined_there_17::f(); }
+//-- g.cpp
+namespace llvm::sys { namespace right_defined_there_17 { int g() { return 1; } } }
+//== right_function_20 c++20 1 1
+namespace llvm::sys { namespace right_function_20 {
+inline int f() { int g(); return 1; }
+} }
+int main() { return llvm::sys::right_function_20::f(); }
+//== right_variable_20 c++20 1 1
+namespace llvm::sys { namespace right_variable_20 {
+inline int f() { extern int v; return 1; }
+} }
+int main() { return llvm::sys::right_variable_20::f(); }
+//== right_member_20 c++20 1 1
+namespace llvm::sys { namespace right_member_20 {
+struct C { int f() { extern int zz(); return 1; } };
+} }
+int main() { return llvm::sys::right_member_20::C{}.f(); }
+//== right_friend_20 c++20 1 1
+namespace llvm::sys { namespace right_friend_20 {
+struct S { friend int h(S) { int g(); return 1; } };
+inline int f() { return h(S{}); }
+} }
+int main() { return llvm::sys::right_friend_20::f(); }
+//== right_template_20 c++20 1 1
+namespace llvm::sys { namespace right_template_20 {
+template <class T> int f(T x) { int g(T); return x; }
+} }
+int main() { return llvm::sys::right_template_20::f(1); }
+//== right_lambda_20 c++20 1 1
+namespace llvm::sys { namespace right_lambda_20 {
+inline int f(int i = [] { int g(); return 1; }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_20::f(); }
+//== right_default_20 c++20 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_default_20 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_default_20_dep.h"
+namespace llvm::sys { namespace right_default_20 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(int = pick(A{}, 1)); return 1; }
+} }
+int main() { return llvm::sys::right_default_20::f(); }
+//== right_parameter_20 c++20 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_parameter_20 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_parameter_20_dep.h"
+namespace llvm::sys { namespace right_parameter_20 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(char (*)[pick(A{}, 1) * 8]); return 1; }
+} }
+int main() { return llvm::sys::right_parameter_20::f(); }
+//== right_lambda_default_20 c++20 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_lambda_default_20 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_lambda_default_20_dep.h"
+namespace llvm::sys { namespace right_lambda_default_20 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f(int i = [] { int g(int = pick(A{}, 1)); return pick(A{}, 1); }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_default_20::f(); }
+//== right_two_readers_20 c++20 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_two_readers_20 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_two_readers_20_dep.h"
+namespace llvm::sys { namespace right_two_readers_20 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { return pick(A{}, 1); }
+} }
+int main() { return llvm::sys::right_two_readers_20::f(); }
+//== right_defined_here_20 c++20 1 1
+namespace llvm::sys { namespace right_defined_here_20 {
+inline int f() { int g(); return g(); }
+int g() { return 1; }
+} }
+int main() { return llvm::sys::right_defined_here_20::f(); }
+//== right_defined_there_20 c++20 1 1
+//-- main.cpp
+namespace llvm::sys { namespace right_defined_there_20 {
+inline int f() { int g(); return g(); }
+} }
+int main() { return llvm::sys::right_defined_there_20::f(); }
+//-- g.cpp
+namespace llvm::sys { namespace right_defined_there_20 { int g() { return 1; } } }
+//== right_function_23 c++23 1 1
+namespace llvm::sys { namespace right_function_23 {
+inline int f() { int g(); return 1; }
+} }
+int main() { return llvm::sys::right_function_23::f(); }
+//== right_variable_23 c++23 1 1
+namespace llvm::sys { namespace right_variable_23 {
+inline int f() { extern int v; return 1; }
+} }
+int main() { return llvm::sys::right_variable_23::f(); }
+//== right_member_23 c++23 1 1
+namespace llvm::sys { namespace right_member_23 {
+struct C { int f() { extern int zz(); return 1; } };
+} }
+int main() { return llvm::sys::right_member_23::C{}.f(); }
+//== right_friend_23 c++23 1 1
+namespace llvm::sys { namespace right_friend_23 {
+struct S { friend int h(S) { int g(); return 1; } };
+inline int f() { return h(S{}); }
+} }
+int main() { return llvm::sys::right_friend_23::f(); }
+//== right_template_23 c++23 1 1
+namespace llvm::sys { namespace right_template_23 {
+template <class T> int f(T x) { int g(T); return x; }
+} }
+int main() { return llvm::sys::right_template_23::f(1); }
+//== right_lambda_23 c++23 1 1
+namespace llvm::sys { namespace right_lambda_23 {
+inline int f(int i = [] { int g(); return 1; }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_23::f(); }
+//== right_default_23 c++23 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_default_23 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_default_23_dep.h"
+namespace llvm::sys { namespace right_default_23 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(int = pick(A{}, 1)); return 1; }
+} }
+int main() { return llvm::sys::right_default_23::f(); }
+//== right_parameter_23 c++23 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_parameter_23 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_parameter_23_dep.h"
+namespace llvm::sys { namespace right_parameter_23 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { int g(char (*)[pick(A{}, 1) * 8]); return 1; }
+} }
+int main() { return llvm::sys::right_parameter_23::f(); }
+//== right_lambda_default_23 c++23 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_lambda_default_23 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_lambda_default_23_dep.h"
+namespace llvm::sys { namespace right_lambda_default_23 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f(int i = [] { int g(int = pick(A{}, 1)); return pick(A{}, 1); }()) { return i; }
+} }
+int main() { return llvm::sys::right_lambda_default_23::f(); }
+//== right_two_readers_23 c++23 1 1
+//-- ../dep.h
+namespace llvm::msys { namespace right_two_readers_23 {
+template <bool> struct when { };
+template <> struct when<true> { using type = int; };
+template <class T, class = typename when<sizeof(T) == 99>::type> constexpr int pick(const T &, int) { return 2; }
+} }
+//-- main.cpp
+#include "../right_two_readers_23_dep.h"
+namespace llvm::sys { namespace right_two_readers_23 {
+struct A { char c; };
+constexpr int pick(const A &, long) { return 1; }
+inline int f() { return pick(A{}, 1); }
+} }
+int main() { return llvm::sys::right_two_readers_23::f(); }
+//== right_defined_here_23 c++23 1 1
+namespace llvm::sys { namespace right_defined_here_23 {
+inline int f() { int g(); return g(); }
+int g() { return 1; }
+} }
+int main() { return llvm::sys::right_defined_here_23::f(); }
+//== right_defined_there_23 c++23 1 1
+//-- main.cpp
+namespace llvm::sys { namespace right_defined_there_23 {
+inline int f() { int g(); return g(); }
+} }
+int main() { return llvm::sys::right_defined_there_23::f(); }
+//-- g.cpp
+namespace llvm::sys { namespace right_defined_there_23 { int g() { return 1; } } }

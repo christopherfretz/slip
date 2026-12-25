@@ -398,7 +398,7 @@ fn decl_only_ties(
             snapshot.extend(friends.iter().map(|&friend| (friend, class)));
         }
     }
-    block_scope_ties(unit, keys, ns_cache, file_cache, &mut ties)?;
+    block_scope_ties(unit, keys, ns_cache, file_cache, BlockScope::Every, &mut ties)?;
     keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
     Ok(ties)
 }
@@ -1035,9 +1035,21 @@ pub(super) struct FriendTies {
     /// the digest does not list one (such as a hidden friend in a class template's
     /// pattern), the fold needs its ownership entry.
     pub endpoints: BTreeMap<Digest, DeclId>,
+    /// The entities that [`block_scope_ties`] tied.
+    pub at_block_scope: BTreeMap<Digest, DeclId>,
 }
 
 impl FriendTies {
+    /// Visits every unit key tied to `unit` (`by_class`), and what is tied to those, to a
+    /// fixed point: a friend defined in a class can declare a function in its body. The
+    /// ties of a key are followed when `visit` says that it is new.
+    pub(super) fn visit_tied(&self, unit: Digest, mut visit: impl FnMut(Digest) -> bool) {
+        let mut work = vec![unit];
+        while let Some(k) = work.pop() {
+            work.extend(self.by_class.get(&k).into_iter().flatten().filter(|&&t| visit(t)));
+        }
+    }
+
     /// Ties keyed unit `key` to keyless unit `keyless`.
     pub(super) fn tie(&mut self, keyless: DeclId, key: Digest) {
         self.by_keyless_unit.entry(keyless).or_default().insert(key);
@@ -1049,6 +1061,33 @@ impl FriendTies {
             .entry(r)
             .or_insert_with(|| (slip_digest::display_name(ast, r), cause.to_owned()));
     }
+}
+
+/// Which block-scope declarations [`block_scope_ties`] takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BlockScope {
+    /// Every one (the facts).
+    Every,
+    /// Those of an entity that this unit declares nowhere else (the planner).
+    Only,
+}
+
+/// The ties of the declarations that no opening has as a member, because another unit's
+/// text writes them: an edit that moves that text moves them. An entity with a declaration
+/// at namespace scope is a member there and is not taken from its block-scope ones, so a
+/// lost write of that declaration is not hidden by the write of the function. The ties
+/// between units with a text each (a specialisation's, a macro-written alias's) are not
+/// here either. [`block_scope_ties`] fails for nothing here that it does not fail for in
+/// the facts of the same unit, which the plan is folded from.
+pub(super) fn written_elsewhere(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<FriendTies, String> {
+    let mut ties = friend_ties(unit, keys, ns_cache, file_cache)?;
+    block_scope_ties(unit, keys, ns_cache, file_cache, BlockScope::Only, &mut ties)?;
+    Ok(ties)
 }
 
 /// Collects the ties from Kiln's resolved friends in this observer.
@@ -1303,6 +1342,7 @@ pub(super) fn block_scope_ties(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    wanted: BlockScope,
     out: &mut FriendTies,
 ) -> Result<(), String> {
     let ast = unit.ast();
@@ -1316,6 +1356,14 @@ pub(super) fn block_scope_ties(
         let Some(function) = node.ctx() else { continue };
         let target = keys.entity(d);
         if !ns_cache.under_from(ast, target) {
+            continue;
+        }
+        let elsewhere = |x: DeclId| {
+            !is_block_scope_namespace_member(ast, x) && !is_synthetic_or_invalid(ast, x)
+        };
+        if wanted == BlockScope::Only
+            && std::iter::once(target).chain(ast.redecls_of(target)).any(elsewhere)
+        {
             continue;
         }
         let name = || slip_digest::display_name(ast, target);
@@ -1382,6 +1430,7 @@ pub(super) fn block_scope_ties(
         };
         out.by_class.entry(wk).or_default().insert(tk);
         out.links.insert((tk, wk, file));
+        out.at_block_scope.insert(tk, target);
     }
     Ok(())
 }
