@@ -182,7 +182,7 @@ fn parts_a_stretch(line: &str) -> bool {
 
 /// Whether the instruction `line` loads the address of a string constant and
 /// nothing else of it, neither a part nor what it holds. The list of forms is
-/// closed: those of g++ and clang on x86-64 and AArch64.
+/// closed: those of g++ and clang on x86-64 and `AArch64`.
 fn loads_text(line: &str) -> bool {
     let Some((name, rest)) = line.split_once(char::is_whitespace) else { return false };
     let Some((before, text)) = rest.split_once(asm::OPEN) else { return false };

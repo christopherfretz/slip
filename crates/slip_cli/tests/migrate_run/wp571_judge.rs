@@ -363,8 +363,11 @@ fn wp571_a_withheld_run_names_its_readers() {
     for reader in rows(get_field(&run.summary, "not_accepted").unwrap(), "readers") {
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{reader:?}");
         let reason = get_field(reader, "reason").unwrap();
-        assert_eq!(get_str(reason, "reason"), Some("finding"), "{reader:?}");
-        assert_eq!(get_str(reason, "kind"), Some("indeterminate"), "{reader:?}");
+        // Their undecided rows are equal, so the comparison is asked, and it
+        // has nothing to compare.
+        assert_eq!(get_str(reason, "reason"), Some("undecided"), "{reader:?}");
+        let detail = "it reads no file that the image changes";
+        assert_eq!(get_str(reason, "detail"), Some(detail), "{reader:?}");
     }
 }
 

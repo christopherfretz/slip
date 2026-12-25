@@ -297,6 +297,43 @@ pub(super) fn judge(
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
 
+/// Accepts in `verdict` those of the readers `marked`, which verify cannot
+/// decide, whose answer is [`Covered`], and says of the others why not.
+fn settle_undecided(
+    basis: &Basis<'_>,
+    marked: Vec<Digest>,
+    answers: &BTreeMap<Digest, Answer>,
+    said: &mut Said,
+    verdict: &mut Verdict,
+) {
+    for reader in marked {
+        let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
+        let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
+        let open = match covered {
+            Some(Ok(_)) if !every_build_is_seen(basis) => Some(
+                "the plan is not of a closed world, and another build may use what no \
+                 command here emits"
+                    .to_owned(),
+            ),
+            Some(Ok(covered)) => {
+                verdict.accept(&covered);
+                None
+            }
+            Some(Err(why)) => Some(why),
+            None => Some("it reads no file that the image changes".to_owned()),
+        };
+        if let Some(why) = &open {
+            let first = answers.get(&reader).and_then(|answer| match answer {
+                Answer::Refused { first, .. } => first.as_ref(),
+                _ => None,
+            });
+            verdict.held_back_by.explain(reader, why, first);
+        }
+        let (rows, causes) = (verdict.undecided[&reader], causes.unwrap_or_default());
+        said.undecided.insert(reader, Undecided { rows, causes, open });
+    }
+}
+
 impl Second {
     pub fn new(
         judge: Judge,
@@ -389,32 +426,7 @@ impl Second {
         let said = images.said.entry(id).or_default();
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
-        for reader in marked {
-            let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
-            let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
-            let open = match covered {
-                Some(Ok(_)) if !every_build_is_seen(basis) => Some(
-                    "the plan is not of a closed world, and another build may use what no \
-                     command here emits"
-                        .to_owned(),
-                ),
-                Some(Ok(covered)) => {
-                    verdict.accept(&covered);
-                    None
-                }
-                Some(Err(why)) => Some(why),
-                None => Some("it reads no file that the image changes".to_owned()),
-            };
-            if let Some(why) = &open {
-                let first = answers.get(&reader).and_then(|answer| match answer {
-                    Answer::Refused { first, .. } => first.as_ref(),
-                    _ => None,
-                });
-                verdict.held_back_by.explain(reader, why, first);
-            }
-            let (rows, causes) = (verdict.undecided[&reader], causes.unwrap_or_default());
-            said.undecided.insert(reader, Undecided { rows, causes, open });
-        }
+        settle_undecided(basis, marked, &answers, said, verdict);
         let none = BTreeSet::new();
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
