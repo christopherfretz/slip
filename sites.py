@@ -38,6 +38,8 @@ for l in open(out):
     sites[(f[1], f[2])].append(f)
 def cls(f):
     place, kind, name, symbol, use = f[5], f[7], f[8], f[9], f[10]
+    # This mark alone says that the linked places select no function, not that one is missing (spec/ast.md, the marks, point 6).
+    if place.startswith("incomplete:UnrecordedSelection"): return None
     if place.startswith(("incomplete", "noplace", "sentinel")): return "c: no site (" + place.split(":")[0] + ":" + place.split(":")[1].split(" ")[0] + ")" if ":" in place else "c: no site"
     if symbol == "templated": return "template definition, " + use.split(" ")[0]
     if kind == "UsingDirective": return "using directive, decided by the older nomination rule"
@@ -50,7 +52,7 @@ total = collections.Counter(); per = collections.defaultdict(collections.Counter
 detail = open(os.path.join(work, "rows.tsv"), "w")
 for (reader, key), r in sorted(diff.items()):
     s = [f for (m, k), fs in sites.items() if k == key and os.path.basename(m) == os.path.basename(reader) for f in fs]
-    c = " + ".join(sorted({cls(f) for f in s})) or "NOT PRINTED"
+    c = " + ".join(sorted({cls(f) for f in s} - {None})) or "NOT PRINTED"
     total[c] += 1; per[reader][c] += 1; kinds[(r["kind"], c)] += 1
     print(reader, r["kind"], key, r["name"], c, len(s), sep="\t", file=detail)
 print("exit", rc, "| walked", len(walked), "sides of", len(readers), "readers | differing rows", len(diff))
