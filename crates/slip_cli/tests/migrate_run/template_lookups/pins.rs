@@ -176,8 +176,8 @@ template <class T> int use(T t) { return t % t; }
 fn wp730_a_trait_that_only_a_lost_candidate_asked_known_limit() {
     for standard in STANDARDS {
         let ran = migrate("trait", standard, TRAIT, ENGINE);
-        ran.withholds("rejected");
-        let row = BTreeSet::from(["unverified/DerivedChanged".to_owned()]);
+        ran.rejects();
+        let row = BTreeSet::from(["finding/DerivedChanged".to_owned()]);
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), row)], "{standard}");
         migrate("trait", standard, TRAIT, LADDERS).withholds("reader_not_accepted");
         migrate("trait", standard, TRAIT, &[]).publishes(7);

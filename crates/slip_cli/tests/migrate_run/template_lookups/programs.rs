@@ -559,7 +559,7 @@ fn wp730_a_template_that_loses_operators_moves_when_its_instantiations_keep_thei
 
 #[test]
 fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
-    let call = &["finding/Changed"][..];
+    let call = &["finding/Changed", "finding/DerivedChanged"][..];
     let mut twins = vec![
         ("read-only".to_owned(), "c++17", (11, 5), shows(SHOWN), call),
         ("read-only-opened".to_owned(), "c++17", (11, 5), shows(SHOWN).opened(), call),
@@ -572,8 +572,8 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, form) in &DECIDES {
         // The call of `pick` in `m.cpp` changes also where `pick` moves.
         let [owned, read_only]: [&[&str]; 2] = match *name {
-            "overload" => [&["binding/", "finding/Changed"], call],
-            "specialization" => [&["unverified/DerivedChanged"]; 2],
+            "overload" => [&["binding/", "finding/Changed", "finding/DerivedChanged"], call],
+            "specialization" => [&["finding/DerivedChanged"]; 2],
             _ => [call; 2],
         };
         twins.push((format!("{name}-owned"), first, (11, 5), form.owned(), owned));
@@ -582,7 +582,7 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &twins {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            ran.withholds("rejected");
+            ran.rejects();
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
@@ -624,7 +624,7 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
                 for standard in STANDARDS.into_iter().filter(|s| *s >= from) {
                     let name = format!("for-{operator}-{kind}-{owner}");
                     let ran = program.ran(&name, standard, &[]);
-                    ran.withholds("rejected");
+                    ran.rejects();
                     let clang = if kind == "lambda" { 7 } else { after };
                     assert_eq!(ran.before, [clang, 7][..ran.before.len()], "{name} {standard}");
                     // Clang looks from the caller of a generic lambda, which
@@ -632,7 +632,8 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
                     let moved = program.moved(&name, standard);
                     let with = if (kind, *owner) == ("lambda", "read-only") { 7 } else { after };
                     assert_eq!(moved, [with, after][..moved.len()], "{name} {standard}");
-                    let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+                    let rows = ["finding/Changed", "finding/DerivedChanged"];
+                    let rows = rows.map(ToOwned::to_owned).into();
                     assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
                 }
             }
@@ -648,7 +649,7 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
 fn wp730_a_string_of_a_read_only_template_is_compared_as_it_is_known_limit() {
     for standard in STANDARDS {
         let ran = writes("return $DEPput<int>();").ran("written-equal", standard, &[]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert_eq!(ran.before, vec![5; ran.before.len()]);
         let rows = BTreeSet::from(["finding/Changed".to_owned()]);
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{standard}");
@@ -674,12 +675,10 @@ fn apart(unit: &'static str, text: &str) -> Program {
 fn wp730_an_instantiation_in_another_command_is_compared() {
     for standard in STANDARDS {
         let ran = apart("w.cpp", SHOWS_FAR).ran("seen", standard, &[]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert_eq!(ran.before, vec![11; ran.before.len()]);
-        assert_eq!(
-            ran.refusing(),
-            [("w.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
-        );
+        let rows = ["finding/Changed", "finding/DerivedChanged"].map(ToOwned::to_owned).into();
+        assert_eq!(ran.refusing(), [("w.cpp".to_owned(), rows)]);
     }
 }
 
@@ -705,7 +704,7 @@ fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limi
             assert_eq!(ran.before, vec![11; ran.before.len()]);
             assert_eq!(ran.after, Some(vec![5; ran.before.len()]), "{}", ran.patch);
             let ran = program.ran(name, standard, &["--open-world"]);
-            ran.withholds("rejected");
+            ran.rejects();
             assert_eq!(
                 ran.refusing(),
                 [("m.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
@@ -739,7 +738,7 @@ fn wp730_an_owned_unit_named_unobserved_changes_and_is_said_not_to_be_covered_kn
             )
         );
         let ran = named.ran("named-unobserved", standard, &["--open-world"]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert!(ran.stdout.contains("world: open; 1 owned file(s) named by"), "{}", ran.stdout);
     }
 }

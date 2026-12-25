@@ -123,7 +123,7 @@ fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_kee
             program.ran_in(name, standard, &[]).never_changes(value);
             // The lookup itself is the reason where other units may exist.
             let ran = program.ran(name, standard, &["--open-world"]);
-            ran.withholds("rejected");
+            ran.rejects();
             let rows = BTreeSet::from(["finding/Changed".to_owned()]);
             assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
         }
@@ -137,8 +137,8 @@ type Twin = (String, &'static str, (i32, i32), Program, &'static [&'static str])
 /// Wrong twins, and what each returns before and after. In the first the
 /// operator that arrives is called, and in the others it decides something.
 fn wrong() -> Vec<Twin> {
-    let call = &["finding/Changed"][..];
-    let overload = &["binding/", "finding/Changed"][..];
+    let call = &["finding/Changed", "finding/DerivedChanged"][..];
+    let overload = &["binding/", "finding/Changed", "finding/DerivedChanged"][..];
     let mut twins = vec![
         ("gained".to_owned(), "c++17", (5, 11), CALLS.gained(), call),
         ("uncovered".to_owned(), "c++17", (5, 11), CALLS.uncovered(), call),
@@ -146,7 +146,7 @@ fn wrong() -> Vec<Twin> {
     ];
     for (name, first, form) in &DECIDES {
         let rows = match *name {
-            "specialization" => &["unverified/DerivedChanged"][..],
+            "specialization" => &["finding/DerivedChanged"][..],
             "overload" => overload,
             _ => call,
         };
@@ -190,7 +190,7 @@ fn wp730_an_instantiation_that_selects_a_gained_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &wrong() {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            ran.withholds("rejected");
+            ran.rejects();
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
@@ -224,7 +224,7 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
                 let ran = program.ran_in(&name, standard, mode);
                 ran.never_changes(before);
                 if mode == ENGINE {
-                    ran.withholds("rejected");
+                    ran.rejects();
                 }
             }
         }
@@ -246,7 +246,7 @@ template <class T> int pick(T t) { return t % 1; }\n",
     .gained();
     for standard in STANDARDS {
         let ran = program.ran("ambiguous", standard, &[]);
-        ran.withholds("rejected");
+        ran.rejects();
         assert_eq!(ran.refused(), [("m.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
         for mode in [LADDERS, &[]] {
             program.ran_in("ambiguous", standard, mode).never_changes(5);
@@ -391,9 +391,10 @@ fn wp730_a_range_for_that_selects_a_gained_operator_is_refused() {
                 let moved = program.moved(&name, standard);
                 assert_eq!(moved, [7, after][..moved.len()], "{name} {standard}");
                 let ran = program.ran(&name, standard, &[]);
-                ran.withholds("rejected");
+                ran.rejects();
                 ran.never_changes(7);
-                let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+                let rows = ["finding/Changed", "finding/DerivedChanged"];
+                let rows = rows.map(ToOwned::to_owned).into();
                 assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
                 for mode in [LADDERS, &[]] {
                     program.ran_in(&name, standard, mode).never_changes(7);
@@ -454,8 +455,14 @@ template <class T> constexpr int seen(...) {{ return 5; }}
         let moved = program.moved("gained-friend", standard);
         assert_eq!(moved, [11, 5][..moved.len()], "{standard}");
         let ran = program.ran_in("gained-friend", standard, ENGINE);
-        ran.withholds("rejected");
-        let rows = ["binding/", "finding/Changed", "finding/SideEffectUnplaced"];
+        ran.rejects();
+        let rows = [
+            "binding/",
+            "finding/Changed",
+            "finding/DerivedChanged",
+            "finding/DerivedOnlyPost",
+            "finding/SideEffectUnplaced",
+        ];
         let rows = rows.map(ToOwned::to_owned).into();
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{standard}");
         for mode in [LADDERS, &[]] {

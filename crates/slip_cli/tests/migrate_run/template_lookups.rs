@@ -160,13 +160,25 @@ impl Ran {
         assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
     }
 
+    /// The engine rejected its first image. Every mover then stays, so nothing
+    /// is left to publish.
+    fn rejects(&self) {
+        self.withholds("base_verified");
+        assert!(!self.refusing().is_empty(), "{:?}", self.summary);
+    }
+
     fn control(&self) -> &Value {
         report(&self.summary).get("judged_control").unwrap()
     }
 
-    /// The file and the reasons of each reader that the last image lost.
+    /// The readers that the first rejected image lost.
+    fn lost(&self) -> &[Value] {
+        rows(rows(self.control(), "stays")[0].get("unpublished").unwrap(), "readers")
+    }
+
+    /// The file and the reasons of each reader that the first rejected image lost.
     fn refused(&self) -> Vec<(String, BTreeSet<&str>)> {
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        let readers = self.lost().iter();
         let mut readers: Vec<_> = readers
             .map(|r| {
                 (file(r), rows(r, "rows").iter().map(|r| get_str(r, "reason").unwrap()).collect())
@@ -182,7 +194,7 @@ impl Ran {
             let kind = row.get("evidence").and_then(|e| get_str(e, "kind")).unwrap_or_default();
             format!("{}/{kind}", get_str(row, "reason").unwrap())
         };
-        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        let readers = self.lost().iter();
         readers.map(|r| (file(r), rows(r, "rows").iter().map(kind).collect())).collect()
     }
 
@@ -287,7 +299,7 @@ int h() { return legacy::title(); }
                     ran.publishes(14);
                     continue;
                 }
-                ran.withholds("rejected");
+                ran.rejects();
                 assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
                 let round = rows(&ran.summary, "rounds").last().unwrap();
                 assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
@@ -364,7 +376,7 @@ namespace legacy { inline int operator%(other::W, int) { return 11; } }
     .concat();
     for standard in STANDARDS {
         let ran = migrate("wrong", standard, &files, ENGINE);
-        ran.withholds("rejected");
+        ran.rejects();
         let row = |file: &str, reason| (file.to_owned(), BTreeSet::from([reason]));
         assert_eq!(ran.refused(), [row("b.cpp", "diagnostic"), row("m.cpp", "finding")]);
         assert!(ran.provisional().is_none(), "{:?}", ran.summary);
@@ -397,7 +409,7 @@ int main() { return legacy::run() + g(); }
                 ran.publishes(14);
                 continue;
             }
-            ran.withholds("rejected");
+            ran.rejects();
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
             assert!(ran.provisional().is_none(), "{:?}", ran.summary);
             assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
@@ -456,7 +468,7 @@ struct P : Mixin<P> { static int name() { return 7; } };
         };
         run("pre-image", kept.clone()).publishes(14);
         let ran = run("no-pre-image", lost.clone());
-        ran.withholds("rejected");
+        ran.rejects();
         let changed = BTreeSet::from(["finding/Changed".to_owned()]);
         let mut refusing = ran.refusing();
         refusing.sort();

@@ -30,7 +30,7 @@ template <class T> int pick(T t) { return fn<5>(t); }\n",
         ] {
             let ran = program.ran(name, standard, &[]);
             if standard == "c++17" {
-                ran.withholds("rejected");
+                ran.rejects();
                 let rows = BTreeSet::from(["finding/Changed".to_owned()]);
                 assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name}");
             } else {
@@ -186,7 +186,7 @@ fn changes_in_the_ordinary_mode(
     before: [i32; 2],
     after: [i32; 2],
 ) {
-    program.ran_in(name, standard, ENGINE).withholds("rejected");
+    program.ran_in(name, standard, ENGINE).rejects();
     program.ran_in(name, standard, LADDERS).withholds("reader_not_accepted");
     let ran = program.ran_in(name, standard, &[]);
     assert_eq!(ran.stop(), "refusal_free", "{name} {standard}");
