@@ -28,6 +28,7 @@ use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
+use slip_verify::run::world::World;
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
@@ -116,6 +117,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let mut fold_opts =
         FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
+    fold_opts.closed_world = World::of(&plan, selected.iter().map(|o| o.id)).holds();
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 

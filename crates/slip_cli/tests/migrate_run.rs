@@ -3514,6 +3514,8 @@ mod lost_calls;
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
+#[path = "migrate_run/wp780_class_allocation.rs"]
+mod wp780_class_allocation;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
@@ -3729,6 +3731,8 @@ mod trait_builtin_constrained;
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+#[path = "migrate_run/wp783_using_from_macro.rs"]
+mod wp783_using_from_macro;
 
 #[path = "migrate_run/failed_lookup.rs"]
 mod failed_lookup;

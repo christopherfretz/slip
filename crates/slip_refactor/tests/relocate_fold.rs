@@ -8912,3 +8912,203 @@ fn wp532_failed_substitution_adds_no_resident() {
     names.sort_unstable();
     assert_eq!(names, ["acme::S", "acme::h", "acme::h", "acme::r"]);
 }
+
+// ---------------------------------------------------------------------------
+// WP-780: the idiom which only places a class through its own `operator new`.
+
+/// A class whose usual `operator new` and `operator delete` are declared and
+/// defined nowhere. `tail` ends the class.
+fn placed_only(body: &str, tail: &str) -> String {
+    format!(
+        "namespace legacy {{\nstruct Rec {{ char buf[64]; }};\nstruct Ent {{\n  int k;\n  {body}\n  \
+         void *operator new(decltype(sizeof 0), Rec &r) noexcept {{ return r.buf; }}\n  \
+         void operator delete(void *, Rec &) noexcept {{}}\n  \
+         void *operator new(decltype(sizeof 0));\n  void operator delete(void *);\n}};\n{tail}}}\n"
+    )
+}
+
+/// The names in the `used` lists of `f`, and those of them in the
+/// `class_allocation` lists.
+fn class_allocation_rows(f: &ObserverFacts) -> (Vec<String>, Vec<String>) {
+    let (mut used, mut only) = (Vec::new(), Vec::new());
+    for (blob, _) in f.blobs.values() {
+        let Some(payload) = blob.row(FACT_KIND_ODR_USES) else { continue };
+        let fact = OdrUsesFact::from_bytes(payload).unwrap();
+        for entry in fact.used {
+            let name = entry.name.split('(').next().unwrap().to_owned();
+            if fact.class_allocation.contains(&entry.key) {
+                only.push(name.clone());
+            }
+            used.push(name);
+        }
+    }
+    used.sort();
+    only.sort();
+    (used, only)
+}
+
+const NEW: &str = "legacy::Ent::operator new";
+const DELETE: &str = "legacy::Ent::operator delete";
+const PLACES: &str = "#include \"h.h\"\nvoid f(legacy::Rec &r) { new (r) legacy::Ent(); }\n";
+
+/// Folds `files`, whose sources are the observers, in the open world and in the
+/// closed one, and gives how `legacy::Ent` stays in each. The T2 report is the
+/// same in both and names `reported`.
+fn ent_stays(tag: &str, files: &[(&str, &str)], reported: &[&str]) -> [bool; 2] {
+    let observers: Vec<(&str, &[&str])> =
+        files.iter().map(|&(file, _)| (file, &[][..])).filter(|(f, _)| *f != "h.h").collect();
+    let fx = Fixture::build(tag, files, &observers);
+    let ent = fx.key_named("legacy::Ent");
+    let [open, closed] = [false, true].map(|closed_world| {
+        let mut opts = fx.opts();
+        opts.closed_world = closed_world;
+        fx.fold_with(&mut opts).expect("fold succeeds")
+    });
+    let rows = |out: &FoldOutput| -> Vec<_> {
+        let row = |e: &slip_reduce::fold::T2Entity| (e.key, e.name.clone(), e.declaration.clone());
+        out.t2_entities.iter().map(row).collect()
+    };
+    let report = rows(&open);
+    assert_eq!(report, rows(&closed), "{tag}");
+    let mut names: Vec<_> =
+        report.iter().map(|(_, name, _)| name.split('(').next().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, reported, "{tag}");
+    [open, closed].map(|out| match out.stay_set.get(&ent) {
+        None => false,
+        Some(reasons) => {
+            assert_eq!(reasons, &[StayReason::S2DeclaredOnly][..], "{tag}");
+            true
+        }
+    })
+}
+
+/// The definition of a constructor uses both functions, and that of a destructor
+/// the `operator delete`. In a closed world this alone holds nothing.
+#[test]
+fn a_class_allocation_function_used_only_by_a_constructor_or_destructor_does_not_hold_its_class() {
+    for (tag, body, uses) in [
+        ("ctor", "Ent() : k(1) {}", &[DELETE, NEW][..]),
+        ("dtor", "~Ent() {}", &[DELETE][..]),
+        ("neither", "", &[][..]),
+    ] {
+        let h = placed_only(body, "");
+        let files = [("h.h", h.as_str()), ("u.cpp", PLACES)];
+        let (_scratch, _tree, facts) = try_extract(&format!("wp780-{tag}-rows"), &files, "u.cpp");
+        let rows = class_allocation_rows(&facts.unwrap());
+        assert_eq!(rows.0, uses, "{tag}");
+        assert_eq!(rows.1, uses, "{tag}");
+        let stays = ent_stays(&format!("wp780-{tag}"), &files, uses);
+        assert_eq!(stays, [!uses.is_empty(), false], "{tag}");
+    }
+}
+
+/// Any other use, in the same unit or in another, holds the class in both worlds.
+#[test]
+fn a_class_allocation_function_with_another_use_holds_its_class() {
+    let h = placed_only("Ent() : k(1) {}", "template <class T> T *make() { return new T; }\n");
+    for (tag, user) in [
+        ("expression", "void *g() { return new legacy::Ent; }\n"),
+        ("instantiation", "void *g() { return legacy::make<legacy::Ent>(); }\n"),
+        ("named", "void *g() { return legacy::Ent::operator new(8); }\n"),
+        ("member-init", "struct H { void *p = new legacy::Ent; };\nvoid g() { H h; }\n"),
+        ("derived", "struct D : legacy::Ent {};\nvoid *g() { return new D; }\n"),
+    ] {
+        let same = format!("{PLACES}{user}");
+        let files = [("h.h", h.as_str()), ("u.cpp", same.as_str())];
+        let stays = ent_stays(&format!("wp780-same-{tag}"), &files, &[DELETE, NEW]);
+        assert_eq!(stays, [true, true], "{tag}");
+        let other = format!("#include \"h.h\"\n{user}");
+        let files = [("h.h", h.as_str()), ("u.cpp", PLACES), ("v.cpp", other.as_str())];
+        let stays = ent_stays(&format!("wp780-other-{tag}"), &files, &[DELETE, NEW]);
+        assert_eq!(stays, [true, true], "{tag}");
+    }
+}
+
+/// A unit whose evidence is unknown may use the functions in any way. Its row is
+/// written by hand here, for Slip refuses a unit with a precompiled header, and
+/// the front end answers `Used` for a defined constructor even in such a unit.
+#[test]
+fn a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class() {
+    let h = placed_only("Ent() : k(1) {}", "#ifdef V\nstruct V_;\n#endif\n");
+    let files = [("h.h", h.as_str()), ("u.cpp", PLACES), ("v.cpp", "#include \"h.h\"\n")];
+    let mut fx = Fixture::build("wp780-unknown", &files, &[("u.cpp", &[]), ("v.cpp", &["-DV"])]);
+    let ent = fx.key_named("legacy::Ent");
+    let stays = |fx: &Fixture| {
+        let mut opts = fx.opts();
+        opts.closed_world = true;
+        let out = fx.fold_with(&mut opts).expect("fold succeeds");
+        let why = out.stay_why.iter().find(|why| why.key == ent).map(|why| why.arm.clone());
+        (out.stay_set.get(&ent).map(<[_]>::to_vec), why)
+    };
+    assert_eq!(stays(&fx), (None, None));
+    let header = fx.path("h.h");
+    let mut facts = fx.extracted[1].clone();
+    let (known, _) = facts.blobs.iter().find(|(_, (blob, _))| blob.file == header).unwrap();
+    let known = *known;
+    let (mut blob, _) = facts.blobs.remove(&known).unwrap();
+    let row = blob.rows.iter_mut().find(|row| row.kind == FACT_KIND_ODR_USES).unwrap();
+    let used = OdrUsesFact::from_bytes(&row.payload).unwrap().used;
+    assert_eq!(used.len(), 2);
+    let unknown = used.into_iter().map(|entry| entry.key).collect();
+    *row = OdrUsesFact { used: Vec::new(), unknown, class_allocation: Vec::new() }.into_row();
+    let bytes = blob.to_bytes();
+    facts.blobs.insert(slip_model::hash::content_digest(&bytes), (blob, bytes));
+    let mut shard = Shard::from_bytes(&fx.shards.items[1].2).unwrap();
+    shard.facts = Some(publish_facts(&facts, &mut fx.store).unwrap());
+    fx.shards.items[1].2 = shard.to_bytes();
+    let why = "member[virtual=0,used=0,incomplete=2]";
+    assert_eq!(stays(&fx), (Some(vec![StayReason::S2DeclaredOnly]), Some(why.to_owned())));
+}
+
+/// The front end records the kind `Pattern` beside the constructor's use.
+#[test]
+fn a_new_expression_in_a_template_never_instantiated_holds_its_class() {
+    let never =
+        placed_only("Ent() : k(1) {}", "template <class T> void *never(T) { return new Ent; }\n");
+    let files = [("h.h", never.as_str()), ("u.cpp", PLACES)];
+    assert_eq!(ent_stays("wp780-never", &files, &[DELETE, NEW]), [true, true]);
+}
+
+/// STATED LIMIT: the front end sees another use in code for which no object
+/// needs the functions, so the class stays without need.
+#[test]
+fn wp780_limit_a_use_that_no_object_needs_holds_the_class() {
+    let ent = "Ent() : k(1) {}";
+    let deletes = "template <class T> void never(T, Ent *e) { delete e; }\n";
+    let branch = "constexpr int pick(bool b) { if (b) delete new Ent; return 1; }\nstatic_assert(pick(false));\n";
+    for (tag, body, tail) in [
+        ("template-delete", ent, deletes),
+        ("inline", ent, "inline void *never() { return new Ent; }\n"),
+        ("friend", "Ent() : k(1) {}\n  friend void *never(Ent *) { return new Ent; }", ""),
+        ("virtual", "Ent() : k(1) {}\n  virtual ~Ent() {}", ""),
+        ("if-false", ent, "void *never() { if (false) return new Ent; return nullptr; }\n"),
+        ("generic-lambda", ent, "inline auto never = [](auto) { return new Ent; };\n"),
+        ("branch", ent, branch),
+    ] {
+        let h = placed_only(body, tail);
+        // An object that places a class with a virtual destructor has its vtable.
+        let reads = "#include \"h.h\"\nint f(legacy::Ent &e) { return e.k; }\n";
+        let user = if tag == "virtual" { reads } else { PLACES };
+        let files = [("h.h", h.as_str()), ("u.cpp", user)];
+        let stays = ent_stays(&format!("wp780-limit-{tag}"), &files, &[DELETE, NEW]);
+        assert_eq!(stays, [true, true], "{tag}");
+    }
+}
+
+/// The members of each specialization are judged by themselves, and one of them
+/// with another use holds the template.
+#[test]
+fn a_class_template_is_held_by_another_use_in_any_specialization() {
+    let class =
+        placed_only("Ent() : k(1) {}", "").replace("struct Ent", "template <class T> struct Ent");
+    let placed = PLACES.replace("Ent()", "Ent<int>()");
+    let int = ["legacy::Ent<int>::operator delete", "legacy::Ent<int>::operator new"];
+    let files = [("h.h", class.as_str()), ("u.cpp", placed.as_str())];
+    assert_eq!(ent_stays("wp780-class-template", &files, &int), [true, false]);
+    let long = ["legacy::Ent<long>::operator delete", "legacy::Ent<long>::operator new"];
+    let user = "#include \"h.h\"\nvoid *g() { return new legacy::Ent<long>; }\n";
+    let files = [files[0], files[1], ("v.cpp", user)];
+    let both = [int, long].concat();
+    assert_eq!(ent_stays("wp780-class-template-other", &files, &both), [true, true]);
+}
