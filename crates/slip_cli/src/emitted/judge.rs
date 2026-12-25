@@ -19,8 +19,9 @@ use slip_model::{Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, find_program, library};
-use super::compare::{Changed, Comparison, Verdict, compare};
+use super::compare::{Changed, Comparison, Verdict};
 use super::names::Moved;
+use super::slots;
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -410,9 +411,11 @@ impl Judge {
             return Err(format!("`{written}` is not known to be a compiler"));
         }
         let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+            self.builder.side(command, compiler, None, &[]).map_err(|e| format!("source: {e}"))?;
+        let after = self
+            .builder
+            .side(command, compiler, Some(image), &[])
+            .map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
@@ -426,8 +429,12 @@ impl Judge {
         let read_too = source.read.keys().chain(after.read.keys());
         let more = read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let moved = moved(observer, &more)?;
-        let found =
-            compare(&source.text, &after.text, &moved, |names| demangle(&self.filter, names))?;
+        let filter = |names: &[&str]| demangle(&self.filter, names);
+        let verbose = |of_image: bool| {
+            let image = of_image.then_some(image);
+            Some(self.builder.side(command, compiler, image, &["-fverbose-asm"]).ok()?.text)
+        };
+        let found = slots::compare(&source.text, &after.text, &moved, filter, verbose)?;
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),
