@@ -18,7 +18,7 @@ no commit of the tool: `subst.rs` and `subst/attempt.rs` changed in the merge
 Words: **the 104-unit run** and **the 12-unit run** are runs on units of LLVM.
 **The support run** is the published run of lib/Support with its closure (398
 readers). A figure without a source is from a commit text or a run's own output.
-**(?)** marks what was not verified. PR states are of 22:22.
+**(?)** marks what was not verified. PR states are of 22:30.
 
 ## 1. The table
 
@@ -26,12 +26,12 @@ readers). A figure without a source is from a commit text or a run's own output.
 
 | # | Commit | What it changes | What a run needs it for | To main by | State | Where the package differs |
 |---|---|---|---|---|---|---|
-| 1 | `771a211598`, part 1 | Both judges of `migrate run` ask for the closed-world comparison (`strict_patterns: false`) | Without it no definition whose found set changed is accepted | WP-730, #476, on WP-710, #465 | in review, both open | Refuses more: a reader that needs the premise is `provisional` while another reader was not compared, and no image with one is published. The tool drops every acceptance by outcome in that case (row 6) |
-| 2 | `771a211598`, part 2 | The premise covers templates of read-only files, not owned ones alone | Read-only ADT templates gain the moved operators: about 1,900 changed rows, 85 to 97 of 104 readers refused without it | WP-730, #476 | in review | The same rule. #476 also lists each changed lookup that no instantiation uses; the tool lists nothing |
-| 3 | `771a211598`, part 3 | At a staying site a candidate may be gained as well as lost | The same readers as row 2: there the operators arrive | WP-730, #476 | in review | The same rule, tried only where the open-world rules refuse. #476 keeps a lost last template name before C++20 refused |
-| 4 | `61db4def8c`, `55fc584a52` | The operators of a range-for are a found set like the others | Range-for in read-only templates; share of the readers not counted apart (?) | WP-730, #476 | in review | Refuses more: a loop whose selection rows are not complete stays strict |
-| 5 | `69bf20804a` | A `static_assert` in a class is paired with itself when its found set changed | Two read-only headers with comparisons in assertions stay refused otherwise | WP-782, `wip/782-state` `d04854cfa0` | in progress, no PR | Refuses more: two assertions with one text in a class |
-| 6 | `24e71df5af` (joint: `90ed87cdb7`) | A reader that verify accepts by itself gets no stays because another reader is rejected | With row 1 alone, one unparsed reader puts all others on the list of what must stay | WP-730, #476 (`provisional`) | in review | Not needed on main today: both judges are strict there. Needed the moment row 1 lands, and #476 has it. The package publishes nothing beside a provisional reader; the tool should not either, since the unparsed reader itself is refused (?) |
+| 1 | `771a211598`, part 1 | Both judges of `migrate run` ask for the closed-world comparison (`strict_patterns: false`) | Without it no definition whose found set changed is accepted | WP-730, #476, on WP-710, #465 | #465 pushed, hosted checks running; #476 in rework, waits for it | Refuses more: a reader that needs the premise is `provisional` while another reader was not compared, and no image with one is published. The tool drops every acceptance by outcome in that case (row 6) |
+| 2 | `771a211598`, part 2 | The premise covers templates of read-only files, not owned ones alone | Read-only ADT templates gain the moved operators: about 1,900 changed rows, 85 to 97 of 104 readers refused without it | WP-730, #476 | in rework | The same rule. #476 also lists each changed lookup that no instantiation uses; the tool lists nothing |
+| 3 | `771a211598`, part 3 | At a staying site a candidate may be gained as well as lost | The same readers as row 2: there the operators arrive | WP-730, #476 | in rework | The same rule, tried only where the open-world rules refuse. #476 keeps a lost last template name before C++20 refused |
+| 4 | `61db4def8c`, `55fc584a52` | The operators of a range-for are a found set like the others | Range-for in read-only templates; share of the readers not counted apart (?) | WP-730, #476 | in rework | Refuses more: a loop whose selection rows are not complete stays strict |
+| 5 | `69bf20804a` | A `static_assert` in a class is paired with itself when its found set changed | Two read-only headers with comparisons in assertions stay refused otherwise | WP-782, `wip/782-state` `d04854cfa0` | **parked**, no PR | Refuses more: two assertions with one text in a class |
+| 6 | `24e71df5af` (joint: `90ed87cdb7`) | A reader that verify accepts by itself gets no stays because another reader is rejected | With row 1 alone, one unparsed reader puts all others on the list of what must stay | WP-730, #476 (`provisional`) | in rework | Not needed on main today: both judges are strict there. Needed the moment row 1 lands, and #476 has it. The package publishes nothing beside a provisional reader; the tool should not either, since the unparsed reader itself is refused (?) |
 | 7 | in the merge `ca66409262` (`outcome.rs`, `run.rs`, `subst.rs`) | A reader is accepted when all that speaks against it is undecided rows that are equal in both images | 371 to 374 of 398 readers of the support run are accepted by this alone. Without it nothing publishes | WP-794, `wip/794-state` `4a54d0e038`, on WP-713, #496 | in progress; #496 open, hosted red on ARM test texts | **Refuses more**: only when the reader's own compiler emitted the same for both images in this run. The tool asks nobody and is known to publish wrong programs (7 becomes 50 with g++) |
 | 8 | `9fdc3f7c56` | A removed and added directive pair that verify has cleared may stand beside the rows of row 7 | 92 of 104 readers stopped at such a pair in one judgment | WP-794 | planned there; not seen in its commits (?) | Refuses more, as row 7 |
 | 9 | in the merge `ca66409262` (`subst/attempt.rs`) | In the record of a failed substitution, the namespaces that arguments bring are written from the view of the entity that brings them | 6 of 9 readers left in one lib/Support image with the destination opened | **NONE** (WP-690, #462, closed unmerged; WP-765 parked) | none | This form is known to be wrong: it accepts 110 wrong ones of 458 hand-made images, and a program goes from 7 to 50 with all three compilers |
@@ -42,7 +42,7 @@ readers). A figure without a source is from a commit text or a run's own output.
 
 | # | Commit | What it changes | What a run needs it for | To main by | State | Where the package differs |
 |---|---|---|---|---|---|---|
-| 12 | `ebbe45d941` ... `774a9ed8b8` | A mover whose opening is not written stays before the first image is judged | Otherwise the first images are refused for text that the plan knew it could not write | WP-726, #477 | in review, second round of rework | The PR's later rule for types found by argument-dependent lookup leaves it again (now WP-795, a draft). The tool never had it |
+| 12 | `ebbe45d941` ... `774a9ed8b8` | A mover whose opening is not written stays before the first image is judged | Otherwise the first images are refused for text that the plan knew it could not write | WP-726, #477 | rework pushed, hosted checks running | The PR's later rule for types found by argument-dependent lookup leaves it again (now WP-795, a draft). The tool never had it |
 | 13 | in the merge `ca66409262` (`refused_name`) | When the plan refused a name in a macro body, what that name refers to stays | Used for 1 unit in a 12-unit run of the older tool, 0 in the newer ones | WP-787, `wip/787-state` `9f761a1df5`, on #477 | in progress | Tried earlier (before the units around an error) and holds only the units around the error |
 | 14 | in the merge `ca66409262` (`refused_opening`) | When nothing else is named, what stands in a refused opening of a rejected reader's files stays | The older tool used it for 71 units in the 12-unit run, 36 in one file alone and 5 in another. The newer tool: 0 in the same runs, since row 17 | **NONE** | none | WP-787 leaves it out on purpose. #477 takes most of its cases before the first image (?) |
 | 15 | `fba8f64cff`, `ce387af823` | A refuted name of something that stays is offered its full spelling next | Small programs: 70 runs, 52 publish, none wrong. No count on LLVM | WP-777, rule 1, `wip/777-state-2` `57855149d4` | **parked** | Not finished, so not compared |
@@ -55,9 +55,9 @@ readers). A figure without a source is from a commit text or a run's own output.
 
 | # | Commit | What it changes | What a run needs it for | To main by | State | Where the package differs |
 |---|---|---|---|---|---|---|
-| 20 | `68f350d776` ... `9f0297ffa7` | The declarations of a C function stay in one namespace, and a call keeps its default argument | On main 47 of 192 programs are published wrong; 25 are right with it, 15 give nothing, 7 stay wrong | WP-622, #453 | in review | The same commits |
-| 21 | `44b8bc9f76` ... `bf5772a6d6` | A class may move although a dependency declares its friend | Such classes stay on main, with all that is tied to them | WP-718, #466, on #453 | in review | The PR has later commits: a third namespace, and a global name that a macro of the dependency writes |
-| 22 | `e37e7f03d4` | A using-declaration that a read-only macro writes belongs to the namespace around it | Unit tests that use such a macro of a test library | WP-783, #491 | in review, reworked | Refuses more: only a declaration at namespace scope. A kept directive is not cured there (row 8) |
+| 20 | `68f350d776` ... `9f0297ffa7` | The declarations of a C function stay in one namespace, and a call keeps its default argument | On main 47 of 192 programs are published wrong; 25 are right with it, 15 give nothing, 7 stay wrong | WP-622, #453 | **parked** | The same commits |
+| 21 | `44b8bc9f76` ... `bf5772a6d6` | A class may move although a dependency declares its friend | Such classes stay on main, with all that is tied to them | WP-718, #466, on #453 | **parked** | The PR has later commits: a third namespace, and a global name that a macro of the dependency writes |
+| 22 | `e37e7f03d4` | A using-declaration that a read-only macro writes belongs to the namespace around it | Unit tests that use such a macro of a test library | WP-783, #491 | rework pushed, hosted checks running | Refuses more: only a declaration at namespace scope. A kept directive is not cured there (row 8) |
 | 23 | front-end pin `b82272cbc0` | Two trial commits: the route of a friend declared again, and `paste_chain` | Row 17; a friend-only function defined by its qualified name | front end's WP-6391 and WP-6405, then a pin move | not on the front end's main | The trial leaves out the template form of the friend route |
 | 24 | `3044785074` (joint tool only) | Of a lookup that the plan breaks, one side stays, not whole files | Types held by a dependency's hook; 30 of 30 small programs publish right, none wrong | WP-702 part B | in progress | The joint tool has the branch itself |
 | 25 | `6dce7f19fc`; joint: `559337f174`, `6c5910e5f9`, `0f6803f03b`, `c5d72e9fb4` | Reports only: used memory, image of a judgment, rows per reader, accepted readers | Reading a run | none needed | - | - |
@@ -129,6 +129,8 @@ Run with the tool, judged engine, C++17:
 | `gained-right` | published, right | published, right |
 | `trait` | **published, 5 becomes 11** | nothing published |
 
+`trait` ends the same way at C++23 with both builds.
+
 ### Why a gained candidate does not change what is called
 
 There is an argument, and it rests on other rows than the one that is accepted.
@@ -174,9 +176,11 @@ By what the runs lost without them, as far as that is known.
 | 1 | 26 `site_unobserved` | The whole image, in the 12-unit run | Ask every reader that reads the place. Size not known |
 | 2 | 17 macro name with `##` (blocked) | 15 more stays at one plan of an LLVM run | Nothing to write: the pin move, then WP-788 |
 | 3 | 9 failed lookups | 6 of 9 readers left in one lib/Support image | No sound form is known. The smallest honest one: such a changed row passes only when the second judge found that reader equal. It needs WP-794, and a ruling, since WP-794 takes undecided rows only |
-| 4 | 19 offered full spelling | Not measured alone. It matters only where the destination is already open, which is the usual case in a tree that is half migrated | The offer without the rest of WP-755: two files of `slip_refactor`, judged engine only. First a count: how many names it is offered for in a run with an open destination |
+| 4 | 19 offered full spelling | Not measured alone. It matters only where the destination is already open | The offer without the rest of WP-755: two files of `slip_refactor`, judged engine only. First a count: how many names it is offered for in a run with an open destination |
 | 5 | 15 full spelling of what stays (parked) | Not measured on LLVM | WP-777, rule 1 alone |
 | 6 | 14 `refused_opening` | None seen in the newer tool | None. Remove it from the tool once and compare the stays |
+| 7 | 5 `static_assert` members (parked) | Two read-only headers stay refused; readers not counted | WP-782, on #476 |
+| 8 | 20 and 21, C functions and a dependency's friend (parked) | Row 20: programs published wrong on main. Row 21: a class that a dependency declares as a friend stays, with all that is tied to it. Neither counted in the 104-unit run | #453, then #466 |
 | - | 25 reports | None | None |
 
 ## 4. Landing order
