@@ -61,18 +61,6 @@ impl OverlayFile {
     }
 }
 
-/// The pre-image offset of the post-image byte `at`, when none of the edits
-/// `spans` of its file wrote it: the inverse of
-/// [`OverlayFile::kept_post_range`].
-pub fn kept_pre_offset(spans: &[OverlaySpan], at: u64) -> Option<u64> {
-    let i = spans.partition_point(|span| span.post_hi <= at);
-    if spans.get(i).is_some_and(|span| span.post_lo <= at) {
-        return None;
-    }
-    let Some(prior) = i.checked_sub(1).and_then(|i| spans.get(i)) else { return Some(at) };
-    prior.pre_hi.checked_add(at - prior.post_hi)
-}
-
 /// A spelling obligation (`spec/verify.md` §10.1). The derived order is
 /// the overlay's: `(file, lo, hi, key)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -266,41 +254,5 @@ impl Overlay {
     /// Whether any file of this overlay carries applied edit spans (`OVLY` v2).
     pub fn has_spans(&self) -> bool {
         self.files.iter().any(|f| !f.spans.is_empty())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every byte that an edit kept comes back from its post-image place, and
-    /// no written byte has one.
-    #[test]
-    fn kept_pre_offset_is_the_inverse_of_kept_post_range() {
-        let content = |size| Content { size, content: Digest([0; 32]) };
-        let span =
-            |pre_lo, pre_hi, post_lo, post_hi| OverlaySpan { pre_lo, pre_hi, post_lo, post_hi };
-        // Replaced by more, removed, inserted, replaced by less, at the end.
-        let spans = vec![
-            span(0, 2, 0, 3),
-            span(5, 7, 6, 6),
-            span(9, 9, 8, 11),
-            span(12, 15, 14, 15),
-            span(18, 20, 18, 19),
-        ];
-        let edited = OverlayFile { path: Vec::new(), pre: content(20), post: content(19), spans };
-        let untouched = OverlayFile { spans: Vec::new(), post: content(20), ..edited.clone() };
-        for file in [edited, untouched] {
-            let mut kept = Vec::new();
-            for pre in 0..file.pre.size {
-                if let Some((post, _)) = file.kept_post_range(pre, pre + 1) {
-                    assert_eq!(kept_pre_offset(&file.spans, post), Some(pre));
-                    kept.push(post);
-                }
-            }
-            for post in (0..file.post.size).filter(|post| !kept.contains(post)) {
-                assert_eq!(kept_pre_offset(&file.spans, post), None, "{post}");
-            }
-        }
     }
 }

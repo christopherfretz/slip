@@ -483,7 +483,17 @@ pub(crate) fn main(
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
     let plan = plan_of(&store, &result);
-    let _ = write!(out, "{}", world_of(&store, &result, plan.as_ref()).lines());
+    match world_of(&store, &result, plan.as_ref()) {
+        Some(world) => {
+            let _ = write!(out, "{}", world.lines());
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "world: not known; the store no longer has the run's plan or its selection"
+            );
+        }
+    }
     limit_lines(plan.as_ref(), &result, out);
     let allow =
         Allow { residue: a.allow_residue, errors: a.allow_errors, partial: a.allow_partial };
@@ -527,14 +537,12 @@ fn plan_of(store: &Store, result: &TransformResult) -> Option<Plan> {
 }
 
 /// The world the stored result answers for (`spec/migrate.md` §1.1): of its
-/// plan and the observers its round selected. Open when the store no longer
-/// has both, since nothing then shows that the closed world held.
-fn world_of(store: &Store, result: &TransformResult, plan: Option<&Plan>) -> World {
-    plan.and_then(|plan| {
-        let selected = selected_of_round(store, result.plan, plan, result.round).ok()?;
-        Some(World::of(plan, selected.into_iter().map(|i| plan.observers[i].id)))
-    })
-    .unwrap_or_default()
+/// plan and the observers its round selected. `None` when the store no longer
+/// has both.
+fn world_of(store: &Store, result: &TransformResult, plan: Option<&Plan>) -> Option<World> {
+    let plan = plan?;
+    let selected = selected_of_round(store, result.plan, plan, result.round).ok()?;
+    Some(World::of(plan, selected.into_iter().map(|i| plan.observers[i].id)))
 }
 
 /// The `limit` lines of the stored result (`spec/verify.md` §9.4,

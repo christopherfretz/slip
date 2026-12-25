@@ -485,7 +485,7 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
-    check_with(tag, &programs, &at_one_standard(&programs), &[], right);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
 /// As [`check`], of the programs that are `wanted` and the controls.
@@ -497,16 +497,15 @@ fn check_some(
 ) {
     let mut programs = programs(fixture);
     programs.retain(|p| p.name.starts_with("control_") || wanted(p));
-    check_with(tag, &programs, &at_one_standard(&programs), &[], right);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
 /// As [`check`], with the programs of the runs with site ladders and with the
-/// engine, and with more options for every run.
+/// engine.
 fn check_with(
     tag: &str,
     programs: &[Program<'_>],
     judged: &[Program<'_>],
-    options: &[&str],
     right: impl Fn(&Program<'_>) -> bool,
 ) {
     let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
@@ -527,7 +526,7 @@ fn check_with(
     };
 
     let all: Vec<_> = programs.iter().collect();
-    let run = Run::new(root.join("ordinary"), &all, options);
+    let run = Run::new(root.join("ordinary"), &all, &[]);
     for (p, exit) in programs.iter().zip(exits(&run.root, &all, None, |_| true)) {
         assert_eq!(exit, Some(p.before), "{tag}: {} before the move", p.name);
     }
@@ -535,7 +534,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let flags = [&["--site-ladders", "--judge-rounds", "20"][..], options].concat();
+        let flags = ["--site-ladders", "--judge-rounds", "20"];
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
         if again == 0 {
             for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
@@ -559,8 +558,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let flags = [&["--judged-control"][..], options].concat();
-        let run = Run::new(root.join(format!("engine-{again}")), &left, &flags);
+        let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
         let rejected = run.rejected_by_the_engine();
         if again == 0 {
             let first = (rejected.len(), run.published_files());
@@ -575,7 +573,7 @@ fn check_with(
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
         let again = root.join(format!("engine-{again}-beside"));
-        let kept = kept_by_the_engine(&again, &run, &stopped, options);
+        let kept = kept_by_the_engine(&again, &run, &stopped);
         let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
         assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
@@ -591,12 +589,7 @@ fn check_with(
 /// Which of the programs that the engine rejected at first it publishes a rest
 /// of. It publishes nothing at all beside a reader that it still rejects at the
 /// end, so the others are then run again without that one's program.
-fn kept_by_the_engine<'a>(
-    again: &Path,
-    run: &Run,
-    stopped: &[&Program<'a>],
-    options: &[&str],
-) -> Vec<&'a str> {
+fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> Vec<&'a str> {
     let stop = get_str(&run.summary, "stop_reason").unwrap();
     if stop != "rejected" {
         assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
@@ -610,9 +603,8 @@ fn kept_by_the_engine<'a>(
     if rest.is_empty() {
         return Vec::new();
     }
-    let flags = [&["--judged-control"][..], options].concat();
-    let run = Run::new(again.to_owned(), &rest, &flags);
-    kept_by_the_engine(&again.join("again"), &run, &rest, options)
+    let run = Run::new(again.to_owned(), &rest, &["--judged-control"]);
+    kept_by_the_engine(&again.join("again"), &run, &rest)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when
@@ -958,57 +950,11 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
     let fixture = include_str!("derived_rows/order_unit.txt");
-    let named = |p: &Program<'_>| p.name.starts_with("pragma_lib_");
-    check_some("order", fixture, named, passed);
+    check("order", fixture, passed);
     let root = test_root("wp609-order-causes");
-    for p in programs(fixture).iter().filter(|p| named(p)) {
+    for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
         assert_eq!(causes(&root, p), p.causes, "{}", p.name);
     }
-}
-
-/// The programs whose order unit is `indeterminate` in the new image alone.
-fn skipped_groups() -> Vec<Program<'static>> {
-    let mut all = programs(include_str!("derived_rows/order_unit.txt"));
-    all.retain(|p| p.name.starts_with("skipped_group_"));
-    assert_eq!(all.len(), 3);
-    all
-}
-
-/// The one finding of each reader is the order unit, with a recorded part of
-/// the new image and none of the old.
-#[test]
-fn an_order_unit_that_is_not_complete_in_one_image_does_not_reject_open_world() {
-    const OPEN: &[&str] = &["--open-world"];
-    let all = skipped_groups();
-    let root = test_root("wp609-order-state");
-    let run = Run::new(root.join("ordinary"), &all.iter().collect::<Vec<_>>(), OPEN);
-    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
-    let plan = Digest::from_hex(get_str(&run.summary, "plan").unwrap()).unwrap();
-    let readers = get_field(&run.summary, "units").unwrap().as_array().unwrap();
-    assert_eq!(readers.len(), all.len());
-    for reader in readers {
-        let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-        let bytes = store.read_shard(&plan, Phase::Verify, 1 << 63, &observer).unwrap().unwrap();
-        let shard = Shard::from_bytes(&bytes).unwrap();
-        let findings = shard.verdict.unwrap().findings;
-        let [order] = &findings[..] else { panic!("{findings:?}") };
-        assert_eq!((order.kind, &*order.name), (FindingKind::Indeterminate, "<order>"));
-        assert!(order.pre.is_none() && order.post.is_some(), "{order:?}");
-        let cause = "unsupported ownership/skipped-group-reads-owned-macro";
-        assert_eq!(shard.causes.unwrap().names, [cause]);
-    }
-    check_with("order-open", &all, &at_one_standard(&all), OPEN, held);
-}
-
-/// In the closed world the skipped group is no reason not to accept the reader:
-/// the same programs move in every mode.
-#[test]
-fn a_program_that_skips_a_group_because_of_its_own_macro_moves() {
-    let mut all = skipped_groups();
-    for p in &mut all {
-        p.after = [After::Published(p.before); 3];
-    }
-    check_with("order-closed", &all, &at_one_standard(&all), &[], moved);
 }
 
 /// Known lost (WP-681): the `_same_` programs would mean the same after the
@@ -1066,9 +1012,9 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
 fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 10);
-    check_with("documented", &strings, &strings, &[], changed);
+    check_with("documented", &strings, &strings, changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
-    check_with("c-linkage", &fixture, &fixture, &[], changed_without_ladders);
+    check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
 
 /// The defaulted comparison of a class template would take another operator, and
@@ -1078,7 +1024,7 @@ fn known_wrong_publications() {
 fn a_defaulted_comparison_of_a_class_template_rejects() {
     let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
     let fixture = programs(text);
-    check_with("class-template", &fixture, &fixture, &[], kept);
+    check_with("class-template", &fixture, &fixture, kept);
 }
 
 /// Argument-dependent lookup alone finds the other function, so that no row but

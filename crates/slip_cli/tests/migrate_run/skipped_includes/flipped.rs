@@ -1,13 +1,10 @@
-//! Groups and computed includes of a read-only header that the run's own edit
-//! would decide the other way (`spec/verify.md` §2.1 rule (2), WP-710). The
-//! macro is used in one unit and read by the header in another, so nothing
-//! else of the second unit says that it changed. In the closed world too such
-//! an opener refuses, whatever the group brings in: the rule is on the outcome,
-//! and nobody judges the contents. An opener that keeps its outcome is let
-//! through and listed. The same holds for owned text, whose groups decide what
-//! a read-only header is given, and in the open world: both images are the
-//! run's own.
-use super::groups::groups;
+//! Groups and computed includes that the run's own edit would decide the
+//! other way (`spec/verify.md` §2.1 rule (2), WP-710). The macro is used in one
+//! unit and read by the header in another, so nothing else of the second unit
+//! says that it changed. In a read-only header such an opener refuses its
+//! reader in both worlds, whether the change turns it or not: this is why the
+//! closed world does not lift the cause. In owned text the rule does not ask,
+//! and the last tests pin the wrong values that this lets through.
 use super::*;
 
 const CAUSE: &str = "unsupported ownership/skipped-group-reads-owned-macro";
@@ -160,34 +157,75 @@ fn an_edit_that_turns_a_group_with_an_optimize_pragma_is_refused() {
     flips("optimize");
 }
 
-/// The value is 5 with the change as well. It is refused by the same rule: an
-/// opener that changes its outcome refuses, and what the group says is not
-/// looked at, a comment included.
+/// The value is 5 with the change as well. It is refused all the same: what the
+/// group says is not looked at, a comment included.
 #[test]
-fn an_edit_that_turns_a_group_with_a_comment_alone_is_refused_by_the_rule_on_the_outcome() {
+fn an_edit_that_turns_a_group_with_a_comment_alone_is_refused() {
     flips("comment");
 }
 
-/// The twins whose opener stays as it was: the macro is rewritten, the change
-/// is published, and the opener is listed.
+/// Known cost: the twins whose opener stays as it was. No value could change,
+/// and the reader is refused as well.
 #[test]
-fn an_edit_that_leaves_the_outcome_of_a_group_is_published_and_listed() {
+fn known_cost_an_edit_that_leaves_the_outcome_of_a_group_is_refused() {
     let on = "#define DEP_L\n";
     let has = "#if __has_include(DEP_S(dep/y/OWN_NS.h))\n#include \"dep/on.h\"\n#endif\n";
     let by_level = "#define DEP_LEVEL(x) DEP_LEVEL2(x)\n#define DEP_LEVEL2(x) sizeof(#x)\n\
                     #ifdef OWN_NS\n#else\n#include \"dep/on.h\"\n#endif\n";
     for (shape, decides, line) in [("has-include", has, LINE), ("defined", by_level, LINE + 3)] {
         split(decides, on, Z).full().every(&format!("stays-{shape}"), &[], |what, did| {
-            did.is_published(what, (5, 5));
-            assert!(did.patch.contains("+#define OWN_NS"), "{what}: {}", did.patch);
-            assert_eq!(groups(&did.summary, "/b.cpp"), [(line, 1, "closed world")], "{what}");
-            did.rests_on_the_declaration(what, 1, 0);
+            did.keeps_the_macro(what);
+            did.names_the_opener(what, "/dep/dep.h", line);
+            did.rests_on_the_declaration(what, 0);
         });
     }
 }
 
+/// `dep/k.h` is one file before the change and after it, found by another
+/// search directory or under another spelling. What it includes in its turn,
+/// and `__builtin_FILE()` in it, is not the same.
+fn same_file(name: &str, program: &Program) {
+    for options in [&[][..], OPEN] {
+        program.every(name, options, |what, did| {
+            did.keeps_the_macro(what);
+            did.names_the_opener(what, "/dep/dep.h", 4);
+        });
+    }
+}
+
+const HEAD: &str = "#pragma once\n#define DEP_S2(x) #x\n#define DEP_S(x) DEP_S2(x)\n";
+
+/// `dep/i/k.h` is found through the first directory before the change and
+/// through the second after it, and its `#include_next` goes on from there.
+#[test]
+fn an_edit_that_finds_the_same_file_in_another_search_directory_is_refused() {
+    let line = &contents()[2].2;
+    let mut program = split("", "", "")
+        .with("dep/dep.h", &format!("{HEAD}#include DEP_S(OWN_NS/../../k.h)\n{line}"))
+        .with("dep/i/k.h", "#include_next <DEP_part.h>\n")
+        .with("dep/i/a/legacy::size/p.h", "")
+        .with("dep/i/b/::acme::size/p.h", "")
+        .with("dep/i/b/DEP_part.h", "")
+        .with("dep/i/c/DEP_part.h", "#define DEP_L\n");
+    program.flags = [&["-I@/dep/i/a", "-I@/dep/i/b", "-I@/dep/i/c"], &[]];
+    same_file("same-next", &program.full());
+}
+
+/// `dep/k.h` is the same file by two spellings, and says its own.
+#[test]
+fn an_edit_that_spells_the_same_file_another_way_is_refused() {
+    let file = "namespace dep { inline int l(const char* f = __builtin_FILE()) {\n\
+                return __builtin_strstr(f, \"legacy\") ? 1 : 90; } }\n";
+    let program = split("", "", "")
+        .with("dep/dep.h", &format!("{HEAD}#include DEP_S(dep/OWN_NS/../k.h)\n"))
+        .with("dep/k.h", &format!("{file}namespace dep {{ inline int z() {{ return l(); }} }}\n"))
+        .with("dep/legacy::size/p.h", "")
+        .with("dep/::acme::size/p.h", "");
+    same_file("same-spelling", &program.full());
+}
+
 /// The header is entered twice, with the group skipped and taken, and the
-/// change swaps the two: each entry is compared with the same entry before.
+/// change swaps the two.
 #[test]
 fn an_edit_that_swaps_the_outcomes_of_two_entries_is_refused() {
     let entered = "#if __has_include(DEP_S(dep/x/DEP_ASK.h))\n#include \"dep/on.h\"\n#endif\n";
@@ -202,8 +240,7 @@ fn an_edit_that_swaps_the_outcomes_of_two_entries_is_refused() {
     });
 }
 
-/// The change makes the header be entered once more. The entry it adds has no
-/// entry before to agree with.
+/// The change makes the header be entered once more.
 #[test]
 fn an_edit_that_adds_an_entry_of_a_header_is_refused() {
     let again = "#if __has_include(DEP_S(dep/x/OWN_NS.h))\n#include \"dep/twice.h\"\n#endif\n\
@@ -239,16 +276,18 @@ fn asks(asks: &str, dep: &str) -> Program<'static> {
 const IF_K: &str = "#ifdef DEP_K\n#include \"dep/on.h\"\n#endif\n";
 const IF_NO_K: &str = "#ifdef DEP_K\n#else\n#include \"dep/on.h\"\n#endif\n";
 
-/// The owned opener at `line` of `code/own/cond.h` refuses in both worlds.
-fn owned_opener_refuses(name: &str, program: &Program, line: u64) {
-    let refused = |what: &str, did: &Did| {
-        did.keeps_the_macro(what);
-        did.names_the_opener(what, "/code/own/cond.h", line);
+/// KNOWN WRONG, in both worlds and every mode (`spec/verify.md` §2.1 rule (2),
+/// "Owned text"): the opener is in owned text, `code/own/cond.h`. The change is
+/// published and the program goes from 5 to 94.
+fn owned_opener_is_not_seen(name: &str, program: &Program) {
+    let wrong = |what: &str, did: &Did| {
+        did.is_published(what, (5, 94));
+        assert!(did.patch.contains("+#define OWN_NS"), "{what}: {}", did.patch);
     };
-    program.every(name, &[], refused);
+    program.every(name, &[], wrong);
     for mode in MODES {
         let what = format!("{name} open {mode:?}");
-        refused(&what, &program.migrate(name, "c++20", &[mode, OPEN].concat()));
+        wrong(&what, &program.migrate(name, "c++20", &[mode, OPEN].concat()));
     }
 }
 
@@ -256,29 +295,29 @@ fn owned_opener_refuses(name: &str, program: &Program, line: u64) {
 /// defines the macro that the read-only header asks for. Where the macro is
 /// gone, nothing in the header's after image reads an owned macro any more.
 #[test]
-fn an_edit_that_turns_an_owned_group_with_a_define_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_group_with_a_define_is_published() {
     let owned = "#if __has_include(OWN_S(dep/x/OWN_NS.h))\n#define DEP_K\n#endif\n";
     let after = asks(owned, IF_K);
-    owned_opener_refuses("owned-define-after", &after, 4);
+    owned_opener_is_not_seen("owned-define-after", &after);
     let mut before = asks(owned, IF_NO_K).with("dep/x/legacy::size.h", "");
     before.files.retain(|(file, _)| *file != "dep/x/::acme::size.h");
-    owned_opener_refuses("owned-define-before", &before, 4);
+    owned_opener_is_not_seen("owned-define-before", &before);
 }
 
 #[test]
-fn an_edit_that_turns_an_owned_group_with_an_undef_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_group_with_an_undef_is_published() {
     let owned = "#include \"dep/k.h\"\n#if __has_include(OWN_S(dep/x/OWN_NS.h))\n\
                  #undef DEP_K\n#endif\n";
-    owned_opener_refuses("owned-undef-after", &asks(owned, IF_NO_K), 5);
+    owned_opener_is_not_seen("owned-undef-after", &asks(owned, IF_NO_K));
     let mut before = asks(owned, IF_K).with("dep/x/legacy::size.h", "");
     before.files.retain(|(file, _)| *file != "dep/x/::acme::size.h");
-    owned_opener_refuses("owned-undef-before", &before, 5);
+    owned_opener_is_not_seen("owned-undef-before", &before);
 }
 
 /// No file that is read is read-only: the group decides owned text. The second
 /// row needs no `#line`: each branch has the same function, on other lines.
 #[test]
-fn an_edit_that_turns_an_owned_group_over_owned_text_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_group_over_owned_text_is_published() {
     let owned = "#if __has_include(OWN_S(dep/x/OWN_NS.h))\n#define DEP_L\n#endif\n";
     let z = "namespace dep { inline int z() { return __builtin_LINE() > 80 ? 1 : 90; } }\n";
     let twin = format!("#ifdef DEP_L\n{z}#else\n{}{z}#endif\n", "\n".repeat(80));
@@ -289,35 +328,35 @@ fn an_edit_that_turns_an_owned_group_over_owned_text_is_refused() {
                 "#include \"own/hook.h\"\n#include \"own/cond.h\"\n#include \"own/line.h\"\n\
              int b() { return dep::z(); }\n",
             );
-        owned_opener_refuses(name, &program, 4);
+        owned_opener_is_not_seen(name, &program);
     }
 }
 
 /// The owned header includes a file by the macro's text.
 #[test]
-fn an_edit_that_turns_an_owned_computed_include_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_computed_include_is_published() {
     let owned = "#include OWN_S(dep/OWN_NS.h)\n";
     let k = "#define DEP_K\n";
     let after = asks(owned, IF_K).with("dep/::acme::size.h", k);
-    owned_opener_refuses("owned-computed-after", &after, 4);
+    owned_opener_is_not_seen("owned-computed-after", &after);
     let before = asks(owned, IF_NO_K).with("dep/legacy::size.h", k).with("dep/::acme::size.h", "");
-    owned_opener_refuses("owned-computed-before", &before, 4);
+    owned_opener_is_not_seen("owned-computed-before", &before);
 }
 
 /// The rewritten definition is reached through the bodies of three others.
 #[test]
-fn an_edit_that_turns_an_owned_group_through_other_macros_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_group_through_other_macros_is_published() {
     let owned = "#define OWN_A OWN_B\n#define OWN_B OWN_C\n#define OWN_C OWN_NS\n\
                  #if __has_include(OWN_S(dep/x/OWN_A.h))\n#define DEP_K\n#endif\n";
-    owned_opener_refuses("owned-deep", &asks(owned, IF_K), 7);
+    owned_opener_is_not_seen("owned-deep", &asks(owned, IF_K));
 }
 
 /// `pop_macro` gives the rewritten definition back.
 #[test]
-fn an_edit_that_turns_an_owned_group_over_a_restored_macro_is_refused() {
+fn known_wrong_an_edit_that_turns_an_owned_group_over_a_restored_macro_is_published() {
     let owned = "#pragma push_macro(\"OWN_NS\")\n#undef OWN_NS\n#pragma pop_macro(\"OWN_NS\")\n\
                  #if __has_include(OWN_S(dep/x/OWN_NS.h))\n#define DEP_K\n#endif\n";
-    owned_opener_refuses("owned-restored", &asks(owned, IF_K), 7);
+    owned_opener_is_not_seen("owned-restored", &asks(owned, IF_K));
 }
 
 /// The owned groups that keep their outcome: `defined` and `#ifdef` of the

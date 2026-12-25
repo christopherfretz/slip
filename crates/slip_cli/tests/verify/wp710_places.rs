@@ -2,17 +2,20 @@
 //! build exists (`spec/landed/verify/WP-242.md` §3). The number is a line and
 //! a member of the report, and no verdict depends on it.
 
-use super::{Fixture, assert_verdict, declare, get, image, u64_at};
+use super::{Fixture, assert_verdict, declare, get, image, states, u64_at};
 
 const OWN: &str = "#pragma once\n#define OWN_LITE 1\nnamespace old { struct T { int v; }; }\n";
 /// An include of an owned file that a macro nobody defines skips.
 const INCLUDE: &str = "#pragma once\n#if DEP_USES_OWN\n#include \"../own/t.h\"\n#endif\n\
                        namespace dep { inline int z() { return 1; } }\n";
-/// A group that an owned macro skips.
+/// A group that an owned macro skips. Its opener refuses in both worlds
+/// (`spec/verify.md` §2.1 rule (2)), so nothing rests on the declaration.
 const GROUP: &str = "#pragma once\n#ifndef OWN_LITE\n#include \"k.h\"\n#endif\n\
                      namespace dep { inline int z() { return 1; } }\n";
 
-/// Each place has two readers and counts once.
+const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
+
+/// The place has two readers and counts once.
 #[test]
 fn slip_verify_counts_the_places_that_rest_on_the_declaration() {
     for std in ["c++17", "c++20", "c++23"] {
@@ -44,9 +47,7 @@ fn slip_verify_counts_the_places_that_rest_on_the_declaration() {
         ));
         f.write("cdb.json", &format!("[{}]", entries.join(",")));
         f.write("t.txt", "relocate old => :: fresh\n");
-        for (plan, verdict, places) in
-            [(f.parse(), "verified", Some(2)), (f.parse_open(), "not_verified", None)]
-        {
+        for (plan, places) in [(f.parse(), Some(1)), (f.parse_open(), None)] {
             let mut roots = Vec::new();
             let mut args = image(&f, &mut roots);
             let mut declared = args.clone();
@@ -55,15 +56,11 @@ fn slip_verify_counts_the_places_that_rest_on_the_declaration() {
             assert_eq!(out.code(), Some(0), "{std}: {out:?}");
             args.extend(["--declared", "d.decl"]);
             let (out, report) = f.verify_report(&plan, &args);
-            assert_verdict(&out, &report, verdict);
+            assert_verdict(&out, &report, "not_verified");
             let said: Vec<_> =
                 out.stdout.lines().filter(|l| l.contains("rest on the declaration")).collect();
-            let line = places.map(|n| {
-                format!(
-                    "closed world: {n} place(s) rest on the declaration (1 skipped group(s), \
-                     1 skipped include(s))"
-                )
-            });
+            let line =
+                places.map(|n| format!("closed world: {n} place(s) rest on the declaration"));
             assert_eq!(said, line.iter().collect::<Vec<_>>(), "{std}: {}", out.stdout);
             let at = "agreement.skipped_includes";
             assert_eq!(
@@ -75,10 +72,10 @@ fn slip_verify_counts_the_places_that_rest_on_the_declaration() {
                 panic!("{std}: {report:?}")
             };
             assert_eq!(get(include, "observers").as_u64(), Some(2), "{std}");
-            let groups = get(&report, &format!("{at}.groups")).as_array().unwrap();
-            let readers: Vec<_> =
-                groups.iter().map(|g| get(g, "observers").as_u64().unwrap()).collect();
-            assert_eq!(readers, vec![2; usize::from(places.is_some())], "{std}");
+            // The group alone stops its two readers, the open world the others too.
+            assert!(out.stdout.contains(CAUSE), "{std}: {}", out.stdout);
+            let refused = if places.is_some() { 2 } else { 4 };
+            assert_eq!(states(&report)[1], refused, "{std}: {}", out.stdout);
             let world = if places.is_some() { "closed" } else { "open" };
             assert_eq!(get(&report, "world").as_str(), Some(world), "{std}");
             assert!(!out.stdout.contains("x.S") && !out.stderr.contains("x.S"), "{std}: {out:?}");

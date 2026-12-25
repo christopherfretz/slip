@@ -22,9 +22,9 @@ fn changed(tag: &str, ladder: bool) -> Value {
         // The pin after the second refutation is under test, not the import
         // that could repair it (WP-511).
         if ladder {
-            &["--open-world", "--max-rounds", "20", "--site-ladders", "--no-old-spelling-aliases"]
+            &["--max-rounds", "20", "--site-ladders", "--no-old-spelling-aliases"]
         } else {
-            &["--open-world", "--max-rounds", "20"]
+            &["--max-rounds", "20"]
         },
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -64,7 +64,7 @@ fn published_spare(root: &Path, summary: &Value, patch: &str) {
 }
 
 #[test]
-fn wp553_ladder_must_refute_a_changed_skipped_group_definition_open_world() {
+fn wp553_ladder_must_refute_a_changed_skipped_group_definition() {
     let summary = changed("wp553-changed-ladder", true);
     let ladder = report(&summary);
     let site = rows(ladder, "sites")
@@ -124,7 +124,7 @@ fn wp553_ladder_must_refute_a_changed_skipped_group_definition_open_world() {
 }
 
 #[test]
-fn wp553_a_rule_match_must_not_hide_a_changed_skipped_group_definition_open_world() {
+fn wp553_a_rule_match_must_not_hide_a_changed_skipped_group_definition() {
     let summary = changed("wp553-changed-applied", false);
     let [issue] = summary.get("refutations").unwrap().as_array().unwrap() else { panic!() };
     assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
@@ -132,8 +132,6 @@ fn wp553_a_rule_match_must_not_hide_a_changed_skipped_group_definition_open_worl
     assert!(get_str(issue, "entity").is_some());
     assert_eq!(issue.get("entity"), issue.get("pin"));
 }
-
-const OPEN: &[&str] = &["--open-world"];
 
 // No selected command defines ALTERNATE. Compile that configuration
 // separately to show why an edit to a definition behind the gate matters.
@@ -143,48 +141,31 @@ const SHADOW: &str = "namespace acme { int target(); }\nnamespace client {\n\
 const STRING: &str = "#define SPELL(x) #x\n#define EXPAND(x) SPELL(x)\n\
     int main(){return EXPAND(OWN_FLAG)[0];}\n";
 
-/// The value of the `-DALTERNATE` build before and after the published change.
-/// `options` say which world; `shown` puts that build in the run.
-fn alternate(tag: &str, ladder: bool, caller: &str, options: &[&str], shown: bool) -> (i32, i32) {
+fn alternate(tag: &str, ladder: bool, caller: &str, expected: i32) {
     let root = test_root(tag);
     let mut reader = "#include \"hook.h\"\n#include \"dep/observe.h\"\nint other();\n".to_string();
     if !ladder {
         reader.push_str("namespace legacy { int independent(); }\n");
     }
-    let mut files = vec![
-        ("c.cpp", reader.as_str()),
-        ("hook.h", "#define OWN_FLAG legacy::target()\n"),
-        (
-            "dep/observe.h",
-            "#if !defined(OWN_FLAG) || defined(ALTERNATE)\n#include \"call.h\"\n#endif\n",
-        ),
-        ("dep/call.h", caller),
-    ];
-    if shown {
-        files.push(("d.cpp", "#define ALTERNATE 1\n#include \"c.cpp\"\n"));
-    }
-    let mut options = options.to_vec();
-    options.extend(["--max-rounds", "20"]);
-    options.extend(ladder.then_some("--site-ladders"));
     let summary = wp438_judge::run_with_options(
         &root,
         if ladder { "4" } else { "0" },
         "namespace legacy { int target(){return 1;} }\n#include \"hook.h\"\nint use(){return OWN_FLAG;}\nnamespace legacy { int spare(); }\n",
         "",
-        &files,
-        &options,
+        &[
+            ("c.cpp", &reader),
+            ("hook.h", "#define OWN_FLAG legacy::target()\n"),
+            (
+                "dep/observe.h",
+                "#if !defined(OWN_FLAG) || defined(ALTERNATE)\n#include \"call.h\"\n#endif\n",
+            ),
+            ("dep/call.h", caller),
+        ],
+        if ladder { &["--max-rounds", "20", "--site-ladders"] } else { &["--max-rounds", "20"] },
     );
-    assert!(get_str(&summary, "overlay").is_some(), "{tag}: {summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    if options.contains(&"--open-world") {
-        assert!(!patch.contains("+++ hook.h"), "{tag}: {patch}");
-    } else {
-        // Never released in silence.
-        group_let_through(&summary, "/dep/observe.h", 1, 1);
-        assert_eq!(patch.contains("+++ hook.h"), !shown, "{tag}: {patch}");
-    }
+    assert!(get_str(&summary, "overlay").is_some());
     let src = root.join("src");
-    let value = |image: bool| {
+    for image in [false, true] {
         let program = root.join(if image { "after" } else { "before" });
         let mut compiler = oracle::oracle().link();
         compiler.args(["-std=c++20", "-DALTERNATE"]).arg("-I").arg(&src);
@@ -199,48 +180,27 @@ fn alternate(tag: &str, ladder: bool, caller: &str, options: &[&str], shown: boo
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        proc::program(&program).status().unwrap().code().unwrap()
-    };
-    (value(false), value(true))
-}
-
-#[test]
-fn wp553_ladder_preserves_the_skipped_call_target_open_world() {
-    assert_eq!(alternate("wp553-shadow-ladder", true, SHADOW, OPEN, false), (17, 17));
-}
-
-#[test]
-fn wp553_rule_match_preserves_the_skipped_call_target_open_world() {
-    assert_eq!(alternate("wp553-shadow-ordinary", false, SHADOW, OPEN, false), (17, 17));
-}
-
-#[test]
-fn wp553_ladder_preserves_the_skipped_stringized_argument_open_world() {
-    assert_eq!(alternate("wp553-string-ladder", true, STRING, OPEN, false), (108, 108));
-}
-
-#[test]
-fn wp553_rule_match_preserves_the_skipped_stringized_argument_open_world() {
-    assert_eq!(alternate("wp553-string-ordinary", false, STRING, OPEN, false), (108, 108));
-}
-
-// The closed world (WP-710): the build with ALTERNATE is in the run, and its
-// reader keeps the value, or the database does not show it, and it is outside
-// the answer (`spec/migrate.md` §1.1): there `legacy::target` is the client's
-// 17 and `acme::target` is 1, and the string starts with `l` or with `:`.
-#[test]
-fn wp710_the_build_that_enters_a_skipped_group_is_read_or_outside_the_answer() {
-    for ladder in [false, true] {
-        for (name, caller, before, outside) in
-            [("shadow", SHADOW, 17, 1), ("string", STRING, 108, 58)]
-        {
-            let tag = format!("wp710-{name}-{ladder}");
-            let read = alternate(&format!("{tag}-read"), ladder, caller, &[], true);
-            assert_eq!(read, (before, before), "{tag}");
-            let unread = alternate(&tag, ladder, caller, &[], false);
-            assert_eq!(unread, (before, outside), "{tag}");
-            let open = alternate(&format!("{tag}-open"), ladder, caller, OPEN, false);
-            assert_eq!(open, (before, before), "{tag}");
-        }
+        let status = proc::program(&program).status().unwrap();
+        assert_eq!(status.code(), Some(expected), "published overlay = {image}");
     }
+}
+
+#[test]
+fn wp553_ladder_preserves_the_skipped_call_target() {
+    alternate("wp553-shadow-ladder", true, SHADOW, 17);
+}
+
+#[test]
+fn wp553_rule_match_preserves_the_skipped_call_target() {
+    alternate("wp553-shadow-ordinary", false, SHADOW, 17);
+}
+
+#[test]
+fn wp553_ladder_preserves_the_skipped_stringized_argument() {
+    alternate("wp553-string-ladder", true, STRING, 108);
+}
+
+#[test]
+fn wp553_rule_match_preserves_the_skipped_stringized_argument() {
+    alternate("wp553-string-ordinary", false, STRING, 108);
 }

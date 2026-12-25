@@ -224,7 +224,7 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
         assert_eq!(get_str(left_out, "why"), Some(&*why), "{command}");
         let line = format!("world: open; the command of {file} left out ({why})");
         assert!(did.text.lines().any(|l| l == line), "{command}: {}", did.text);
-        did.rests_on_the_declaration(command, 0, 0);
+        did.rests_on_the_declaration(command, 0);
     }
 }
 
@@ -282,7 +282,7 @@ fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
             skips(&[command]).with(file, text).with("code/own/config.h", "#define CONFIG_K 5\n");
         let did = program.migrate(&format!("other-assembler-{i}"), "c++20", &ENGINE);
         closed(command, &did, 9);
-        did.rests_on_the_declaration(command, 0, 1);
+        did.rests_on_the_declaration(command, 1);
         let lines: Vec<_> =
             did.text.lines().filter_map(|l| l.strip_prefix("  excluded ")).collect();
         let [line] = lines[..] else { panic!("{command}: {}", did.text) };

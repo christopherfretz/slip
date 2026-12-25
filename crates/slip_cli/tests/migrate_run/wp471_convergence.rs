@@ -184,10 +184,11 @@ fn wp471_merge_refutes_the_made_unit_despite_confirmed_slots() {
     );
 }
 
-/// The read-only opener on line 4 of `dep/d.h` has no moving declaration to
-/// blame. Both commands parse, and the change is published.
-fn unplaced(tag: &str, world: &[&str]) -> Value {
-    let root = test_root(tag);
+#[test]
+fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
+    // This read-only opener records a pending ownership cause. It has
+    // no moving declaration to blame. Both commands parse successfully.
+    let root = test_root("wp471-unplaced");
     let files = [
         ("b.cpp", "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n"),
         (
@@ -201,27 +202,12 @@ fn unplaced(tag: &str, world: &[&str]) -> Value {
         "namespace legacy { int spare(){return 1;} }\n",
         "",
         &files,
-        &[&["--site-ladders"], world].concat(),
+        &["--site-ladders"],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare"), "{patch}");
     assert!(get_str(&summary, "overlay").is_some());
-    summary
-}
-
-#[test]
-fn wp710_an_unplaced_opener_is_listed_in_the_closed_world() {
-    let summary = unplaced("wp710-unplaced", &[]);
-    group_let_through(&summary, "/dep/d.h", 4, 1);
-    let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
-    assert_eq!(get_u64(gate, "unverified"), Some(0));
-}
-
-#[test]
-fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes_open_world() {
-    // The opener records a pending ownership cause.
-    let summary = unplaced("wp471-unplaced", &["--open-world"]);
     let [carried] = rows(&summary, "carried_pending") else { panic!("{summary:?}") };
     assert_eq!(get_u64(carried.get("place").unwrap(), "line"), Some(4));
     let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();

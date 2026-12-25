@@ -246,8 +246,7 @@ fn is_published(what: &str, root: &Path, summary: &Value, listed: bool, stays: &
     let text = fs::read_to_string(root.join("stdout")).unwrap();
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{what}: {text}");
     assert!(text.contains("\nworld: closed\n"), "{what}: {text}");
-    let said = "closed world: 1 place(s) rest on the declaration (0 skipped group(s), \
-                1 skipped include(s))";
+    let said = "\nclosed world: 1 place(s) rest on the declaration\n";
     assert_eq!(text.contains(said), listed, "{what}: {text}");
     let named = summary.get("skipped_includes").map_or(&[][..], |s| rows(s, "named"));
     assert_eq!(named.len(), usize::from(listed), "{what}: {named:?}");

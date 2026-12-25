@@ -4,8 +4,7 @@ The program means the same, and the order unit, `<order>`, is `indeterminate`.
 `skipped_group_`: a read-only header skips a group with an inclusion because of
 a macro this program defines (`ownership/skipped-group-reads-owned-macro`).
 Only the walk of the new image asks that. A unit that is indeterminate in one
-image only does not reject. The ends given are those of the open world; in the
-closed world verify accepts these programs, and they move in every mode.
+image only does not reject.
 //== pragma_lib_17 c++17 7 7/held
 //cause unsupported Ast/dependent_libraries
 #pragma comment(lib, "c")

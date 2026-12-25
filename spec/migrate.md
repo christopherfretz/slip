@@ -114,9 +114,9 @@ plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
 The premise changes verify's comparison, its outcome tier and its answer to a
-skipped inclusion or group. Raw facts, the fold, the stay set and the edits use the
-same rules. What the closed world lets through is still listed, and the places
-are counted (`closed world: <n> place(s) rest on the declaration …`,
+skipped inclusion (`spec/landed/verify/WP-242.md`). Raw facts, the fold, the
+stay set and the edits use the same rules. What the closed world lets through is still listed, and the places
+are counted (`closed world: <n> place(s) rest on the declaration`,
 `spec/landed/verify/WP-242.md` §3). No verdict depends on the number.
 
 **Limits.** Each of these two is a build that the database does not show, and it
@@ -136,16 +136,9 @@ Both are tested
 §1.1).
 
 A third one changes in the closed world only. A read-only header skips a group
-because of a macro of the run, and a build that the database does not show
-enters it, say with another `-D`. If the text it brings in uses the macro, a
-rewrite of the macro's definition reaches that build: 17 becomes 1. The group is
-listed (`spec/verify.md` §2.1 rule (2)). With the build in the database, or with
-`--open-world`, the definition is kept
-(`wp710_the_build_that_enters_a_skipped_group_is_read_or_outside_the_answer`).
-
-The same holds for a skipped group with an include of an owned file. A build
-that the database does not show enters it, and a library function then finds
-another overload than before: 12 becomes 45. The include is listed. With the
+with an include of an owned file. A build that the database does not show enters
+it, and a library function then finds another overload than before: 12 becomes
+45. The include is listed. With the
 build in the database the overload stays where it is, and with `--open-world`
 the include refuses the run
 (`wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part`).

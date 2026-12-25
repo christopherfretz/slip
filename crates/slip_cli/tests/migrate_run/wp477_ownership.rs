@@ -13,29 +13,17 @@ fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
 
 /// A always has an unrelated movable definition. B includes the dependency.
 fn run(tag: &str, a: &str, b: &str, dependency: &str, header: Option<&str>) -> (String, Value) {
-    run_with(&[], tag, a, b, dependency, (header, None))
+    run_with_reader(tag, a, b, dependency, header, None)
 }
 
-/// [`run`] counting with builds that the database does not show: the closed
-/// world carries no row for a skipped group that an owned macro decides.
-fn run_open(
+/// The extra command can enter a dependency arm that B skips.
+fn run_with_reader(
     tag: &str,
     a: &str,
     b: &str,
     dependency: &str,
     header: Option<&str>,
-) -> (String, Value) {
-    run_with(&["--open-world"], tag, a, b, dependency, (header, None))
-}
-
-/// The extra command `reader` can enter a dependency arm that B skips.
-fn run_with(
-    options: &[&str],
-    tag: &str,
-    a: &str,
-    b: &str,
-    dependency: &str,
-    (header, reader): (Option<&str>, Option<&str>),
+    reader: Option<&str>,
 ) -> (String, Value) {
     let root = test_root(&format!("wp477-{tag}"));
     let src = root.join("src");
@@ -55,7 +43,6 @@ fn run_with(
     }
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &commands);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    args.extend(os(options));
     let patch = root.join("patch");
     let vfs = root.join("vfs");
     let summary = root.join("summary");
@@ -239,16 +226,16 @@ fn carried_by_b(summary: &Value, suffix: &str, lines: &[u64]) {
 }
 
 #[test]
-fn wp477_skipped_dependency_keeps_every_opener_for_one_unverified_observer_open_world() {
+fn wp477_skipped_dependency_keeps_every_opener_for_one_unverified_observer() {
     let dep = "#ifndef Y_H\n#include \"missing.h\"\n#endif\n".repeat(2);
-    let (patch, summary) = run_open("pending", "", SKIP, &dep, None);
+    let (patch, summary) = run("pending", "", SKIP, &dep, None);
     published_with_unverified(&patch, &summary, 1, 0, 1);
     assert!(rows(&summary, "refutations").is_empty());
     carried_by_b(&summary, "/dep/d.h", &[1, 4]);
 }
 
 #[test]
-fn wp477_only_an_observer_entering_the_skipped_arm_can_establish_a_merge_open_world() {
+fn wp477_only_an_observer_entering_the_skipped_arm_can_establish_a_merge() {
     let dep = "#ifdef Y_H
 #define DEP_SKIP_Y 1
 #endif
@@ -258,7 +245,7 @@ namespace acme { int hook(int); }
 #endif
 ";
     // A defines hook. B skips the only declaration it could merge with.
-    let (patch, summary) = run_open("hidden", HOOK, SKIP, dep, None);
+    let (patch, summary) = run("hidden", HOOK, SKIP, dep, None);
     published_with_unverified(&patch, &summary, 2, 0, 1);
     assert!(patch.contains("+namespace acme { int hook"));
     assert!(rows(&summary, "refutations").is_empty());
@@ -266,8 +253,7 @@ namespace acme { int hook(int); }
 
     // C sees the declaration. B's pending row must survive the repair
     // exactly once, without hiding the merge or holding spare.
-    let (patch, summary) =
-        run_with(&["--open-world"], "observed", HOOK, SKIP, dep, (None, Some(INCLUDE)));
+    let (patch, summary) = run_with_reader("observed", HOOK, SKIP, dep, None, Some(INCLUDE));
     published_with_unverified(&patch, &summary, 1, 1, 1);
     assert!(!patch.contains("+namespace acme { int hook"));
     merge_at(&summary, 6);
@@ -275,7 +261,7 @@ namespace acme { int hook(int); }
 }
 
 #[test]
-fn wp477_carried_opener_follows_an_edit_earlier_in_the_owned_header_open_world() {
+fn wp477_carried_opener_follows_an_edit_earlier_in_the_owned_header() {
     // A shortens the namespace name by two bytes. B reaches the same
     // header via a read-only include chain and skips the nested include.
     let a = "#define A_H 1\n#include \"hook.h\"\n";
@@ -287,7 +273,7 @@ namespace legacy { inline int f(){return 2;} }
 #include \"dep/nested.h\"
 #endif
 ";
-    let (patch, summary) = run_open("shift", a, SKIP, dep, Some(header));
+    let (patch, summary) = run("shift", a, SKIP, dep, Some(header));
     published_with_unverified(&patch, &summary, 2, 0, 1);
     assert!(patch.contains("+namespace acme { inline int f()"));
     assert!(rows(&summary, "refutations").is_empty());
@@ -295,7 +281,7 @@ namespace legacy { inline int f(){return 2;} }
 }
 
 #[test]
-fn wp477_edited_owned_definition_refutes_its_mover_before_the_row_can_be_carried_open_world() {
+fn wp477_edited_owned_definition_refutes_its_mover_before_the_row_can_be_carried() {
     // The writer expands the macro. B only checks whether it is defined.
     // Its conditional and causes are byte-for-byte the same either way.
     let writer = "namespace legacy { int target(){return 1;} }
@@ -305,7 +291,7 @@ int use(){return Y_H;}
     let reader = "#include \"hook.h\"\n#include \"dep/d.h\"\nint observe(){return 1;}\n";
     let dep = "#ifndef Y_H\n#include \"nested.h\"\n#endif\n";
     let (patch, summary) =
-        run_open("root-edit", writer, reader, dep, Some("#define Y_H legacy::target()\n"));
+        run("root-edit", writer, reader, dep, Some("#define Y_H legacy::target()\n"));
     let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
     assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
     assert_eq!(get_u64(issue, "round"), Some(1));
@@ -318,36 +304,15 @@ int use(){return Y_H;}
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     carried_by_b(&summary, "/dep/d.h", &[1]);
 
-    let (patch, summary) = run_open("root-stable", writer, reader, dep, Some("#define Y_H 1\n"));
+    let (patch, summary) = run("root-stable", writer, reader, dep, Some("#define Y_H 1\n"));
     assert!(rows(&summary, "refutations").is_empty());
     assert!(patch.contains("+namespace acme { int target"), "{patch}");
     assert!(patch.contains("+namespace acme { int spare"), "{patch}");
     carried_by_b(&summary, "/dep/d.h", &[1]);
 }
 
-/// The programs of the test above in the closed world: a skipped group holds
-/// back neither the edit of the definition it reads nor its mover.
 #[test]
-fn wp710_an_edited_owned_definition_moves_past_a_skipped_group() {
-    let writer = "namespace legacy { int target(){return 1;} }
-#include \"hook.h\"
-int use(){return Y_H;}
-";
-    let reader = "#include \"hook.h\"\n#include \"dep/d.h\"\nint observe(){return 1;}\n";
-    let dep = "#ifndef Y_H\n#include \"nested.h\"\n#endif\n";
-    for (tag, edited) in [("closed-edit", true), ("closed-stable", false)] {
-        let hook = if edited { "#define Y_H legacy::target()\n" } else { "#define Y_H 1\n" };
-        let (patch, summary) = run(tag, writer, reader, dep, Some(hook));
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-        assert!(patch.contains("+namespace acme { int target"), "{patch}");
-        assert!(patch.contains("+namespace acme { int spare"), "{patch}");
-        assert_eq!(patch.contains("+#define Y_H "), edited, "{patch}");
-        group_let_through(&summary, "/dep/d.h", 1, 1);
-    }
-}
-
-#[test]
-fn wp477_preexisting_skipped_dependency_does_not_withhold_spare_open_world() {
+fn wp477_preexisting_skipped_dependency_does_not_withhold_spare() {
     let dep = "#ifdef Y_H
 #define DEP_SKIP_Y 1
 #endif
@@ -357,7 +322,7 @@ namespace depns { int off(); }
 #endif
 namespace depns { void consume(int); }
 ";
-    let (patch, summary) = run_open("skip-dep", "", SKIP, dep, None);
+    let (patch, summary) = run("skip-dep", "", SKIP, dep, None);
     published_with_unverified(&patch, &summary, 1, 0, 1);
     assert!(rows(&summary, "refutations").is_empty());
     carried_by_b(&summary, "/dep/d.h", &[4]);
@@ -427,7 +392,7 @@ fn wp477_every_conflict_is_repaired_beyond_the_display_limit() {
 }
 
 #[test]
-fn wp477_an_ambiguous_macro_edit_stops_before_pinning_a_separate_merge_open_world() {
+fn wp477_an_ambiguous_macro_edit_stops_before_pinning_a_separate_merge() {
     // A would move hook and write two targets in one macro. B reads
     // that definition while skipping a group. C sees hook's collision.
     // No single edit can take responsibility for B's changed evidence.
@@ -445,16 +410,13 @@ int use(){return Y_H;}
 namespace acme { int hook(int); }
 #endif
 ";
-    let (patch, summary) = run_with(
-        &["--open-world"],
+    let (patch, summary) = run_with_reader(
         "ambiguous",
         writer,
         reader,
         dep,
-        (
-            Some("#define Y_H (legacy::target() + legacy::other())\n"),
-            Some("#define THIRD 1\n#include \"dep/d.h\"\n"),
-        ),
+        Some("#define Y_H (legacy::target() + legacy::other())\n"),
+        Some("#define THIRD 1\n#include \"dep/d.h\"\n"),
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
     assert_eq!(rounds_of(&summary).len(), 1);

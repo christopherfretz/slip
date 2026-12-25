@@ -86,8 +86,7 @@ pub struct OwnershipList {
 /// `spec/verify.md` §2.1 rule (2) and §9.3; work package WP-180 fix round 4,
 /// MF-D1): the skipped-group causes of `<order>` the post-image walk dropped
 /// because no rule matched a key of the translation unit (`spec/digest.md`
-/// §3.4), or applied for a turned directive alone (WP-710) in an
-/// `unverifiable` reader, with the opener of the first skipped group. Outside the digests,
+/// §3.4), with the opener of the first skipped group. Outside the digests,
 /// which stay those of the empty table; the run reads it and is not verified
 /// while an observer carries one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -136,28 +135,12 @@ pub struct SkippedIncludes {
     /// The subject paths of the read-only files other skipped includes name
     /// and this observer did not read, strictly ascending. Not refused.
     pub unread: Vec<Vec<u8>>,
-    /// The openers whose cause is `ownership/skipped-group-reads-owned-macro`
-    /// and that a closed world lets through, strictly ascending. Empty in an
-    /// open world, where each makes the observer indeterminate.
-    pub groups: Vec<SkippedGroup>,
-}
-
-/// One entry of [`SkippedIncludes::groups`]: a conditional of which this
-/// observer skips a group, or an inclusion, that an owned macro decides.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SkippedGroup {
-    /// Subject path of the file holding the directive; empty when unknown.
-    pub file: Vec<u8>,
-    /// 1-based line of the `#`; 0 iff `column` is 0 (no place known).
-    pub line: u64,
-    /// 1-based column of the `#`; 0 iff `line` is 0.
-    pub column: u64,
 }
 
 impl SkippedIncludes {
     /// Nothing to say.
     pub fn is_empty(&self) -> bool {
-        self.named.is_empty() && self.unread.is_empty() && self.groups.is_empty()
+        self.named.is_empty() && self.unread.is_empty()
     }
 }
 

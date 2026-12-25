@@ -32,7 +32,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use slip_kiln::inclusions::{InclusionOutcome, PpEventKind, SkippedTarget};
+use slip_kiln::inclusions::{InclusionOutcome, SkippedTarget};
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
@@ -40,10 +40,8 @@ use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
-use slip_model::ownership::{SkippedGroup, SkippedInclude, SkippedIncludes};
+use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 use slip_model::transform::{FileClass, Ownership};
-
-use crate::openers::{self, Asked, BeforeImage, Id, Opener};
 
 use crate::Cause;
 use crate::keys::{KEY_CYCLE, KeyRes, Role, info};
@@ -90,14 +88,8 @@ pub struct ReadOnly<'a> {
 #[derive(Clone, Copy)]
 pub struct SkippedIncludePolicy<'a> {
     /// The run declares its closed world: a skipped include of an owned
-    /// file is listed and refuses nothing, and neither does a group that an
-    /// owned macro skips.
+    /// file is listed and refuses nothing.
     pub closed_world: bool,
-    /// The change and the image before it: an opener that the change gives
-    /// another outcome refuses, in either world. `None` for a reader without
-    /// a before image: none of its openers can be said to turn, and verify
-    /// compares nothing of it.
-    pub before: Option<&'a dyn BeforeImage>,
     /// An owned or rebuilt file whose path ends with a header name (its
     /// whole components), for a name the front end found no file for.
     pub owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
@@ -404,9 +396,6 @@ pub(crate) struct OwnedState {
     /// the walk knows whether a rule matched a key of the translation unit
     /// (`spec/digest.md` §3.4, WP-180 fix round 3; `Walk::apply_pending_taints`).
     pub(crate) pending: Vec<Cause>,
-    /// The first directive that the change turned: then the pending causes
-    /// hold though no rule matched a key.
-    pub(crate) turned: Option<Loc>,
     pending_opener: Option<(Vec<u8>, u64, u64)>,
     pending_groups: BTreeMap<PendingPlace, PendingEvidence>,
     /// The pending causes were applied.
@@ -483,7 +472,7 @@ const SKIPPED_GROUP_IN_TAINTED: Cause =
 /// Interim fail-closed guard (WP-180 fix round 2, WA1–WA3): a skipped
 /// conditional group in a read-only file or in an instance on a read-only
 /// include chain read a macro definition located in a non-read-only file.
-pub const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
+const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
     Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
 
 /// Limit (iii) (`spec/verify.md` §2.1; WP-242): a skipped `#include` in a
@@ -1384,8 +1373,6 @@ impl Walk<'_> {
         if inc.rows.is_empty()
             && inc.main_skipped_conds.is_empty()
             && inc.imported_skipped_conds.is_empty()
-            // A directive that the change turns may stand in one file alone.
-            && (self.rules.is_empty() || self.read_only.skipped.is_none())
         {
             self.owned_state.skipped = SkippedInclusions::Ready {
                 tainted: HashMap::new(),
@@ -1698,10 +1685,12 @@ impl Walk<'_> {
     }
 
     /// Evaluates one skipped conditional in a read-only file or on a
-    /// read-only chain: adds it to `hits` when `can_refuse` holds and the
+    /// read-only chain: notes it in `first` when `can_refuse` holds and the
     /// condition read an owned/influenced macro; otherwise, when
     /// `inc.stream.has_cmdline` holds, records it for
-    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro.
+    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro. Keep every
+    /// opener for the pending evidence even after finding the aggregate's
+    /// first refusal.
     #[allow(
         clippy::too_many_arguments,
         reason = "shared per-conditional body for check_read_only_skipped_groups"
@@ -1709,7 +1698,7 @@ impl Walk<'_> {
     fn visit_ro_skipped_cond(
         &mut self,
         walk: &mut Option<crate::macro_walk::WalkResult>,
-        hits: &mut Vec<(Id, Loc)>,
+        first: &mut Option<Loc>,
         inc: &slip_kiln::inclusions::Inclusions,
         row_sites: &[SiteChain],
         tainted: &HashMap<FileId, Option<FileId>>,
@@ -1726,7 +1715,16 @@ impl Walk<'_> {
         let hit = can_refuse
             && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
         if hit {
-            hits.push((Id::Cond(cond), hash));
+            first.get_or_insert(hash);
+            if !self.rules.is_empty() {
+                let res = walk.get_or_insert_with(|| self.run_macro_walk(inc, row_sites, tainted));
+                self.record_pending_group(
+                    hash,
+                    SKIPPED_GROUP_READS_OWNED_MACRO,
+                    inc,
+                    res.owned_defs.get(&cond),
+                );
+            }
             return;
         }
         if track_cmdline {
@@ -1762,12 +1760,12 @@ impl Walk<'_> {
         tainted: &HashMap<FileId, Option<FileId>>,
         mut walk: Option<crate::macro_walk::WalkResult>,
     ) {
-        let mut hits = Vec::new();
+        let mut first = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
                 self.visit_ro_skipped_cond(
                     &mut walk,
-                    &mut hits,
+                    &mut first,
                     inc,
                     row_sites,
                     tainted,
@@ -1799,7 +1797,7 @@ impl Walk<'_> {
                     if cond.reads_earlier_self && row_tainted { row.file } else { None };
                 self.visit_ro_skipped_cond(
                     &mut walk,
-                    &mut hits,
+                    &mut first,
                     inc,
                     row_sites,
                     tainted,
@@ -1819,7 +1817,7 @@ impl Walk<'_> {
             }
             self.visit_ro_skipped_cond(
                 &mut walk,
-                &mut hits,
+                &mut first,
                 inc,
                 row_sites,
                 tainted,
@@ -1830,113 +1828,12 @@ impl Walk<'_> {
                 None,
             );
         }
-        let mut first = self.inclusion_hit(&mut walk, inc, row_sites, tainted);
-        first = hits.first().map(|&(_, loc)| loc).or(first);
-        if self.rules.is_empty() {
-            // Without a rule the cause refuses nothing: it is the limit
-            // `open_configuration`, about a build that the run does not read,
-            // and in the closed world there is none.
-            if self.closed_world() {
-                first = None;
-            }
-        } else {
-            let mut refused: Vec<(Loc, Vec<u32>)> = Vec::new();
-            let res = walk.get_or_insert_with(|| self.run_macro_walk(inc, row_sites, tainted));
-            let row = |&(row, _): &(u32, _)| Some((Id::Row(row), inc.rows.get(row as usize)?.hash));
-            hits.extend(res.inclusions.iter().filter_map(row));
-            let mut turned = self.turned_openers(inc, res, &hits);
-            self.owned_state.turned = turned.first().map(|t| t.1);
-            for (id, loc) in hits {
-                let read = turned.iter().position(|t| t.0 == id).map(|i| turned.remove(i).2);
-                if read.is_none() && self.closed_world() {
-                    self.let_group_through(loc);
-                    continue;
-                }
-                let mut roots = res.roots_of(id);
-                roots.extend(read.unwrap_or_default());
-                roots.sort_unstable();
-                roots.dedup();
-                refused.push((loc, roots));
-            }
-            refused.extend(turned.into_iter().map(|(_, loc, read)| (loc, read)));
-            first = refused.first().map(|r| r.0);
-            for (loc, roots) in refused {
-                self.record_pending_group(loc, SKIPPED_GROUP_READS_OWNED_MACRO, inc, Some(&roots));
-            }
-        }
+        let first = first.or(self.inclusion_hit(&mut walk, inc, row_sites, tainted));
         self.count_cmdline_skips(inc, first);
         if let Some(loc) = first {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
             self.record_skipped_group_opener(loc);
         }
-    }
-
-    /// The openers that the change gives another outcome, or that cannot be
-    /// compared, each with its `#` and the edited definitions it read
-    /// (`spec/verify.md` §2.1 rule (2)). What a group says is not looked at.
-    ///
-    /// Two preprocessings of one text part first at a directive that both
-    /// reach and that reads a definition the change edited, so only those are
-    /// asked for, in owned and in read-only text. Where the change wrote a
-    /// directive of its own, the openers of read-only text that an owned macro
-    /// decides are asked for too (`hits` and [`WalkResult::decided`]), and
-    /// where it may have taken one away, all that owned text can decide
-    /// ([`openers::asked`]).
-    ///
-    /// [`WalkResult::decided`]: crate::macro_walk::WalkResult::decided
-    fn turned_openers(
-        &mut self,
-        inc: &slip_kiln::inclusions::Inclusions,
-        res: &crate::macro_walk::WalkResult,
-        hits: &[(Id, Loc)],
-    ) -> Vec<(Id, Loc, Vec<u32>)> {
-        let Some(before) = self.read_only.skipped.and_then(|policy| policy.before) else {
-            return Vec::new();
-        };
-        let (sm, path) = (self.sm, self.subject_path);
-        let mut owned = |file: FileId| self.file_class(file) != Class::ReadOnly;
-        let found = openers::asked(inc, sm, path, before, &mut owned);
-        let (mut asked, mut others) = (found.read, found.others);
-        if found.wrote_directive {
-            for id in hits.iter().map(|h| h.0).chain(res.decided.iter().map(|&c| Id::Cond(c))) {
-                asked.entry(id).or_insert_with(|| res.roots_of(id));
-            }
-        }
-        if asked.is_empty() && others.is_empty() {
-            return Vec::new();
-        }
-        others.extend(asked.keys().map(|&id| (id, Asked::Always)));
-        // An opener without a place is refused only where it had to be found.
-        let ids = others;
-        let (found, openers): (Vec<Id>, Vec<Opener>) =
-            openers::decided(inc, sm, path, ids).into_iter().unzip();
-        let answers = if openers.is_empty() { Vec::new() } else { before.same(&openers) };
-        for (id, same) in found.into_iter().zip(answers) {
-            if same {
-                asked.remove(&id);
-            } else {
-                asked.entry(id).or_insert_with(|| res.roots_of(id));
-            }
-        }
-        let mut turned: Vec<(Id, Loc, Vec<u32>)> = Vec::new();
-        for event in &inc.stream.events {
-            let id = match event.kind {
-                PpEventKind::Cond { cond, .. } => Id::Cond(cond),
-                PpEventKind::Inc { row } => Id::Row(row),
-                _ => continue,
-            };
-            if let Some(read) = asked.remove(&id) {
-                turned.push((id, event.at, read));
-            }
-        }
-        // A row that no event has lies where the record saw nothing entered.
-        let mut rest: Vec<(Id, Vec<u32>)> = asked.into_iter().collect();
-        rest.sort_unstable();
-        for (id, read) in rest {
-            let row = if let Id::Row(row) = id { inc.rows.get(row as usize) } else { None };
-            turned.push((id, row.map_or(Loc::INVALID, |r| r.hash), read));
-        }
-        turned
     }
 
     /// Limit (iii) (`spec/verify.md` §2.1; WP-242): every `#include` or
@@ -1990,7 +1887,10 @@ impl Walk<'_> {
                     None => continue,
                 },
             };
-            let (file, line, column) = self.place(x.hash);
+            let (file, line, column) = self.sm.line_col(x.hash).map_or_else(
+                || (Vec::new(), 0, 0),
+                |p| ((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
+            );
             let row = SkippedInclude {
                 file,
                 line,
@@ -2066,6 +1966,16 @@ impl Walk<'_> {
             Some(r) => r,
             None => walk.insert(self.run_macro_walk(inc, row_sites, tainted)),
         };
+        for (idx, roots) in &res.inclusions {
+            if let Some(row) = inc.rows.get(*idx as usize) {
+                self.record_pending_group(
+                    row.hash,
+                    SKIPPED_GROUP_READS_OWNED_MACRO,
+                    inc,
+                    Some(roots),
+                );
+            }
+        }
         let row = res.computed_include.or(res.disturbed_guard).or(res.once_skip)?;
         inc.rows.get(row as usize).map(|r| r.hash)
     }
@@ -2240,35 +2150,6 @@ impl Walk<'_> {
         self.owned_state.pending_groups.get_mut(&place)
     }
 
-    /// The run's closed world holds: it reads every build there is, so what a
-    /// group one of them skips would say in another is in the run too, and
-    /// `ownership/skipped-group-reads-owned-macro` is left for the openers
-    /// that the change gives another outcome ([`Self::turned_openers`]).
-    fn closed_world(&self) -> bool {
-        self.read_only.skipped.is_some_and(|policy| policy.closed_world)
-    }
-
-    /// Lists an opener the closed world lets through.
-    fn let_group_through(&mut self, loc: Loc) {
-        if self.rules.is_empty() {
-            return;
-        }
-        let (file, line, column) = self.place(loc);
-        let groups = &mut self.owned_state.skipped_includes.groups;
-        let group = SkippedGroup { file, line, column };
-        if let Err(at) = groups.binary_search(&group) {
-            groups.insert(at, group);
-        }
-    }
-
-    /// Subject path, line and column of `loc`; empty and 0 when unknown.
-    fn place(&self, loc: Loc) -> (Vec<u8>, u64, u64) {
-        self.sm.line_col(loc).map_or_else(
-            || (Vec::new(), 0, 0),
-            |p| ((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
-        )
-    }
-
     /// Accumulate the evidence for a site independently of the aggregate
     /// first opener used by the digest and existing diagnostics.
     fn record_pending_group(
@@ -2385,7 +2266,6 @@ impl Walk<'_> {
             causes,
             opener: self.owned_state.pending_opener.clone(),
             groups,
-            turned_alone: self.owned_state.turned.is_some() && !self.rule_matched.get(),
         })
     }
 
