@@ -1771,7 +1771,7 @@ struct Post {
     attempts: Vec<AttemptFeed>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,

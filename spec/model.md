@@ -138,6 +138,7 @@ Two ways of using it:
 | `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
+| `slip.relaxed.text.v1` | a literal's bytes without its terminator, in no other digest | §8.11 |
 | `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site `(pre payload, post payload)` | §8.11 |
 
 `slip_model` implements BLAKE3 itself, in safe Rust, with an incremental
@@ -686,7 +687,7 @@ the same bytes.
 | 42 | — | — | retired (WP-189 FR2): `relaxed` before `ChangedSite::flags`; no writer writes it |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
-| 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
+| 45 | — | — | retired (WP-713): `relaxed` before the texts and the entity of a pair; no writer writes it |
 | 46 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
 | 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
 | 48 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` as one `KeptUse` per key some entity has, and `named`/`named_more`, the entities the counts stand for (WP-111; WP-220 fix round 2). WP-512 adds an optional final `created` list of `{ rule: uv, declaration: digest, shadow: digest, resolved: bool }` in strict field order with distinct keys. Omit the count and rows in binary and the member in JSON when empty. A present empty list is malformed. No tail means no import evidence. The previous encoding of a shard with no such evidence is unchanged. Phase `verify`, status `ok` |
@@ -742,7 +743,7 @@ took section 39 for `token_homes`; WP-477 took section 52 for
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
+38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2, 54 since WP-713),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
 follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
@@ -762,7 +763,8 @@ knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 `instances`, `edits.md` §4.5; WP-143: 19 to 22, when `Digests` gained
 `alt`, `digest.md` §11; WP-189 FR2: 42 to 45, when `ChangedSite` gained
 `flags`; WP-220 fix round 2: 29 to 48, when `RuleUse.kept` became one
-`KeptUse` per key). `Shard::VERSION` stays 2 (it moves only for
+`KeptUse` per key; WP-713: 45 to 54, when `Accepted` gained `texts` and
+`entity`). `Shard::VERSION` stays 2 (it moves only for
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
@@ -781,14 +783,14 @@ before the status. Their own invariants are `edits.md` §4.7,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `token_homes` (39, §8.14),
 `watched_rows` (37, §8.10), `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
-`consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11),
+`consulted` (41, `migrate.md` §6.2), `relaxed` (54, §8.11),
 `owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), `cmdline_skipped` (47, `verify.md` §9.3) and `pending_sites` (52), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 46, 47, 48, 49, 50 and 52 (the sections of `formats/shard.rs` above 26; retired 29 and 42 are not), and a version-1 shard, which predates `names`, is
+have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 46, 47, 48, 49, 50, 52 and 54 (the sections of `formats/shard.rs` above 26; retired 29, 42 and 45 are not), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (48) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -1628,7 +1630,8 @@ differ); finally, every string in `strings` is referenced by some entry's
 
 ### 8.11 The `relaxed` section
 
-Section 45 of a verify shard (`relaxed`, WP-187; section 42 before WP-189 FR2, now retired): present when `phase` is `verify`, `status` is `ok`, `verdict`
+Section 54 of a verify shard (`relaxed`, WP-187 and WP-713; ids 42 and 45 are
+its retired forms): present when `phase` is `verify`, `status` is `ok`, `verdict`
 is `verified` or `mismatch`, and step 2r (`verify.md` §4) accepted at least one
 pair. Absent otherwise.
 
@@ -1642,6 +1645,12 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                changed: list<ChangedSite>   set sites whose payloads differ, and changed string sites a
                                     pattern defers (WP-526), strictly ascending by index
                strings: uv          count of string sites whose payloads differ, those in changed included
+               texts:   list<(before: digest, after: digest)>
+                                    H("slip.relaxed.text.v1", bytes) of those literals in the
+                                    source and in the image, ascending, at most strings of them: a
+                                    literal without a recorded text has none
+               entity:  opt KeyId   the mapped key of the entity whose definition or value the
+                                    unit holds; none for another part, such as a default argument
                file:    bytes       as a finding's file (verify.md §6.1)
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
@@ -1658,6 +1667,9 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     bit 3 string (a string site, never with bit 0 or 1); no other bit
 ```
 
+`texts` and `entity` are in no digest and move no verdict: a later reader that
+rests on a text must find one for each of `strings`.
+
 Invariants checked after section 37 (`watched_rows`), in order:
 
 | Rule | Offset | JSON path |
@@ -1672,11 +1684,13 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | `changed[j].flags` has no bit above 3: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | a string site in `changed` has neither bit 0 nor bit 1 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | `changed` has at most `strings` string sites | first byte of entry `i` | `sections.relaxed[i]` |
+| `texts` has at most `strings` entries, ascending | first byte of entry `i` | `sections.relaxed[i]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,
 `"key"`, `"relaxed"`, `"pattern"`, `"changed"` (array of `{"index", "rows", "flags"}`),
-`"strings"`, `"file"`, `"name"`, in that order.
+`"strings"`, `"texts"` (array of `{"before", "after"}`), `"entity"` (`null` or the
+digest), `"file"`, `"name"`, in that order.
 
 ### 8.12 The `owned_lists` section and `OwnedList` blobs
 
@@ -1684,7 +1698,7 @@ Section **43, `owned_lists`** (work package WP-172; WP-150 took section 35
 for `ownership`, WP-154 took sections 36 and 37 for `token_use` and
 `watched_rows`, WP-174 took section 38 for `insertions`, WP-175 took
 sections 40 and 41 for `facts` and `consulted`, WP-187 took section 42
-for `relaxed` (45 since WP-189 FR2), and id 39 is unassigned):
+for `relaxed` (54 since WP-713), and id 39 is unassigned):
 the owned namespace tree and namespace-parented owned candidates of one
 observer's pre-image, formed under the empty rule table and the run's
 files (`Ownership` blob), phase `map`, status `ok`.
@@ -1703,7 +1717,7 @@ a native `rename` transform). The exception is a `slip migrate survey` round-0 s
 namespace opening still writes section 43 with `lists` empty (`[]`), so an
 absent section never reads as "nothing owned here".
 
-**Section 43 invariants**, checked after section 45 (`relaxed`, whose
+**Section 43 invariants**, checked after section 54 (`relaxed`, whose
 invariants are checked before section 43's although its id is higher):
 
 | # | Rule | Offset | JSON path |

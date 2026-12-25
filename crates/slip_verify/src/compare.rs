@@ -1226,6 +1226,7 @@ fn try_step_2r(
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut texts = Vec::new();
     let mut deferred = 0;
     let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
@@ -1244,6 +1245,7 @@ fn try_step_2r(
             }
         } else if let SitePass::Changed(flags) = differs {
             strings += 1;
+            texts.extend(pre_s.text.zip(post_s.text));
             // A literal its own stream decays needs no instantiation. One a
             // pattern defers does: it is residue until some observer of the
             // run shows a decay (§9.3).
@@ -1262,6 +1264,7 @@ fn try_step_2r(
     if changed.is_empty() && strings == 0 {
         return Err(CompareError::RelaxedNoSiteDiff { class, key, file });
     }
+    texts.sort_unstable();
     let pattern = pattern_digest(class, &key, &post_u.frame, &set_payloads);
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
@@ -1282,6 +1285,8 @@ fn try_step_2r(
         pattern,
         changed,
         strings,
+        texts,
+        entity: post_u.entity.filter(|_| pre_u.entity == post_u.entity),
         file,
         name,
     }))
