@@ -79,6 +79,23 @@ const FORMS: &[Program] = &[
         friend: "friend Res;",
         ..RESIDENT
     },
+    // The next two have no unit key. Under `--from` such a friend pins its class.
+    Program {
+        name: "no-name",
+        there: "} namespace other { inline struct BODY object; using Un = decltype(object);",
+        before: "using other::Un;",
+        friend: "friend Un;",
+        named: ["other::Un", "acme::Plain"],
+        ..RESIDENT
+    },
+    Program {
+        name: "unnamed-namespace",
+        there: "} namespace other { namespace { struct Hidden SEE; }",
+        before: "using other::Hidden;",
+        friend: "friend Hidden;",
+        named: ["other::Hidden", "acme::Plain"],
+        ..RESIDENT
+    },
     // An owned file declares it, and it moves no more than a read-only one.
     Program {
         name: "owned-elsewhere",
@@ -90,7 +107,8 @@ const FORMS: &[Program] = &[
 ];
 
 fn see(text: &str) -> String {
-    text.replace("SEE;", SEE).replace("SEE", SEE)
+    let body = SEE.trim_end().trim_end_matches(';');
+    text.replace("SEE;", SEE).replace("SEE", SEE).replace("BODY", body)
 }
 
 fn files(p: &Program, body: &str) -> [(&'static str, String); 2] {
@@ -281,8 +299,9 @@ fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
 /// Without the tie the function moves alone. Clang takes the friend of the old
 /// class for the function of the new namespace, and the value is the same. GCC
 /// does not: `'int legacy::A::v' is private within this context`. So the image
-/// is wrong under GCC, and verify accepts it. A comparison that compiles the
-/// image with the compiler of the database (WP-713) would refuse it there.
+/// is wrong under GCC, and verify accepts it. With GCC as the compiler of the
+/// build, the second judge of WP-713 refuses such an image, because it does not
+/// compile. The assertion of that comes with WP-713.
 #[test]
 fn wp791_a_c_function_with_a_name_in_two_scopes_still_holds_the_class() {
     let here = "namespace legacy { extern \"C\" int cf(int); }\n";
@@ -356,30 +375,54 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
         let text =
             text.replace("namespace other {", &format!("namespace other {{ {}", peek("a.n")));
         let text = text.replace("namespace acme {", &format!("namespace acme {{ {there}"));
-        for standard in STANDARDS {
-            for ((mode, option, rounds), end) in MODES.into_iter().zip(end) {
-                let root = test_root(&format!("wp791-peek-{tag}-{mode}-{standard}"));
-                let extra = [(dep, &*text), (own, &*header)];
-                let options = (&["--closed-world", option][..], standard);
-                let summary = run_fixture(&root, rounds, main, "", &extra, options, |_| {});
-                let stop = get_str(&summary, "stop_reason").unwrap();
-                assert_eq!(stop, end, "{tag} {mode} {standard}: {summary:?}");
-                let src = root.join("src");
-                let mut trees = vec![src.clone()];
-                if stop == "refusal_free" {
-                    trees.push(write_image(&root, get_str(&summary, "overlay").unwrap()));
-                }
-                for tree in trees {
-                    for mut gcc in gccs() {
-                        gcc.args([&format!("-std={standard}"), "-w", "-I"]).arg(&tree);
-                        gcc.arg("-I").arg(&src);
-                        let out = gcc.arg(tree.join("m.cpp")).arg("-o").arg(root.join("prog"));
-                        let out = out.output().unwrap();
-                        let said = String::from_utf8_lossy(&out.stderr);
-                        assert!(out.status.success(), "{tag} {mode} {standard}: {said}");
-                        let code = proc::program(root.join("prog")).status().unwrap().code();
-                        assert_eq!(code, Some(7), "{tag} {mode} {standard}");
-                    }
+        run_gcc(&format!("peek-{tag}"), main, &[(dep, &text), (own, &header)], end, 7);
+    }
+}
+
+/// LIMIT: Clang rejects this source ("declaration conflicts with target of
+/// using declaration already in scope"), and so does the front end. GCC takes
+/// the friend line for `acme::Trailing`. The run ends as before WP-791.
+#[test]
+fn wp791_limit_a_friend_template_through_a_using_declaration_ends_the_run() {
+    let p = Program {
+        name: "template-using",
+        before: "using acme::Trailing;",
+        friend: "template <class B, class T> friend struct Trailing;",
+        named: ["acme::Trailing<Args, Token>", "acme::Plain"],
+        ..RESIDENT
+    };
+    for body in [MOVES, STAYS] {
+        let [(dep, text), (own, header)] = files(&p, body);
+        let tag = if body == MOVES { "template-using-moves" } else { "template-using-stays" };
+        run_gcc(tag, &main_of(&p), &[(dep, &text), (own, &header)], ["fold_error"; 2], 12);
+    }
+}
+
+/// [`run_all`] for a source that Clang rejects: the values come from GCC alone.
+fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value: i32) {
+    for standard in STANDARDS {
+        for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
+            let at = format!("{tag} {mode} {standard}");
+            let root = test_root(&format!("wp791-{tag}-{mode}-{standard}"));
+            let options = (&["--closed-world", option][..], standard);
+            let summary = run_fixture(&root, rounds, main, "", files, options, |_| {});
+            let stop = get_str(&summary, "stop_reason").unwrap();
+            assert_eq!(stop, end, "{at}: {summary:?}");
+            let src = root.join("src");
+            let mut trees = vec![src.clone()];
+            if stop == "refusal_free" {
+                trees.push(write_image(&root, get_str(&summary, "overlay").unwrap()));
+            }
+            for tree in trees {
+                for mut gcc in gccs() {
+                    gcc.args([&format!("-std={standard}"), "-w", "-I"]).arg(&tree);
+                    gcc.arg("-I").arg(&src);
+                    let out = gcc.arg(tree.join("m.cpp")).arg("-o").arg(root.join("prog"));
+                    let out = out.output().unwrap();
+                    let said = String::from_utf8_lossy(&out.stderr);
+                    assert!(out.status.success(), "{at}: {said}");
+                    let code = proc::program(root.join("prog")).status().unwrap().code();
+                    assert_eq!(code, Some(value), "{at}");
                 }
             }
         }
