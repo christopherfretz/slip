@@ -8,23 +8,26 @@ use super::wp584_compilers::movers;
 use super::wp630_flipped_value::{findings_of, image_report};
 use super::*;
 
-const ENGINE: &str = "--judged-control";
-const LADDERS: &str = "--site-ladders";
+pub(super) const ENGINE: &str = "--judged-control";
+pub(super) const LADDERS: &str = "--site-ladders";
 /// No option: the records alone decide, as before WP-713.
 const ORDINARY: &str = "";
 const TRUST: &str = "what is emitted is the same only on trust";
 const NOTHING: &str = "the compiler emits nothing that is written with a moved name";
-const OTHER: &str = "the compiler emits something else";
+pub(super) const OTHER: &str = "the compiler emits something else";
+/// Why no comparison decides a reader without `--closed-world`.
+pub(super) const NOT_CLOSED: &str = "the plan is not of a closed world, and another build may use what \
+                                     no command here emits";
 
 /// Files under `src`; `m.cpp` is the program, and `dep` is read-only.
-struct Case {
+pub(super) struct Case {
     tag: String,
     policy: &'static str,
     files: Vec<(&'static str, String)>,
 }
 
 impl Case {
-    fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
+    pub(super) fn new(tag: &str, files: &[(&'static str, &str)]) -> Self {
         let files = files.iter().map(|&(path, text)| (path, text.to_owned())).collect();
         Self { tag: tag.to_owned(), policy: "", files }
     }
@@ -33,7 +36,7 @@ impl Case {
         &self.files.iter().find(|(path, _)| *path == name).unwrap().1
     }
 
-    fn run(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ran {
+    pub(super) fn run(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ran {
         self.run_with(compiler, standard, options, "\"-c\"")
     }
 
@@ -65,7 +68,7 @@ impl Case {
 }
 
 /// What the program of a directory returns.
-fn value(compiler: &Compiler, standard: &str, tree: &Path, level: &str) -> i32 {
+pub(super) fn value(compiler: &Compiler, standard: &str, tree: &Path, level: &str) -> i32 {
     let units = fs::read_dir(tree).unwrap().map(|file| file.unwrap().path());
     let units = units.filter(|file| file.extension().is_some_and(|ext| ext == "cpp"));
     let mut build = (compiler.build)();
@@ -78,9 +81,15 @@ fn value(compiler: &Compiler, standard: &str, tree: &Path, level: &str) -> i32 {
 
 /// The image is published, and the program returns `values` before and after.
 /// The result has the directory of each.
-fn moved(ran: &Ran, compiler: &Compiler, standard: &str, values: [i32; 2]) -> [PathBuf; 2] {
+pub(super) fn moved(
+    ran: &Ran,
+    compiler: &Compiler,
+    standard: &str,
+    values: [i32; 2],
+) -> [PathBuf; 2] {
     assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
-    assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.patch);
+    let opened = ["namespace acme", "namespace msys"].iter().any(|new| ran.patch.contains(new));
+    assert!(opened, "{}: {}", ran.at, ran.patch);
     let trees = ["src", "image"].map(|dir| ran.root.join(dir));
     copy(&trees[0], &trees[1]);
     let mut patch = proc::tool("patch");
@@ -106,9 +115,14 @@ fn copy(from: &Path, to: &Path) {
 
 /// `m.cpp` was marked and the comparison accepted it.
 fn decided(ran: &Ran) {
+    decided_in(ran, "/m.cpp");
+}
+
+/// [`decided`] of the reader `file`.
+pub(super) fn decided_in(ran: &Ran, file: &str) {
     let rows: Vec<_> = rows(&ran.summary, "emitted")
         .iter()
-        .filter(|row| get_str(row, "main").unwrap().ends_with("/m.cpp"))
+        .filter(|row| get_str(row, "main").unwrap().ends_with(file))
         .collect();
     let [row] = rows[..] else { panic!("{}: {}", ran.at, ran.said) };
     let undecided = get_field(row, "undecided").unwrap();
@@ -119,7 +133,7 @@ fn decided(ran: &Ran) {
 
 /// Nothing is published, and the report says why the comparison does not
 /// decide `m.cpp`, and that no option does.
-fn left_open(ran: &Ran, why: &str) {
+pub(super) fn left_open(ran: &Ran, why: &str) {
     left_out(ran, why);
     let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
     assert_eq!(get_field(reader, "release"), Some(&Value::Null), "{}", ran.at);
@@ -130,7 +144,7 @@ fn left_open(ran: &Ran, why: &str) {
 /// new namespace has a `k` too: then the default argument of `can` fails and
 /// the other `can` is called. Clang calls the same one in both cases. Verify
 /// cannot decide a row of a local class of a lambda, and has five of them.
-fn dep(name: &str) -> String {
+pub(super) fn dep(name: &str) -> String {
     format!(
         "#pragma once
 struct X {{ explicit constexpr X() {{}} }};
@@ -143,7 +157,7 @@ namespace acme {{ constexpr int {name}(X, const B &) {{ return 9; }} }}
     )
 }
 
-const CAN: &str = "#include \"dep/dep.h\"
+pub(super) const CAN: &str = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; MOVED }
 template <class T> T &&dv();
 template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>

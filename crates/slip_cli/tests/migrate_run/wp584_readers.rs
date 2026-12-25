@@ -2,6 +2,7 @@
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
 use super::built::{gcc, with_linker};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
@@ -334,9 +335,19 @@ int main() { return c(legacy::A{1}); }
     }
 }
 
+/// A read-only header with a pseudo-destructor, and a file that reads it.
+pub(super) const DESTROYS: &str = "struct Q { int v = 1; };
+template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }
+";
+pub(super) const APART: &str = "namespace legacy { int unrelated() { return 0; } }
+int main() { return legacy::unrelated() + 7; }
+";
+
 /// STATED LIMITS, not wanted behaviour. Verify has no reading for the
 /// qualifier of a pseudo-destructor and rejects an edited reader of one
-/// (`lost-read`, WP-616; WP-623 has the reader that no edit reaches). The
+/// (`lost-read`; WP-623 has the reader that no edit reaches). The reason is
+/// that of WP-794: in the closed world the comparison decides such a reader
+/// (`closed_world_limits.rs`). The
 /// qualifier gets no new spelling either (WP-567), so a template
 /// that moves with one does not build (`lost-qualified`, WP-616). An
 /// unqualified one in a moving template is a changed reading without a site
@@ -344,10 +355,8 @@ int main() { return c(legacy::A{1}); }
 /// that the engine rejects returns 7 as the sources do.
 #[test]
 fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
-    let library = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n\
-                   struct Q { int v = 1; };\n\
-                   template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
     let used = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n";
+    let library = &format!("{used}{DESTROYS}");
     let template = |call: &str| {
         format!(
             "#include \"dep/dep.h\"\n\
@@ -355,11 +364,13 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
              int main() {{ legacy::B s; return legacy::f(&s); }}\n"
         )
     };
-    let apart = "namespace legacy { int unrelated() { return 0; } }\n\
-                 int main() { return legacy::unrelated() + 7; }\n";
     let qualified = template("p->B::~B()");
     let plain = template("p->~B()");
-    let reads = format!("#include \"dep/dep.h\"\n{apart}");
+    let reads = format!("#include \"dep/dep.h\"\n{APART}");
+    let read = format!(
+        "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: all that m.cpp reads: \
+         legacy::unrelated()"
+    );
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
     let changed =
         &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
@@ -376,17 +387,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             broken,
             ("base_verified", &["diagnostic: legacy::f"]),
         ),
-        (
-            "lost-read",
-            &reads,
-            library,
-            undecided,
-            (
-                "base_verified",
-                &["unaccounted spelling/pseudo-destructor-qualifier: all that m.cpp reads: \
-                     legacy::unrelated()"],
-            ),
-        ),
+        ("lost-read", &reads, library, undecided, ("base_verified", &[&read])),
         ("lost-plain", &plain, used, changed, ("base_verified", &["finding: legacy::f"])),
     ];
     for (name, main, dep, wanted, then) in programs {
@@ -446,40 +447,49 @@ fn wp584_an_enumerator_by_a_using_declaration_is_published() {
     }
 }
 
+/// `m.cpp`, and what the other file does with it.
+pub(super) const MOVES: &str = "namespace legacy { int moves() { return 7; } }
+int other();
+int main() { return legacy::moves() + other(); }
+";
+pub(super) const USES: &str = "namespace legacy { int moves(); }
+int other() { return legacy::moves() - 7; }
+";
+pub(super) const LAMBDA_ASSERT: &str = "static_assert([] { return 4; }() == 4);\n";
+pub(super) const LAMBDA_ENUM: &str = "enum E : decltype([] { return 4; }()) { e };\n";
+pub(super) const LAMBDA_INSTANTIATION: &str = "template <int N> int f() { return N; }
+template int f<[] { return 4; }()>();
+";
+
 /// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
 /// a `static_assert` at namespace scope, in the underlying type of an
 /// enumeration or in an explicit instantiation, and rejects an edited reader
 /// of one. One such line in a file that names what moves refuses the image,
 /// although that image is right. All that the file reads stays then (WP-636),
-/// which here is all that could move. WP-643 is to let verify
-/// read them, and WP-616 to keep a row that is equal before and after from
-/// rejecting a reader. In an initializer the same lambda is read. WP-623 has
+/// which here is all that could move. The reason is that of WP-794: in the
+/// closed world the comparison decides the row (`closed_world_limits.rs`).
+/// WP-643 is to let verify read them. In an initializer the same lambda is read. WP-623 has
 /// the same lines in a file that no edit reaches.
 #[test]
 fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
-    let main = "namespace legacy { int moves() { return 7; } }\nint other();\n\
-                int main() { return legacy::moves() + other(); }\n";
-    let uses = "namespace legacy { int moves(); }\n\
-                int other() { return legacy::moves() - 7; }\n";
     let programs = [
-        ("lambda-assert", "static_assert([] { return 4; }() == 4);\n", "Indeterminate"),
-        ("lambda-enum", "enum E : decltype([] { return 4; }()) { e };\n", "DerivedIndeterminate"),
-        (
-            "lambda-instantiation",
-            "template <int N> int f() { return N; }\ntemplate int f<[] { return 4; }()>();\n",
-            "DerivedIndeterminate",
-        ),
+        ("lambda-assert", LAMBDA_ASSERT, "Indeterminate"),
+        ("lambda-enum", LAMBDA_ENUM, "DerivedIndeterminate"),
+        ("lambda-instantiation", LAMBDA_INSTANTIATION, "DerivedIndeterminate"),
         ("lambda-variable", "int v = [] { return 4; }();\n", ""),
     ];
     for (name, other, kind) in programs {
-        let b = format!("{other}{uses}");
+        let b = format!("{other}{USES}");
         let extra = [("b.cpp", &*b)];
         if kind.is_empty() {
-            judge(name, main, &extra).published();
+            judge(name, MOVES, &extra).published();
             continue;
         }
-        let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
-        let run = first(name, main, &extra, "", ("base_verified", &stays));
+        let stay = format!(
+            "unsupported local/closure-owner; {NOT_CLOSED}: all that b.cpp reads: legacy::moves()"
+        );
+        let stays = [stay.as_str()];
+        let run = first(name, MOVES, &extra, "", ("base_verified", &stays));
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
         assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");
         let readers = rows(run.why(), "readers");

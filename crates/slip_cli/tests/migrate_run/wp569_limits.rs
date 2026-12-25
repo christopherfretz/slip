@@ -1,11 +1,12 @@
 //! The limits `spec/landed/migrate/WP-569.md` states, and what the site ladders
 //! make of the same programs. Each test pins what the run does today.
+use super::equal_undecided::NOT_CLOSED;
 use super::*;
 
-const DEP: &str = "#pragma once\nnamespace legacy {\n\
+pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
     struct B { static constexpr int k() { return 4; } };\n}\n\
     #define DEPK() B::k()\n";
-const LAMBDA: &str = "[] { return DEPK(); }()";
+pub(super) const LAMBDA: &str = "[] { return DEPK(); }()";
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
 const UNRELATED: &str = "namespace acme { int unrelated() { return 0; } }";
 const ELSEWHERE: &str = "namespace acme { int elsewhere() { return 0; } }";
@@ -13,6 +14,9 @@ const THIRD: &str = "namespace acme { int third() { return 0; } }";
 
 /// What a run gives: the stop reason, the verdict and the changed lines.
 type Given = (String, String, Vec<String>);
+
+/// Why no comparison decides a reader that no edit reaches.
+pub(super) const NOT_REACHED: &str = "it reads no file that the image changes";
 
 fn run(tag: &str, files: &[(&str, &str)], options: &[&str]) -> Given {
     run_and_pins(tag, files, options).0
@@ -69,6 +73,38 @@ fn source(setup: &str, body: &str) -> String {
 
 const OTHER: (&str, &str) = ("b.cpp", "namespace legacy { int elsewhere() { return 0; } }\n");
 
+/// An explicit instantiation whose argument holds the lambda, and a function in
+/// another file.
+pub(super) fn instantiation() -> [(&'static str, String); 2] {
+    let body = format!(
+        "template <int N> int f() {{ return N; }} }}\n// apart\n// apart\n\
+         namespace legacy {{ template int f<{LAMBDA}>();"
+    );
+    [("a.cpp", source("", &body)), (OTHER.0, OTHER.1.to_owned())]
+}
+
+/// `value` in a `static_assert` of a header that two files include, and a file
+/// that does not include it.
+pub(super) fn header_with(value: &str) -> [(&'static str, String); 4] {
+    let own = format!(
+        "#pragma once\n#include \"dep/dep.h\"\n\
+         namespace legacy {{ static_assert({value} == 4); }}\n"
+    );
+    let unit = |name| format!("namespace legacy {{ int {name}() {{ return 0; }} }}\n");
+    let with = |name| format!("#include \"own.h\"\n{}", unit(name));
+    [
+        ("own.h", own),
+        ("a.cpp", with("unrelated")),
+        ("b.cpp", with("elsewhere")),
+        ("c.cpp", unit("third")),
+    ]
+}
+
+/// The files as the runs here take them.
+fn texts<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
+    files.iter().map(|(path, text)| (*path, text.as_str())).collect()
+}
+
 /// Runs [`source`] beside another translation unit.
 fn beside(tag: &str, setup: &str, body: &str, options: &[&str]) -> Given {
     run(tag, &[("a.cpp", &source(setup, body)), OTHER], options)
@@ -79,8 +115,10 @@ fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
 }
 
 /// In the site ladders nothing is published, and the readers verify does not
-/// accept are those of `unaccepted`, each for one finding of the kind `kind` (WP-571).
-fn withheld(tag: &str, files: &[(&str, &str)], kind: &str, unaccepted: &[&str]) {
+/// accept are those of `unaccepted`. Only undecided rows that are equal in both
+/// images speak against each, and `detail` says why no comparison decides them
+/// (WP-794).
+fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]) {
     let (given, summary) = run_and_summary_at("c++20", tag, files, &LADDERS);
     assert_eq!(given, gives("reader_not_accepted", "no image", &[]), "{tag}");
     let listed = get_field(&summary, "not_accepted").unwrap();
@@ -93,9 +131,8 @@ fn withheld(tag: &str, files: &[(&str, &str)], kind: &str, unaccepted: &[&str]) 
         names.push(main.file_name().unwrap().to_str().unwrap());
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{tag}: {reader:?}");
         let reason = get_field(reader, "reason").unwrap();
-        assert_eq!(get_str(reason, "reason"), Some("finding"), "{tag}: {reader:?}");
-        assert_eq!(get_str(reason, "kind"), Some(kind), "{tag}: {reader:?}");
-        assert_eq!(get_u64(reason, "n"), Some(1), "{tag}: {reader:?}");
+        assert_eq!(get_str(reason, "reason"), Some("undecided"), "{tag}: {reader:?}");
+        assert_eq!(get_str(reason, "detail"), Some(detail), "{tag}: {reader:?}");
     }
     assert_eq!(names, unaccepted, "{tag}");
 }
@@ -117,16 +154,11 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
 /// local/closure-owner`, equal before and after), and a ladder run publishes
 /// only what verify accepts for every reader (WP-571). Before that rule it
 /// published a right image with both functions moved, as `not_verified`.
-/// WP-643 is to let verify read the unit; WP-616 is to stop a row that is
-/// equal before and after from withholding a run.
+/// The reason is that of WP-794: in the closed world the comparison decides the
+/// row (`closed_world_limits.rs`). WP-643 is to let verify read the unit.
 #[test]
 fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
-    let body = format!(
-        "template <int N> int f() {{ return N; }} }}\n// apart\n// apart\n\
-         namespace legacy {{ template int f<{LAMBDA}>();"
-    );
-    let files = [("a.cpp", &*source("", &body)), OTHER];
-    withheld("instantiation", &files, "derived_indeterminate", &["a.cpp"]);
+    withheld("instantiation", &texts(&instantiation()), NOT_CLOSED, &["a.cpp"]);
 }
 
 /// A refused name in a header, in the site ladders. The files that include the
@@ -134,23 +166,16 @@ fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
 /// lambda of its `static_assert` nothing is published: verify accepts neither of the files
 /// that include it (`unsupported local/closure-owner`, equal before and after),
 /// though the run edits neither (WP-571). Before that rule the third file's
-/// function moved here too, in a right image. WP-643 and WP-616 are to treat
-/// it, as in the test above.
+/// function moved here too, in a right image. The reason is that of WP-794. It
+/// is the same in the closed world (`closed_world_limits.rs`), as no edit
+/// reaches the two files. WP-643 is to let verify read them.
 #[test]
 fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
     for (tag, value) in [("header-name", "DEPK()"), ("header-lambda", LAMBDA)] {
-        let own = format!(
-            "#pragma once\n#include \"dep/dep.h\"\n\
-             namespace legacy {{ static_assert({value} == 4); }}\n"
-        );
-        let files = [
-            ("own.h", own.as_str()),
-            ("a.cpp", "#include \"own.h\"\nnamespace legacy { int unrelated() { return 0; } }\n"),
-            ("b.cpp", "#include \"own.h\"\nnamespace legacy { int elsewhere() { return 0; } }\n"),
-            ("c.cpp", "namespace legacy { int third() { return 0; } }\n"),
-        ];
+        let files = header_with(value);
+        let files = texts(&files);
         if value == LAMBDA {
-            withheld(tag, &files, "indeterminate", &["a.cpp", "b.cpp"]);
+            withheld(tag, &files, NOT_REACHED, &["a.cpp", "b.cpp"]);
         } else {
             let (stop, _, lines) = run(tag, &files, &LADDERS);
             assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]), "{tag}");

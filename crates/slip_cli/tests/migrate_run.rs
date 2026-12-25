@@ -3490,6 +3490,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/closed_world_limits.rs"]
+mod closed_world_limits;
 #[path = "migrate_run/emitted_ends.rs"]
 mod emitted_ends;
 #[path = "migrate_run/emitted_images.rs"]

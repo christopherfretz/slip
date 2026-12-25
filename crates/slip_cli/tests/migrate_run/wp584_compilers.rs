@@ -22,6 +22,7 @@
 //! (WP-623).
 use super::built::{gcc, with_linker};
 use super::emitted_images::{compiled_by, gccs};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::{run_fixture, run_text, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{causes, first_rejection};
@@ -254,9 +255,7 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             };
             let reason = get_field(reader, "reason").unwrap();
             let reason = ["reason", "detail"].map(|key| get_str(reason, key).unwrap());
-            let open = "the plan is not of a closed world, and another build may use what no \
-                        command here emits";
-            assert_eq!(reason, ["undecided", open], "{at}");
+            assert_eq!(reason, ["undecided", NOT_CLOSED], "{at}");
 
             // The closed world: what the program returns by Clang and by GCC.
             let ends = |root: &Path, text: &Path, by_gcc: i32| {

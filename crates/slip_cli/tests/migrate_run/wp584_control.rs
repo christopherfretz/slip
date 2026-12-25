@@ -1,6 +1,7 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
 use super::built::{gcc, with_linker};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
@@ -385,8 +386,8 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
 
 /// `g` calls an operator through a directive, in the bound of a
 /// variable-length array. The digest does not support that type, so verify
-/// cannot decide `g`.
-fn bound(rounds: u64, name: &str, hidden: &str, mode: &str) -> Run {
+/// cannot decide `g`. The result is `a.h` and `m.cpp`.
+pub(super) fn bound_by_operator(hidden: &str) -> (&'static str, String) {
     let header = "enum U { u0, u1 };
 namespace legacy { namespace sys {
 inline int operator+(U, U) { return 7; }
@@ -401,7 +402,14 @@ int g() {{ using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; 
 int main() {{ return legacy::w::g(); }}
 "
     );
-    let options = [mode, "--from", "legacy::sys", "--to", "legacy::msys"];
+    (header, main)
+}
+
+pub(super) const SYS: [&str; 4] = ["--from", "legacy::sys", "--to", "legacy::msys"];
+
+fn bound(rounds: u64, name: &str, hidden: &str, mode: &str) -> Run {
+    let (header, main) = bound_by_operator(hidden);
+    let options = [&[mode], &SYS[..]].concat();
     let tag = format!("wp584-bound-{name}");
     migrate_within(rounds, &tag, &main, &[("a.h", header)], "", &options, None)
 }
@@ -449,18 +457,24 @@ fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
 /// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair. No
 /// edit is the cause, so all that the reader reads stays, and nothing is left to
-/// publish.
+/// publish. The reason is that of WP-794: in the closed world the comparison
+/// decides `g` (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
     let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", JUDGED[0]);
-    let then = Then {
-        stop: "base_verified",
-        stays: &["unsupported TypeView/VariableArray: all that m.cpp reads: \
-             legacy::sys::f(); legacy::sys::operator+(U, U)"],
-        value: 7,
-    };
+    let stay = format!(
+        "unsupported TypeView/VariableArray; {NOT_CLOSED}: all that m.cpp reads: \
+         legacy::sys::f(); legacy::sys::operator+(U, U)"
+    );
+    let then = Then { stop: "base_verified", stays: &[&stay], value: 7 };
     undecided(&first_answer("c++23", &then, parts, run), "right", SPENT);
-    bound(5, "right-ladders", "", LADDERS[0]).withheld("right-ladders");
+    let ladders = bound(5, "right-ladders", "", LADDERS[0]);
+    ladders.withheld("right-ladders");
+    let refused = get_field(&ladders.summary, "not_accepted").unwrap();
+    let [reader] = rows(refused, "readers") else { panic!("{refused:?}") };
+    let reason = get_field(reader, "reason").unwrap();
+    let reason = ["reason", "detail"].map(|key| get_str(reason, key));
+    assert_eq!(reason, [Some("undecided"), Some(NOT_CLOSED)]);
 }
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
