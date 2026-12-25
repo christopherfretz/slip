@@ -76,7 +76,7 @@ fn options(rules: &RuleTable, rule_use: bool) -> Options<'_> {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
-        symbols: false,
+        symbols: None,
     }
 }
 
@@ -421,7 +421,7 @@ fn uses_and_lists(src: &str, rules: &RuleTable) -> String {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: true,
-                        symbols: false,
+                        symbols: None,
                     },
                 );
                 let deep = out

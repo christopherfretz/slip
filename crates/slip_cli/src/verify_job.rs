@@ -91,6 +91,8 @@ pub struct Params {
     /// (`spec/verify.md` §9.1).
     pub declared_id: Digest,
     pub image: Image,
+    /// Whether the shard gets the front end's symbols (section 57).
+    pub symbols: bool,
     /// The findings a verdict keeps.
     pub limit: usize,
     /// The findings that are named (and, from WP-054, localised).
@@ -248,7 +250,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
-    shard.symbols = Some(crate::symbols::publish(store, &observer.main.path, &symbols)?);
+    if params.symbols {
+        let texts = post.relaxed.iter().filter_map(|a| a.entity).collect();
+        shard.symbols =
+            Some(crate::symbols::publish(store, &observer.main.path, &symbols, &texts)?);
+    }
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
@@ -279,7 +285,7 @@ struct Judged {
     verdict: Verdict,
     made: Vec<slip_digest::Made>,
     fixed: Vec<slip_digest::Fixed>,
-    symbols: Vec<slip_model::migrate::symbols::SymbolRow>,
+    symbols: Vec<slip_digest::symbols::Symbol>,
 }
 
 impl VerifyWalk<'_> {
@@ -977,7 +983,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
-                        symbols: true,
+                        symbols: params.symbols.then_some(rules),
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1160,7 +1166,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
-                        symbols: true,
+                        symbols: params.symbols.then_some(rules),
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1544,7 +1550,7 @@ fn pre_image(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
-        symbols: false,
+        symbols: None,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);

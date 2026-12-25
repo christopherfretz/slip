@@ -233,6 +233,10 @@ pub struct RunArgs {
     pub worker_jobs: u64,
     /// `--worker-stack`, bytes: at least 1.
     pub worker_stack: u64,
+    /// The namespaces of a migration that compares what compilers write: its
+    /// workers keep the front end's symbols (WP-713). No option of a command
+    /// line.
+    pub symbols: Option<(String, String)>,
 }
 
 /// `slip verify` (§8.7).
@@ -597,6 +601,8 @@ pub struct WorkerArgs {
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
     pub migrate_pre: bool,
+    /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
+    pub symbols: Option<(String, String)>,
     /// `--start-up-census`: every map job writes what its unit starts to
     /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
     pub start_up_census: Option<PathBuf>,
@@ -926,6 +932,7 @@ impl Values {
             estimate_per_byte: self.number("--estimate-per-byte", 0)?,
             worker_jobs: self.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
             worker_stack: self.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
+            symbols: None,
         })
     }
 
@@ -1732,6 +1739,11 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
     let summary = values.one("--summary").map(PathBuf::from);
     let relative_to = values.one("--relative-to").map(PathBuf::from);
+    let mut run = values.run()?;
+    // The second judge pairs symbols by the front end's names of them.
+    if site_ladders && let (Some(from), Some(to)) = (from.to_str(), to.to_str()) {
+        run.symbols = Some((from.to_owned(), to.to_owned()));
+    }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1761,7 +1773,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
-        run: values.run()?,
+        run,
     }))
 }
 
@@ -1871,6 +1883,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--closed-world",
             "--closed-world-declared",
             "--start-up-census",
+            "--symbols-from",
+            "--symbols-to",
         ],
         &[
             "--survey-cover-records",
@@ -1885,23 +1899,18 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         ],
         &[],
     )?;
-    let survey_from = match values.one("--survey-from") {
-        Some(v) => {
-            let s = v
-                .to_str()
-                .ok_or_else(|| UsageError("`--survey-from` must be valid UTF-8".to_owned()))?;
-            Some(s.to_owned())
+    let text = |option: &str| {
+        let value = values.one(option).map(|v| v.to_str().map(str::to_owned));
+        match value {
+            Some(None) => usage(format!("`{option}` must be valid UTF-8")),
+            value => Ok(value.flatten()),
         }
-        None => None,
     };
-    let survey_to = match values.one("--survey-to") {
-        Some(v) => {
-            let s = v
-                .to_str()
-                .ok_or_else(|| UsageError("`--survey-to` must be valid UTF-8".to_owned()))?;
-            Some(s.to_owned())
-        }
-        None => None,
+    let (survey_from, survey_to) = (text("--survey-from")?, text("--survey-to")?);
+    let symbols = match (text("--symbols-from")?, text("--symbols-to")?) {
+        (None, None) => None,
+        (Some(from), Some(to)) => Some((from, to)),
+        _ => return usage("`--symbols-from` and `--symbols-to` must be given together"),
     };
     if survey_from.is_some() != survey_to.is_some() {
         return usage("`--survey-from` and `--survey-to` must be given together");
@@ -1955,6 +1964,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judged,
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
+        symbols,
         verify_ladders: values.flag("--verify-ladders"),
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),

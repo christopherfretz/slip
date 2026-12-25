@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use slip_digest::map::with_input;
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
 use slip_kiln::{ParseOptions, parse_observer_with};
-use slip_model::keys::RuleTable;
+use slip_model::keys::{Rule, RuleTable};
 use slip_model::migrate::MigrateRule;
 use slip_model::migrate::symbols::SymbolRole as R;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -29,6 +29,10 @@ fn walk(text: &str, argv: &[&str], rule: Option<(&str, &str)>, symbols: bool) ->
     walk_in(&scratch(), text, argv, rule, symbols)
 }
 
+fn rule_of((from, to): (&str, &str)) -> Rule {
+    MigrateRule::parse(from, to).unwrap().to_key_rule()
+}
+
 fn walk_in(
     dir: &std::path::Path,
     text: &str,
@@ -36,6 +40,8 @@ fn walk_in(
     rule: Option<(&str, &str)>,
     symbols: bool,
 ) -> Output {
+    // The rules that lead to the image, or the image's own back.
+    let touch = RuleTable::new(vec![rule_of(rule.unwrap_or(("legacy", "acme")))]).unwrap();
     let in_c = argv[0] == "clang";
     let file = if in_c { "m.c" } else { "m.cpp" };
     std::fs::write(dir.join(file), text).unwrap();
@@ -51,7 +57,7 @@ fn walk_in(
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
-    let rules = rule.map(|(from, to)| MigrateRule::parse(from, to).unwrap().to_key_rule());
+    let rules = rule.map(rule_of);
     let rules = RuleTable::new(rules.into_iter().collect()).unwrap();
     let options = Options {
         rules: &rules,
@@ -64,7 +70,7 @@ fn walk_in(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
-        symbols,
+        symbols: symbols.then_some(&touch),
         tokens: &[],
     };
     let parse = ParseOptions::default();
@@ -78,7 +84,8 @@ fn walk_in(
 
 fn named(output: &Output) -> Vec<(R, String)> {
     let name = |s: &[u8]| String::from_utf8(s.to_vec()).unwrap();
-    let mut rows: Vec<_> = output.symbols.iter().map(|r| (r.role, name(&r.symbol))).collect();
+    let mut rows: Vec<_> =
+        output.symbols.iter().map(|s| (s.row.role, name(&s.row.symbol))).collect();
     rows.sort();
     rows
 }
@@ -97,7 +104,7 @@ fn rows(text: &str, want: &[(R, &str)]) -> Output {
         for standard in STANDARDS {
             let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
             assert_eq!(named(&out), want, "{compiler} {standard}");
-            assert_eq!(counter(&out, "rows"), want.len() as u64);
+            assert_eq!(counter(&out, "rows") + counter(&out, "untouched"), want.len() as u64);
             assert_eq!((counter(&out, "panicked"), counter(&out, "unnamed")), (0, 0));
             last = Some(out);
         }
@@ -257,14 +264,15 @@ fn the_rows_of_an_image_join_those_of_its_source() {
         let argv = ["g++", &format!("-std={standard}")];
         let pre = walk(CLASSES, &argv, None, true);
         let post = walk(&image, &argv, Some(("acme", "legacy")), true);
-        let joins = |o: &Output| o.symbols.iter().map(|r| (r.key, r.role)).collect::<Vec<_>>();
+        let joins =
+            |o: &Output| o.symbols.iter().map(|s| (s.row.key, s.row.role)).collect::<Vec<_>>();
         assert_eq!(joins(&pre), joins(&post));
         let same: Vec<_> = pre
             .symbols
             .iter()
             .zip(&post.symbols)
-            .filter(|(a, b)| a.symbol == b.symbol)
-            .map(|(a, _)| std::str::from_utf8(&a.symbol).unwrap())
+            .filter(|(a, b)| a.row.symbol == b.row.symbol)
+            .map(|(a, _)| std::str::from_utf8(&a.row.symbol).unwrap())
             .collect();
         // The deleting destructors use the runtime's `operator delete`.
         assert_eq!(same, ["_Z3usei", "_ZdlPvm"]);
@@ -296,4 +304,104 @@ fn a_unit_in_c_has_plain_names() {
     let out = walk(text, &["clang", "-std=c17"], None, true);
     let want = [(R::Declaration, "f"), (R::Declaration, "own")];
     assert_eq!(named(&out), want.map(|(r, n)| (r, n.to_owned())));
+}
+
+/// The names that the unit needs in any case, of `text` and of the image in
+/// which `legacy` is `acme`: they join, and are the names that differ, the
+/// given ones and those in `more`, which are the same.
+fn touched(text: &str, want: &[(&str, &str)], more: &[&str]) {
+    let image = text.replace("legacy", "acme");
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let argv = [compiler, &format!("-std={standard}")];
+            let pre = walk(text, &argv, None, true);
+            let post = walk(&image, &argv, Some(("acme", "legacy")), true);
+            let mut got = Vec::new();
+            for (a, b) in pre.symbols.iter().zip(&post.symbols) {
+                assert_eq!((a.row.key, a.row.role), (b.row.key, b.row.role));
+                assert_eq!(a.always, b.always);
+                // No name that differs is without its row.
+                assert!(a.always || a.row.symbol == b.row.symbol, "{a:?}");
+                if a.always && a.row.role == R::Declaration {
+                    let name = |s: &[u8]| String::from_utf8(s.to_vec()).unwrap();
+                    got.push((name(&a.row.symbol), name(&b.row.symbol)));
+                }
+            }
+            assert_eq!(pre.symbols.len(), post.symbols.len());
+            got.sort();
+            let mut want: Vec<_> = want.iter().copied().collect();
+            want.extend(more.iter().map(|n| (*n, *n)));
+            want.sort_unstable();
+            let got: Vec<_> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            assert_eq!(got, want, "{compiler} {standard}");
+        }
+    }
+}
+
+#[test]
+fn a_name_needs_its_row_for_whatever_it_is_made_of() {
+    let text = "\
+namespace legacy { struct S { int v; }; inline namespace v1 { struct I {}; } enum E { e }; }
+namespace other {
+void parameter(legacy::S) {}
+void alias(const legacy::S *const *) {}
+void member(int legacy::S::*) {}
+void nested(void (*)(legacy::I)) {}
+template <class T> struct T1 { void m() {} };
+void argument(T1<T1<legacy::S>>) {}
+template <class T> legacy::S result(T) { return {}; }
+template <legacy::E> void value() {}
+void untouched(int) {}
+int variable;
+legacy::S typed;
+}
+void use() {
+    other::T1<legacy::S>().m();
+    other::T1<int>().m();
+    other::result(1);
+    other::value<legacy::e>();
+}
+";
+    let want = [
+        ("_ZN5other9parameterEN6legacy1SE", "_ZN5other9parameterEN4acme1SE"),
+        ("_ZN5other5aliasEPKPKN6legacy1SE", "_ZN5other5aliasEPKPKN4acme1SE"),
+        ("_ZN5other6memberEMN6legacy1SEi", "_ZN5other6memberEMN4acme1SEi"),
+        ("_ZN5other6nestedEPFvN6legacy2v11IEE", "_ZN5other6nestedEPFvN4acme2v11IEE"),
+        (
+            "_ZN5other8argumentENS_2T1INS0_IN6legacy1SEEEEE",
+            "_ZN5other8argumentENS_2T1INS0_IN4acme1SEEEEE",
+        ),
+        ("_ZN5other6resultIiEEN6legacy1SET_", "_ZN5other6resultIiEEN4acme1SET_"),
+        ("_ZN5other5valueILN6legacy1EE0EEEvv", "_ZN5other5valueILN4acme1EE0EEEvv"),
+        ("_ZN5other2T1INS0_IN6legacy1SEEEE1mEv", "_ZN5other2T1INS0_IN4acme1SEEEE1mEv"),
+        ("_ZN5other2T1IN6legacy1SEE1mEv", "_ZN5other2T1IN4acme1SEE1mEv"),
+    ];
+    // The result type of a variable is searched for tags of the ABI, which
+    // its name would have.
+    touched(text, &want, &["_ZN5other5typedE"]);
+}
+
+/// The assembler name of what no rule touches can be a mover's new name.
+#[test]
+fn a_given_name_has_its_row_in_any_case() {
+    let text = "\
+namespace legacy { int f(int) { return 1; } }
+namespace other { int g(int) __asm__(\"_ZN4acme1fEi\"); int h(int) { return 2; } }
+int use() { return other::g(1) + other::h(1) + legacy::f(1); }
+";
+    touched(text, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")], &["_ZN4acme1fEi"]);
+}
+
+/// A dependency that already has the destination: its names can be the ones
+/// that movers get, so the image has their rows.
+#[test]
+fn the_image_has_the_names_that_the_destination_holds() {
+    let text = "namespace acme { int g(int) { return 1; } } int h(int) { return acme::g(1); }";
+    for standard in STANDARDS {
+        let out = walk(text, &["g++", &format!("-std={standard}")], Some(("acme", "legacy")), true);
+        let always: Vec<_> = out.symbols.iter().filter(|s| s.always).collect();
+        assert_eq!(always.len(), 1, "{always:?}");
+        assert_eq!(always[0].row.symbol, b"_ZN4acme1gEi");
+        assert_eq!((counter(&out, "rows"), counter(&out, "untouched")), (1, 1));
+    }
 }

@@ -55,6 +55,7 @@ fn default_run() -> RunArgs {
         estimate_per_byte: None,
         worker_jobs: DEFAULT_WORKER_JOBS,
         worker_stack: DEFAULT_WORKER_STACK,
+        symbols: None,
     }
 }
 
@@ -155,6 +156,7 @@ fn s8_option_spellings() {
             estimate_per_byte: Some(32),
             worker_jobs: 2,
             worker_stack: 64 << 20,
+            symbols: None,
         },
     };
     assert_eq!(separate, expected);
@@ -223,6 +225,7 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
             start_up_census: None,
         }))
     );
@@ -248,6 +251,7 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
             start_up_census: None,
         }))
     );
@@ -277,6 +281,7 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
             start_up_census: None,
         }))
     );
@@ -302,6 +307,7 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
             start_up_census: None,
         }))
     );
@@ -674,6 +680,7 @@ fn s8_7_verify_options() {
                 estimate_per_byte: Some(32),
                 worker_jobs: 2,
                 worker_stack: 64 << 20,
+                symbols: None,
             },
         }
     );

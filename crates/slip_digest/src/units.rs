@@ -2544,7 +2544,7 @@ mod tests {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let (o, work) = crate::digest_counted(&input, &options);
                 let names: std::collections::BTreeMap<Digest, String> =
@@ -2684,7 +2684,7 @@ mod tests {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
-                                symbols: false,
+                                symbols: None,
                             };
                             crate::digest(&input, &options)
                         })
@@ -3187,7 +3187,7 @@ CB<lib::X> cb;
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
-                                symbols: false,
+                                symbols: None,
                             };
                             crate::digest(&input, &options)
                         })
@@ -3591,7 +3591,7 @@ CB<lib::X> cb;
                                         reach_net: false,
                                         tokens: &[],
                                         owned_lists: false,
-                                        symbols: false,
+                                        symbols: None,
                                     };
                                     crate::digest(&input, &options)
                                 })

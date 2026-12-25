@@ -2,18 +2,38 @@
 //! §8, WP-713): the source's from a map job without a request, the image's
 //! from a verify job.
 
+use std::collections::BTreeSet;
+
+use slip_digest::symbols::Symbol;
 use slip_exec::store::Store;
 use slip_model::migrate::FactBlob;
 use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
 use slip_model::{Digest, Shard};
 
-/// Publishes the rows of the unit whose main file is `main`.
-pub(crate) fn publish(store: &Store, main: &[u8], rows: &[SymbolRow]) -> Result<Digest, String> {
-    let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(rows)]);
+/// Publishes the rows of the unit whose main file is `main`: those that it
+/// needs in any case, and those of the entities `more`. All of them would be
+/// about a hundred times as much. Whoever misses one knows nothing of the
+/// entity's name, and refuses what rests on it.
+pub(crate) fn publish(
+    store: &Store,
+    main: &[u8],
+    symbols: &[Symbol],
+    more: &BTreeSet<Digest>,
+) -> Result<Digest, String> {
+    let rows: Vec<SymbolRow> = symbols
+        .iter()
+        .filter(|s| s.always || more.contains(&s.row.key))
+        .map(|s| s.row.clone())
+        .collect();
+    let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows)]);
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
 }
 
-/// The rows of one unit's source and image, by the keys of the source.
+/// The rows of one unit's source and image, by the keys of the source: of
+/// what a rule touches, of what has an assembler name, and of the entities in
+/// which verify accepted another text. Which these are is known only after
+/// the walk of the image, so the verify job alone writes them; one that no
+/// rule touches has the same name in the source, and [`sides`] adds it there.
 #[derive(Debug)]
 pub(crate) struct Sides {
     pub source: Vec<SymbolRow>,
@@ -41,9 +61,14 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
-    let (Some(source), Some(image)) = (read(store, source)?, read(store, image)?) else {
+    let texts: BTreeSet<Digest> = image.relaxed.iter().flatten().filter_map(|a| a.entity).collect();
+    let (Some(mut source), Some(image)) = (read(store, source)?, read(store, image)?) else {
         return Ok(None);
     };
+    let known: BTreeSet<Digest> = source.iter().map(|row| row.key).collect();
+    let same = |row: &&SymbolRow| texts.contains(&row.key) && !known.contains(&row.key);
+    source.extend(image.iter().filter(same).cloned());
+    source.sort_unstable();
     Ok(Some(Sides { source, image }))
 }
 
