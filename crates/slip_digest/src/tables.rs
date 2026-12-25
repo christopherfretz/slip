@@ -5991,6 +5991,7 @@ pub(crate) mod ast {
         ("tu", Decision::Out),
         ("modules", Decision::Out),
         ("odr_uses", Decision::Out),
+        ("lexical_lists", Decision::Out),
         ("contract_semantic", Decision::Out),
         ("lang_c", Decision::Out),
         ("freestanding", Decision::Out),
@@ -6523,6 +6524,41 @@ pub(crate) mod odr_uses {
     ];
 }
 
+/// `kiln_ast::lexical_lists::LexicalLists`.
+pub(crate) mod lexical_lists {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("owners", Decision::Out),
+        ("members", Decision::Out),
+        ("stmt_tags", Decision::Out),
+        ("restored", Decision::Out),
+        ("reopened", Decision::Out),
+        ("text", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::lexical_lists::PlacedMember`.
+pub(crate) mod placed_member {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("owner", Decision::Out),
+        ("tag", Decision::Out),
+        ("after", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::lexical_lists::Restored`.
+pub(crate) mod restored {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("decls", Decision::Out),
+        ("stmts", Decision::Out),
+    ];
+}
+
 // Obligation 3: the schema hash of every pinned type, per instantiation.
 macro_rules! pin {
     ($t:ty, $h:expr) => {
@@ -6814,7 +6850,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xcbed_9d49_dc76_28e2);
+pin!(kiln::ast::ast::Ast, 0x89aa_ab44_268d_1be6);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
@@ -6852,3 +6888,6 @@ pin!(kiln::ast::odr_uses::OdrWitness, 0x0148_06a4_62c4_e626);
 // `kiln_ast::odr_uses::PatternRec` (schema): in `tests/tables/pins.txt`.
 // `kiln_ast::odr_uses::DmiMark` (schema): in `tests/tables/pins.txt`.
 pin!(kiln::ast::odr_uses::OdrUses, 0xd031_b1d2_d74a_3069);
+pin!(kiln::ast::lexical_lists::LexicalLists, 0x9a2a_e328_cfc9_8fad);
+// `kiln_ast::lexical_lists::PlacedMember` (schema): in `tests/tables/pins.txt`.
+// `kiln_ast::lexical_lists::Restored` (schema): in `tests/tables/pins.txt`.

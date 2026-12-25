@@ -6953,6 +6953,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11): restates where a class is written that an elaborated type specifier first declares; `members` of the namespace, which is read, still has the class |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7410,6 +7411,103 @@ recording options and PCH coverage, so the digest excludes this evidence.
 | `implicit_sites` | bookkeeping | out | - | witnesses of implicit uses |
 | `marks` | bookkeeping | out | - | recording count |
 | `derived` | bookkeeping | out | - | recomputed witness cache |
+
+### 10.11 The lexical lists
+
+A class first declared by an elaborated type specifier inside another
+declaration (`struct Q *p;`) is a member of the nearest namespace or block.
+`LexicalLists` (Kiln WP-5596) restates where it is written: the class body,
+namespace part or statement around it.
+
+In C++, leaving it out loses nothing that was read before. The lists the
+digest walks (`Ast::members`, `DeclArena::lexical_ctx`,
+`StmtArena::decl_stmt_decls`) are unchanged there: such a class at namespace
+scope is still a member of its namespace, and its unit is written from there.
+One in a block is in none of those lists, so its function stays indeterminate,
+as before (`indeterminate/_/local-class-by-elaborated-type`).
+
+**In C one detail is lost.** Since WP-5596 a tag that an attribute after a
+structure's `}` declares first is a member of the scope around the structure,
+not of the structure. The digest of such a structure, or of the function around
+it, is therefore another one than before the pin move. An unnamed structure or
+union in a block is not read from its new place, so the digest misses it:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int k; })))) d = {1}; return d.x; }
+```
+
+Two answers are lost. `int k` changed to `unsigned k` was `changed` and is
+`verified` now, and so is the width of a bit-field there. An enumerator inside
+that structure made the function `indeterminate`, so every image was refused;
+where nothing uses the enumerator, the function is not indeterminate now:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
+```
+
+`K = 1` changed to `K = 2` is `verified` (the program returns 1 with both). With
+a use of `K` every such image is still refused. Where the use is a value
+(`return K;`), the function is indeterminate as before. Where it is in a type
+(`char a[K];`), the function is compared and `changed`, and its operands unit,
+`main()::<operands>`, is indeterminate. WP-652 is to read the tag from its new
+place.
+
+No such change that alters a program's value was found. That is a search, not a
+proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
+gcc 13:
+
+- of an unnamed structure or union in the attribute, in a block: a member's
+  type (also with `typeof` in the function, behind a typedef, and where the
+  attribute measures a pointer to it), its name, the size, a bit-field's width,
+  an enumerator or a named tag inside it; a member's type where a later unnamed
+  structure has the same change;
+- what the attribute computes from it: `offsetof`, `_Generic` over a member,
+  the sign of a member's type;
+- of a named structure there: a member's type and the order of two members,
+  with a use of the tag after it; the same in a cast and in a parameter;
+- of an enumerator there, with a use after it: of an unnamed and of a named
+  enumeration; behind a typedef; in a cast, in `sizeof`, in the head of a
+  `for` (clang only) and in a parameter; in the attribute of a union in an
+  inner block and of an enumeration;
+- in a structure inside a local structure: a member's type and an enumerator;
+- at file scope: a member's type of a named and of an unnamed structure, an
+  enumerator, and a tag that a function's parameter names.
+
+A store is not read across this change, although the digest scheme keeps its
+number: a plan and a map run hold Kiln's revision (`Plan.tool_kiln`), and
+`slip` refuses those of another one.
+
+### `kiln_ast::lexical_lists::LexicalLists`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owners` | location | out | - | the scope each such class is written in |
+| `members` | location | out | - | those a class body or a namespace part holds |
+| `stmt_tags` | location | out | - | those a statement holds |
+| `restored` | bookkeeping | out | - | the declarations and statements module images restored |
+| `reopened` | bookkeeping | out | - | the restored classes whose body the unit's own text has |
+| `text` | bookkeeping | out | - | the result of Kiln's own check of the lists; a snapshot leaves it out |
+
+### `kiln_ast::lexical_lists::PlacedMember`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owner` | location | out | - | the scope that lists the class |
+| `tag` | location | out | - | the class |
+| `after` | location | out | - | the member of `owner` before it |
+
+### `kiln_ast::lexical_lists::Restored`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `decls` | bookkeeping | out | - | a range of declaration ids |
+| `stmts` | bookkeeping | out | - | a range of statement ids |
 
 ## 11. Demand-driven fields
 

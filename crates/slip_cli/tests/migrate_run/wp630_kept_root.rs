@@ -211,11 +211,11 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 }
 
 /// The printer calls a function with a deduced return type, so the attempt that vanishes
-/// does not account for all that it looked up. The engine rejects the program for that
-/// open account in `kit.h`. With the ladders the end is `base_verified`, because the gate
-/// rejects the reader for a definite finding and freezes it, so the base stands. The
-/// directives and `sys::host` beside it are not the cause: without them it ends the same
-/// way.
+/// does not account for all that it looked up. The engine publishes nothing for that
+/// open account in `kit.h`: every mover stays. With the ladders the end is
+/// `base_verified` too, because the gate rejects the reader for a definite finding and
+/// freezes it, so the base stands. The directives and `sys::host` beside it are not the
+/// cause: without them it ends the same way.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
     let gcc = both_gcc();
@@ -287,7 +287,8 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         let reasons = rejected(&tag, &summary, &patch);
         assert!(reasons.iter().all(|row| *row == ("finding", "")), "{tag}: {reasons:?}");
         let control = wp463_ladders::report(&summary).get("judged_control").unwrap();
-        let readers = wp463_ladders::rows(control.get("unpublished").unwrap(), "readers");
+        let first = &wp463_ladders::rows(control, "stays")[0];
+        let readers = wp463_ladders::rows(first.get("unpublished").unwrap(), "readers");
         let open = wp463_ladders::rows(&readers[0], "rows").iter().any(|row| {
             let evidence = get_field(row, "evidence").unwrap();
             get_str(evidence, "kind") == Some("DerivedIndeterminate")
