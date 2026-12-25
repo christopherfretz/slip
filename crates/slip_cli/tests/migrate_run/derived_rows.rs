@@ -737,20 +737,39 @@ fn a_candidate_met_in_one_image_only_rejects() {
     });
 }
 
-/// Verify does not accept a failed attempt whose holder has no unit of its
-/// own, a lambda or a member function of a local class. The `right_` programs
-/// are refused for it, a known defect; their `wrong_` twins must stay so.
+/// A failed attempt in a lambda or in a member function of a local class,
+/// which have no unit of their own, is judged with the function that writes
+/// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
-fn an_attempt_whose_holder_has_no_unit_rejects() {
+fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
-        if p.name.starts_with("plain_") {
-            moved(p)
-        } else if p.name.starts_with("right_") {
-            lost(p)
-        } else {
-            kept(p)
-        }
+        if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
+}
+
+/// The same wherever a call can be written, in all three modes at `standard`.
+fn places(standard: &str) {
+    let mut programs = programs(include_str!("derived_rows/local_places.txt"));
+    let of_it = |p: &Program<'_>| p.name.ends_with(standard) || p.name.starts_with("control_");
+    programs.retain(of_it);
+    check_with(&format!("places-{standard}"), &programs, &programs, |p| {
+        if p.name.starts_with("right_") { moved(p) } else { lost(p) }
+    });
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_17() {
+    places("17");
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_20() {
+    places("20");
+}
+
+#[test]
+fn a_failed_attempt_is_judged_where_it_is_written_23() {
+    places("23");
 }
 
 /// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).
