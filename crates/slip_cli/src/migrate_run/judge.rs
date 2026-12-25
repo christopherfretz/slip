@@ -1077,7 +1077,6 @@ pub(super) mod tests {
             refuted: 0,
             unobserved: 0,
             blinded: 0,
-            base_readers: BTreeMap::new(),
             unattributed: BTreeSet::new(),
         };
         assert!(pass.accepted(driver.rechecked(&report, &tracks)));
