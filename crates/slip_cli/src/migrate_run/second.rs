@@ -21,7 +21,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
+use super::super::emitted::{Again, Answer, Changed, Entity, Judge, Moved, Reader, Same};
 use super::MigrateRunArgs;
 use super::judge::Basis;
 use super::publication::Verdict;
@@ -268,6 +268,22 @@ impl Second {
             entities,
             released,
         }
+    }
+
+    /// What the names of stack slots took in the run (WP-713 §3), for the
+    /// summary and, if anything, as a line of the output.
+    pub fn again(&self) -> (Value, Option<String>) {
+        let Again { commands, compiles, cpu } = self.judge.again();
+        let n = commands.len();
+        let line = format!(
+            "compiled again for the names of stack slots: {n} command(s), {compiles} compile(s), {cpu:.2} s of processor time"
+        );
+        let fields = vec![
+            ("commands", json_u64(n as u64)),
+            ("compiles", json_u64(compiles)),
+            ("cpu_seconds", Value::Float(cpu)),
+        ];
+        (json_obj(fields), (n > 0).then_some(line))
     }
 
     /// Asks about the readers of an image that moves the units `movers`,

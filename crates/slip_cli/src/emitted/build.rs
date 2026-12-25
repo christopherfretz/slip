@@ -103,6 +103,8 @@ pub(super) struct Side {
     /// digests of what it read.
     pub read: BTreeMap<PathBuf, Digest>,
     pub seconds: f64,
+    /// The processor time in seconds, if it was compiled with `-time`.
+    pub cpu: f64,
     /// The largest resident size seen, in bytes; 0 for one of the cache.
     pub peak: u64,
 }
@@ -285,6 +287,7 @@ impl Builder {
             text: String::from_utf8(asm).map_err(|_| "the text is not UTF-8".to_owned())?,
             read,
             seconds: exit.elapsed.as_secs_f64(),
+            cpu: processor_time(&fs::read_to_string(errors).unwrap_or_default()),
             peak: exit.peak.hwm.max(exit.peak.rss),
         })
     }
@@ -311,6 +314,15 @@ impl Builder {
             total -= freed;
         }
     }
+}
+
+/// The sum of what a driver writes with `-time`: a line `# cc1plus 1.12 0.03`
+/// for each program it ran, with the seconds of the program and the system.
+fn processor_time(said: &str) -> f64 {
+    let lines = said.lines().filter(|line| line.starts_with("# "));
+    let seconds = lines.flat_map(|line| line.rsplit(' ').take(2));
+    let seconds = seconds.filter_map(|word| word.parse::<f64>().ok());
+    seconds.filter(|s| s.is_finite()).fold(0.0, |all, s| all + s)
 }
 
 fn words(path: &Path) -> Vec<u8> {
@@ -391,7 +403,7 @@ fn read_entry(path: &Path, key: &Digest) -> Option<Side> {
         let path = PathBuf::from(OsString::from_vec(d.bytes().ok()?.to_vec()));
         read.insert(path, d.digest().ok()?);
     }
-    Some(Side { text, read, seconds: 0.0, peak: 0 })
+    Some(Side { text, read, seconds: 0.0, cpu: 0.0, peak: 0 })
 }
 
 /// The files of a rule a compiler wrote for `make`.

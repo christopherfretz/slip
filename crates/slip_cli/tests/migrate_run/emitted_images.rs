@@ -294,12 +294,11 @@ fn depends_on_the_name(compiler: &Compiler, standard: &str, main: &str) -> bool 
     text("legacy") != text("acme")
 }
 
-/// §3, a limit: with `-fPIC` g++ orders the stack slots in which it keeps the
-/// addresses of `v0` to `v8` by their names. The image is right, and refused.
-/// The difference names no unit, so the judged control keeps all of the file
-/// back; the option publishes it.
+/// §3: with `-fPIC` g++ orders the stack slots in which it keeps the addresses
+/// of `v0` to `v8` by their names. The slots are compared by their use, so the
+/// image is published. They are not read on another machine than x86-64.
 #[test]
-fn wp713_known_loss_stack_slots_in_the_order_of_names() {
+fn wp713_stack_slots_in_the_order_of_names_are_the_same() {
     let main = "namespace legacy { int v0 = 7, v1, v2, v3, v4, v5, v6, v7, v8; }
 int sum = 0;
 __attribute__((noipa)) void use(int *at) { sum += *at; }
@@ -324,25 +323,16 @@ int main() { f(); return sum; }
             }
             for mode in LADDERS {
                 let ran = program.run_with(&compiler, standard, mode, &flags);
-                ran.refused_holding(mode, "verified", 9);
-                let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
-                let why = get_str(reader, "reason").unwrap();
-                assert!(why.contains("(%rsp)"), "{}: {why}", ran.at);
-            }
-            let root = test_root(&format!("wp713-slots-released-{}-{standard}", compiler.name));
-            let file = root.join("src/m.cpp");
-            let release = format!("--publish-unconfirmed={}", file.display());
-            let options = ["--judged-control", &release];
-            let (code, said) = run_text(&root, "20", main, "", &[], (&options, standard), |db| {
-                compiled_by(db, compiler.path.to_str().unwrap());
-                let raw = fs::read_to_string(db).unwrap();
-                fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-fPIC\", \"-c\"")).unwrap();
-            });
-            assert_eq!(code, 5, "{said}");
-            for file in [file, published(&root)] {
-                let mut build = (compiler.build)();
-                build.args(flags);
-                assert_eq!(code_at(standard, &root, build, &file), Some(7), "{said}");
+                if cfg!(not(target_arch = "x86_64")) {
+                    ran.refused_holding(mode, "verified", 9);
+                    continue;
+                }
+                ran.published(&compiler, standard, [7, 7]);
+                let again = ran.summary.get("emitted_again").unwrap();
+                assert_eq!(get_u64(again, "commands"), Some(1), "{}", ran.at);
+                assert!(ran.said.contains("names of stack slots: 1 command(s)"), "{}", ran.at);
+                let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+                assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
             }
         }
     }

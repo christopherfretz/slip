@@ -2192,6 +2192,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         published.map_or_else(Vec::new, |image| images.not_confirmed(image, &selected));
     let exceptions = [&*not_confirmed, &*not_compiled].concat();
     let (emitted_readers, compared) = images.readers(judged);
+    let (emitted_again, again) =
+        judge_driver.second.as_ref().map_or((Value::Null, None), second::Second::again);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2403,6 +2405,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let emitted = judged.map_or(Value::Null, |id| judge_driver.images.json(id, &selected));
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
+            fields.push(("emitted_again".into(), emitted_again));
             fields.push(("unconfirmed".into(), unconfirmed));
             for (name, lines) in
                 [("not_confirmed", &not_confirmed), ("not_compiled", &not_compiled)]
@@ -2460,7 +2463,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
-    for line in compared.iter().chain(&doubts).chain(&exceptions) {
+    for line in compared.iter().chain(&again).chain(&doubts).chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {

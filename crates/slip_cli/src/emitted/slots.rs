@@ -17,8 +17,15 @@ const OPEN: char = '\u{3}';
 const CLOSE: char = '\u{4}';
 /// The name g++ gives a slot.
 const SPILLED: &str = "%sfp";
+/// The major versions of g++ that are known to write it so. Tests hold them to
+/// it, and of any other a slot is not read.
+const KNOWN: [&str; 2] = ["13", "14"];
 /// What an access may reach whose width is not known.
 const WIDEST: i64 = 64;
+
+pub(super) fn is_known(major: &str) -> bool {
+    KNOWN.contains(&major)
+}
 
 /// The lines of `plain`, each with the names that `verbose` gives its
 /// operands; `None` if the two texts are not the same but for comments.

@@ -152,6 +152,16 @@ pub(crate) struct Judge {
     /// The memory all compiles together may use, 0 for no limit.
     budget: u64,
     filter: PathBuf,
+    again: Mutex<Again>,
+}
+
+/// What was compiled again for the names of slots (§3), in the whole run.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Again {
+    pub commands: BTreeSet<Digest>,
+    pub compiles: u64,
+    /// The processor time in seconds; of a compile that fails it is unknown.
+    pub cpu: f64,
 }
 
 /// The program that reads mangled names.
@@ -279,7 +289,12 @@ impl Judge {
         }
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
-        Ok(Self { dir, builder, compilers, pool, budget, filter, lists: Mutex::default() })
+        let (lists, again) = (Mutex::default(), Mutex::default());
+        Ok(Self { dir, builder, compilers, pool, budget, filter, lists, again })
+    }
+
+    pub fn again(&self) -> Again {
+        self.again.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The files that the compiler of `observer` reads of the source; `None`
@@ -431,8 +446,17 @@ impl Judge {
         let moved = moved(observer, &more)?;
         let filter = |names: &[&str]| demangle(&self.filter, names);
         let verbose = |of_image: bool| {
+            if !slots::is_known(compiler.major()?) {
+                return None;
+            }
             let image = of_image.then_some(image);
-            Some(self.builder.side(command, compiler, image, &["-fverbose-asm"]).ok()?.text)
+            let side = self.builder.side(command, compiler, image, &["-fverbose-asm", "-time"]);
+            let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+            again.commands.insert(observer.id);
+            // One of the cache took no time.
+            again.compiles += u64::from(side.as_ref().map_or(true, |side| side.seconds > 0.0));
+            again.cpu += side.as_ref().map_or(0.0, |side| side.cpu);
+            Some(side.ok()?.text)
         };
         let found = slots::compare(&source.text, &after.text, &moved, filter, verbose)?;
         let same = Same {
