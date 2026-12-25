@@ -11,8 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::names::word;
 
 /// Directives that say something about a symbol: compared as a multiset.
-const ATTRIBUTES: [&str; 11] = [
+const ATTRIBUTES: [&str; 12] = [
     ".globl",
+    // g++ writes it so on AArch64.
+    ".global",
     ".weak",
     ".local",
     ".hidden",

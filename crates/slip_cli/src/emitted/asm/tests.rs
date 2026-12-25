@@ -41,9 +41,14 @@ fn wp713_an_unknown_directive_is_a_difference() {
 fn wp713_a_function_keeps_its_alignment() {
     let plain = function("\tnop");
     assert!(same(&plain, &function("\tnop\n\t.p2align\t4,,10")));
-    let aligned = |n: u8| plain.replace("\t.globl", &format!("\t.p2align\t{n}\n\t.globl"));
-    assert!(same(&aligned(4), &aligned(4)));
-    assert!(!same(&aligned(4), &aligned(5)));
+    // clang writes `.globl` on both machines and g++ on x86-64. g++ writes
+    // `.global` on AArch64.
+    for shown in [".globl", ".global"] {
+        let align = |n: u8| format!("\t.p2align\t{n}\n\t{shown}");
+        let aligned = |n: u8| plain.replace("\t.globl", &align(n));
+        assert!(same(&aligned(4), &aligned(4)));
+        assert!(!same(&aligned(4), &aligned(5)));
+    }
 }
 
 /// A label of the compiler is what it stands for, and one that nothing

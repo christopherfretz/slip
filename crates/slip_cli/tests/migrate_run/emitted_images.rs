@@ -573,8 +573,10 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
                 ran.refused(mode, "verified");
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let why = get_str(reader, "reason").unwrap();
-                let call = "`call which(acme::v1::S*)` became `call which(void*)`";
-                assert!(why.contains(call), "{}: {why}", ran.at);
+                // The instruction before the name is another on each machine.
+                for call in [" which(acme::v1::S*)` became `", " which(void*)`"] {
+                    assert!(why.contains(call), "{}: {why}", ran.at);
+                }
             }
             // KNOWN WRONG: a run without ladders has no comparison.
             program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);

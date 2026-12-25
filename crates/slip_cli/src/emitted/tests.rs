@@ -166,7 +166,10 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
     let items: Vec<Vec<&str>> =
         table.split("\n\n").map(|item| item.trim_end().lines().collect()).collect();
     assert_eq!(items.len(), 71);
-    let target = if cfg!(target_arch = "x86_64") { "popcnt" } else { "+crc" };
+    // The table has the instructions of x86-64. On ARM `#` begins a comment at
+    // the start of a line only.
+    let on_arm = [("popcnt", "+crc"), ("ud2", "yield"), ("jmp", "b"), (" # 1", " // 1")];
+    let machine: &[_] = if cfg!(target_arch = "x86_64") { &[] } else { &on_arm };
     let map = functions(&[], &[]);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let wrong = std::sync::Mutex::new(Vec::new());
@@ -178,9 +181,9 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(item) = items.get(i) else { break };
                     let [name, before, after] = item[..] else { panic!("{item:?}") };
-                    let target = format!("__attribute__((target(\"{target}\")))");
                     let whole = |text: &str| {
-                        let text = text.replace("TARGET", &target);
+                        let text = text.replace("TARGET", "__attribute__((target(\"popcnt\")))");
+                        let text = machine.iter().fold(text, |t, (old, new)| t.replace(old, new));
                         format!("namespace N {{ {text} }}\nint main() {{ return 0; }}\n")
                     };
                     let (before, after) = (whole(before), whole(after));
@@ -220,8 +223,9 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
     });
     let wrong = wrong.into_inner().unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    let same = same.into_inner();
-    assert!(same <= 30, "{same} of 284 say nothing");
+    // Of 71 items with two compilers at two levels each.
+    let nothing = if machine.is_empty() { 5 } else { 7 };
+    assert_eq!(same.into_inner(), nothing, "of 284 say nothing");
 }
 
 /// What a program computes from the text of a name beyond its length is
