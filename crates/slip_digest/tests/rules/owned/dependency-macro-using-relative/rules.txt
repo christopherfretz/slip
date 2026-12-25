@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. Wrong twin: the macro's body names `bits` relative to where it stands, and in acme that is another namespace.
+relocate legacy => :: acme
