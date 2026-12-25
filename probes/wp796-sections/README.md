@@ -27,3 +27,8 @@ as `SourceLocation()` against `::to::SourceLocation()`: read it, it is no code.
 A compile that fails is printed and counts as a difference.
 
 What it does not see: code that no unit emits, and unwind tables.
+
+`trait/` is a program that the comparison must flag: a read-only trait asks
+whether `T() % 1` compiles, and an operator that arrives in its namespace turns
+the answer. `bash trait/run.sh <new folder>` compares both sides; `uses.cpp`
+returns 5 before and 11 after.
