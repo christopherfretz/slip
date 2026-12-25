@@ -33,7 +33,8 @@ impl Case {
         self.run_with(compiler, standard, options, "\"-c\"")
     }
 
-    /// `level` stands in every command for its `-c`.
+    /// `level` stands in every command for its `-c`. `MAIN` in an option is the
+    /// path of `m.cpp`.
     fn run_with(&self, compiler: &Compiler, standard: &str, options: &[&str], level: &str) -> Ran {
         let words = [&[self.tag.as_str(), compiler.name, standard, level], options].concat();
         let at: String = words.join("-");
@@ -42,7 +43,11 @@ impl Case {
         let root = test_root(&at);
         let extra = self.files.iter().filter(|(path, _)| *path != "m.cpp");
         let extra: Vec<_> = extra.map(|(path, text)| (*path, text.as_str())).collect();
-        let options = (options, standard);
+        let main = root.join("src/m.cpp");
+        let options = options.iter().map(|o| o.replace("MAIN", main.to_str().unwrap()));
+        let options: Vec<_> = options.collect();
+        let options: Vec<_> = options.iter().map(String::as_str).collect();
+        let options = (&options[..], standard);
         let summary = run_fixture(&root, "40", self.file("m.cpp"), "", &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
@@ -198,7 +203,7 @@ fn wp794_without_the_comparison_the_reader_stays_refused() {
     let root = test_root("wp794-options");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let fails = format!("{}={}", absent.path.display(), failing(&root).display());
-    let released = "--publish-unconfirmed=m.cpp";
+    let released = "--publish-unconfirmed=MAIN";
     let missing = format!("--allow-not-compiled={}", absent.path.display());
     let runs: [(&Compiler, &[&str], &str); 4] = [
         (&own, &[], "not of a closed world"),
@@ -236,97 +241,103 @@ fn with_library() -> Vec<Compiler> {
 }
 
 /// §1: the headers of the C++ library have such rows by the hundred. The new
-/// namespace has names of its own.
+/// namespace has names of its own. `std::unique_ptr` has an inherited
+/// constructor in GCC's library, whose symbols all read the same (§5).
 #[test]
 fn wp794_the_library_holds_no_reader_back() {
     let dep = "#pragma once
 namespace acme { struct Old { int o = 1; }; inline int g(Old) { return 2; } }
 ";
     let main = format!(
-        "{STD}#include \"dep/d.h\"
+        "{STD}#include <memory>
+#include \"dep/d.h\"
 namespace legacy {{ struct W {{ int v = 7; }};
 inline int f(const std::string &s) {{ return (int)s.size(); }} }}
-int main() {{ std::vector<legacy::W> w(1); return w[0].v + legacy::f(\"\") + acme::g({{}}) - 2; }}
+int main() {{ std::vector<legacy::W> w(1); auto p = std::make_unique<legacy::W>(w[0]); return p->v + legacy::f(\"\") + acme::g({{}}) - 2; }}
 "
     );
     let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
+    let by_gcc = [("c++17", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)];
     for compiler in with_library() {
-        for (standard, mode) in
-            [("c++17", ENGINE), ("c++20", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)]
-        {
+        // A run takes long, so each compiler has standards of its own.
+        let runs = if compiler.name == "clang" { &[("c++20", ENGINE)][..] } else { &by_gcc };
+        for &(standard, mode) in runs {
             let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
             moved(&ran, &compiler, standard, [7, 7]);
-            decided(&ran);
+            // Verify decides all rows of the library at C++17.
+            if standard != "c++17" {
+                decided(&ran);
+            }
         }
     }
 }
 
+/// Five rows that verify cannot decide, the same in every image.
+const UNDECIDED: &str = "template <class L> constexpr int one(L) { return 1; }
+inline int undecided() { char a[([] { struct L { }; return one(L{}); }())]; return sizeof a - 1; }
+";
+
 /// §1: readers whose first image has a `using namespace` of a namespace that
-/// is not there yet. Edits cure that in the second image, and only the rows
-/// of the library are left. `legacy` stays in a file of its own.
+/// is not there yet. Edits cure that in the second image, and only equal
+/// undecided rows are left. `legacy` stays in a file of its own. Each
+/// program has the shape of one that a real tree has.
 #[test]
 fn wp794_a_reader_cured_in_the_second_image_is_published() {
     let programs = [
         (
             "nested-directive",
-            "#include <string>\n#include <vector>
-namespace legacy { struct Twine { int v; };
+            "namespace legacy { struct Twine { int v; };
 namespace yaml { struct Node { int n = 7; int get(); }; } }",
-            "#include <algorithm>
-using namespace legacy;
+            "using namespace legacy;
 using namespace yaml;
 int Node::get() { return n; }
 int main() { Twine t{0}; return Node().get() + t.v; }",
         ),
         (
             "qualified-result",
-            "#include <memory>
-namespace legacy { template <class T> struct Expected { T v; };
-namespace remarks { struct Ser { int n = 7; }; Expected<std::unique_ptr<Ser>> create(); } }",
+            "namespace legacy { template <class T> struct Expected { T v; };
+namespace remarks { struct Ser { int n = 7; }; Expected<Ser *> create(); } }",
             "using namespace legacy;
 using namespace legacy::remarks;
-Expected<std::unique_ptr<Ser>> remarks::create() { return {std::make_unique<Ser>()}; }
+Expected<Ser *> remarks::create() { static Ser one; return {&one}; }
 int main() { return create().v->n; }",
         ),
         (
             "sorted-list",
-            "#include <string>\n#include <vector>
-namespace legacy { struct Stat { std::string name; int v; }; void add(Stat *); }",
-            "#include <algorithm>
-using namespace legacy;
-static std::vector<Stat *> all;
-void legacy::add(Stat *s) {
-  all.push_back(s);
-  std::sort(all.begin(), all.end(), [](const Stat *a, const Stat *b) { return a->v < b->v; });
-}
-int main() { Stat a{\"a\", 9}, b{\"b\", 7}; add(&a); add(&b); return all[0]->v; }",
+            "namespace legacy { struct Stat { int v; }; void add(Stat *); }
+template <class T, class F> T *least(T **all, F less) { return all[less(all[1], all[0])]; }",
+            "using namespace legacy;
+static Stat *all[2];
+static int n;
+void legacy::add(Stat *s) { all[n++] = s; }
+int main() {
+  Stat a{9}, b{7};
+  add(&a), add(&b);
+  return least(all, [](const Stat *a, const Stat *b) { return a->v < b->v; })->v;
+}",
         ),
         (
             "optional-member",
-            "#include <optional>\n#include <string>
-namespace legacy { namespace remarks {
-struct R { std::optional<int> h; int hot() const; }; } }",
+            "template <class T> struct Maybe { bool set = false; T v{}; T or_(T w) const { return set ? v : w; } };
+namespace legacy { namespace remarks { struct R { Maybe<int> h; int hot() const; }; } }",
             "using namespace legacy;
 using namespace legacy::remarks;
-int R::hot() const { return h.value_or(7); }
+int R::hot() const { return h.or_(7); }
 int main() { return R{}.hot(); }",
         ),
         (
             "case-macro",
-            "#include <string>
-namespace legacy { struct Out { std::string s; };
+            "namespace legacy { struct Out { int n = 0; };
 namespace ms { enum class Q { a, b }; struct N { void out(Out &) const; Q q; }; } }",
-            "#include <cctype>
-using namespace legacy;
+            "using namespace legacy;
 using namespace ms;
-#define CASE(E, V, D) case E::V: o.s += D; break;
-void N::out(Out &o) const { switch (q) { CASE(Q, a, \"a\") CASE(Q, b, \"bbbbbbb\") } }
-int main() { Out o; N{Q::b}.out(o); return (int)o.s.size(); }",
+#define CASE(E, V, D) case E::V: o.n += D; break;
+void N::out(Out &o) const { switch (q) { CASE(Q, a, 1) CASE(Q, b, 7) } }
+int main() { Out o; N{Q::b}.out(o); return o.n; }",
         ),
         (
             "specialised-traits",
-            "#include <string>\n#include <vector>
-namespace legacy { namespace yaml { template <class T> struct Traits; }
+            "namespace legacy { namespace yaml { template <class T> struct Traits; }
 namespace msgpack { struct Doc { int v = 7; }; } }",
             "using namespace legacy;
 using namespace msgpack;
@@ -337,41 +348,36 @@ int main() { return yaml::Traits<Scalar>::out({}); }",
         ),
         (
             "registry-macro",
-            "#include <string>\n#include <vector>
-namespace legacy { template <class T> struct Registry { static std::vector<T *> list; };
+            "namespace legacy { template <class T> struct Registry { static T *first; };
 struct GC { GC(); int v; }; using GCReg = Registry<GC>; }
 #define INSTANTIATE(R) namespace legacy { \\
-template <class T> std::vector<T *> Registry<T>::list; template struct Registry<R::type>; }
+template <class T> T *Registry<T>::first; template struct Registry<R::type>; }
 namespace legacy { struct Tag { using type = GC; }; }",
             "using namespace legacy;
 INSTANTIATE(Tag)
 GC::GC() : v(7) {}
-int main() { GC g; GCReg::list.push_back(&g); return GCReg::list[0]->v; }",
+int main() { GC g; GCReg::first = &g; return GCReg::first->v; }",
         ),
         (
             "local-static",
-            "#include <string>\n#include <mutex>
-namespace legacy { struct Timer { std::string n; int v = 7; }; std::string &deflt(); }",
-            "#include <limits>
-#if HAVE_X
-#include <unistd.h>
-#endif
-using namespace legacy;
-namespace { struct G { std::mutex m; std::string s; }; }
+            "namespace legacy { struct Timer { int v = 7; }; int &deflt(); }",
+            "using namespace legacy;
+namespace { struct G { G() : s(0) {} int s; }; }
 static G &g() { static G x; return x; }
-std::string &legacy::deflt() { return g().s; }
-int main() { Timer t; return t.v + (int)deflt().size(); }",
+int &legacy::deflt() { return g().s; }
+int main() { Timer t; return t.v + deflt(); }",
         ),
     ];
     let keep = "#pragma once\nnamespace legacy { inline int stays() { return 0; } }\n";
     let own = "#include \"dep/keep.h\"\nint keep() { return legacy::stays(); }\n";
+    let compilers = compilers();
     for (n, (tag, header, main)) in programs.into_iter().enumerate() {
-        let header = format!("#pragma once\n{header}\n");
-        let main = format!("#include \"l.h\"\n{main}\n");
+        let header = format!("#pragma once\n{UNDECIDED}{header}\n");
+        let main = format!("#include \"l.h\"\nint more = undecided();\n{main}\n");
         let files = [("dep/keep.h", keep), ("keep.cpp", own), ("l.h", &header), ("m.cpp", &main)];
         let case = Case::new(tag, &files);
-        for (i, compiler) in with_library().iter().enumerate() {
-            let mode = if (n + i) % 4 == 3 { LADDERS } else { ENGINE };
+        for (i, compiler) in compilers.iter().enumerate() {
+            let mode = if (n + i) % 2 == 0 { ENGINE } else { LADDERS };
             let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
             moved(&ran, compiler, "c++23", [7, 7]);
             decided(&ran);
@@ -555,18 +561,20 @@ const OLD: &str = "namespace legacy { inline int old() { return 4; } }";
 #[test]
 fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
     let dep = format!("{OLD}\nnamespace acme {{ struct Z {{}}; }}");
-    for (tag, more) in [("plain", ""), ("library", STD)] {
+    let compilers = compilers();
+    for (tag, more) in [("plain", ""), ("rows", UNDECIDED), ("library", STD)] {
         let case = kept(tag, &dep, more, "old()");
-        for (i, compiler) in with_library().iter().enumerate() {
-            for (standard, mode) in [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)] {
-                if i > 0 && mode == LADDERS {
+        for (standard, mode) in [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)] {
+            for compiler in &compilers {
+                // The front end reads the library of GCC 14.
+                if tag == "library" && (standard == "c++17" || compiler.name != "gcc-14") {
                     continue;
                 }
                 let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
                 let both = "+using namespace legacy; using namespace ::acme;";
                 assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
                 moved(&ran, compiler, standard, [5, 5]);
-                if standard == "c++23" && !more.is_empty() {
+                if tag != "plain" {
                     decided(&ran);
                 }
             }
@@ -588,9 +596,10 @@ namespace acme { inline int old(int) { return 40; } }"
             "old(0)",
         ),
     ];
+    let compilers = compilers();
     for (tag, dep, call) in programs {
-        let case = kept(tag, &dep, STD, call);
-        for compiler in with_library().iter().take(1) {
+        let case = kept(tag, &dep, UNDECIDED, call);
+        for compiler in &compilers {
             for mode in [ENGINE, LADDERS] {
                 let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
                 let both = "using namespace legacy; using namespace ::acme;";
@@ -616,11 +625,25 @@ int main() {{ return old() + mv(); }}
     let both =
         moved.replace("using namespace legacy;", "using namespace legacy; using namespace ::acme;");
     let alone = moved.replace("+ mv()", "+ ::acme::mv()");
+    let mut totals = Vec::new();
     for (tag, image) in [("both", both), ("alone", alone)] {
         let (report, values) = image_report(&[], tag, "c++23", [&source, &image], &dep);
         assert_eq!(values, [5], "{tag}");
         assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{tag}");
-        let findings = findings_of(&report);
-        panic!("{tag}: {} {:?}", findings.len(), &findings[..findings.len().min(12)]);
+        let undecided = |f: &String| f.starts_with("derived_indeterminate ");
+        let (rows, rest): (Vec<_>, _) = findings_of(&report).into_iter().partition(undecided);
+        assert!(!rows.is_empty(), "{tag}");
+        // With both directives verify has nothing against the image but the
+        // rows. The pair is there only where the old directive stands alone.
+        let pair = [
+            "removed <using_directive legacy>",
+            "added <using_directive legacy (the part the rule leaves)>",
+        ];
+        assert_eq!(rest, if tag == "both" { &[][..] } else { &pair[..] }, "{tag}");
+        let only = get_field(&report, "observers").and_then(|o| get_u64(o, "indeterminate_only"));
+        assert_eq!(only, Some(u64::from(tag == "both")), "{tag}");
+        totals.push(get_field(&report, "findings").and_then(|f| get_u64(f, "total")).unwrap());
     }
+    // The rows are those of the library, 447 with the headers of GCC 14.
+    assert!(totals[0] > 100 && totals[1] == totals[0] + 2, "{totals:?}");
 }
