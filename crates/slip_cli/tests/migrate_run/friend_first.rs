@@ -373,9 +373,9 @@ fn friend_first_an_open_world_plans_the_same() {
 
 /// The destination has a class of the name already. If the class that writes
 /// the line moves, its line befriends that one, and 1 becomes 50. The judge
-/// refuses this: the engine publishes nothing, and the other modes hold the
-/// class back. If the class stays for another reason, its line and the name
-/// stay with it, and every mode publishes the rest.
+/// refuses this, and every mode holds the class back. If the class stays for
+/// another reason, its line and the name stay with it. Every mode publishes
+/// the rest in both cases.
 #[test]
 fn friend_first_the_destination_has_the_name() {
     let destination = "namespace acme { class G { public:
@@ -400,11 +400,6 @@ fn friend_first_the_destination_has_the_name() {
                 let tag = format!("{name} {mode} {std}");
                 let root = test_root(&format!("friend-first-twin-{}", tag.replace(' ', "-")));
                 let (summary, patch) = migrate(&root, &program, options, std);
-                if held.is_empty() && mode == "engine" {
-                    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{tag}");
-                    assert_eq!(patch, "", "{tag}");
-                    continue;
-                }
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
                 assert_eq!(stayers(&root), program.stays, "{tag}: {summary:?}");
                 assert!(patch.contains("+namespace acme {"), "{tag}\n{patch}");

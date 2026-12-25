@@ -11,6 +11,7 @@ use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp584_operators::write_image;
 use super::wp630_known_base::both_gcc;
+use super::wp636_stays::stays;
 use super::*;
 use std::process::Command;
 
@@ -433,6 +434,28 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
     for compiler in compilers() {
         let (built, said) = ran.link(compiler, "c++23", &ran.trees[0], false);
         assert!(!built && said.contains("Ent0"), "{said}");
+    }
+}
+
+/// The judge rejects the first image, and the run folds again with one more
+/// unit that stays. The second fold knows the closed world too: `f` stays
+/// alone, and the class moves.
+#[test]
+fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
+    fn programs() -> Vec<Program> {
+        let unit = "#define B(N) namespace legacy { } int N::f() { return 3; }\n\
+                    namespace legacy { int f(); }\nB(legacy)\n";
+        let body = "new (*this) Ent(1); if (legacy::f() != 3) return 1;";
+        vec![Program { unit, ..program("again", CTOR, "private", "", body) }]
+    }
+    for standard in STANDARDS {
+        let options = [&["--judged-control"][..], CLOSED].concat();
+        let ran = migrate("again", standard, programs(), &options, |_| ());
+        let stayed = stays(&ran.summary);
+        let [(units, ..)] = &stayed[..] else { panic!("{standard}: {stayed:?}") };
+        assert_eq!(*units, ["legacy::f()"], "{standard}");
+        assert_eq!(ran.stay(), [""; 0], "{standard}: {}", ran.patch);
+        ran.give_seven("again", standard, false);
     }
 }
 

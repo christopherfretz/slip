@@ -16,6 +16,7 @@
 //! Never takes `--write`, never appears in `--help`, and refuses to start unless
 //! `SLIP_HARNESS=1` is set (naming N-D2). Contains zero new planning logic.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -644,6 +645,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // The ladder command has one logical sweep. A change to the pinned
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
+    let mut refolded = None;
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -663,28 +665,34 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
-        let mut fold_opts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
-        fold_opts.unlisted_readonly = a.unlisted_readonly;
-        fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
-        fold_opts.physical_only = a.site_ladders;
-        fold_opts.judged_pins = sweep_replans != 0;
-        fold_opts.policy = policy.clone();
-        fold_opts.pins = pins.adopted.iter().copied().collect();
-        fold_opts.frozen.clone_from(&frozen);
-        fold_opts.directive_fallback = DirectiveFallback {
-            sites: fallback
-                .iter()
-                .chain(judge_driver.pair_origins())
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+        let options = |pins: &BTreeSet<Digest>, judged, driver: &judge::Driver| {
+            let mut fold_opts =
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+            fold_opts.unlisted_readonly = a.unlisted_readonly;
+            fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
+            fold_opts.physical_only = a.site_ladders;
+            fold_opts.judged_pins = judged;
+            fold_opts.policy = policy.clone();
+            fold_opts.pins = pins.iter().copied().collect();
+            fold_opts.frozen.clone_from(&frozen);
+            let sites: BTreeSet<_> =
+                fallback.iter().chain(driver.pair_origins()).cloned().collect();
+            fold_opts.directive_fallback = DirectiveFallback { sites: sites.into_iter().collect() };
+            fold_opts.bringer_holders =
+                BringerHolders { units: bringer_holders.iter().copied().collect() };
+            fold_opts
         };
-        fold_opts.bringer_holders =
-            BringerHolders { units: bringer_holders.iter().copied().collect() };
-
-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        // WP-636: the fold for a unit that stays was made before the last
+        // plan was given up.
+        let (mut fold_opts, folded) = refolded.take().map_or_else(
+            || {
+                let mut opts = options(&pins.adopted, sweep_replans != 0, &judge_driver);
+                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                (opts, folded)
+            },
+            |(opts, folded)| (opts, Ok(folded)),
+        );
+        let mut fold_out = match folded {
             Ok(fo) => fo,
             Err(e) if bank.is_some() => {
                 pass_log.abandon_fold(
@@ -1080,6 +1088,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &a.run,
                 &projection.ladders,
             )?;
+            let next_fold = RefCell::new(None);
+            let adopted = &pins.adopted;
+            let refold = |pins: &BTreeSet<Digest>, driver: &judge::Driver| {
+                let pins = pins.union(adopted).copied().collect();
+                let mut opts = options(&pins, true, driver);
+                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                let folded = folded.map_err(|e| e.to_string())?;
+                next_fold.replace(Some((opts, folded)));
+                Ok(())
+            };
             let basis = judge::Basis {
                 command_files: &command_files,
                 pass: (a.passes > 1).then_some(&file_source),
@@ -1099,6 +1117,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: Some(&refold),
             };
             let mut result = match projection.run(
                 &basis,
@@ -1137,6 +1156,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
+                    refolded = next_fold.take();
                     sweep_replans += 1;
                     continue;
                 }
@@ -1485,6 +1505,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: None,
             };
             let (mut winner, metrics) = basis.run(
                 &offers,
@@ -1745,6 +1766,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: None,
             };
             let mut checked = basis.publication(
                 edit_set_id,
@@ -2031,6 +2053,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold: &moved,
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
+            refold: None,
         };
         let mut checked =
             passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
@@ -2411,7 +2434,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = out.write_all(lines.as_bytes());
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
-        sweep::control::text(out, ladders);
+        sweep::control::text(out, ladders, changed_files.is_empty());
     }
     if a.site_ladders
         && unpublished.is_none()
