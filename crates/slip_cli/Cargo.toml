@@ -43,6 +43,11 @@ path = "tests/wp495_status.rs"
 harness = false
 
 [[test]]
+name = "wp713_missing_row"
+path = "tests/wp713_missing_row.rs"
+harness = false
+
+[[test]]
 name = "wp530_driver"
 path = "tests/wp530_driver.rs"
 harness = false
