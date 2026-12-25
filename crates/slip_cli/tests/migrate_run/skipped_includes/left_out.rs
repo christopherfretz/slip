@@ -1,5 +1,5 @@
 //! A C++ command of the database that nobody read is a build without an
-//! answer, so the run publishes nothing (`spec/migrate.md` §1.1, WP-453).
+//! answer, so the run publishes nothing (`spec/migrate.md` §1.1).
 //! The program: a dependency's own source has a class `acme::Module` with an
 //! inline member, and the moved class gets that name. Both members are then
 //! one symbol, and the linker keeps one of them: 12 becomes 10. Only the
@@ -195,7 +195,7 @@ fn commands_of_other_languages_and_links_are_no_missing_build() {
         "gfortran -c @/other/f.F90",
         "g++ -o program @/m.o @/libz.so.1.2 @/lib.a",
         "ar qc lib.a @/m.o @/n.o",
-        ": && /usr/bin/cmake -E rm -f @/lib.a && ar qc @/lib.a @/m.o",
+        "g++ -o program -lm",
         "g++ -E @/other/e.cpp",
     ];
     let mut program = library("");
@@ -211,7 +211,7 @@ fn commands_of_other_languages_and_links_are_no_missing_build() {
         did.is_published(what, (4, 4));
         assert_eq!(did.code, 0, "{what}: {}", did.text);
         assert!(holds(did) && left_out(did).is_empty(), "{what}: {}", did.text);
-        for line in ["2 Fortran", "2 C", "2 assembler"] {
+        for line in ["2 Fortran", "2 C", "3 assembler"] {
             let line = format!("\n{line} command(s) not read, the first ");
             assert!(did.text.contains(&line), "{what}: {}", did.text);
         }
@@ -230,7 +230,9 @@ fn an_unread_cxx_source_stops_however_its_command_is_written() {
         ("g++ -c @@/some.rsp @/other/x.cpp", "unsupported_flag"),
         ("g++ -c @/other/gone.cpp", "does not exist"),
         ("g++ @/m.o @/other/x.cpp", "several inputs"),
-        ("g++ -x c++ @/m.o @/other/x", "several inputs"),
+        // The first source is not there; the second is one that could be read.
+        ("g++ -c @/other/gone.cpp @/other/x.cpp", "several inputs"),
+        ("g++ @/m.o @/other/x", "several inputs"),
         ("clang++ -include-pch x.pch -c @/other/x.cpp", "-include-pch"),
         ("clang++ -fno-lifetime-dse -c @/other/x.cppm", "unsupported_flag"),
         ("clang++ -x objective-c++ -c @/other/x.mm", "objective-c++"),
@@ -266,6 +268,16 @@ fn a_command_that_is_read_with_an_error_is_not_left_out() {
         assert!(left_out(did).is_empty() && holds(did), "{what}: {}", did.text);
         assert!(did.after.iter().flatten().all(|v| *v == 12), "{what}: {:?}", did.after);
         assert!(!did.patch.contains("acme { struct Module"), "{what}: {}", did.patch);
+    });
+    // The build has a definition that this command lacks.
+    let missing = "#ifndef BUILD\n#include \"none.h\"\n#endif";
+    let mut program = program(&text(missing));
+    program.library = Some(&["-DBUILD"]);
+    program.every("left-out-error", &[], |what, did| {
+        did.publishes_nothing(what);
+        assert_eq!(did.code, 1, "{what}: {}", did.text);
+        assert_eq!(get_str(&did.summary, "stop_reason"), Some("fold_error"), "{what}");
+        assert!(left_out(did).is_empty(), "{what}: {}", did.text);
     });
 }
 

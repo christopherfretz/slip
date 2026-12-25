@@ -202,10 +202,12 @@ decides.
 
 1. If there is no input, the entry is `not_a_compile`. If there is more than
    one, it is `not_a_compile` when it links or archives (`clang++ a.o b.a -o x`,
-   `ar qc x.a a.o`): one input at least is no source by step 2, no other has
-   an extension, none is `-`, and the command has no `-x`. (A driver hands an
-   input without an extension to the linker, unless `-x` says what it is.)
-   Else it is `malformed_entry` ("several inputs").
+   `ar qc x.a a.o`): every input is an object file, an archive or a shared
+   library by its name (`.o` `.obj` `.a` `.so` `.dylib` `.lib`, or `.so.` and a
+   version). The first word of an archiver (`ar`, or a name that ends in `-ar`,
+   with any version) is its operation and no input here. Else, with one source
+   among them (`clang++ a.o b.cpp`), it is `malformed_entry` ("several
+   inputs").
 2. If the input's extension, as spelled and compared exactly, is one of `.o`
    `.obj` `.a` `.so` `.dylib` `.lib` `.s` `.S` `.asm` `.ll` `.bc` `.rc`, or its
    name ends in `.so.` and a version (`libz.so.1.2`), the entry is

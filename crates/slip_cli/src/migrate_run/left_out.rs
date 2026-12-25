@@ -1,4 +1,4 @@
-//! The commands that the plan left out (`spec/migrate.md` §1.1, WP-453): what
+//! The commands that the plan left out (`spec/migrate.md` §1.1): what
 //! the user says about them, and the end of a run that has no answer without
 //! them. Which they are, `World` decides.
 

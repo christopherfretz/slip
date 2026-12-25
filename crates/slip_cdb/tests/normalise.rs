@@ -453,8 +453,8 @@ fn s5_step5_several_inputs_malformed() {
     assert!(e.detail.contains("several inputs"), "{}", e.detail);
 }
 
-/// A link or archive step has several inputs and none is a source. An input
-/// that may be one keeps the command.
+/// Every input of a link or archive step is an object file, an archive or a
+/// shared library. One that may be a source keeps the command.
 #[test]
 fn s5_step5_several_inputs_that_link_are_not_a_compile() {
     let t = fixture();
@@ -466,18 +466,25 @@ fn s5_step5_several_inputs_that_link_are_not_a_compile() {
         "clang++ a.o b.o -o x",
         "clang++ a.o libz.so.1.2 lib.a -lm -o x",
         "ar qc lib.a a.o",
-        "nasm -f elf64 a.asm",
-        ": && cmake -E rm -f lib.a && ar qc lib.a a.o",
+        "/usr/bin/llvm-ar-19 rcs lib.a a.o b.obj",
+        "x86_64-linux-gnu-gcc-ar qc lib.a a.o",
+        "ar -qc lib.a a.o",
+        // The driver's line without an input.
+        "clang++ -o x -lm",
     ] {
         assert_eq!(reason(command), Reason::NotACompile, "{command}");
     }
     for command in [
         "clang++ a.o main.cpp",
+        "clang++ main.cpp a.o",
+        "ar qc lib.a main.cpp",
+        "ar qc main",
+        "tar cf lib.a a.o",
+        "clang++ a.o main",
+        "clang++ a.o x.ll",
+        "nasm -f elf64 a.asm",
         "clang++ a.o main.txt",
         "clang++ a.o -",
-        "clang++ -x c++ a.o main",
-        "clang++ -xc++ a.o main",
-        "clang++ --language=c++ a.o main",
         "clang++ a.o x.so.cpp",
         "clang++ main other",
     ] {

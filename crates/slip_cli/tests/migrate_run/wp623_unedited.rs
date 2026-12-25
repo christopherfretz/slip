@@ -781,7 +781,7 @@ fn both_gccs() -> Vec<oracle::Subject> {
 /// undecided line or without, and the published program returns 4 less. A main
 /// without the rule rejects the readers with an undecided line, and publishes
 /// the others as here. The class belongs to a check of the linkage names of
-/// both images (WP-453). There is none today.
+/// both images. There is none today.
 #[test]
 fn known_wrong_wp623_an_old_linkage_name_that_no_record_has_is_not_seen() {
     let label = "__attribute__((weak)) int alias() __asm__(\"_ZN6legacy5movedEv\");\n";
@@ -936,7 +936,7 @@ fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
 /// `m.cpp` gets a class. The linker keeps one body for both `one`, gives the
 /// weak `f` a definition, and lets the handler catch the other type. The units
 /// are built without optimisation, which would inline the calls of `one`. The
-/// pair belongs to a check of the linkage names of both images (WP-453).
+/// pair belongs to a check of the linkage names of both images.
 #[test]
 fn known_wrong_wp623_one_linkage_name_for_two_kinds_is_not_seen() {
     let main = "#include \"h.h\"\n\

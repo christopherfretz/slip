@@ -1,5 +1,5 @@
-//! Refused commands whose source is not C++ (`spec/cdb.md` §6.3, WP-710,
-//! WP-453). The front end refuses them, some by their extension, some by a
+//! Refused commands whose source is not C++ (`spec/cdb.md` §6.3,
+//! WP-710). The front end refuses them, some by their extension, some by a
 //! flag it does not know. Their sources hold no name that a change of C++
 //! code moves, so they are excluded under a reason of their own.
 //!

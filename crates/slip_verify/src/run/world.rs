@@ -1,7 +1,7 @@
 //! Which builds the answers of a run are for (`spec/migrate.md` §1.1,
 //! WP-710): the closed world holds only when the plan declares it and the
 //! run reads every C++ command of its databases. What a run says and does
-//! about a command it did not read is decided here (WP-453).
+//! about a command it did not read is decided here.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;

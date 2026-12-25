@@ -116,6 +116,7 @@ fn s6_3_c_and_assembler_that_are_refused() {
         ("x.in", "gcc -xassembler -c x.in", ASSEMBLER),
         ("x.in", "gcc -x assembler-with-cpp -c x.in", ASSEMBLER),
         ("x.sx", "gcc -c x.sx y.S", ASSEMBLER),
+        ("x.asm", "nasm -f elf64 x.asm", ASSEMBLER),
     ] {
         let got = excluded(file, arguments);
         assert_eq!(got, (Reason::OtherLanguage, detail.to_owned()), "{arguments}");

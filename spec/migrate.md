@@ -112,6 +112,12 @@ rules of its reader hold it.
 - A command that the run did not select (`--only`, `--limit`) does not stop
   it. `closed_world` in the summary is then false too.
 
+A limit: `migrate run` alone stops. `slip rename`, and `slip verify` of an
+image made by hand, name the command in their line `world: open; …` and give
+their answer without it. Where a dependency's unread source has an inline
+`ns::g` that returns 7, `slip rename --from ns::f --to g` publishes and exits
+0, `slip verify` accepts the same image, and the program goes from 12 to 10.
+
 **What no run checks.** The database is all that Slip reads. A source that is
 in no command of it, and a library that none of its commands reads, can
 declare the names too. Slip cannot see that they exist, so every `migrate run`
@@ -134,16 +140,16 @@ the commands that are left, a user of a moved name in another command is not
 seen, and it no longer compiles after the change.
 
 **Commands beside the run.** A Fortran, C or assembler source holds no C++
-name. A C source that the front end accepts is a reader like any other. A refused command of one of the three
-(`other_language`, `spec/cdb.md` §6.3) neither opens the world nor makes
-`slip plan` exit 1, and an owned file that it names is no `closure_gap`,
-unless another command that is left out compiles that file too. For plain
-Fortran that holds in both worlds. C, assembler and preprocessed Fortran can
-include C headers, so they are beside
-the run only in a plan that declares the closed world; without the
-declaration it is a command that is left out, like any other. The commands are
-counted, once for each language in every text and report that gives the world,
-not one by one:
+name. A C source that the front end accepts is a reader like any other. A
+command of one of the three that it refuses (`other_language`, `spec/cdb.md`
+§6.3) neither opens the world nor makes `slip plan` exit 1, and an owned file
+that it names is no `closure_gap`, unless another command that is left out
+compiles that file too. For plain Fortran that holds in both worlds. C,
+assembler and preprocessed Fortran can include C headers, so they are beside
+the run only in a plan that declares the closed world; without the declaration
+each is a command that is left out, like any other. The commands are counted,
+once for each language in every text and report that gives the world, not one
+by one:
 
 ```
 <n> Fortran command(s) not read, the first <file>
@@ -152,21 +158,21 @@ not one by one:
 <n> preprocessed Fortran command(s) among them; they can include C headers; the first <file>
 ```
 
-A limit: a header that one of them includes is not read for it. What
-the change edits there is C++ (behind `__cplusplus`, or a macro body), so the
+A limit: a header that one of them includes is not read for it. What the
+change edits there is C++ (behind `__cplusplus`, or a macro body), so the
 source sees it only if it tests or expands such a macro. For C and assembler
 `migrate run` names the file with what it reads of the owned code (`excluded
 <file>: …`, §9).
 
 **What Slip does not know.** An unknown extension (`.cu`, `.tpp`), a source
 without one and an unknown `-x` may be C++ by another name, and Objective-C++
-is. Each is a command that is left out, so it
-opens the world and is named. An owned file that only such a command compiles
-is a `closure_gap`, unless it has no extension. An input named `.s` or `.S` is
-`not_a_compile` (`spec/cdb.md` §5), like an object file: it does not open the
-world and is no gap. An `.S` file can include a C header that the change edits,
-so `migrate run` names it with the owned files and macros that it reads
-(`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
+is. Each is a command that is left out, so it opens the world and is named. An
+owned file that only such a command compiles is a `closure_gap`, unless it has
+no extension. An input named `.s` or `.S` is `not_a_compile` (`spec/cdb.md`
+§5), like an object file: it does not open the world and is no gap. An `.S`
+file can include a C header that the change edits, so `migrate run` names it
+with the owned files and macros that it reads (`excluded <file>: touches_run
+…`, §9). `slip verify` does not mention it.
 
 An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
