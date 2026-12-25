@@ -3253,6 +3253,8 @@ mod refused_openings_judged;
 mod refused_openings_reach;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
+#[path = "migrate_run/zz_three_modes.rs"]
+mod zz_three_modes;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
