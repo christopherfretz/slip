@@ -176,9 +176,9 @@ impl Mixed {
 fn wp636_a_reflecting_unit_holds_back_only_what_it_reads() {
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
-    for variant in 0..VARIANTS.len() {
+    for (variant, (.., published)) in VARIANTS.iter().enumerate() {
         let run = |tag, release| mixed((tag, release), variant, ("", REFLECT), &arguments);
-        let nothing_left = VARIANTS[variant].4.is_empty();
+        let nothing_left = published.is_empty();
         let alone = run("own-reflection-alone", false);
         assert_eq!(alone.code, 0, "{:?}", alone.summary);
         if nothing_left {

@@ -52,22 +52,22 @@ impl Program<'_> {
         ran
     }
 
-    /// `edit` changes the database, and `more` gives an option for the root of
-    /// the run.
+    /// `edit` changes the database, and `option` gives one for the root of the
+    /// run.
     fn run_edited(
         &self,
         compiler: &Compiler,
         standard: &str,
         mode: &str,
         edit: impl Fn(&Path),
-        more: impl Fn(&Path) -> Option<String>,
+        option: impl Fn(&Path) -> Option<String>,
     ) -> Ran {
         let at = format!("wp713-unlisted-{}-{}-{standard}{mode}", self.tag, compiler.name);
         let root = test_root(&at);
         let closed = self.file.starts_with("dep/").then_some("--closed-world");
-        let more = more(&root);
+        let option = option(&root);
         let mode = Some(mode).filter(|m| !m.is_empty());
-        let options: Vec<_> = mode.into_iter().chain(closed).chain(more.as_deref()).collect();
+        let options: Vec<_> = mode.into_iter().chain(closed).chain(option.as_deref()).collect();
         let files = [
             ("lib.h", LIBRARY),
             ("other.h", "#pragma once\n#define CALL 7\n"),

@@ -234,9 +234,8 @@ fn wp713_a_constructor_with_a_fold_in_its_constraint_is_renamed() {
         )
     };
     let unread = |names: &[&str]| Ok(names.iter().map(|&n| n.to_owned()).collect());
-    let verdict = |other: &str| {
-        compare(&text(&source), &text(other), &map(true), unread).unwrap().verdict
-    };
+    let verdict =
+        |other: &str| compare(&text(&source), &text(other), &map(true), unread).unwrap().verdict;
     assert_eq!(verdict(&image), Verdict::Equal);
     for other in ["4acme3net7Session5Other", "4acme3net5Other5State", "6legacy3net7Session5State"] {
         assert!(matches!(verdict(&symbol(other)), Verdict::Differs { .. }), "{other}");
