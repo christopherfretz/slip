@@ -5,7 +5,13 @@ use std::fmt::Write as _;
 
 use slip_model::keys::KeyKind;
 
+use slip_model::Digest;
+use slip_model::digests::GroupClass;
+use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
+use slip_model::relaxed::{Accepted, text_digest};
+
 use super::super::names::Entity;
+use super::super::texts::Recorded;
 use super::*;
 
 /// What `c++filt` says of the few symbols used here.
@@ -137,74 +143,97 @@ fn printing(function_name: &str, size: &str, text: &str, more: &str) -> String {
 
 const OLD: &str = "legacy::f() == 4";
 
-/// §4, rule 8: the entity map gives the new text exactly.
-#[test]
-fn wp713_a_text_the_map_explains_is_equal_and_listed() {
-    let map = map(&["legacy::f()"], &[]);
-    let source = printing("_ZN6legacy1fEv", "", OLD, "");
-    let found = said(&source, &printing("_ZN4acme1fEv", "", "acme::f() == 4", ""), &map);
-    assert_eq!(found.verdict, Verdict::Equal);
-    let pair = (OLD.to_owned(), "acme::f() == 4".to_owned());
-    assert_eq!(found.texts.keys().collect::<Vec<_>>(), [&pair]);
-    assert!(found.unexplained.is_empty());
+/// The changed texts by the symbol of what uses them.
+fn texts<'a>(found: &'a Comparison) -> Vec<(Option<&'a str>, &'a str, &'a str, u64)> {
+    let all = found.texts.iter().flat_map(|(at, texts)| texts.iter().map(move |t| (at, t)));
+    all.map(|(at, (t, n))| (at.as_deref(), &*t.before, &*t.after, *n)).collect()
 }
 
-/// §4, rule 8b: any other new text is left to what verify said of the reader,
-/// as long as nothing else differs.
-#[test]
-fn wp713_another_text_is_unexplained_and_hides_no_instruction() {
-    let map = map(&["legacy::f()"], &[]);
-    let source = printing("_ZN6legacy1fEv", "", OLD, "");
-    let rooted = "::acme::f() == 4";
-    let found = said(&source, &printing("_ZN4acme1fEv", "", rooted, ""), &map);
-    assert_eq!(found.verdict, Verdict::Strings);
-    assert_eq!(found.unexplained.len(), 1);
-    let more = printing("_ZN4acme1fEv", "", rooted, "nop");
-    differs(&said(&source, &more, &map), "acme::f()", "nop");
+/// Whether the changed texts of `found` pass if verify accepted `pair` in
+/// `legacy::f()`.
+fn passes(found: &Comparison, pair: (&str, &str)) -> bool {
+    let key = Digest([1; 32]);
+    let accepted = Accepted {
+        class: GroupClass::Declared,
+        key,
+        relaxed: key,
+        pattern: key,
+        changed: Vec::new(),
+        strings: 1,
+        texts: vec![(text_digest(pair.0.as_bytes()), text_digest(pair.1.as_bytes()))],
+        entity: Some(key),
+        file: Vec::new(),
+        name: String::new(),
+    };
+    let role = SymbolRole::Declaration;
+    let row = SymbolRow { key, role, symbol: "_ZN6legacy1fEv".into() };
+    Recorded::new(&[accepted], &[row]).proven(&found.texts).is_ok()
 }
 
-/// §4: an operand may follow the length of the text it stands beside.
+/// §4: a changed text stands with the symbol that the source gives to what
+/// uses it, whether or not it reads as if a name in it had moved.
 #[test]
-fn wp713_an_operand_that_is_the_length_of_the_text_is_listed() {
+fn wp713_a_changed_text_is_listed_with_its_function() {
     let map = map(&["legacy::f()"], &[]);
-    let size = |n: usize| format!("movl\t${n}, %esi");
-    for new in ["acme::f() == 4", "::acme::f() == 4"] {
-        for end in [0, 1] {
-            let source = printing("_ZN6legacy1fEv", &size(OLD.len() + end), OLD, "");
-            let image = printing("_ZN4acme1fEv", &size(new.len() + end), new, "");
-            // Of one length there is nothing to accept.
-            let lengths: Vec<_> = (OLD.len() != new.len())
-                .then_some(((OLD.len() + end) as u64, (new.len() + end) as u64))
-                .into_iter()
-                .collect();
-            let found = said(&source, &image, &map);
-            assert!(matches!(found.verdict, Verdict::Equal | Verdict::Strings), "{found:?}");
-            let changed = found.texts.values().chain(found.unexplained.values()).next().unwrap();
-            assert_eq!(changed.lengths.iter().copied().collect::<Vec<_>>(), lengths);
-        }
+    let source = printing("_ZN6legacy1fEv", "", OLD, "");
+    for new in ["acme::f() == 4", "::acme::f() == 4", "fifty"] {
+        let found = said(&source, &printing("_ZN4acme1fEv", "", new, ""), &map);
+        assert_eq!(found.verdict, Verdict::Strings);
+        assert_eq!(texts(&found), [(Some("_ZN6legacy1fEv"), OLD, new, 1)]);
+        assert!(found.texts.values().flatten().all(|(text, _)| !text.of_function));
+        assert!(passes(&found, (OLD, new)));
+        assert!(!passes(&found, (OLD, "another")));
+        let more = printing("_ZN4acme1fEv", "", new, "nop");
+        differs(&said(&source, &more, &map), "acme::f()", "nop");
     }
 }
 
-/// §4: the number has to be both lengths, of one text, that the entity uses.
+/// §4: only a constant that the compiler itself names so is the text of the
+/// name of a function, and only as the entity map renames it.
 #[test]
-fn wp713_a_number_that_is_not_the_length_differs() {
-    let map = map(&["legacy::f()", "legacy::k()"], &[]);
-    let new = "acme::f() == 4";
-    let size = |n: usize| format!("movl\t${n}, %esi");
-    let source = printing("_ZN6legacy1fEv", &size(OLD.len()), OLD, "");
-    let old_only = printing("_ZN4acme1fEv", &size(new.len() + 5), new, "");
-    differs(&said(&source, &old_only, &map), "acme::f()", "16 became 19");
-    // One end counts the final zero and the other does not.
-    let mixed = printing("_ZN4acme1fEv", &size(new.len() + 1), new, "");
-    differs(&said(&source, &mixed, &map), "acme::f()", "16 became 15");
-    // The right numbers in a function that does not use the text.
-    let beside = |f: &str, k: &str, text: &str| {
-        let number = size(text.len());
-        format!("{}{}", printing(f, "", text, ""), function(k, &[&number, "ret"]))
+fn wp713_a_text_that_the_compiler_made_of_a_function_name_is_told_apart() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |f: &str, label: &str, text: &str| {
+        let body = format!("leaq\t{label}(%rip), %rdi");
+        format!("{}{}", literal(label, text), function(f, &[&body, "ret"]))
     };
-    let source = beside("_ZN6legacy1fEv", "_ZN6legacy1kEv", OLD);
-    let image = beside("_ZN4acme1fEv", "_ZN4acme1kEv", new);
-    differs(&said(&source, &image, &map), "acme::k()", "16 became 14");
+    let of_function = |labels: [&str; 2], new: &str| {
+        let source = program("_ZN6legacy1fEv", labels[0], "void legacy::f()");
+        let found = said(&source, &program("_ZN4acme1fEv", labels[1], new), &map);
+        assert_eq!(found.verdict, Verdict::Strings, "{found:?}");
+        let all: Vec<bool> =
+            found.texts.values().flatten().map(|(text, _)| text.of_function).collect();
+        all == [true]
+    };
+    let clang = [".L__PRETTY_FUNCTION__._ZN6legacy1fEv", ".L__PRETTY_FUNCTION__._ZN4acme1fEv"];
+    assert!(of_function(clang, "void acme::f()"));
+    assert!(!of_function(clang, "void acme::g()"));
+    assert!(!of_function([clang[0], ".L.str"], "void acme::f()"));
+    assert!(!of_function([".L.str", clang[1]], "void acme::f()"));
+    assert!(!of_function([".LC0", ".LC0"], "void acme::f()"));
+}
+
+/// §4: a changed number is a difference, also one that is the length of the
+/// text beside it before and now.
+#[test]
+fn wp713_a_number_that_follows_the_length_of_a_text_differs() {
+    let map = map(&["legacy::f()", "legacy::k()"], &[]);
+    let size = |n: usize| format!("movl\t${n}, %esi");
+    for end in [0, 1] {
+        let source = printing("_ZN6legacy1fEv", &size(OLD.len() + end), OLD, "");
+        let same = printing("_ZN4acme1fEv", &size(OLD.len() + end), "::acme::f() == 4", "");
+        assert_eq!(said(&source, &same, &map).verdict, Verdict::Strings);
+        let new = "acme::f() == 4";
+        let image = printing("_ZN4acme1fEv", &size(new.len() + end), new, "");
+        let part = format!("${}, %esi", OLD.len() + end);
+        differs(&said(&source, &image, &map), "acme::f()", &part);
+    }
+    // The assembler's escapes: four letters before and three now.
+    for (old, new) in [("a\\\\nb", "a\\nb"), ("ab\\0011", "a\\0011"), ("\\x41bcd", "\\x41bc")] {
+        let source = printing("_ZN6legacy1fEv", &size(4), old, "");
+        let image = printing("_ZN4acme1fEv", &size(3), new, "");
+        differs(&said(&source, &image, &map), "acme::f()", "4, %esi` became `movl $3");
+    }
 }
 
 /// §4: a length that stands in data, not in code, stays a difference.
@@ -317,9 +346,10 @@ fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
     let source = program("6legacy", [".L.str", ".L.str"]);
     let image = program("4acme", [".L.str", ".L.str.1"]);
     let found = said(&source, &image, &map);
-    // One use keeps its text, and the map explains the other.
-    assert_eq!(found.verdict, Verdict::Equal, "{found:?}");
-    assert_eq!(found.texts.values().map(|changed| changed.uses).collect::<Vec<_>>(), [1]);
+    // One use keeps its text.
+    assert_eq!(found.verdict, Verdict::Strings, "{found:?}");
+    assert_eq!(texts(&found), [(Some("_ZN6legacy1fEv"), "legacy::f()", "acme::f()", 1)]);
+    assert!(passes(&found, ("legacy::f()", "acme::f()")));
     // A constant that is no text any more, and an object that is none.
     let number = image.replace("\t.asciz\t\"acme::f()\"", "\t.long\t7");
     let found = said(&source, &number, &map);
@@ -452,29 +482,71 @@ fn wp713_all_that_differ_name_what_stays() {
     assert_eq!(movers, BTreeSet::from(["legacy::f".to_owned(), "legacy::h".to_owned()]));
 }
 
-/// §10: an entity in which only a text and its length differ is no reason to
-/// refuse, so what it is written with does not stay for another one that is.
+/// §10: an entity in which only a text differs is no reason to refuse, so what
+/// it is written with does not stay for another one that is.
 #[test]
-fn wp713_a_text_and_its_length_name_nothing() {
+fn wp713_a_text_names_nothing_and_a_number_does() {
     let map = map(&["legacy::f()", "legacy::g()"], &[]);
-    let size = |n: usize| format!("movl\t${n}, %esi");
-    let program = |f: &str, g: &str, text: &str, length: usize, slot: &str| {
+    let program = |f: &str, g: &str, text: &str, number: u8, slot: &str| {
+        let number = format!("movl\t${number}, %esi");
         let slot = format!("movq\t{slot}(%rsp), %rdi");
-        format!("{}{}", printing(f, &size(length), text, ""), function(g, &[&slot, "ret"]))
+        format!("{}{}", printing(f, &number, text, ""), function(g, &[&slot, "ret"]))
     };
-    let source = program("_ZN6legacy1fEv", "_ZN6legacy1gEv", OLD, OLD.len(), "88");
-    let named = |length: usize, slot: &str| {
-        let image = program("_ZN4acme1fEv", "_ZN4acme1gEv", "::acme::f() == 4", length, slot);
+    let source = program("_ZN6legacy1fEv", "_ZN6legacy1gEv", OLD, 16, "88");
+    let named = |number: u8, slot: &str| {
+        let image = program("_ZN4acme1fEv", "_ZN4acme1gEv", "acme::f() == 4", number, slot);
         let found = said(&source, &image, &map);
         let Verdict::Differs { movers, .. } = found.verdict else { panic!("{found:?}") };
         movers
     };
-    let length = "::acme::f() == 4".len();
-    assert_eq!(named(length, "80"), BTreeSet::from(["legacy::g".to_owned()]));
-    // A number that is not the length does name it.
+    assert_eq!(named(16, "80"), BTreeSet::from(["legacy::g".to_owned()]));
+    let image = program("_ZN4acme1fEv", "_ZN4acme1gEv", "acme::f() == 4", 16, "88");
+    assert!(passes(&said(&source, &image, &map), (OLD, "acme::f() == 4")));
+    // The length of the new text.
     let both = BTreeSet::from(["legacy::f".to_owned(), "legacy::g".to_owned()]);
-    assert_eq!(named(length + 3, "80"), both);
-    assert_eq!(named(length + 3, "88"), BTreeSet::from(["legacy::f".to_owned()]));
+    assert_eq!(named(14, "80"), both);
+    assert_eq!(named(14, "88"), BTreeSet::from(["legacy::f".to_owned()]));
+}
+
+/// §4: the name of a type is what its symbol says, and is listed. Whatever
+/// else stands behind such a symbol is compared.
+#[test]
+fn wp713_a_changed_type_name_is_listed() {
+    let map = map(&["legacy::S"], &["legacy::T"]);
+    let name = |symbol: &str, text: &str| {
+        format!(
+            "\t.section\t.rodata\n\t.type\t{symbol}, @object\n{symbol}:\n\t.string\t\"{text}\"\n\
+             \t.size\t{symbol}, {}\n",
+            text.len() + 1
+        )
+    };
+    let read = |names: &[&str]| -> Result<Vec<String>, String> {
+        let read = |name: &&str| match name.strip_prefix("_ZTSN") {
+            Some("6legacy1SE") => "typeinfo name for legacy::S".to_owned(),
+            Some("4acme1SE") => "typeinfo name for acme::S".to_owned(),
+            Some("6legacy1TE") => "typeinfo name for legacy::T".to_owned(),
+            _ => (*name).to_owned(),
+        };
+        Ok(names.iter().map(read).collect())
+    };
+    let said = |a: &str, b: &str| compare(a, b, &map, read).unwrap();
+    let (old, new) = ("_ZTSN6legacy1SE", "_ZTSN4acme1SE");
+    let kept = name("_ZTSN6legacy1TE", "N6legacy1TE");
+    for star in ["", "*"] {
+        let [before, after] = ["N6legacy1SE", "N4acme1SE"].map(|text| format!("{star}{text}"));
+        let source = format!("{}{kept}", name(old, &before));
+        let found = said(&source, &format!("{}{kept}", name(new, &after)));
+        assert_eq!(found.verdict, Verdict::Equal, "{found:?}");
+        assert_eq!(found.type_names, BTreeSet::from([(before.clone(), after)]));
+        assert!(said(&source, &source.replace(old, new)).type_names.is_empty());
+        for other in ["N4acme1TE", "**N4acme1SE", &before] {
+            let found = said(&source, &format!("{}{kept}", name(new, other)));
+            assert_ne!(found.verdict, Verdict::Equal, "{other}: {found:?}");
+        }
+    }
+    // A type of one file only is compared by its address.
+    let found = said(&name(old, "N6legacy1SE"), &name(new, "*N4acme1SE"));
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
 }
 
 /// §2: the map holds what the image moves. One that leaves something of it
@@ -515,13 +587,6 @@ fn wp713_a_global_symbol_the_map_does_not_have_is_not_compared_by_contents() {
     };
     let found = said(&program("6legacy"), &program("4acme"), &map);
     assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
-}
-
-#[test]
-fn wp713_the_length_of_a_text_counts_its_escapes_once() {
-    for (text, n) in [("abc", 3), ("a\\nb", 3), ("\\0011", 2), ("\\\\\\\"", 2), ("\\x41", 1)] {
-        assert_eq!(length(text), n, "{text}");
-    }
 }
 
 /// §2: a symbol that is not read, with a name behind a string of the library.

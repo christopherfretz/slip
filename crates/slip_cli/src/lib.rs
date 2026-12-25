@@ -28,7 +28,7 @@ pub mod negatives;
 pub mod ownership_fold;
 pub mod skipped_includes;
 pub(crate) mod survey_key;
-mod symbols;
+pub(crate) mod symbols;
 pub mod transform;
 pub mod units;
 pub mod verify_cmd;

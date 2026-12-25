@@ -12,8 +12,8 @@ use super::wp584_compilers::{code_at, published};
 use super::wp630_flipped_value::{findings_of, hand_report};
 use super::*;
 
-const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
-const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+pub(super) const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
+pub(super) const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const BY_OUTCOME: &str = "verified_by_outcome";
 const SAID: &str = "the compiler emits something else";
 /// No program of this name exists.
@@ -26,7 +26,7 @@ pub(super) struct Compiler {
     pub build: Box<dyn Fn() -> std::process::Command>,
 }
 
-fn clang() -> Compiler {
+pub(super) fn clang() -> Compiler {
     let path = oracle::oracle().as_command_word().to_owned();
     Compiler { name: "clang", path, build: Box::new(|| oracle::oracle().link()) }
 }
@@ -50,10 +50,10 @@ pub(super) fn compiled_by(db: &Path, compiler: &str) {
     fs::write(db, raw.replace(&own, &format!("[\"{compiler}\""))).unwrap();
 }
 
-struct Program<'a> {
-    tag: &'a str,
-    dep: &'a str,
-    main: &'a str,
+pub(super) struct Program<'a> {
+    pub tag: &'a str,
+    pub dep: &'a str,
+    pub main: &'a str,
 }
 
 impl Program<'_> {
@@ -64,7 +64,7 @@ impl Program<'_> {
     }
 
     /// The same with `flags` in the command.
-    fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
+    pub fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
@@ -83,17 +83,17 @@ impl Program<'_> {
     }
 }
 
-struct Ran {
-    at: String,
+pub(super) struct Ran {
+    pub at: String,
     root: case_scratch::Scratch,
-    summary: Value,
-    patch: String,
-    said: String,
+    pub summary: Value,
+    pub patch: String,
+    pub said: String,
 }
 
 impl Ran {
     /// The program is published, and returns `values` before and after.
-    fn published(&self, compiler: &Compiler, standard: &str, values: [i32; 2]) {
+    pub fn published(&self, compiler: &Compiler, standard: &str, values: [i32; 2]) {
         let at = format!("{}, built by {}", self.at, compiler.name);
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"), "{at}");
         assert!(self.patch.contains("namespace acme"), "{at}: {}", self.patch);
