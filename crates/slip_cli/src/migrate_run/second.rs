@@ -353,7 +353,7 @@ impl Second {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })?;
             let accepted = image.relaxed.as_deref().unwrap_or_default();
-            Ok(Known { texts: Recorded::new(accepted, &sides.source), symbols: sides })
+            Ok(Known { texts: Recorded::new(accepted, &sides), symbols: sides })
         };
         let answers = self
             .judge

@@ -25,7 +25,7 @@ fn placed(
     before: &[SymbolRow],
     after: &[SymbolRow],
 ) -> (Vec<(String, String)>, Vec<(String, Unplaced)>) {
-    let found = identity(&symbols(source), &symbols(image), Some((before, after)));
+    let found = identity(&symbols(source), &symbols(image), (before, after));
     assert_eq!(found.source.len(), source.len());
     assert_eq!(found.image.len(), image.len());
     (found.pairs.into_iter().collect(), found.unplaced.into_iter().collect())
@@ -58,7 +58,7 @@ fn wp713_a_changed_symbol_is_placed_by_the_rows_of_both_sides() {
     let two = left(&[("_Za", OtherName), ("_Zb", OtherName)]);
     assert_eq!(placed(&["_Za"], &["_Zb"], &before, &plain(&[(2, "_Zb")])), (vec![], two));
     // No rows at all.
-    let found = identity(&symbols(&["_Za", "_Zc"]), &symbols(&["_Zb", "_Zc"]), None);
+    let found = identity(&symbols(&["_Za", "_Zc"]), &symbols(&["_Zb", "_Zc"]), (&[], &[]));
     assert!(found.pairs.is_empty());
     assert_eq!(found.unplaced.len(), 2);
     assert_eq!(found.source["_Zc"], Name::Kept("_Zc".to_owned()));
@@ -118,18 +118,34 @@ fn wp713_bytes_on_both_sides_that_changed_their_entity_have_no_place() {
     }
 }
 
+/// A function that stays has the new name of a moved one as its assembler
+/// name: two entities, whether or not the front end tells of the first.
+#[test]
+fn wp713_a_new_name_that_another_function_had_has_no_place() {
+    let after = plain(&[(1, "_Zb"), (2, "_Zb")]);
+    for before in [&plain(&[(1, "_Za"), (2, "_Zb")]), &plain(&[(1, "_Za")])] {
+        let (pairs, open) = placed(&["_Za", "_Zb"], &["_Zb"], before, &after);
+        assert!(pairs.is_empty());
+        let expected = [("_Za", Unplaced::OtherName), ("_Zb", Unplaced::TwoEntities)];
+        assert_eq!(open, left(&expected));
+    }
+}
+
 /// A symbol that is local where it stands is compared by what it points to;
 /// one that other files see is not.
 #[test]
 fn wp713_only_a_local_symbol_needs_no_name() {
-    let found = identity(&symbols(&["~_Za"]), &symbols(&["~_Zb"]), None);
+    let found = identity(&symbols(&["~_Za"]), &symbols(&["~_Zb"]), (&[], &[]));
     assert!(found.unplaced.is_empty());
     assert_eq!((&found.source["_Za"], &found.image["_Zb"]), (&Name::Local, &Name::Local));
-    let found = identity(&symbols(&["~_Za"]), &symbols(&["_Zb"]), None);
+    let found = identity(&symbols(&["~_Za"]), &symbols(&["_Zb"]), (&[], &[]));
     assert_eq!(found.unplaced, [("_Zb".to_owned(), Unplaced::NoName)].into());
-    // A row places a local one by its name.
+    // A row places a local one by its name, which no other file has to fit.
     let (before, after) = (plain(&[(1, "_Za")]), plain(&[(1, "_Zb")]));
-    assert_eq!(placed(&["~_Za"], &["~_Zb"], &before, &after).0, [pair("_Za", "_Zb")]);
+    let found = identity(&symbols(&["~_Za"]), &symbols(&["~_Zb"]), (&before, &after));
+    assert_eq!(found.source["_Za"], Name::Changed("_Zb".to_owned()));
+    assert!(found.pairs.is_empty() && found.unplaced.is_empty());
+    assert_eq!(placed(&["~_Za"], &["_Zb"], &before, &after).0, [pair("_Za", "_Zb")]);
 }
 
 /// Over all readers of an image one symbol becomes one symbol.
