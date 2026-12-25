@@ -485,6 +485,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
     let movement = match &partial_move {
         Some(selected) => spell::Movement::Selected(selected),
+        // The guard keeps the change to the judged modes (WP-798). It decides
+        // nothing: no program is known that ends otherwise without it.
         None if partial_paths.is_some() => spell::Movement::Unplanned,
         None => spell::Movement::Unasked,
     };
@@ -1239,7 +1241,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: movement,
+                                    // Such a name ends in a member of the
+                                    // object, never in a call that a
+                                    // definition-time set answers.
+                                    partial_move: spell::Movement::Unasked,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     keep_verdict: None,

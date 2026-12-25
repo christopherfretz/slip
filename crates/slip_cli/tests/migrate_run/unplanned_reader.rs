@@ -193,8 +193,8 @@ fn unobserved(summary: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The report of `slip verify` over the published image, which it accepts.
-fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
+/// The exit code of `slip verify` over the published image, and its report.
+fn verify(root: &Path, summary: &Value, harness: bool, tag: &str) -> (i32, Value) {
     let plan = get_str(summary, "plan").unwrap();
     let mut parse = os(&["parse", "-j", "1", "--plan", plan]);
     parse.extend(["--store".into(), root.join("store").into()]);
@@ -214,9 +214,15 @@ fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
         verify.extend(["--harness-selection".into(), root.join("readers").into()]);
     }
     let (code, out, err) = run_slip_env(&verify, Some("1"));
-    assert_eq!(code, 0, "{tag}: {out}\n{err}");
-    let report = json::parse(&fs::read(report).unwrap()).unwrap();
-    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{tag}: {out}");
+    assert!(matches!(code, 0 | 1), "{tag}: {out}\n{err}");
+    (code, json::parse(&fs::read(report).unwrap()).unwrap())
+}
+
+/// The report of `slip verify`, which accepts the image.
+fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
+    let (code, report) = verify(root, summary, harness, tag);
+    let failed = get_field(&report, "spellings");
+    assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{tag}: {failed:?}");
     if harness {
         assert_eq!(get_field(&report, "run_wide_failure"), Some(&Value::Bool(false)), "{tag}");
     }
@@ -378,6 +384,49 @@ fn wp798_the_class_stays_where_std_is_an_inline_or_an_alias_member() {
     let alias =
         format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
     finds_another_function("alias", "dep/other.h", &alias);
+}
+
+/// `std::move` through a using-directive of the old root.
+const DIRECTIVE: &str = "namespace legacy { using namespace std; }\n";
+
+/// The callee is respelled: `legacy::move(y)` has to become `acme::move(y)`
+/// when the class moves. The set is outside both roots, so the reader without
+/// a movement states its key and confirms the edit.
+#[test]
+fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
+    let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
+    publishes(&planned_reader_uses_it("respelled", class), "acme");
+}
+
+/// Only that reader sees that `acme::move` finds another function than
+/// `legacy::move` did: the destination has its own `move`, or its own `std`
+/// that the moved using-directive names. It refutes the edit, and nothing is
+/// published.
+#[test]
+fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
+    let own =
+        "namespace acme { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }\n";
+    let grown = format!("namespace acme {{ {NESTED} }}\n");
+    for (name, other) in [("respelled-own", own), ("respelled-std", &grown)] {
+        let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
+        let program = unplanned_reader_uses_it(name, ("dep/other.h", other), class, true);
+        for std in STANDARDS {
+            assert_eq!(
+                value(&by_hand(&program, std, class_moves), "hand", std),
+                93,
+                "{name} {std}"
+            );
+        }
+        for std in STANDARDS {
+            for (mode, stop) in MODES.into_iter().zip(["rejected", "base_verified"]) {
+                let (_root, summary, patch) = migrate(&program, mode, std);
+                let tag = format!("{name} {} {std}", mode.0);
+                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+                assert!(patch.is_empty(), "{tag}\n{patch}");
+                assert_eq!(unobserved(&summary), [""; 0], "{tag}");
+            }
+        }
+    }
 }
 
 /// The call still finds the function it found, and one more.
@@ -579,16 +628,22 @@ fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
     };
     for std in STANDARDS {
         for mode in MODES {
-            let (root, summary, _) = migrate(&program, mode, std);
-            let named = left_out(&verified(&root, &summary, false, std));
-            assert_eq!(named, judged_left_out(&summary), "{} {std}", mode.0);
+            let root = published(&program, mode, "refusal_free", std).unwrap();
+            // `published` has asked `slip verify` for the same readers.
+            let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
             let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
-            let two = units.iter().find(|u| get_str(u, "main").unwrap().ends_with("/two.cpp"));
-            let two = get_str(two.unwrap(), "observer").unwrap().to_owned();
-            assert_eq!(named, BTreeSet::from([two]), "{} {std}", mode.0);
+            let two = |u: &&Value| get_str(u, "main_path").unwrap().ends_with("/two.cpp");
+            let two = get_str(units.iter().find(two).unwrap(), "observer").unwrap().to_owned();
+            assert_eq!(judged_left_out(&summary), BTreeSet::from([two]), "{} {std}", mode.0);
+            // With another database the files of a command are not known, and
+            // then nobody is left out.
+            let db = root.join("src/compile_commands.json");
+            let text = fs::read_to_string(&db).unwrap();
+            fs::write(&db, text + "\n").unwrap();
+            let (code, report) = verify(&root, &summary, false, std);
+            assert_eq!((code, left_out(&report)), (1, BTreeSet::new()), "{} {std}", mode.0);
         }
     }
-    publishes(&program, "legacy");
 }
 
 /// `X` brings a function that the kept call would find: a better overload, or

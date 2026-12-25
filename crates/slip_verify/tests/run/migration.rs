@@ -1078,12 +1078,20 @@ fn wp465_ladder_findings_retain_definite_keys_and_both_locations_only_on_request
     }
 }
 
+/// The bytes of an edited file in the original and in the image.
+const BOTH: [Option<Content>; 2] = [
+    Some(Content { size: 10, content: CONTENT }),
+    Some(Content { size: 10, content: Digest([0xcd; 32]) }),
+];
+/// Bytes that neither has.
+const OTHER: Option<Content> = Some(Content { size: 10, content: Digest([0xee; 32]) });
+
 /// Readers 1 and 2 read one kept name of an unedited file. Reader 1 finds
 /// what the image expects and reader 2 something else. Reader 2 reads a
-/// second file too, `reads[0]` in the original and `reads[1]` in the image. It
-/// is `extra` in the image and, unless it is `known`, has no identity, as if
-/// the image created it.
-fn shared_kept_name(extra: Content, known: bool, reads: [bool; 2]) -> Report {
+/// second file, `reads[0]` in the original and `reads[1]` in the image, if any.
+/// The file is `extra` in the image and, unless it is `known`, has no identity,
+/// as if the image created it.
+fn shared_kept_name(extra: Content, known: bool, reads: [Option<Content>; 2]) -> Report {
     kept_name_asked_of(vec![], extra, known, reads)
 }
 
@@ -1091,7 +1099,7 @@ fn kept_name_asked_of(
     spelling_roles: Vec<SpellingRole>,
     extra: Content,
     known: bool,
-    reads: [bool; 2],
+    reads: [Option<Content>; 2],
 ) -> Report {
     let mut report = Report::new(header(vec![], 2), &Declared::none());
     report.enable_migration_verdicts();
@@ -1117,16 +1125,19 @@ fn kept_name_asked_of(
     report.identities(identities);
     let input_file = |f: &OverlayFile| FileRef {
         path: f.path.clone(),
-        size: f.post.size,
-        content: f.post.content,
+        size: f.pre.size,
+        content: f.pre.content,
     };
     let mut first = with_spellings(verified(1), 1, &[0], &[]);
     first.inputs = Some(vec![input_file(&shared)]);
     add_from(&mut report, 0, first, &[&shared]);
     let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
-    let read = reads.map(|too| if too { vec![&shared, &extra] } else { vec![&shared] });
-    second.inputs = Some(read[1].iter().map(|file| input_file(file)).collect());
-    add_from(&mut report, 1, second, &read[0]);
+    let [original, image] = reads.map(|bytes| {
+        let second = bytes.map(|pre| OverlayFile { pre, ..extra.clone() });
+        std::iter::once(shared.clone()).chain(second).collect::<Vec<_>>()
+    });
+    second.inputs = Some(image.iter().map(input_file).collect());
+    add_from(&mut report, 1, second, &original.iter().collect::<Vec<_>>());
     report
 }
 
@@ -1134,7 +1145,8 @@ fn kept_name_asked_of(
 fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
     for changed in [false, true] {
         let content = Content { size: 10, content: if changed { d(0xcd) } else { CONTENT } };
-        let report = shared_kept_name(content, true, [true; 2]);
+        let original = Content { size: 10, content: CONTENT };
+        let report = shared_kept_name(content, true, [Some(original), Some(content)]);
         let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
         trial.location.lo = 5;
         trial.location.hi = 7;
@@ -1160,14 +1172,15 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
 /// that found nothing before could find it now.
 #[test]
 fn wp798_a_reader_without_a_key_is_asked_only_where_an_edit_reaches_it() {
-    let same = Content { size: 10, content: CONTENT };
-    let edited = Content { size: 10, content: d(0xcd) };
+    let [same, edited] = BOTH.map(Option::unwrap);
     for (case, extra, known, reads, expected) in [
-        ("nothing it reads is edited", same, true, [true; 2], SiteAnswer::Confirmed),
-        ("another file is edited", edited, true, [false; 2], SiteAnswer::Confirmed),
-        ("a file it reads is edited", edited, true, [true; 2], SiteAnswer::Unobserved),
-        ("only the image parse read it", edited, true, [false, true], SiteAnswer::Unobserved),
-        ("the image creates a file", edited, false, [false; 2], SiteAnswer::Unobserved),
+        ("nothing it reads is edited", same, true, [Some(same); 2], SiteAnswer::Confirmed),
+        ("another file is edited", edited, true, [None; 2], SiteAnswer::Confirmed),
+        ("a file it reads is edited", edited, true, BOTH, SiteAnswer::Unobserved),
+        ("only the image parse read it", edited, true, [None, BOTH[1]], SiteAnswer::Unobserved),
+        ("it read other bytes", edited, true, [None, OTHER], SiteAnswer::Unobserved),
+        ("the original had other bytes", same, true, [OTHER, BOTH[0]], SiteAnswer::Unobserved),
+        ("the image creates a file", edited, false, [None; 2], SiteAnswer::Unobserved),
     ] {
         let report = shared_kept_name(extra, known, reads);
         let mut site = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
@@ -1198,16 +1211,17 @@ fn wp798_an_obligation_is_not_asked_of_a_reader_that_no_edit_reaches() {
         pre_hi: 7,
         candidate_only,
     };
-    let edited = Content { size: 10, content: d(0xcd) };
+    let edited = BOTH[1].unwrap();
     let first = || vec![role(1, true)];
     for (case, roles, known, reads, left_out) in [
-        ("another file is edited", first(), true, [false; 2], true),
-        ("a file it reads is edited", first(), true, [true; 2], false),
-        ("only the image parse read it", first(), true, [false, true], false),
-        ("the image creates a file", first(), false, [false; 2], false),
-        ("an edit needs the place too", vec![role(1, false)], true, [false; 2], false),
-        ("it is asked", vec![role(1, true), role(2, true)], true, [false; 2], false),
-        ("the place is asked of nobody", vec![], true, [false; 2], false),
+        ("another file is edited", first(), true, [None; 2], true),
+        ("a file it reads is edited", first(), true, BOTH, false),
+        ("only the image parse read it", first(), true, [None, BOTH[1]], false),
+        ("it read other bytes", first(), true, [None, OTHER], false),
+        ("the image creates a file", first(), false, [None; 2], false),
+        ("an edit needs the place too", vec![role(1, false)], true, [None; 2], false),
+        ("it is asked", vec![role(1, true), role(2, true)], true, [None; 2], false),
+        ("the place is asked of nobody", vec![], true, [None; 2], false),
     ] {
         let report = kept_name_asked_of(roles, edited, known, reads);
         assert_eq!(report.spellings()[0].passed(), left_out, "{case}");
