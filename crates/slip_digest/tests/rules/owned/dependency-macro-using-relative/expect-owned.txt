@@ -1,0 +1,10 @@
+# Every file owned: the acme of dep.h is owned as well, and differs too.
+added acme::<shadow acme::bits::q(int)>
+added acme::<using bits::q>
+removed legacy::<shadow bits::q(int)>
+removed legacy::<using bits::q>
+added acme::bits
+added acme::bits::q(int)
+removed acme
+removed acme::bits
+removed acme::bits::q(int)
