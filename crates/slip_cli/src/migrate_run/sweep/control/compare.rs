@@ -23,6 +23,9 @@ pub(super) struct Measured {
     /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The readers that verify accepts, but for another one that was not
+    /// compared. The image is not published. That is not their doing.
+    pub bystanders: BTreeSet<Digest>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
@@ -294,7 +297,7 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        let unverifiable =
+        let (unverifiable, bystanders) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
@@ -348,6 +351,7 @@ impl Engine<'_, '_> {
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
+            bystanders,
             unverifiable,
             requests,
             rows,
@@ -501,8 +505,8 @@ impl Engine<'_, '_> {
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-    ) -> Result<BTreeMap<Digest, Unverifiable>> {
-        let mut past_cure = BTreeMap::new();
+    ) -> Result<(BTreeMap<Digest, Unverifiable>, BTreeSet<Digest>)> {
+        let (mut past_cure, mut bystanders) = (BTreeMap::new(), BTreeSet::new());
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
@@ -510,7 +514,11 @@ impl Engine<'_, '_> {
             reader.accepted = false;
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
-            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            if image.report.accepted_but_for_the_run(&id) {
+                bystanders.insert(id);
+            } else {
+                past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
@@ -528,7 +536,7 @@ impl Engine<'_, '_> {
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok(past_cure)
+        Ok((past_cure, bystanders))
     }
 
     /// The sites that still have a choice to offer a split entity.
