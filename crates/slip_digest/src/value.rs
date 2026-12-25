@@ -281,10 +281,12 @@ const REFLECTED_C_LINKAGE: Cause = Cause::Unsupported("kiln/reflected-c-linkage"
 /// reflection holds the first declaration whichever was named, while g++ 16.1
 /// keeps a reflection for each namespace that declares the entity. So the
 /// namespace is written when all declarations are in one, in the view of the
-/// entity's part of it; otherwise the reflection is unsupported.
+/// entity's part of it; otherwise the reflection is unsupported. After a move
+/// the new namespace and what stays of the old one have one key, so the
+/// namespaces themselves are compared.
 fn write_c_linkage_namespace(w: &mut Walk<'_>, s: &mut Stream, entity: DeclId) {
     let ast = w.ast;
-    let mut scopes: Vec<Vec<u8>> = Vec::new();
+    let mut scopes: Vec<(Option<DeclId>, Vec<u8>)> = Vec::new();
     for d in w.chain(entity) {
         let mut around = ast.semantic_parent(d);
         while let Some(c) = around
@@ -293,9 +295,10 @@ fn write_c_linkage_namespace(w: &mut Walk<'_>, s: &mut Stream, entity: DeclId) {
             around = ast.semantic_parent(c);
         }
         let mut one = Stream::new();
-        match around.filter(|&c| ast.decls.get(c).kind() == DeclKind::Namespace) {
+        let ns = around.filter(|&c| ast.decls.get(c).kind() == DeclKind::Namespace);
+        let ns = ns.map(|ns| ast.primary_context(ns));
+        match ns {
             Some(ns) => {
-                let ns = ast.primary_context(ns);
                 let (view, cause) = w.c_linkage_ns_view(d, ns);
                 one.uv(1);
                 w.write_ns_in_view(&mut one, ns, view, cause);
@@ -305,11 +308,11 @@ fn write_c_linkage_namespace(w: &mut Walk<'_>, s: &mut Stream, entity: DeclId) {
             }
         }
         s.absorb_stream(&one);
-        scopes.push(one.as_bytes().to_vec());
+        scopes.push((ns, one.as_bytes().to_vec()));
     }
     scopes.sort();
     scopes.dedup();
-    if let [scope] = &scopes[..] {
+    if let [(_, scope)] = &scopes[..] {
         s.raw(scope);
     } else {
         s.indeterminate(REFLECTED_C_LINKAGE);

@@ -544,31 +544,50 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
     }
 }
 
-/// A function or a variable with C language linkage in two namespaces is one
-/// entity for the front end, and `^^cv` one reflection. g++ 16.1 keeps two: the
-/// image that names the other declaration returns 50 for 7. The engine and the
-/// ladders publish nothing. The ordinary mode publishes the image and names the
-/// file as not verified, as for every reader that is only undecided.
+/// A function or a variable that two namespaces declare with C language
+/// linkage: the read-only file and the program without its `main`. The image
+/// returns 50 for 7 with g++ 16.1, which has a reflection for each namespace.
+/// In the first three both images have both declarations, in the last two only
+/// the image after the move or only the program before it.
+const TWO_NAMESPACES: [(&str, &str, &str); 5] = [
+    ("function", "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n", SELECTS),
+    ("variable", "extern \"C\" int cv;\nnamespace acme { extern \"C\" int cv; }\n", SELECTS),
+    (
+        "compared",
+        "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
+        "namespace legacy { struct M {};\n\
+         int h() { constexpr bool one = ^^cv == ^^::cv; return one ? 7 : 50; } }\n",
+    ),
+    (
+        "after",
+        "namespace legacy { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
+        "namespace legacy { struct M {}; extern \"C\" void cv();\n\
+         int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
+    ),
+    (
+        "before",
+        "namespace acme { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
+        "namespace legacy { struct M {}; extern \"C\" void cv();\n\
+         int h() { constexpr bool one = ^^cv == ::acme::ref; return one ? 50 : 7; } }\n",
+    ),
+];
+const SELECTS: &str = "template <auto R> constexpr int Q = 50;\n\
+    template <> constexpr int Q<^^::cv> = 7;\n\
+    namespace legacy { struct M {}; int h() { return Q<^^cv>; } }\n";
+
+/// The front end has one reflection for the two declarations. The engine and
+/// the ladders publish nothing. The ordinary mode publishes the image and names
+/// the file as not verified, as for every reader that is only undecided.
 #[test]
 fn a_reflection_of_an_entity_that_two_namespaces_declare_with_c_linkage_is_undecided() {
-    let selects = "template <auto R> constexpr int Q = 50;\n\
-        template <> constexpr int Q<^^::cv> = 7;\n\
-        namespace legacy { struct M {}; int h() { return Q<^^cv>; } }\n";
-    let compares = "namespace legacy { struct M {};\n\
-        int h() { constexpr bool one = ^^cv == ^^::cv; return one ? 7 : 50; } }\n";
-    for (name, declared, program) in [
-        ("function", "extern \"C\" void cv();", selects),
-        ("variable", "extern \"C\" int cv;", selects),
-        ("compared", "extern \"C\" void cv();", compares),
-    ] {
-        let dep = format!("{declared}\nnamespace acme {{ {declared} }}\n");
+    for (name, dep, program) in TWO_NAMESPACES {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         let tag = format!("c-linkage-{name}");
         for mode in [ENGINE, LADDERS] {
-            let ran = migrated_to(&tag, mode, &dep, &main, 50);
+            let ran = migrated_to(&tag, mode, dep, &main, 50);
             assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
         }
-        let ran = migrated_to(&tag, ORDINARY, &dep, &main, 50);
+        let ran = migrated_to(&tag, ORDINARY, dep, &main, 50);
         assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
         let [(cause, _)] = &ran.not_verified[..] else { panic!("{}", ran.at) };
         assert_eq!(cause, "unsupported kiln/reflected-c-linkage", "{}", ran.at);
