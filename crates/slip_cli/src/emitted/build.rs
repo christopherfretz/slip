@@ -163,18 +163,21 @@ impl Builder {
     }
 
     /// The text of `command` on the source, or on the image `tree` with the
-    /// contents `changed`. An error is the reason why there is none.
+    /// contents `changed`, compiled with `flags` too. An error is the reason
+    /// why there is none.
     pub fn side(
         &self,
         command: &Command,
         compiler: &Compiler,
         image: Option<&OfImage<'_>>,
+        flags: &[&str],
     ) -> Result<Side, String> {
         let now = |path: &Path| match image.and_then(|i| i.changed.get(path)) {
             Some(digest) => Some(*digest),
             None => self.digest(path),
         };
-        let line = Line::of(command);
+        let mut line = Line::of(command);
+        line.add(flags.iter().map(|flag| flag.as_bytes().to_vec()));
         let key = key(command, &line, compiler, image);
         let entry = self.dir.join(key.to_string());
         if let Some(side) = read_entry(&entry, &key)
