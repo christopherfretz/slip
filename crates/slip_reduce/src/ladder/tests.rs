@@ -546,14 +546,15 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
     assert_eq!(count(copy(11), copy(12)), 3);
 }
 
-/// A withheld write is gone for good. The next one left is chosen in its
-/// place, and past the last one the original text, wherever it ranks.
+/// A refuted write goes behind all others, the original text among them, and can
+/// still be taken. The next one before those is chosen in its place, and past
+/// the last one the original text, wherever it ranks.
 #[test]
-fn a_withheld_write_leaves_the_next_one_or_the_original_text() {
+fn a_refuted_write_goes_behind_the_others() {
     let texts: [&[u8]; 3] = [b"a", b"b", b"c"];
-    // The rank of the original text, the chosen write, those withheld, and
+    // The rank of the original text, the chosen write, those refuted, and
     // then the choice: `None` is the original text.
-    for (rank, chosen, withheld, left) in [
+    for (rank, chosen, refuted, left) in [
         (u32::MAX, 0, &[0][..], Some(1)),
         (u32::MAX, 0, &[0, 1], Some(2)),
         (u32::MAX, 1, &[0], Some(1)),
@@ -570,17 +571,21 @@ fn a_withheld_write_leaves_the_next_one_or_the_original_text() {
         proposals.add(Proposal { site: s.clone(), rungs, subjects: vec![], unit: vec![] });
         let mut ls = proposals.reduce(|_, _| Base { rank, start: false });
         assert!(ls.retry(&s, &write(texts[chosen])));
-        let gone: Vec<_> = withheld.iter().map(|&i| write(texts[i])).collect();
-        let case = (rank, chosen, withheld);
-        assert_eq!(ls.withhold(&s, |r| gone.contains(r)), withheld.contains(&chosen), "{case:?}");
+        let mut order: Vec<_> = texts.iter().map(|text| write(text)).collect();
+        order.insert(if rank == 0 { 0 } else { 3 }, Rung::Base);
+        let gone: Vec<_> = refuted.iter().map(|&i| write(texts[i])).collect();
+        order.sort_by_key(|rung| gone.contains(rung));
+        let case = (rank, chosen, refuted);
+        assert_eq!(ls.defer(&s, |r| gone.contains(r)), refuted.contains(&chosen), "{case:?}");
         let want = left.map_or(Rung::Base, |i| write(texts[i]));
         assert_eq!(ls.sites[&s].chosen(), &want, "{case:?}");
-        assert!(ls.sites[&s].rungs().iter().all(|(_, r)| !gone.contains(r)));
-        assert!(gone.iter().all(|r| !ls.retry(&s, r)));
-        // Nobody can withhold the original text.
-        ls.withhold(&s, |_| true);
-        assert_eq!(ls.sites[&s].rungs().len(), 1);
-        assert_eq!(ls.sites[&s].chosen(), &Rung::Base);
+        let rungs: Vec<_> = ls.sites[&s].rungs().iter().map(|(_, r)| r.clone()).collect();
+        assert_eq!(rungs, order, "{case:?}");
+        assert!(gone.iter().all(|r| ls.retry(&s, r)));
+        // The original text is never among those that go behind.
+        ls.defer(&s, |_| true);
+        assert_eq!(ls.sites[&s].rungs()[0].1, Rung::Base);
+        assert_eq!((ls.sites[&s].rungs().len(), ls.sites[&s].chosen()), (4, &Rung::Base));
     }
 }
 
@@ -595,6 +600,6 @@ fn a_group_keeps_its_writes() {
     }
     let mut ls = proposals.reduce(terminal);
     let before = ls.clone();
-    assert!(!ls.withhold(&a, |_| true) && !ls.withhold(&site(8, 9), |_| true));
+    assert!(!ls.defer(&a, |_| true) && !ls.defer(&site(8, 9), |_| true));
     assert_eq!(ls, before);
 }

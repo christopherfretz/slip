@@ -6,8 +6,9 @@
 //! and the original text suits both if the function finds the name otherwise.
 //!
 //! So the judged engine tries the original texts of the refused places as the
-//! last thing of a search: all in one image, once in a run. An edit that was
-//! refused at its own place is not written again for a later plan of the run.
+//! last thing of a search: all in one image, once in a run. In a later plan an
+//! edit that was refused at its own place comes after the others of that place:
+//! see `refused_again`.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{answered, causes, same_value};
@@ -16,9 +17,9 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// The enumeration is declared in what nobody may change, so it stays.
-const DEP: &str = "#pragma once\nnamespace legacy { int unrelated(); \
+pub(super) const DEP: &str = "#pragma once\nnamespace legacy { int unrelated(); \
                    namespace tok { enum Kind : unsigned short; } }\n";
-const DEF: &str = "#ifndef TOK\n#define TOK(X)\n#endif\n\
+pub(super) const DEF: &str = "#ifndef TOK\n#define TOK(X)\n#endif\n\
                    #ifndef PUNCTUATOR\n#define PUNCTUATOR(X, Y) TOK(X)\n#endif\n\
                    TOK(unknown)\nTOK(eof)\n\
                    PUNCTUATOR(l_square, \"[\")\nPUNCTUATOR(r_square, \"]\")\n\
@@ -42,15 +43,28 @@ const LOOK: &str = "#include \"look.h\"\nnamespace legacy { namespace tok {\n\
                     int look(Kind k) {\n  switch (k) {\n\
                     #define PUNCTUATOR(X, Y) case X: return Y[0];\n#include \"kinds.def\"\n  \
                     default: return names[k][0];\n  }\n}\n} }\n";
-const OTHER: &str = "#pragma once\nnamespace legacy { inline int other(int x) { return x; } }\n";
+pub(super) const OTHER: &str =
+    "#pragma once\nnamespace legacy { inline int other(int x) { return x; } }\n";
 const NAMES: &str = "constexpr int unknown = 10, eof = 9, l_square = 7, r_square = 8;";
 
 /// How a run ends: the stop, all judgments, what stayed and why, and the files
 /// that are changed.
-type End<'a> = (&'a str, u64, &'a [&'a str], &'a [&'a str]);
+pub(super) type End<'a> = (&'a str, u64, &'a [&'a str], &'a [&'a str]);
 
-/// The program returns `value` before and after, with each compiler.
 fn ends(tag: &str, main: &str, files: &[(&str, &str)], value: i32, end: End<'_>) -> Vec<Value> {
+    let runs = patches(tag, main, files, value, end);
+    runs.into_iter().map(|(summary, _)| summary).collect()
+}
+
+/// The program returns `value` before and after, with each compiler. The patch
+/// is empty if nothing is published.
+pub(super) fn patches(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    value: i32,
+    end: End<'_>,
+) -> Vec<(Value, String)> {
     let summaries = STANDARDS.map(|standard| {
         let root = test_root(&format!("original-text-{tag}-{standard}"));
         let summary =
@@ -68,13 +82,13 @@ fn ends(tag: &str, main: &str, files: &[(&str, &str)], value: i32, end: End<'_>)
         let stays: Vec<_> = stays.iter().map(String::as_str).collect();
         assert_eq!((stop, judgments, &stays[..], &changed[..]), end, "{tag} {standard}");
         same_value(standard, &root, &summary, value);
-        summary
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
     });
     summaries.into()
 }
 
 /// The judgments that refused an edit in `file`, in order.
-fn refused_edits(summary: &Value, file: &str) -> Vec<u64> {
+pub(super) fn refused_edits(summary: &Value, file: &str) -> Vec<u64> {
     let mut rounds: Vec<_> = rows(report(summary), "blame")
         .iter()
         .filter(|judged| {
@@ -112,20 +126,20 @@ fn the_original_text_is_right_in_both_inclusions() {
     }
 }
 
-const TWO: &str = "#include \"spell.h\"\n#include \"look.h\"\nint main() \
+pub(super) const TWO: &str = "#include \"spell.h\"\n#include \"look.h\"\nint main() \
                    { return legacy::spell(legacy::tok::l_square) - legacy::tok::look(legacy::tok::eof) \
                    + 'e'; }\n";
 
-fn of_two_functions(dep: &str) -> Vec<(&str, &str)> {
+pub(super) fn of_two_functions(dep: &str) -> Vec<(&str, &str)> {
     let one = of_one_function(dep, DEF).into_iter();
     one.chain([("look.h", LOOK_H), ("look.cpp", LOOK)]).collect()
 }
 
-const LOOK_STAYS: &str = "diagnostic: use of undeclared identifier 'l_square': all of look.cpp: \
+pub(super) const LOOK_STAYS: &str = "diagnostic: use of undeclared identifier 'l_square': all of look.cpp: \
                           legacy::tok::look(legacy::tok::Kind); legacy::tok::names";
 
 /// One function finds the original text and moves. The other one does not, so it
-/// stays, and the plan for that does not have the refused edit again.
+/// stays, and the plan for that does not need the refused edit again.
 #[test]
 fn of_two_functions_the_one_that_finds_the_original_text_moves() {
     let end = ("refusal_free", 5, &[LOOK_STAYS][..], &["m.cpp", "spell.cpp", "spell.h"][..]);
@@ -219,14 +233,15 @@ fn a_right_edit_that_fails_for_a_refused_one_is_in_the_next_plan() {
     let mut files = beside_another(DEP).to_vec();
     files.retain(|(path, _)| *path != "other.h");
     files.extend([("other.h", other), ("more.cpp", more)]);
-    let end = ("refusal_free", 4, &[LOOK_STAYS][..], &["m.cpp", "more.cpp", "other.h"][..]);
+    let end = ("refusal_free", 5, &[LOOK_STAYS][..], &["m.cpp", "more.cpp", "other.h"][..]);
     ends("next", &main, &files, 94, end);
 }
 
 /// STATED LIMIT: the refused enumerators break the declaration of `pick`, and
 /// that refuses the edit of its call, which has no other spelling. The original
-/// text of the call cannot be right while `pick` moves, so the last image is
-/// refused, and everything stays. To move `pick` and `spell` would be right.
+/// text cannot be right while `pick` moves. So the first search ends with `pick`
+/// as a cause, and it stays before a later plan could come back to its edit. In
+/// the end everything stays. To move `pick` and `spell` would be right.
 #[test]
 fn limit_a_right_edit_that_was_refused_for_another_one_is_given_up() {
     let spell = SPELL_H.replace(
@@ -242,7 +257,7 @@ fn limit_a_right_edit_that_was_refused_for_another_one_is_given_up() {
         "diagnostic: legacy::spell(legacy::tok::Kind)",
         LOOK_STAYS,
     ];
-    ends("cascade", &main, &files, 91, ("base_verified", 7, &stays, &[]));
+    ends("cascade", &main, &files, 91, ("base_verified", 9, &stays, &[]));
 }
 
 /// The refused image also has an opening that nothing is wrong with, beside one
@@ -266,8 +281,10 @@ fn an_opening_that_was_refused_beside_a_refused_edit_is_in_the_next_plan() {
              int beside() { return acme::one(); }\n",
         ),
     ]);
-    let stays = ["finding: legacy::one()", LOOK_STAYS];
-    ends("opening", main, &files, 106, ("refusal_free", 5, &stays, &["m.cpp", "other.h"]));
+    // The last image has the edits of the list again.
+    let look = LOOK_STAYS.replace("use of undeclared identifier 'l_square'", "expected identifier");
+    let stays = ["finding: legacy::one()", &*look];
+    ends("opening", main, &files, 106, ("refusal_free", 6, &stays, &["m.cpp", "other.h"]));
 }
 
 /// The type of `make` is in a declaration that stays, so `make` stays, and the
@@ -430,13 +447,14 @@ fn the_trial_is_a_judgment_of_the_first_search_if_one_more_is_left() {
 }
 
 /// Each link costs two judgments, since it breaks only when the one before it
-/// stays. The trial of the original texts and the search that it takes to keep
-/// back a concept after its user are paid once, however long the chain is.
+/// stays. The trial of the original texts, the search that it takes to keep back a
+/// concept after its user and the second try of a refused edit are paid once,
+/// however long the chain is.
 #[test]
 fn a_chain_of_stays_costs_the_same_for_each_link() {
     let end = |judgments| ("refusal_free".to_string(), judgments);
     for standard in &STANDARDS[1..] {
-        for (second, judged) in [(false, [4, 6, 8, 10]), (true, [6, 8, 10, 12])] {
+        for (second, judged) in [(false, [4, 6, 8, 10]), (true, [7, 9, 11, 13])] {
             let run = |length| run_chain(length, second, 40, standard);
             assert_eq!([1, 2, 3, 4].map(run), judged.map(end), "{standard} {second}");
         }
@@ -456,17 +474,17 @@ fn the_original_texts_never_take_the_last_judgment() {
 }
 
 /// A KNOWN LIMIT, not wanted behaviour. The budget is enough for the stays of
-/// the chain, but not for the trial of the original texts and the one search
-/// more that a refused edit can cost. The run then publishes nothing and says
+/// the chain, but not for the trial of the original texts, the one search more
+/// that a refused edit can cost and its second try. The run then publishes nothing and says
 /// what the trial took. With a few judgments more it publishes.
 #[test]
 fn limit_a_tight_budget_ends_a_chain_after_the_trial_of_the_original_texts() {
     let ends = [
         (false, 8, "budget_exhausted", 8),
         (false, 9, "refusal_free", 9),
-        (true, 9, "budget_exhausted", 9),
         (true, 10, "budget_exhausted", 10),
-        (true, 11, "refusal_free", 11),
+        (true, 11, "budget_exhausted", 11),
+        (true, 12, "refusal_free", 12),
     ];
     for standard in &STANDARDS[1..] {
         for (second, budget, stop, judgments) in ends {

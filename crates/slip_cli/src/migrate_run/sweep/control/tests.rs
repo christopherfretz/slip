@@ -160,6 +160,7 @@ fn with_engine_over<R>(
         judges: 0,
         budget: 0,
         steps: BTreeMap::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
@@ -466,6 +467,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        causes: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
@@ -617,36 +619,153 @@ fn the_last_steps_of_a_moving_site_end_with_its_original_text() {
     });
 }
 
-/// An edit that was refused at its own place is not on the ladder of any later
-/// plan. One that a trial stepped past, one at another place and the original
-/// text are not remembered.
+/// The next plan of the same run, with the refuted edits behind the others.
+/// Says how many of them its own image and the next ones would have had.
+fn later_plan(engine: &mut Engine<'_, '_>, mut plan: Projection) -> u64 {
+    plan.trace = std::mem::take(&mut engine.p.trace);
+    *engine.p = plan;
+    engine.refused.clear();
+    engine.p.defer_refuted()
+}
+
+/// An edit that was refused at its own place goes behind the others of that
+/// place in every later plan, and the original text too is before it. One at
+/// another place and the original text are not remembered.
 #[test]
-fn a_refuted_edit_is_in_no_later_plan() {
-    let table = Physical::default();
-    let mut p = projection();
-    p.remember_refuted(&table, &BTreeSet::from([at(40)]));
-    assert!(p.trace.ledger.refuted_edits.is_empty() && !p.withhold_refuted());
-    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
+fn a_refuted_edit_goes_behind_the_others_in_each_later_plan() {
     let rungs = |p: &Projection| -> Vec<_> {
         p.ladders.sites[&at(10)].rungs().iter().map(|(_, rung)| rung.clone()).collect()
     };
-    // Two plans later as well as in the next one.
-    for _ in 0..2 {
-        let trace = std::mem::take(&mut p.trace);
-        p = projection();
-        p.trace = trace;
-        assert_eq!(p.ladders.sites[&at(10)].chosen(), &write(b"acme"));
-        assert!(p.withhold_refuted(), "the plan had it");
-        assert_eq!(p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
-        assert_eq!(rungs(&p), [write(b"::acme"), Rung::Base]);
+    with_engine(&[], &[ENTITY], projection(), |engine| {
+        let refuse = |engine: &mut Engine<'_, '_>, at: Site| {
+            let m = measured(engine.p, &[at], &[]);
+            engine.remember_refuted(&m);
+        };
+        refuse(engine, at(40));
+        assert!(engine.p.trace.ledger.refuted_edits.is_empty());
+        assert_eq!(engine.p.defer_refuted(), 0);
+        refuse(engine, at(10));
+        // Two plans later as well as in the next one.
+        for _ in 0..2 {
+            assert_eq!(later_plan(engine, projection()), 1, "the plan had it");
+            assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
+            assert_eq!(rungs(engine.p), [write(b"::acme"), Rung::Base, write(b"acme")]);
+        }
+        refuse(engine, at(10));
+        assert_eq!(later_plan(engine, projection()), 2);
+        assert_eq!(rungs(engine.p), [Rung::Base, write(b"acme"), write(b"::acme")]);
+        assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &Rung::Base);
+        refuse(engine, at(10));
+        assert_eq!(engine.p.trace.ledger.refuted_edits.len(), 2);
+        // The same text at another place of the file is another edit.
+        assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+        assert!(engine.p.was_refuted(&at(20), &write(b"acme")).is_none());
+    });
+}
+
+/// Two places were refused in the same images, so a search is spared as many
+/// as at one of them.
+#[test]
+fn refused_edits_of_two_places_spare_a_search_the_most_of_one() {
+    let plan = || {
+        let mut pass = Sweep::default();
+        for (site, texts) in [(at(10), &[&b"acme"[..], b"::acme"][..]), (at(20), &[b"acme"])] {
+            let rungs = texts.iter().zip(0..).map(|(text, rank)| (rank, write(text))).collect();
+            pass.proposals.add(Proposal { site, rungs, subjects: vec![ENTITY], unit: vec![] });
+        }
+        pass.finish(&Offers::default(), &ContestTally::default())
+    };
+    with_engine(&[], &[ENTITY], plan(), |engine| {
+        for known in 1..=2 {
+            let m = measured(engine.p, &[at(10), at(20)], &[]);
+            engine.remember_refuted(&m);
+            assert_eq!(later_plan(engine, plan()), known);
+        }
+    });
+}
+
+/// What an earlier search refused counts for a search that was spared it, and
+/// the one trial of the original texts counts for none.
+#[test]
+fn a_search_from_nothing_takes_what_it_was_spared() {
+    for (judgments, originals, known, takes) in
+        [(1, 0, 0, 1), (2, 0, 0, 2), (3, 1, 0, 2), (1, 0, 1, 2), (4, 0, 1, 4), (2, 1, 2, 3)]
+    {
+        let stay = json_obj(vec![
+            ("judgments", json_u64(judgments)),
+            ("original_text_judgments", json_u64(originals)),
+            ("known_refused_spellings", json_u64(known)),
+        ]);
+        assert_eq!(stay::from_nothing(&stay), takes, "{judgments} {originals} {known}");
     }
-    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
-    let mut last = projection();
-    last.trace = std::mem::take(&mut p.trace);
-    assert!(last.withhold_refuted());
-    assert_eq!(rungs(&last), [Rung::Base]);
-    last.remember_refuted(&table, &BTreeSet::from([at(10)]));
-    assert_eq!(last.trace.ledger.refuted_edits.len(), 2);
+}
+
+/// An edit can be the cause as soon as one of its refusals can, whatever the
+/// others say, before that one or after it.
+#[test]
+fn a_refuted_edit_can_be_the_cause_if_one_refusal_says_so() {
+    for causes in [[false, false], [false, true], [true, false]] {
+        for plans in [false, true] {
+            with_engine(&[], &[ENTITY], projection(), |engine| {
+                for cause in causes {
+                    let mut m = measured(&projection(), &[at(10)], &[]);
+                    m.causes.retain(|_| cause);
+                    if plans {
+                        // The second plan writes the edit for want of another.
+                        later_plan(engine, projection());
+                        assert!(engine.p.ladders.retry(&at(10), &write(b"acme")));
+                        engine.remember_refuted(&m);
+                    } else {
+                        engine.wanted(&m, &protocol::Ledger::default(), false);
+                    }
+                }
+                if !plans {
+                    assert!(engine.p.ladders.advance(&at(10)));
+                    engine.remember_refuted(&measured(&projection(), &[], &[]));
+                }
+                let cause = causes.contains(&true);
+                assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")), Some(cause));
+            });
+        }
+    }
+}
+
+/// What the search refused is what its control wrote, not what the trial that
+/// came last left in the projection.
+#[test]
+fn a_search_remembers_the_edit_of_its_control() {
+    with_no_edit("refused-by-the-control", |basis, kept| {
+        with_engine_over(basis, &[ENTITY], projection(), kept, |engine| {
+            let image = engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap();
+            let evidence = measured(engine.p, &[at(10)], &[]);
+            let judgment = Rc::new(protocol::Judgment { evidence, readers: BTreeMap::new() });
+            let c = Control { id: image.id, image, judgment, accepted: BTreeSet::new() };
+            assert!(engine.p.ladders.advance(&at(10)));
+            engine.p.trace.originals_tried = true;
+            let ledger = protocol::Ledger::default();
+            let units = protocol::Driver::last_resort(engine, &c, &ledger).unwrap();
+            assert!(units.is_empty());
+            assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+            assert!(engine.p.was_refuted(&at(10), &write(b"::acme")).is_none());
+        });
+    });
+}
+
+/// An edit that the search stepped past is remembered as well. One that is
+/// refused at first and then accepted in its place is not.
+#[test]
+fn an_edit_that_was_stepped_past_is_remembered() {
+    for accepted in [false, true] {
+        let p = projection();
+        let m = measured(&p, &[at(10)], &[]);
+        with_engine(&[], &[ENTITY], p, |engine| {
+            assert!(!engine.wanted(&m, &protocol::Ledger::default(), false).is_empty());
+            assert!(accepted || engine.p.ladders.advance(&at(10)));
+            engine.remember_refuted(&measured(engine.p, &[], &[]));
+            assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some(), !accepted);
+            assert_eq!(engine.p.trace.ledger.refuted_edits.len(), usize::from(!accepted));
+        });
+    }
 }
 
 /// What a directive has to name can change when more of its namespace stays.
@@ -655,9 +774,10 @@ fn a_refuted_directive_is_not_remembered() {
     let mut table = Physical::default();
     let target = BTreeSet::from([(10, 16, ENTITY, false)]);
     table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
-    let mut p = projection();
-    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
-    assert!(p.trace.ledger.refuted_edits.is_empty());
+    let ladders = projection().ladders;
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 0);
+    let table = Physical::default();
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 1);
 }
 
 /// Nor is the opening of a namespace around a declaration, or a place where
@@ -673,9 +793,8 @@ fn a_refuted_opening_is_not_remembered() {
     let mut table = Physical::default();
     let roots = vec![root((50, 56)), root((10, 16))];
     table.roots.insert(b"/src/n.cpp".to_vec(), roots);
-    let mut p = projection();
-    p.remember_refuted(&table, &BTreeSet::from([at(10)]));
-    assert!(p.trace.ledger.refuted_edits.is_empty());
+    let ladders = projection().ladders;
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 0);
     assert!(
         !proposals::opening(&table, &at(40))
             && !proposals::opening(&table, &site(b"/src/other.cpp", 10, 16))

@@ -129,6 +129,8 @@ struct Engine<'a, 'b> {
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
+    /// Every edit that some control of this search refuted at its own place.
+    refused: BTreeMap<(Site, Rung), bool>,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -188,7 +190,7 @@ impl protocol::Driver for Engine<'_, '_> {
     /// same bytes mean something else in another inclusion.
     fn last_resort(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         c.judgment.evidence.frame.restore(self.p);
-        self.p.remember_refuted(self.context.table, &c.judgment.evidence.failures);
+        self.remember_refuted(&c.judgment.evidence);
         if self.p.trace.originals_tried {
             return Ok(Vec::new());
         }
@@ -241,7 +243,8 @@ pub(super) fn run(
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
     // The plan's own image has the edits that an earlier plan's judgments refuted.
-    let first_id = (!p.withhold_refuted()).then_some(first_id);
+    p.trace.known_refused = p.defer_refuted();
+    let first_id = (p.trace.known_refused == 0).then_some(first_id);
     let mut engine = Engine {
         counts,
         judges: judged,
@@ -255,6 +258,7 @@ pub(super) fn run(
         err,
         movers,
         steps: BTreeMap::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),

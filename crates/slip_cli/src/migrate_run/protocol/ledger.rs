@@ -76,8 +76,7 @@ impl Ledger {
             if unit.deltas.is_disjoint(&other.deltas) {
                 return true;
             }
-            unit.deltas.extend(other.deltas.iter().cloned());
-            add_requests(&mut unit.requesters, &other.requesters);
+            unit.join(other.clone());
             false
         });
         units.push(unit);

@@ -165,3 +165,123 @@ int got_s(){ return ::legacy::u7+::legacy::tok::u1()+::legacy::in::u4(); }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int u2("), "{patch}");
 }
+
+/// `links` functions of `m.cpp`, each of which loses a name only once the one
+/// before it stays, and `lists` files of enumerators. The `look` of each list
+/// needs its edit, and `r.cpp` reads all of them and accepts the original texts.
+fn chain_beside_lists(links: usize, lists: usize) -> (Vec<(String, String)>, String) {
+    let mut dep = String::from(
+        "#pragma once\nnamespace legacy { constexpr int only() { return 1; } }\n\
+         #define K() only()\n",
+    );
+    for i in 1..links {
+        dep += &format!("#define C{}() f{}()\n", i - 1, i - 1);
+    }
+    let (mut files, mut reads, mut r) = (vec![], String::new(), String::new());
+    let mut main =
+        String::from("#include \"dep/dep.h\"\nnamespace legacy {\nint f0() { return K(); }\n");
+    for i in 1..links {
+        main += &format!("int f{i}() {{ return C{}(); }}\n", i - 1);
+    }
+    main += "int own() { return 0; }\n}\nint n();\nint r();\n";
+    let mut sum = format!("legacy::f{}() + legacy::own() + n() + r()", links - 1);
+    for k in 0..lists {
+        dep += &format!("namespace legacy {{ namespace tok {{ enum K{k} : unsigned short; }} }}\n");
+        files.push((format!("d{k}.def"), format!("F{k}(k{k}a)\nF{k}(k{k}b)\n")));
+        files.push((
+            format!("k{k}.h"),
+            format!(
+                "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy {{ namespace tok {{\n\
+                 enum K{k} : unsigned short {{\n#define F{k}(X) X,\n#include \"d{k}.def\"\n\
+                 #undef F{k}\n NUM{k}\n}};\nint look{k}(K{k} x);\n}} }}\n"
+            ),
+        ));
+        files.push((
+            format!("look{k}.cpp"),
+            format!(
+                "#include \"k{k}.h\"\nnamespace legacy {{ namespace tok {{ int look{k}(K{k} x) {{ \
+                 switch (x) {{\n#define F{k}(X) case X: return 1 + X;\n#include \"d{k}.def\"\n\
+                 #undef F{k}\n default: return 0; }} }} }} }}\n\
+                 int l{k}() {{ return legacy::tok::look{k}(legacy::tok::k{k}a); }}\n"
+            ),
+        ));
+        reads += &format!("#include \"k{k}.h\"\n");
+        r += &format!(" + legacy::tok::k{k}b");
+        main += &format!("int l{k}();\n");
+        sum += &format!(" + l{k}()");
+    }
+    files.push(("dep/dep.h".into(), dep));
+    files.push(("r.cpp".into(), format!("{reads}int r() {{ return 0{r}; }}\n")));
+    files.push((
+        "n.cpp".into(),
+        "namespace legacy { int solo() { return 1; } }\nint n() { return legacy::solo(); }\n"
+            .into(),
+    ));
+    main += &format!("int main() {{ return {sum}; }}\n");
+    (files, main)
+}
+
+/// `main` publishes both programs at the default budget: `own` and `solo` move.
+/// Each plan comes back to the refused edits of all lists again, and `r.cpp`
+/// has the trial of them split down to each file.
+#[test]
+fn zz_a_chain_beside_some_lists_ends_as_on_main() {
+    for (links, lists, on_main) in [(4, 4, 6), (2, 10, 4)] {
+        let (files, main) = chain_beside_lists(links, lists);
+        let files: Vec<_> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+        let root = test_root(&format!("zz-617-lists-{links}-{lists}"));
+        let summary =
+            run_with_standard(&root, "40", &main, "", &files, &["--judged-control"], "c++20");
+        let judged = get_u64(&summary, "judge_rounds");
+        let what = format!("{links} links, {lists} lists: {judged:?} for main's {on_main}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{what}");
+        same_value("c++20", &root, &summary, 2 + 2 * lists as i32);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("acme::solo()") && patch.contains("acme::own()"), "{what}: {patch}");
+    }
+}
+
+/// `u1` and `look` name an enumerator that stays, and `look` also reads the
+/// list. `main` keeps those two and moves each `keep`, with 3 judgments. Here
+/// the second try of the edit in `look` cures no reader and is kept. The error
+/// that is left names no function, so all of `s.cpp` stays.
+#[test]
+fn zz_functions_beside_a_second_try_move_as_on_main() {
+    let kinds = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { namespace tok {\n\
+                 enum K : unsigned short {\n#define F(X) X,\n#include \"d.def\"\n#undef F\n};\n} }\n\
+                 namespace legacy { inline int u1() { return tok::kb; } }\n";
+    let look = "#include \"k.h\"\nnamespace legacy { namespace tok { int look(int x) { \
+                if (x == ka) return 9; switch (x) {\n#define F(X) case X: return 1 + X;\n\
+                #include \"d.def\"\n#undef F\n default: return 0; } } } }\n";
+    let main = "#include \"k.h\"\nint got();\nint main() { return legacy::u1() + got(); }\n";
+    for count in [1, 20] {
+        let keeps: String =
+            (0..count).map(|n| format!("int keep{n}() {{ return 2; }}\n")).collect();
+        let sum: String = (0..count).map(|n| format!(" + legacy::keep{n}()")).collect();
+        let source = format!(
+            "{look}namespace legacy {{\n{keeps}}}\nint got() {{ return legacy::tok::look(1){sum}; }}\n"
+        );
+        let files = [
+            (
+                "dep/dep.h",
+                "#pragma once\nnamespace legacy { namespace tok { enum K : unsigned short; } }\n",
+            ),
+            ("d.def", "F(ka)\nF(kb)\n"),
+            ("k.h", kinds),
+            ("s.cpp", &*source),
+        ];
+        for standard in ["c++17", "c++20", "c++23"] {
+            let root = test_root(&format!("zz-617-keeps-{count}-{standard}"));
+            let summary =
+                run_with_standard(&root, "40", main, "", &files, &["--judged-control"], standard);
+            assert_eq!(
+                get_str(&summary, "stop_reason"),
+                Some("refusal_free"),
+                "{count} {standard}"
+            );
+            same_value(standard, &root, &summary, 3 + 2 * count);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!((0..count).all(|n| patch.contains(&format!("acme::keep{n}()"))), "{patch}");
+        }
+    }
+}
