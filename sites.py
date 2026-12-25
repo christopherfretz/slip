@@ -40,6 +40,7 @@ def cls(f):
     place, kind, name, symbol, use = f[5], f[7], f[8], f[9], f[10]
     if place.startswith(("incomplete", "noplace", "sentinel")): return "c: no site (" + place.split(":")[0] + ":" + place.split(":")[1].split(" ")[0] + ")" if ":" in place else "c: no site"
     if symbol == "templated": return "template definition, " + use.split(" ")[0]
+    if kind == "UsingDirective": return "using directive, decided by the older nomination rule"
     if use == "no-entity" or symbol == "-": return "no function: " + kind
     if " Always(" in use: return "a: compiled here"
     if use.startswith("Used"): return "a: compiled here"
