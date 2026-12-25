@@ -4,7 +4,6 @@
 use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::rows;
-use super::wp584_compilers::{code_at, published};
 use super::wp630_flipped_value::{findings_of, image_report};
 use super::*;
 
@@ -52,6 +51,46 @@ impl Case {
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let said = fs::read_to_string(root.join("summary.json")).unwrap();
         Ran { at, root, summary, patch, said }
+    }
+}
+
+/// What the program of a directory returns.
+fn value(compiler: &Compiler, standard: &str, tree: &Path, level: &str) -> i32 {
+    let units = fs::read_dir(tree).unwrap().map(|file| file.unwrap().path());
+    let units = units.filter(|file| file.extension().is_some_and(|ext| ext == "cpp"));
+    let mut build = (compiler.build)();
+    build.arg(format!("-std={standard}")).args([level, "-w", "-I"]).arg(tree).args(units);
+    let program = tree.join("prog");
+    let out = build.arg("-o").arg(&program).output().unwrap();
+    assert!(out.status.success(), "{}: {}", tree.display(), String::from_utf8_lossy(&out.stderr));
+    proc::program(&program).status().unwrap().code().unwrap()
+}
+
+/// The image is published, and the program returns `values` before and after.
+/// The result has the directory of each.
+fn moved(ran: &Ran, compiler: &Compiler, standard: &str, values: [i32; 2]) -> [PathBuf; 2] {
+    assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
+    assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.patch);
+    let trees = ["src", "image"].map(|dir| ran.root.join(dir));
+    copy(&trees[0], &trees[1]);
+    let mut patch = proc::tool("patch");
+    patch.args(["-s", "-p0", "-d"]).arg(&trees[1]).arg("-i").arg(ran.root.join("final.patch"));
+    assert!(patch.status().unwrap().success(), "{}", ran.at);
+    for (tree, want) in trees.iter().zip(values) {
+        assert_eq!(value(compiler, standard, tree, "-O0"), want, "{}: {}", ran.at, tree.display());
+    }
+    trees
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for file in fs::read_dir(from).unwrap().map(|file| file.unwrap()) {
+        let to = to.join(file.file_name());
+        if file.file_type().unwrap().is_dir() {
+            copy(&file.path(), &to);
+        } else {
+            fs::copy(file.path(), to).unwrap();
+        }
     }
 }
 
@@ -136,13 +175,13 @@ fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
             for mode in [ENGINE, LADDERS] {
                 let options = [mode, "--closed-world"];
                 let right = array("other").run(&compiler, standard, &options);
-                right.published(&compiler, standard, [7, 7]);
+                moved(&right, &compiler, standard, [7, 7]);
                 decided(&right);
                 let wrong = array("k").run(&compiler, standard, &options);
                 if compiler.name == "clang" {
                     // KNOWN WRONG for a build with GCC, which the database
                     // does not name (`WP-713.md` §1).
-                    wrong.published(&compiler, standard, [7, 7]);
+                    moved(&wrong, &compiler, standard, [7, 7]);
                 } else {
                     left_open(&wrong, OTHER);
                 }
@@ -216,7 +255,7 @@ int main() {{ std::vector<legacy::W> w(1); return w[0].v + legacy::f(\"\") + acm
             [("c++17", ENGINE), ("c++20", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)]
         {
             let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
-            ran.published(&compiler, standard, [7, 7]);
+            moved(&ran, &compiler, standard, [7, 7]);
             decided(&ran);
         }
     }
@@ -334,8 +373,7 @@ int main() { Timer t; return t.v + (int)deflt().size(); }",
         for (i, compiler) in with_library().iter().enumerate() {
             let mode = if (n + i) % 4 == 3 { LADDERS } else { ENGINE };
             let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
-            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
-            assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.patch);
+            moved(&ran, compiler, "c++23", [7, 7]);
             decided(&ran);
         }
     }
@@ -414,18 +452,15 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
                     assert!(get_str(reader, "reason").unwrap().contains(OTHER), "{reader:?}");
                     continue;
                 }
-                ran.published(&compiler, standard, [7, 7]);
+                let trees = moved(&ran, &compiler, standard, [7, 7]);
                 // The later caller, before and after.
-                for (file, by_gcc) in [(ran.root.join("src/m.cpp"), 7), (published(&ran.root), 50)]
-                {
-                    let text = fs::read_to_string(&file).unwrap();
-                    let g = text.rsplit_once("7 + ").unwrap().1.split_once("::g").unwrap().0;
-                    let called = text.replace(&format!("7 + {g}::g()"), call);
-                    let caller = ran.root.join("later.cpp");
-                    fs::write(&caller, called).unwrap();
-                    let code = code_at(standard, &ran.root, (compiler.build)(), &caller);
+                for (tree, by_gcc) in trees.iter().zip([7, 50]) {
+                    let main = tree.join("m.cpp");
+                    let text = fs::read_to_string(&main).unwrap();
+                    let (rest, _) = text.rsplit_once("return 7 + ").unwrap();
+                    fs::write(&main, format!("{rest}return {call}; }}\n")).unwrap();
                     let want = if compiler.name == "clang" { 7 } else { by_gcc };
-                    assert_eq!(code, Some(want), "{}: {}", ran.at, file.display());
+                    assert_eq!(value(&compiler, standard, tree, "-O0"), want, "{}", ran.at);
                 }
             }
         }
@@ -445,7 +480,7 @@ int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
         for (name, by_gcc) in [("k", 10), ("other", 12)] {
             let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
             let after = if compiler.name == "clang" { 12 } else { by_gcc };
-            ran.published(&compiler, "c++23", [12, after]);
+            moved(&ran, &compiler, "c++23", [12, after]);
             decided(&ran);
         }
     }
@@ -495,24 +530,8 @@ int main() {
         let case = Case::new(&format!("same-text-{name}"), &files);
         for compiler in gccs("another template of the same text") {
             let ran = case.run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
-            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.at);
+            moved(&ran, &compiler, "c++23", [7, after]);
             decided(&ran);
-            // The command of the call, before and after.
-            let image = published(&ran.root);
-            for (file, value) in [(ran.root.join("src/m.cpp"), 7), (image, after)] {
-                let text = fs::read_to_string(&file).unwrap();
-                let own = if file.ends_with("image.cpp") { "acme" } else { "legacy" };
-                let header = header.replace("legacy", own);
-                let bodies = [&first, &second].map(|b| b.replace("legacy", own)).concat();
-                let bodies = bodies.replace("struct F;\n", "");
-                let bodies = bodies.replacen("namespace", "#define ONE\nnamespace", 1);
-                let whole = text.replace("#include \"l.h\"", &format!("{header}{bodies}"));
-                let whole = whole.replace("#pragma once\n", "");
-                let file = ran.root.join("whole.cpp");
-                fs::write(&file, whole).unwrap();
-                let code = code_at("c++23", &ran.root, (compiler.build)(), &file);
-                assert_eq!(code, Some(value), "{}", ran.at);
-            }
         }
     }
 }
@@ -546,6 +565,7 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
                 let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
                 let both = "+using namespace legacy; using namespace ::acme;";
                 assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
+                moved(&ran, compiler, standard, [5, 5]);
                 if standard == "c++23" && !more.is_empty() {
                     decided(&ran);
                 }
