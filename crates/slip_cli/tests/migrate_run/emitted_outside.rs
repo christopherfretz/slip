@@ -167,13 +167,13 @@ fn wp713_a_command_outside_the_front_end_holds_what_it_reads() {
 
 /// §8, the right twin: a command that reads no changed file holds nothing, in
 /// assembler as in C++, and the run ends as if it were not there. The C++ file
-/// is read-only: the run refuses an owned one that no other command reads.
+/// is not an owned one: the run refuses one that no other command reads.
 #[test]
 fn wp713_a_command_outside_the_front_end_that_reads_no_change_is_harmless() {
     let extra = [
         ("fast.S", "#include \"fast.h\"\n"),
         ("fast.h", "#define FAST 1\n"),
-        ("dep/other.cpp", "#include \"../fast.h\"\nint other() { return FAST; }\n"),
+        ("../other.cpp", "#include \"src/fast.h\"\nint other() { return FAST; }\n"),
     ];
     let mut compilers = gccs("an assembler file");
     compilers.push(clang());
@@ -185,7 +185,7 @@ fn wp713_a_command_outside_the_front_end_that_reads_no_change_is_harmless() {
             commands: &[
                 (path, &["-O2"], "m.cpp"),
                 (path, &["-O2"], "fast.S"),
-                (path, &["-O2", "-fprofile-generate"], "dep/other.cpp"),
+                (path, &["-O2", "-fprofile-generate"], "../other.cpp"),
             ],
         };
         for standard in STANDARDS {
@@ -281,17 +281,14 @@ fn wp713_commands_that_cannot_be_asked_are_released_by_their_program() {
 fn wp713_the_readers_that_only_leaves_out_are_named() {
     let path = clang().path;
     let path = path.to_str().unwrap();
-    let other = [
-        ("dep/other.cpp", "int other() { return 0; }\n"),
-        ("dep/third.cpp", "int third() { return 0; }\n"),
-    ];
+    let other = [("../other.cpp", "int other() { return 0; }\n"), ("../third.S", "\n")];
     let program = Program {
         main: RIGHT,
         extra: &other,
         commands: &[
             (path, &["-O2"], "m.cpp"),
-            (path, &["-O2"], "dep/other.cpp"),
-            (path, &["-O2", "-fprofile-generate"], "dep/third.cpp"),
+            (path, &["-O2"], "../other.cpp"),
+            (path, &["-O2"], "../third.S"),
         ],
     };
     for (tag, only, count) in [("some", Some("--only=m.cpp"), 2), ("all", None, 0)] {
@@ -306,8 +303,8 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
             Some(Value::Array(listed)) => listed.clone(),
             _ => Vec::new(),
         };
-        let names = ["dep/other.cpp", "dep/third.cpp"].iter().take(count);
-        let names = names.map(|n| Value::Str(root.join("src").join(n).display().to_string()));
+        let names = ["other.cpp", "third.S"].iter().take(count);
+        let names = names.map(|n| Value::Str(root.join(n).display().to_string()));
         assert_eq!(listed, names.collect::<Vec<_>>(), "{}", left.said);
     }
 }
