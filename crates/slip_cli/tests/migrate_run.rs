@@ -3508,6 +3508,14 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/emitted_ends.rs"]
+mod emitted_ends;
+#[path = "migrate_run/emitted_images.rs"]
+mod emitted_images;
+#[path = "migrate_run/emitted_unlisted.rs"]
+mod emitted_unlisted;
+#[path = "migrate_run/equal_undecided.rs"]
+mod equal_undecided;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
@@ -3731,6 +3739,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/guide_constraint_rows.rs"]
+mod guide_constraint_rows;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]

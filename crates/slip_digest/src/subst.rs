@@ -251,6 +251,12 @@ pub(crate) fn outcome_facts(w: &Walk<'_>, part: &SubstPart) -> (&'static str, St
     }
 }
 
+/// `OutcomeKey::choices` of one unit: the account of its own key, if it has
+/// one. Each key it delegates to has its own unit.
+pub(crate) fn choices(w: &Walk<'_>, part: &SubstPart) -> Option<Option<u16>> {
+    part.key.map(|id| w.ast.written_refs.subst_key(id).unaccounted())
+}
+
 /// Subjects of unkeyed sentinels. Keep the existing subjects for marked
 /// kinds which also have a committed-key kind.
 fn unkeyed_slot(mark: SpecUnkeyedKind) -> usize {

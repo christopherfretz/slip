@@ -13,6 +13,8 @@ type Units = BTreeMap<Digest, &'static str>;
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
+    reader: Digest,
+    units: BTreeSet<Digest>,
     main: Value,
     reason: &'static str,
     why: String,
@@ -33,7 +35,7 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
-        driver: &Driver,
+        driver: &mut Driver,
         judges: u64,
     ) -> Option<u64> {
         let left = basis.args.judge_rounds.saturating_sub(judges);
@@ -72,8 +74,17 @@ impl Projection {
         if units.is_empty() {
             units.clone_from(&m.before);
         }
+        let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
         if units.is_empty() {
             units.clone_from(&m.units);
+            // A difference in what is emitted names units too. One stay for
+            // them, and the reader is compared again.
+            for (&reader, refusal) in &m.verdict.emitted {
+                if self.trace.unconfirmed.insert(reader) && !refusal.movers.is_empty() {
+                    units.extend(refusal.movers.iter().map(|&unit| (unit, "emitted")));
+                    doubts.push((reader, true, refusal.movers.clone()));
+                }
+            }
         }
         if units.is_empty() {
             units.clone_from(&m.around);
@@ -111,6 +122,12 @@ impl Projection {
         if units.is_empty() {
             return None;
         }
+        doubts.extend(
+            files
+                .iter_mut()
+                .filter(|f| m.verdict.emitted.contains_key(&f.reader))
+                .map(|file| (file.reader, false, std::mem::take(&mut file.units))),
+        );
         let rows = units.iter().map(|(key, why)| {
             let mut row = vec![
                 ("key", Value::Str(key.to_string())),
@@ -138,6 +155,9 @@ impl Projection {
             let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
             self.trace.refused_stay = Some(refused);
             return None;
+        }
+        for (reader, named, units) in doubts {
+            driver.images.hold(reader, named, units);
         }
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
@@ -177,7 +197,12 @@ impl Projection {
         last: bool,
     ) -> (Units, Vec<Whole>) {
         let read = |track: &UnitTrack| {
-            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            // With the files that only its compiler reads, if it is refused
+            // for them (WP-713).
+            let refusal = m.verdict.emitted.get(&track.observer);
+            let more = refusal.into_iter().flat_map(|refusal| &refusal.unlisted);
+            let all = track.inputs.iter().chain(more);
+            let all = all.flat_map(|path| self.survey.moving(path, movers));
             all.collect::<BTreeSet<_>>()
         };
         // What one that verify accepts by itself reads is no reason for
@@ -186,11 +211,12 @@ impl Projection {
             rejected.contains(&t.observer.0) && !m.bystanders.contains(&t.observer)
         };
         let alone = !tracks.iter().any(|t| cause(&t));
-        let rejected = || {
-            tracks.iter().filter(move |t| {
-                if alone { rejected.contains(&t.observer.0) } else { cause(t) }
-            })
-        };
+        let rejected =
+            || {
+                tracks.iter().filter(move |t| {
+                    if alone { rejected.contains(&t.observer.0) } else { cause(t) }
+                })
+            };
         let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
@@ -211,8 +237,8 @@ impl Projection {
         let (mut units, mut files) = (Units::new(), Vec::new());
         for (id, reason, why, keys) in held {
             let main = compare::main_of(tracks, id);
-            files.push(Whole { main, reason, why, held: keys.len() });
-            units.extend(keys.into_iter().map(|key| (key, reason)));
+            units.extend(keys.iter().map(|&key| (key, reason)));
+            files.push(Whole { reader: id, main, reason, why, held: keys.len(), units: keys });
         }
         (units, files)
     }

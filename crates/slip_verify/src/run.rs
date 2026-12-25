@@ -39,7 +39,7 @@ use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
     AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
-    OneSidedSide, Site, Verdict, VerdictKind, Waived, Where,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -481,10 +481,7 @@ fn by_outcome_agrees(
     let defaults = b
         .waived
         .iter()
-        .find(|w| {
-            w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument"
-                || w.cause == crate::outcome::EQUAL_DIRECT
-        })
+        .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
     if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
@@ -926,6 +923,9 @@ struct NotVerified {
     /// The rule of the tier that refused the observer: the `<rule>` of its
     /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
     tier_refused: Option<String>,
+    /// Its undecided rows, if the tier refused it for these alone and all are
+    /// equal in both images ([`EQUAL_UNDECIDED_COUNTER`]); else 0.
+    equal_undecided: u64,
     /// Of a `mismatch`'s `derived_changed` findings, the expected
     /// consequences of declared changes ([`CONSEQUENCE_COUNTER`], §7.4).
     consequence: u64,
@@ -1121,6 +1121,12 @@ pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 /// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
 /// written only when not 0.
 pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
+
+/// §7.2 (WP-794): of an observer that the tier refused, its undecided rows, if
+/// they are all that speaks against it and each is equal in both images
+/// ([`crate::outcome::equal_undecided`]); written only then. No verdict and no
+/// tier reads it.
+pub const EQUAL_UNDECIDED_COUNTER: &str = "verify.outcome.equal_undecided";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -2111,6 +2117,7 @@ impl Report {
                 kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
+                equal_undecided: 0,
             },
             None,
             false,
@@ -2813,6 +2820,7 @@ impl Report {
         let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; FindingKind::COUNT], None);
+        let mut equal_undecided = 0;
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
@@ -2838,6 +2846,8 @@ impl Report {
                 (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
+                equal_undecided =
+                    ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
@@ -2950,6 +2960,7 @@ impl Report {
                 kinds,
                 notes: strict,
                 tier_refused,
+                equal_undecided,
                 consequence,
                 consequence_only,
             },
@@ -3026,6 +3037,7 @@ impl Report {
                 kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
+                equal_undecided: 0,
             },
             None,
             state == State::Unchanged,
@@ -3814,15 +3826,6 @@ impl Report {
                 waiver.map_or_else(|| self.patterns.participants[&pos].0, |w| w.observer)
             })
             .collect()
-    }
-
-    /// THROWAWAY. The readers accepted because all their undecided rows are
-    /// equal in both images: each with its rows by cause and kind.
-    pub fn equal_rows(&self) -> impl Iterator<Item = (Digest, &[Waived])> {
-        self.by_outcome
-            .values()
-            .map(|row| (row.observer, row.section.waived.as_slice()))
-            .filter(|(_, w)| w.iter().any(|w| w.cause.starts_with(crate::outcome::EQUAL_ROWS)))
     }
 
     /// Whether verify accepts this reader by outcome, and only another

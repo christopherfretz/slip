@@ -3041,7 +3041,9 @@ only that something was not recorded. They are report evidence and do not
 reject: without site ladders the image is published, and the reader is
 *published, not verified*. With site ladders, or once an image split a mover,
 such a reader withholds the run instead
-([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)), unless its
+undecided rows are equal in both images and what its compiler emits decides it
+([WP-794](landed/migrate/WP-794.md)). So, without ladders, a reader
 whose findings are all indeterminate, and that verify does not accept by
 outcome, is published only when no unit that is indeterminate in both images
 has a recorded part that differs, and no marked definition is in one image

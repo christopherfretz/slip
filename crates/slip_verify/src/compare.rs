@@ -1444,9 +1444,14 @@ pub fn compare_groups_full(
     let mut settled: Vec<Digest> = Vec::new();
     if let Some(cx) = relaxed {
         let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
-        runs(&before.declared, &after.declared, |o| o.key, |key, pk, qk| {
-            declared.push((key, pk, qk));
-        });
+        runs(
+            &before.declared,
+            &after.declared,
+            |o| o.key,
+            |key, pk, qk| {
+                declared.push((key, pk, qk));
+            },
+        );
         let of = |key: Digest| match declared.binary_search_by_key(&key, |&(k, _, _)| k) {
             Ok(i) => (declared[i].1, declared[i].2),
             Err(_) => (&[][..], &[][..]),
@@ -1457,9 +1462,14 @@ pub fn compare_groups_full(
             vp.is_empty()
                 && vq.is_empty()
                 && !pk.iter().chain(qk).any(|o| o.injected_friend || o.indeterminate)
-                && [&exemptions.sites, &exemptions.changed, &exemptions.created, &exemptions.removed]
-                    .iter()
-                    .all(|l| l.binary_search(&key).is_err())
+                && [
+                    &exemptions.sites,
+                    &exemptions.changed,
+                    &exemptions.created,
+                    &exemptions.removed,
+                ]
+                .iter()
+                .all(|l| l.binary_search(&key).is_err())
         };
         for &(key, pk, qk) in &declared {
             let ([p], [q]) = (pk, qk) else { continue };
@@ -1870,8 +1880,18 @@ fn compare_derived(
             (false, false) => {
                 if let Some(cx) = relaxed
                     && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        try_step_2r(key, key, false, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                    && let Some(acc) = try_step_2r(
+                        key,
+                        key,
+                        false,
+                        pk,
+                        qk,
+                        (&r, &a),
+                        alt_keys,
+                        cx,
+                        exemptions,
+                        relaxed_stats,
+                    )?
                 {
                     accepted.push(acc);
                     continue;

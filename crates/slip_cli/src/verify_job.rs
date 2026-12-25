@@ -582,6 +582,22 @@ fn compare_live(
     // finding's cause; informational, read by no verdict.
     if matches!(post.outcome, Some(Err(_))) {
         post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post, pairs);
+        // WP-794: no verdict and no tier reads it. A migration with ladders
+        // may ask the compiler about such an observer.
+        if let Some(value) = equal_undecided(
+            &comparison.findings,
+            &g,
+            TierSide {
+                digests: &pre_image.digests,
+                keys: &pre_image.keys,
+                counters: &pre.shard.counters,
+            },
+            TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+            pairs,
+        ) {
+            let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
+            post.counters.push(Counter { name, value });
+        }
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // WP-285: string sites refused because a mark is a qualified name.
@@ -2487,6 +2503,7 @@ fn key_facts_of(
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
                 template: o.template.clone(),
+                choices: o.choices.clone(),
             }
         })
         .collect()
@@ -2550,6 +2567,20 @@ fn not_waived_of(
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
     outcome::not_waived_with_nominations(findings, &pre, &post, relaxed, attempts, nominations)
+}
+
+/// [`outcome::equal_undecided`] over each image's [`TierSide`].
+fn equal_undecided(
+    findings: &[Finding],
+    g: &[(GroupClass, Vec<u8>)],
+    pre: TierSide<'_>,
+    post: TierSide<'_>,
+    nominations: &[ClearedNomination],
+) -> Option<u64> {
+    let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
+    let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
+    let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
+    outcome::equal_undecided(findings, &pre, &post, nominations)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -4016,6 +4047,7 @@ mod tests {
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",
                     template: format!("t{k}"),
+                    choices: vec![Some(1)],
                 })
                 .collect();
             (all, keys)

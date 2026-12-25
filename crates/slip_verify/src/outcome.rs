@@ -86,6 +86,9 @@ pub struct KeyFacts {
     /// For a substitution: the template substituted into; for an operand
     /// unit's key or matched defaults, the entity. Otherwise empty.
     pub template: String,
+    /// `slip_digest::OutcomeKey::choices`: of each substitution unit of the
+    /// key, how many choices the front end did not record.
+    pub choices: Vec<Option<u16>>,
 }
 
 /// One image as the tier reads it.
@@ -283,131 +286,13 @@ pub fn by_outcome(
     by_outcome_with_nominations(findings, pre, post, relaxed, attempts, &[])
 }
 
-/// THROWAWAY. The first word of each waived cause of a reader that
-/// [`equal_rows`] accepts.
-pub const EQUAL_ROWS: &str = "equal-rows";
-/// THROWAWAY. Its waived cause that counts the direct findings.
-pub const EQUAL_DIRECT: &str = "equal-rows direct";
-
-/// THROWAWAY. The one rule of this tool: a reader that rules R1 to R5
-/// refuse is accepted when every finding is an indeterminate row that is
-/// equal in both images: undecided in both, the same unit kinds, the same
-/// causes in the same order, and the same units (digests, flags, count).
-/// Any other finding refuses it: a direct or derived difference, a row of
-/// one image only. R5's counters still have to be 0.
-///
-/// The two sides of a pair of `nominations` are set aside first, as in R1:
-/// a kept using-directive that Kiln cleared. Every pair needs both of its
-/// findings, and at least one undecided row has to remain.
-fn equal_rows(
-    findings: &[Finding],
-    pre: &Image<'_>,
-    post: &Image<'_>,
-    nominations: &[ClearedNomination],
-) -> Option<ByOutcome> {
-    for image in [pre, post] {
-        for name in PRECONDITIONS {
-            if image.counters.iter().find(|c| c.name == name).map(|c| c.value) != Some(0) {
-                return None;
-            }
-        }
-    }
-    let mut sides = nomination_sides(nominations);
-    if sides.len() != 2 * nominations.len() {
-        return None;
-    }
-    let mut keys = BTreeSet::new();
-    let mut census: BTreeMap<(String, String), u64> = BTreeMap::new();
-    let mut templates: BTreeMap<String, u64> = BTreeMap::new();
-    for f in findings {
-        if let Some(key) = f.key
-            && sides.remove(&(key, f.kind))
-        {
-            continue;
-        }
-        let direct = match f.kind {
-            FindingKind::Indeterminate => true,
-            FindingKind::DerivedIndeterminate => false,
-            _ => return None,
-        };
-        let key = f.key.filter(|&k| keys.insert(k))?;
-        let (p, q) = (facts_of(pre.keys, &key)?, facts_of(post.keys, &key)?);
-        let same = p.kinds == q.kinds
-            && p.causes == q.causes
-            && p.subst_kind == q.subst_kind
-            && p.pending_defaults == q.pending_defaults;
-        if !same || q.causes.is_empty() || !same_units(&key, pre.groups, post.groups) {
-            return None;
-        }
-        let kind = if q.subst_kind.is_empty() {
-            q.kinds.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join("+")
-        } else {
-            q.subst_kind.clone()
-        };
-        let causes: BTreeSet<&String> = q.causes.iter().collect();
-        for c in causes {
-            let cause = clip(&format!("{EQUAL_ROWS}: {c}"));
-            *census.entry((cause, clip(&kind))).or_insert(0) += 1;
-        }
-        if direct {
-            *census.entry((EQUAL_DIRECT.into(), "indeterminate".into())).or_insert(0) += 1;
-        }
-        *templates.entry(clip(&q.template)).or_insert(0) += 1;
-    }
-    if !sides.is_empty() || keys.is_empty() {
-        return None;
-    }
-    if !nominations.is_empty() {
-        census.insert(
-            ("nomination/clear".into(), "using_directive".into()),
-            2 * nominations.len() as u64,
-        );
-    }
-    // Each undecided key of a walk has to be one of the findings.
-    if [pre, post].iter().any(|image| image.keys.iter().any(|k| !keys.contains(&k.key))) {
-        return None;
-    }
-    let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
-    let mut top: Vec<WaivedTemplate> =
-        templates.into_iter().map(|(name, keys)| WaivedTemplate { name, keys }).collect();
-    top.sort_by(|a, b| b.keys.cmp(&a.keys).then_with(|| a.name.cmp(&b.name)));
-    let more = top.len().saturating_sub(ByOutcome::TEMPLATES_MAX) as u64;
-    top.truncate(ByOutcome::TEMPLATES_MAX);
-    Some(ByOutcome {
-        keys: findings.len() as u64,
-        waived: waived.collect(),
-        templates: top,
-        templates_more: more,
-        nominations: nominations.to_vec(),
-    })
-}
-
-/// Rules R1 to R5, and after their refusal the throwaway [`equal_rows`].
-///
-/// # Errors
-///
-/// The first of R1 to R5 that fails ([`Refused`]).
-pub fn by_outcome_with_nominations(
-    findings: &[Finding],
-    pre: &Image<'_>,
-    post: &Image<'_>,
-    relaxed: usize,
-    attempts: &[Digest],
-    nominations: &[ClearedNomination],
-) -> Result<ByOutcome, Refused> {
-    by_rules(findings, pre, post, relaxed, attempts, nominations).or_else(|why| {
-        if findings.is_empty() { None } else { equal_rows(findings, pre, post, nominations) }
-            .ok_or(why)
-    })
-}
-
 /// Like [`by_outcome`], with R1's pairs matched by the digest walk and
 /// cleared by Kiln in this observer's post-image.
 ///
 /// # Errors
 ///
 /// The first rule that fails ([`Refused`]).
-fn by_rules(
+pub fn by_outcome_with_nominations(
     findings: &[Finding],
     pre: &Image<'_>,
     post: &Image<'_>,
@@ -427,7 +312,7 @@ fn by_rules(
             }
         }
         for k in image.keys {
-            if let Some(c) = k.causes.iter().find(|c| NOT_WHOLE.contains(&c.as_str())) {
+            if let Some(c) = k.causes.iter().find(|c| not_whole(c)) {
                 return Err(Refused::NotWhole { post: is_post, cause: c.clone() });
             }
         }
@@ -516,6 +401,70 @@ fn by_rules(
         templates_more: more,
         nominations: nominations.to_vec(),
     })
+}
+
+/// Of an observer that [`by_outcome_with_nominations`] refuses, how many
+/// undecided rows it has if they are all that speaks against it and each is
+/// equal in both images (WP-794). `None` for any other observer.
+///
+/// THIS ACCEPTS NOTHING. Equal rows leave open what the front end did not
+/// record, and there the image can be wrong. The answer only says that a
+/// comparison of what the compiler emits would decide the observer, which a
+/// migration with ladders makes (`spec/migrate.md`).
+///
+/// An undecided row is equal when both walks have the key indeterminate, with
+/// the same unit kinds, causes, pending defaults and number of choices that
+/// are not recorded, and with the same units ([`same_units`]). Every other
+/// finding has to be a side of a cleared nomination, which R1 waives: each is
+/// used exactly once. R5 holds as for the tier: where a table is not whole or
+/// a counter is not 0, a missing row would not show.
+pub fn equal_undecided(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    nominations: &[ClearedNomination],
+) -> Option<u64> {
+    let whole = |image: &Image<'_>| {
+        PRECONDITIONS.iter().all(|name| {
+            image.counters.iter().find(|c| c.name == *name).is_some_and(|c| c.value == 0)
+        }) && image
+            .keys
+            .iter()
+            .all(|k| !k.causes.is_empty() && k.causes.iter().all(|c| !not_whole(c)))
+    };
+    if !whole(pre) || !whole(post) {
+        return None;
+    }
+    let mut sides = nomination_sides(nominations);
+    if sides.len() != 2 * nominations.len() {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    for f in findings {
+        let key = f.key?;
+        if sides.remove(&(key, f.kind)) {
+            continue;
+        }
+        // TRIAL (WP-799): any undecided row and any changed derived row may go
+        // to the comparison, equal or not.
+        let undecided = matches!(
+            f.kind,
+            FindingKind::Indeterminate
+                | FindingKind::DerivedIndeterminate
+                | FindingKind::DerivedChanged
+        );
+        if !undecided || !keys.insert(key) {
+            return None;
+        }
+    }
+    // An undecided key without a finding, or a side left over: the inputs do
+    // not belong together.
+    let found = |image: &Image<'_>| image.keys.iter().all(|k| keys.contains(&k.key));
+    (!keys.is_empty() && sides.is_empty() && found(pre) && found(post)).then_some(keys.len() as u64)
+}
+
+fn not_whole(cause: &str) -> bool {
+    NOT_WHOLE.contains(&cause)
 }
 
 fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {

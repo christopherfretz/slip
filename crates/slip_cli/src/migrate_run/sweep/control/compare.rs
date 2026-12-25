@@ -279,7 +279,7 @@ impl Engine<'_, '_> {
         self.judges += u64::from(only.is_none());
         let (report, checked, verdict, cpu) = basis.compare(
             (&mut *self.driver, round),
-            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
+            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay)), &image.movers),
             (&image.declared, Digest(image.id.declared)),
             (&image.sites, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
@@ -334,18 +334,20 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
-        let equal_rows: Vec<_> = report
-            .equal_rows()
-            .map(|(id, rows)| {
-                let rows = rows.iter().map(|w| (w.cause.clone(), w.kind.clone(), w.keys));
-                (id, rows.collect::<Vec<_>>())
-            })
+        // TRIAL: the readers that the comparison released, with the number of
+        // their rows. `SLIP_TRIAL_ROWS` has the rows.
+        let equal_rows: Vec<_> = self
+            .driver
+            .images
+            .undecided_rows(overlay_id)
+            .map(|(id, n)| (id, vec![("released".to_owned(), "rows".to_owned(), n)]))
             .collect();
         for (id, rows) in &equal_rows {
             let main = self.basis.tracks.iter().find(|t| t.observer == *id);
             let main = main.map_or("?".into(), |t| String::from_utf8_lossy(&t.main_path));
             let rows: Vec<_> = rows.iter().map(|(c, k, n)| format!("{c} ({k}) x{n}")).collect();
-            let line = format!("equal rows accepted, round {round}: {main}: {}", rows.join("; "));
+            let line =
+                format!("released by the comparison, round {round}: {main}: {}", rows.join("; "));
             let _ = writeln!(self.err, "{line}");
         }
         let named = judged.bindings.iter().flat_map(|(at, readers)| self.offers.named(at, readers));
@@ -554,16 +556,31 @@ impl Engine<'_, '_> {
     ) -> Result<(BTreeMap<Digest, Unverifiable>, BTreeSet<Digest>)> {
         let (mut past_cure, mut bystanders) = (BTreeMap::new(), BTreeSet::new());
         let unaccepted = &verdict.unaccepted;
+        // TRIAL: while another reader was not compared, nobody asks about these.
+        let mut waits = image.report.undecided_but_for_the_run();
+        waits.retain(|_, _| verdict.undecided.is_empty());
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
-            let why = reasons(o);
-            let found = self.basis.findings(image.round, id)?;
-            if image.report.accepted_but_for_the_run(&id) {
+            let refusal = verdict.emitted.get(&id);
+            let why =
+                refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
+            // Verify accepts such a reader, or a difference decides it: the
+            // findings are not the reason.
+            let found = match refusal {
+                Some(refusal) if !refusal.open => Vec::new(),
+                _ => self.basis.findings(image.round, id)?,
+            };
+            if refusal.is_none()
+                && (image.report.accepted_but_for_the_run(&id) || waits.contains_key(&id))
+            {
                 bystanders.insert(id);
-            } else {
-                past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            } else if let Some(mut cause) = unverifiable(&found) {
+                if refusal.is_some() {
+                    cause.why = format!("{}; {why}", cause.why);
+                }
+                past_cure.insert(id, cause);
             }
             let mut listed: Vec<_> = found
                 .iter()

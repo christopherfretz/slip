@@ -6,7 +6,7 @@ argument 2 decl_same_23_m.cpp member_same_23_m.cpp
 bounds 26 alias_directive_before_same_23_m.cpp argument_directive_before_same_23_m.cpp initialised_directive_before_same_23_m.cpp nested_directive_before_same_23_m.cpp nested_using_before_same_23_m.cpp return_directive_before_same_23_m.cpp
 c-linkage 6
 class-template 4 control_class_dependent_20_m.cpp control_class_dependent_23_m.cpp control_class_member_20_m.cpp control_class_member_23_m.cpp
-closures 7 closure_argument_23_m.cpp closure_pointer_23_m.cpp closure_value_23_m.cpp control_closures_in_types.cpp
+closures 7 closure_argument_23_m.cpp closure_pointer_23_m.cpp control_closures_in_types.cpp
 comparisons 18 control_alias_23_m.cpp
 defaulted 19 control_alias_23_m.cpp
 directives 9 control_argument_23_m.cpp

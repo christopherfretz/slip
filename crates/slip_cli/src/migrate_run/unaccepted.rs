@@ -2,58 +2,118 @@
 //! back (`spec/landed/migrate/WP-477.md`, "Reporting and stops"). A report:
 //! no gate reads it.
 use super::{Value, json_obj, json_u64};
-use slip_verify::run::acceptance::{Acceptance, ObserverAcceptance, Reason, Tier};
+use slip_model::Digest;
+use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
 
 /// How many readers the list names.
 const LISTED: usize = 64;
 
+/// One reader and the first reason.
+#[derive(Clone, Debug)]
+struct Row {
+    main: Vec<u8>,
+    observer: Digest,
+    state: &'static str,
+    reason: Value,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Unaccepted {
     count: usize,
-    /// The first by main file, then by observer.
-    listed: Vec<ObserverAcceptance>,
+    /// By main file, then by observer.
+    rows: Vec<Row>,
 }
 
 impl Unaccepted {
     pub fn of(acceptance: Acceptance) -> Self {
-        let mut listed = acceptance.observers;
-        listed.retain(|o| o.tier == Tier::NotAccepted);
-        let count = listed.len();
-        listed.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
-        listed.truncate(LISTED);
-        Self { count, listed }
+        let refused = acceptance.observers.into_iter().filter(|o| o.tier == Tier::NotAccepted);
+        let rows: Vec<_> = refused
+            .map(|o| Row {
+                observer: o.observer,
+                state: o.state.name(),
+                reason: o.reasons.first().map_or(Value::Null, Reason::to_json),
+                main: o.main,
+            })
+            .collect();
+        let mut out = Self { count: rows.len(), rows };
+        out.order();
+        out
+    }
+
+    fn order(&mut self) {
+        self.rows.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
+    }
+
+    /// The same with no more rows than a report lists, to be kept.
+    pub fn bounded(&self) -> Self {
+        let rows = self.rows.iter().take(LISTED).cloned().collect();
+        Self { count: self.count, rows }
+    }
+
+    /// Takes out a reader that verify cannot decide and the comparison of
+    /// what is emitted accepts (WP-794).
+    pub fn remove(&mut self, observer: Digest) {
+        let before = self.rows.len();
+        self.rows.retain(|row| row.observer != observer);
+        self.count -= before - self.rows.len();
+    }
+
+    /// Says why the comparison of what is emitted does not accept a reader
+    /// that verify cannot decide (WP-794).
+    pub fn explain(&mut self, observer: Digest, why: &str, first: Option<&String>) {
+        for row in self.rows.iter_mut().filter(|row| row.observer == observer) {
+            row.reason = emitted("undecided", why, first);
+        }
+    }
+
+    /// A reader that verify accepts and the comparison of what is emitted
+    /// does not (WP-713).
+    pub fn add(&mut self, observer: Digest, main: &[u8], refusal: &super::second::Refusal) {
+        let reason = emitted("emitted", &refusal.why, refusal.first.as_ref());
+        let main = main.to_vec();
+        self.rows.push(Row { main, observer, state: "accepted", reason });
+        self.count += 1;
+        self.order();
     }
 
     pub fn json(&self) -> Value {
-        let readers = self.listed.iter().map(|o| {
+        let listed = self.rows.len().min(LISTED);
+        let readers = self.rows[..listed].iter().map(|o| {
             json_obj(vec![
                 ("observer", Value::Str(o.observer.to_string())),
                 ("main", Value::Str(String::from_utf8_lossy(&o.main).into_owned())),
-                ("state", Value::Str(o.state.name().to_owned())),
-                ("reason", o.reasons.first().map_or(Value::Null, Reason::to_json)),
+                ("state", Value::Str(o.state.to_owned())),
+                ("reason", o.reason.clone()),
             ])
         });
         json_obj(vec![
             ("count", json_u64(self.count as u64)),
-            ("omitted", json_u64((self.count - self.listed.len()) as u64)),
+            ("omitted", json_u64((self.count - listed) as u64)),
             ("readers", Value::Array(readers.collect())),
         ])
     }
 
     /// What the line printed for the run says.
     pub fn line(&self) -> String {
-        let first = self.listed.first().map(|o| String::from_utf8_lossy(&o.main));
+        let first = self.rows.first().map(|o| String::from_utf8_lossy(&o.main));
         first.map_or_else(String::new, |main| {
             format!(", {} reader(s) not accepted, first {main}", self.count)
         })
     }
 }
 
+fn emitted(reason: &str, why: &str, first: Option<&String>) -> Value {
+    let mut fields =
+        vec![("reason", Value::Str(reason.into())), ("detail", Value::Str(why.into()))];
+    fields.extend(first.map(|first| ("name", Value::Str(first.clone()))));
+    json_obj(fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slip_model::Digest;
     use slip_verify::run::State;
+    use slip_verify::run::acceptance::ObserverAcceptance;
 
     fn reader(position: u64, main: &str, id: u8, tier: Tier) -> ObserverAcceptance {
         ObserverAcceptance {
@@ -94,6 +154,29 @@ mod tests {
         assert_eq!(text(rows[0].get("reason").unwrap(), "reason"), "residue");
         assert_eq!(long.line(), ", 71 reader(s) not accepted, first /30.cpp");
         assert_eq!(list(vec![]).line(), "");
+    }
+
+    /// WP-794: the reader that is taken out may be one that no report lists,
+    /// and what is kept for the report has the right count.
+    #[test]
+    fn wp794_a_reader_is_taken_out_and_another_is_explained() {
+        let readers =
+            (0..70).map(|n| reader(n, &format!("/{n:02}.cpp"), n as u8, Tier::NotAccepted));
+        let mut all = list(readers.collect());
+        all.remove(Digest([69; 32]));
+        all.remove(Digest([0; 32]));
+        all.remove(Digest([200; 32]));
+        all.explain(Digest([1; 32]), "nothing moved", None);
+        for list in [&all, &all.bounded()] {
+            let doc = list.json();
+            let n = |key: &str| doc.get(key).and_then(Value::as_u64);
+            assert_eq!((n("count"), n("omitted")), (Some(68), Some(4)));
+            let rows = doc.get("readers").and_then(Value::as_array).unwrap();
+            assert_eq!(rows.len(), 64);
+            let reason = rows[0].get("reason").unwrap();
+            assert_eq!(reason.get("detail").and_then(Value::as_str), Some("nothing moved"));
+            assert_eq!(list.line(), ", 68 reader(s) not accepted, first /01.cpp");
+        }
     }
 
     #[test]

@@ -527,8 +527,8 @@ fn next_plan(
             Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).is_some()
     });
     (again, asked.into_inner())
 }
