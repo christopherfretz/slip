@@ -112,16 +112,28 @@ impl Projection {
             }
         }
         if units.is_empty() {
-            units = Self::refused_names(basis, m, rejected, movers);
-        }
-        if units.is_empty() {
-            units.clone_from(&m.around);
             // An error can cause others, so the first one is tried alone. If
             // its reader has errors after that, then they are all taken: each
             // stay costs a plan.
             let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
-            units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
-            self.trace.erred.extend(m.errors.keys());
+            let again = again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic"));
+            let around: Units =
+                m.around.iter().map(|(&key, &why)| (key, why)).chain(again).collect();
+            // A refusal names all that any use of its text needs: a macro's
+            // body has one refusal for all its uses. So if it names a unit
+            // around an error, only such units are taken.
+            units = Self::refused_names(basis, m, rejected, movers);
+            if units.keys().any(|key| around.contains_key(key)) {
+                units.retain(|key, _| around.contains_key(key));
+                let tried = m
+                    .errors
+                    .iter()
+                    .filter(|(_, near)| near.iter().any(|key| units.contains_key(key)));
+                self.trace.erred.extend(tried.map(|(reader, _)| reader));
+            } else if units.is_empty() {
+                units = around;
+                self.trace.erred.extend(m.errors.keys());
+            }
         }
         if units.is_empty() {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
@@ -220,12 +232,10 @@ impl Projection {
         lost.map(|lost| (lost.from, "adl_reach_lost")).collect()
     }
 
-    /// What a rejected reader needs to stay for a name that the plan refuses to
-    /// write, at a place that an error or a difference refutes. A refusal names
-    /// all that any use of its text needs: a macro's body has one refusal for
-    /// all its uses. So if it names a unit around the error, only that one is
-    /// taken. Another reader can read the same text and find something else, so
-    /// each reader's own refusal is read. One without a shard refused nothing.
+    /// The movers that a rejected reader's plan names where it refuses to write
+    /// a name, at a place that an error or a difference refutes. Another reader
+    /// can read the same text and find something else, so each reader's own
+    /// refusal is read. One without a shard refused nothing.
     fn refused_names(
         basis: &Basis<'_>,
         m: &Measured,
@@ -246,9 +256,6 @@ impl Projection {
                     named.extend(keys.map(|&key| (key, "refused_name")));
                 }
             }
-        }
-        if named.keys().any(|key| m.around.contains_key(key)) {
-            named.retain(|key, _| m.around.contains_key(key));
         }
         named
     }
