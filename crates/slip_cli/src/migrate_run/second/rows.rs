@@ -140,3 +140,70 @@ impl<'a> Released<'a> {
         lines
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_model::verdict::FindingKind;
+
+    use super::*;
+
+    fn row(class: RowClass, further: bool) -> JudgedRow {
+        JudgedRow {
+            key: Digest([1; 32]),
+            kind: FindingKind::DerivedChanged,
+            name: "f<int>".into(),
+            class,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: if class == RowClass::Unknown { "place/none".into() } else { String::new() },
+            further,
+        }
+    }
+
+    fn of(differing: Vec<JudgedRow>) -> Undecided {
+        Undecided { equal: 1, differing }
+    }
+
+    /// Without the option only a row without a known place holds the reader;
+    /// with it, each row but one wholly in code that the reader compiles.
+    #[test]
+    fn the_rows_that_hold_a_reader() {
+        assert_eq!(held(&of(Vec::new()), true), None);
+        for class in RowClass::ALL {
+            for further in [false, true] {
+                let rows = of(vec![row(RowClass::Compiled, false), row(class, further)]);
+                let unknown = class == RowClass::Unknown;
+                assert_eq!(held(&rows, false).is_some(), unknown, "{class:?}");
+                let whole = class == RowClass::Compiled && !further;
+                assert_eq!(held(&rows, true).is_some(), !whole, "{class:?} {further}");
+            }
+        }
+        let two = of(vec![row(RowClass::Unknown, true), row(RowClass::Unknown, false)]);
+        let why = "2 row(s) that differ have no known place: `f<int>`, place/none";
+        assert_eq!(held(&two, true).as_deref(), Some(why));
+        let why = "--hold-unseen-rows: 1 row(s) that differ are not wholly in code that it compiles: `f<int>` at /s/a.h:7, compiled_here, further places may exist";
+        let one = of(vec![row(RowClass::Compiled, true)]);
+        assert_eq!(held(&one, true).as_deref(), Some(why));
+    }
+
+    /// Each released row is counted by its class, and listed once with its
+    /// readers where the comparison does not see all of it.
+    #[test]
+    fn the_released_rows_are_counted_and_listed() {
+        let equal = of(Vec::new());
+        let a = of(vec![row(RowClass::Compiled, false), row(RowClass::NotCompiled, true)]);
+        let b = of(vec![row(RowClass::NotCompiled, false), row(RowClass::Class, false)]);
+        let readers = [(Digest([1; 32]), &a), (Digest([2; 32]), &b), (Digest([3; 32]), &equal)];
+        let released = Released::of(readers, |id| format!("{}.cpp", id.0[0]));
+        assert_eq!(
+            released.lines(),
+            [
+                "released by the code comparison alone: 4 row(s) that differ, in 2 reader(s); 1 in code that the reader compiles, 1 at a class, 0 in code that another reader compiles, 2 in code that no reader compiles",
+                "further places may exist (front end WP-6645) for rows of 1.cpp (1)",
+                "released, compiled_by_no_reader: /s/a.h:7: derived_changed `f<int>`, in 2 reader(s), first 1.cpp",
+                "released, site_is_a_class: /s/a.h:7: derived_changed `f<int>`, in 1 reader(s), first 2.cpp",
+            ]
+        );
+        assert_eq!(Released::of([(Digest([3; 32]), &equal)], |_| String::new()).lines(), [""; 0]);
+    }
+}

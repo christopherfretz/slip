@@ -421,6 +421,73 @@ fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
     assert_eq!(waived, (None, vec![Tier::ByOutcome]));
 }
 
+/// WP-799: the class of a row that differs is the least of its places in both
+/// images, over all readers. Two readers have the same row here; the class is
+/// that of the first.
+#[test]
+fn a_row_that_differs_is_classed_by_all_of_its_places() {
+    use slip_model::Counter;
+    use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    use slip_verify::run::migration::RowClass;
+    let at =
+        |kind, unit, line| RowHolder { kind, units: vec![d(unit)], file: b"/s/a.h".to_vec(), line };
+    let sites =
+        |holders: &[RowHolder]| Some(RowSites { holders: holders.to_vec(), ..RowSites::default() });
+    let judged = |mine: [Option<RowSites>; 2], other: [Option<RowSites>; 2], alone: bool| {
+        let mut report = report(false, false);
+        for (at, [pre, post]) in (0..).zip([mine, other]) {
+            let kind = FindingKind::DerivedChanged;
+            let mut found = vec![finding(kind, 3, "/s/shared.h", "f<int>")];
+            if !alone {
+                found.insert(0, finding(FindingKind::Changed, 4, "/s/shared.h", "g()"));
+            }
+            let mut shard = mismatch(at + 1, found);
+            let refused = ["verify.outcome.refused.r3", RECORDED_PART_COUNTER];
+            shard.counters.extend(refused.map(|name| Counter { name: name.to_owned(), value: 1 }));
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            shard.differing_rows = alone.then(|| {
+                let (file, name) = (b"/s/shared.h".to_vec(), "f<int>".to_owned());
+                vec![DifferingRow { key: key(3), kind, file, name, pre, post }]
+            });
+            add_parse(&mut report, at.into(), shard);
+        }
+        // Whatever the class, this alone accepts nothing.
+        assert!(report.migration_definite_rejections().rejected.contains(&d(1)));
+        report.migration_undecided().remove(&d(1)).map(|found| {
+            assert_eq!((found.equal, found.rows()), (0, 1));
+            let [ref row] = found.differing[..] else { panic!("{found:?}") };
+            (row.class, row.line, row.further, row.why.clone())
+        })
+    };
+    let here = at(HolderKind::Compiled, 7, 1);
+    let not = at(HolderKind::NotCompiled, 8, 2);
+    let class = at(HolderKind::Class, 9, 3);
+    let one = |holders: &[RowHolder]| [sites(holders), None];
+    let nobody = || one(&[at(HolderKind::Compiled, 6, 9)]);
+    let known = |class, line| Some((class, line, false, String::new()));
+    assert_eq!(judged(one(&[here.clone()]), nobody(), true), known(RowClass::Compiled, 1));
+    let both = one(&[here.clone(), class.clone()]);
+    assert_eq!(judged(both, nobody(), true), known(RowClass::Class, 3));
+    let all = [here.clone(), not.clone(), class];
+    assert_eq!(judged(one(&all), nobody(), true), known(RowClass::NotCompiled, 2));
+    // The place that counts is in the other image.
+    let split = [sites(&[here.clone()]), sites(&[not.clone()])];
+    assert_eq!(judged(split, nobody(), true), known(RowClass::NotCompiled, 2));
+    // Another reader compiles the function of that place, not of any place.
+    let other = || one(&[at(HolderKind::Compiled, 8, 5)]);
+    assert_eq!(judged(one(&[not.clone()]), other(), true), known(RowClass::OtherReader, 2));
+    // One image does not know its places.
+    let unknown = Some(RowSites { unknown: "place/none".into(), ..RowSites::default() });
+    let found = judged([sites(&[here.clone()]), unknown], other(), true);
+    assert_eq!(found, Some((RowClass::Unknown, 0, false, "place/none".into())));
+    let further = Some(RowSites { further: true, holders: vec![here], ..RowSites::default() });
+    let found = judged([None, further], other(), true);
+    assert_eq!(found, Some((RowClass::Compiled, 1, true, String::new())));
+    // A direct difference beside it: the walk lists no row.
+    assert_eq!(judged(nobody(), nobody(), false), None);
+}
+
 /// WP-609: a definition that is not recorded completely and stands in one
 /// image only is listed with its unit's key, by which the run finds the edit
 /// to take back. A unit that is the same in both images is not.
