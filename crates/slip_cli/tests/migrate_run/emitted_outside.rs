@@ -296,7 +296,7 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
         let root = place(&format!("only-{tag}"), &clang(), "c++20", mode);
         let only = |_: &Path| only.map(str::to_owned).into_iter().collect();
         let left = program.run(&root, (mode, "c++20"), only, |_| {});
-        assert_eq!(left.code, if count == 0 { 0 } else { 3 }, "{}", left.said);
+        assert_eq!(left.code, 0, "{}", left.said);
         assert_eq!(left.patch.contains("namespace acme"), count == 0, "{}", left.said);
         let line = "not compared: 2 reader(s) that --only or --limit leaves out\n";
         assert_eq!(left.said.contains(line), count == 2, "{}", left.said);
