@@ -272,6 +272,9 @@ pub fn decode_path(encoded: &[u8]) -> Result<PathBuf, String> {
 /// alone (a note on standard error, and `Ok`): it is a running xtask's
 /// store. One this process holds ([`create_locked_dir`]) is removed, and
 /// its lock released.
+///
+/// A read-only tree, as a kept run leaves its sealed sources, goes too: its
+/// directories get their owner's bits first (`spec/landed/harness/WP-789.md`).
 pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
     let refuse =
         |why: &str| Err(format!("refusing to remove {}: {why} {}", dir.display(), under.display()));
@@ -401,8 +404,29 @@ fn try_lock_dir(dir: &Path) -> Result<DirLock, String> {
     }
 }
 
-/// Removes the directory `dir` (not a link) by walking it depth first.
+/// Gives the owner of the directory `dir` the bits it needs to list and empty
+/// it. A failure is not reported here: the removal that needed the bits fails
+/// with the reason, and one that did not need them goes on.
+fn open_to_owner(dir: &Path) {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    const OWNER: u32 = 0o700;
+    // `walk_remove` passes only paths just seen to be real directories; re-checking
+    // `symlink_metadata` + `is_dir` narrows the race window if the path is replaced
+    // by a link before `set_permissions`, and `!= OWNER` avoids a redundant chmod.
+    if let Ok(m) = std::fs::symlink_metadata(dir)
+        && m.is_dir()
+        && m.mode() & OWNER != OWNER
+    {
+        let mode = (m.mode() & 0o7777) | OWNER;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode));
+    }
+}
+
+/// Removes the directory `dir` (not a link) by walking it depth first. Only
+/// directories are made writable: removing a file does not need its own bits,
+/// and a hard link shares them with a name that may lie outside the tree.
 fn walk_remove(dir: &Path) -> Result<(), String> {
+    open_to_owner(dir);
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     for entry in entries {
