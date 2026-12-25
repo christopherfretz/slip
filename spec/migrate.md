@@ -690,7 +690,10 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   an `UnkeyedUnit` entry at the innermost member span holding its location.
 - **WJ3 (WP-304):** read Kiln's `friend_binding` for each friend of a
   class under `from`, including substituted rows. An unqualified friend
-  binds the class's unit to the recorded entity's unit. If it introduces
+  binds the class's unit to the recorded entity's unit, if a declaration of
+  that unit is under `from`, in an owned or a read-only file. Any other unit
+  never moves, so it has no side to share, and the friend adds no edge
+  ([WP-791](landed/migrate/WP-791.md)). If the friend introduces
   an entity, the class's text is a declaration of that entity, and the edge
   is written at the friend line itself; an ordinary namespace-scope
   redeclaration in the same observer gives the same edge
