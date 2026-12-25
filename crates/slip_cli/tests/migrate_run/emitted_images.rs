@@ -339,6 +339,71 @@ int main() { f(); return sum; }
     }
 }
 
+/// §3: the program above with a wrong twin. With the `typedef` of the header
+/// g++ reads the class as an `int` in the image and takes the other `which`
+/// without a message, so `f` uses `v8` before `v7` at one of two places. The two
+/// texts differ in slots alone, and their names show that they are not the same
+/// ones at every use. Without the `typedef` the image is right.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn wp713_a_wrong_image_with_other_stack_slots_is_refused() {
+    let main = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+int v0 = 7, v1x, v2, v3, v4, v5, v6, v7 = 1, v8 = 2;
+}
+char (&which(legacy::v1::S *))[7];
+char (&which(void *))[50];
+int sum = 0;
+__attribute__((noipa)) void use(int *at) { sum = (sum * 3 + *at) % 101; }
+__attribute__((noipa)) bool more() { return sum != 0; }
+void f() {
+  if (more()) {
+    use(&legacy::v0); use(&legacy::v1x); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+    use(&legacy::v5); use(&legacy::v6); use(&legacy::v7); use(&legacy::v8);
+  }
+  use(&legacy::v0); use(&legacy::v1x); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+  use(&legacy::v5); use(&legacy::v6);
+  struct legacy::S *p = nullptr;
+  if constexpr (sizeof(which(p)) == 7) {
+    use(&legacy::v7); use(&legacy::v8);
+  } else {
+    use(&legacy::v8); use(&legacy::v7);
+  }
+}
+int main() { f(); return sum; }
+";
+    let flags = ["-O2", "-fPIC"];
+    let wrong = "namespace acme { namespace { typedef int S; } }\n";
+    let [right, wrong] =
+        [("slots-right", ""), ("slots-wrong", wrong)].map(|(tag, dep)| Program { tag, dep, main });
+    for compiler in gccs("a wrong image with other stack slots") {
+        for standard in ["c++17", "c++20", "c++23"] {
+            if !depends_on_the_name(&compiler, standard, main) {
+                eprintln!("skipped: {} orders the slots alike in {standard}", compiler.name);
+                continue;
+            }
+            for mode in LADDERS {
+                let ran = [&right, &wrong]
+                    .map(|program| program.run_with(&compiler, standard, mode, &flags));
+                for ran in &ran {
+                    let again = ran.summary.get("emitted_again").unwrap();
+                    assert_eq!(get_u64(again, "compiles"), Some(2), "{}", ran.at);
+                }
+                let [right, wrong] = ran;
+                right.published(&compiler, standard, [78, 78]);
+                wrong.refused_holding(mode, "verified", 10);
+                let [reader] = rows(&wrong.summary, "unconfirmed") else { unreachable!() };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains("it uses another place on the stack"), "{}: {why}", wrong.at);
+            }
+            // KNOWN WRONG: a run without ladders has no comparison.
+            let ran = wrong.run_with(&compiler, standard, "", &flags);
+            ran.published(&compiler, standard, [78, 80]);
+        }
+    }
+}
+
 /// §1: verify cannot decide five rows of this program, and they are equal in
 /// both images. GCC takes the explicit constructor that `acme::k` brings for a
 /// second candidate, and the value changes from 7 to 50. Clang does not take
