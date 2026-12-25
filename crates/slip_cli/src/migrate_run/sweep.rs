@@ -478,6 +478,9 @@ pub(super) struct Projection {
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
+    /// The readers of a place that the last comparison did not ask, because
+    /// no edit reaches them.
+    base_readers: BTreeMap<Site, BTreeSet<Digest>>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
     pins: BTreeSet<Digest>,
     // Pin-caused holds are needed before the next comparison.
@@ -1242,11 +1245,12 @@ impl Projection {
                     (
                         "base_readers",
                         Value::Array(
-                            self.withdrawal
-                                .retired
-                                .get(at)
+                            [&self.withdrawal.retired, &self.base_readers]
                                 .into_iter()
+                                .filter_map(|readers| readers.get(at))
                                 .flatten()
+                                .collect::<BTreeSet<_>>()
+                                .into_iter()
                                 .map(|id| Value::Str(id.to_string()))
                                 .collect(),
                         ),

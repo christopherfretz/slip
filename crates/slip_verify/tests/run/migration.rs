@@ -1,11 +1,13 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::FileRef;
 use slip_model::agreement::{How, Named, Use};
 use slip_model::digests::GroupClass;
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
+use slip_model::overlay::{
+    Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite, SpellingRole,
+};
 use slip_model::ownership::Pending;
 use slip_model::relaxed::{Accepted, ChangedSite};
 use slip_model::spellings::{Failed, Span, Spellings};
@@ -18,8 +20,8 @@ use slip_verify::run::migration::{
 
 use super::{
     Declared, Digest, FindingKind, MAP_OK, Phase, Report, RunVerdict, Shard, Status, d,
-    existing_declared, existing_report, existing_shard, finding, header, key, mismatch, tier_shard,
-    unparsed_shard, verified,
+    existing_declared, existing_report, existing_shard, finding, header, json, key, mismatch,
+    tier_shard, unparsed_shard, verified,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -1076,61 +1078,166 @@ fn wp465_ladder_findings_retain_definite_keys_and_both_locations_only_on_request
     }
 }
 
+/// The bytes of an edited file in the original and in the image.
+const BOTH: [Option<Content>; 2] = [
+    Some(Content { size: 10, content: CONTENT }),
+    Some(Content { size: 10, content: Digest([0xcd; 32]) }),
+];
+/// Bytes that neither has.
+const OTHER: Option<Content> = Some(Content { size: 10, content: Digest([0xee; 32]) });
+
+/// Readers 1 and 2 read one kept name of an unedited file. Reader 1 finds
+/// what the image expects and reader 2 something else. Reader 2 reads a
+/// second file, `reads[0]` in the original and `reads[1]` in the image, if any.
+/// The file is `extra` in the image and, unless it is `known`, has no identity,
+/// as if the image created it.
+fn shared_kept_name(extra: Content, known: bool, reads: [Option<Content>; 2]) -> Report {
+    kept_name_asked_of(vec![], extra, known, reads)
+}
+
+fn kept_name_asked_of(
+    spelling_roles: Vec<SpellingRole>,
+    extra: Content,
+    known: bool,
+    reads: [Option<Content>; 2],
+) -> Report {
+    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    report.enable_migration_verdicts();
+    report.migration_edits(false);
+    let content = Content { size: 10, content: CONTENT };
+    let shared = OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
+    let extra = OverlayFile { path: b"/s/z.h".to_vec(), pre: content, post: extra, spans: vec![] };
+    report.overlay(
+        IMAGE,
+        &Overlay {
+            edits: d(0xaa),
+            files: vec![shared.clone(), extra.clone()],
+            spellings: vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }],
+            heads: vec![],
+            spelling_roles,
+            residue: vec![],
+        },
+    );
+    let mut identities = BTreeMap::from([(FILE.to_vec(), (1, 1))]);
+    if known {
+        identities.insert(extra.path.clone(), (1, 2));
+    }
+    report.identities(identities);
+    let input_file = |f: &OverlayFile| FileRef {
+        path: f.path.clone(),
+        size: f.pre.size,
+        content: f.pre.content,
+    };
+    let mut first = with_spellings(verified(1), 1, &[0], &[]);
+    first.inputs = Some(vec![input_file(&shared)]);
+    add_from(&mut report, 0, first, &[&shared]);
+    let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
+    let [original, image] = reads.map(|bytes| {
+        let second = bytes.map(|pre| OverlayFile { pre, ..extra.clone() });
+        std::iter::once(shared.clone()).chain(second).collect::<Vec<_>>()
+    });
+    second.inputs = Some(image.iter().map(input_file).collect());
+    add_from(&mut report, 1, second, &original.iter().collect::<Vec<_>>());
+    report
+}
+
 #[test]
 fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
     for changed in [false, true] {
-        let mut report = Report::new(header(vec![], 2), &Declared::none());
-        report.enable_migration_verdicts();
-        report.migration_edits(false);
-        let content = Content { size: 10, content: CONTENT };
-        let shared =
-            OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
-        let extra = OverlayFile {
-            path: b"/s/z.h".to_vec(),
-            pre: content,
-            post: if changed { Content { size: 10, content: d(0xcd) } } else { content },
-            spans: vec![],
-        };
-        report.overlay(
-            IMAGE,
-            &Overlay {
-                edits: d(0xaa),
-                files: vec![shared.clone(), extra.clone()],
-                spellings: vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }],
-                heads: vec![],
-                spelling_roles: vec![],
-                residue: vec![],
-            },
-        );
-        report.identities(BTreeMap::from([(FILE.to_vec(), (1, 1)), (extra.path.clone(), (1, 2))]));
-        let input_file = |f: &OverlayFile| FileRef {
-            path: f.path.clone(),
-            size: f.post.size,
-            content: f.post.content,
-        };
-        let mut first = with_spellings(verified(1), 1, &[0], &[]);
-        first.inputs = Some(vec![input_file(&shared)]);
-        add_from(&mut report, 0, first, &[&shared]);
-        let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
-        second.inputs = Some(vec![input_file(&shared), input_file(&extra)]);
-        add_from(&mut report, 1, second, &[&shared, &extra]);
+        let content = Content { size: 10, content: if changed { d(0xcd) } else { CONTENT } };
+        let original = Content { size: 10, content: CONTENT };
+        let report = shared_kept_name(content, true, [Some(original), Some(content)]);
         let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
         trial.location.lo = 5;
         trial.location.hi = 7;
         let judge = |site: &CandidateSite| {
             report.migration_verdicts(input(std::slice::from_ref(site))).unwrap().sites[0]
         };
-        // Omitting a known reader would turn its answer into an unjoined
-        // observation. Keep it in scope with this image's base proof.
-        assert_eq!(judge(&trial), SiteAnswer::Unobserved);
+        // Omitting a known reader turns its answer into an unjoined
+        // observation if an edit reaches it. This image's base proof says
+        // that none does, whether the reader is in scope or not (WP-798).
+        let expected = if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed };
+        assert_eq!(judge(&trial), expected);
         trial.readers.as_mut().unwrap().insert(d(2), CandidateReading::BaseInputs);
         assert_eq!(report.migration_base_readers().contains(&d(2)), !changed);
-        assert_eq!(
-            judge(&trial),
-            if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed }
-        );
+        assert_eq!(judge(&trial), expected);
         trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}
+
+/// A reader that offered no key for a kept name is not asked about it when no
+/// edit reaches the reader. A file that the image would create reaches every
+/// reader, also one that never read it: an `#include` or `__has_include`
+/// that found nothing before could find it now.
+#[test]
+fn wp798_a_reader_without_a_key_is_asked_only_where_an_edit_reaches_it() {
+    let [same, edited] = BOTH.map(Option::unwrap);
+    for (case, extra, known, reads, expected) in [
+        ("nothing it reads is edited", same, true, [Some(same); 2], SiteAnswer::Confirmed),
+        ("another file is edited", edited, true, [None; 2], SiteAnswer::Confirmed),
+        ("a file it reads is edited", edited, true, BOTH, SiteAnswer::Unobserved),
+        ("only the image parse read it", edited, true, [None, BOTH[1]], SiteAnswer::Unobserved),
+        ("it read other bytes", edited, true, [None, OTHER], SiteAnswer::Unobserved),
+        ("the original had other bytes", same, true, [OTHER, BOTH[0]], SiteAnswer::Unobserved),
+        ("the image creates a file", edited, false, [None; 2], SiteAnswer::Unobserved),
+    ] {
+        let report = shared_kept_name(extra, known, reads);
+        let mut site = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
+        (site.location.lo, site.location.hi) = (5, 7);
+        let judged = report.migration_verdicts(input(std::slice::from_ref(&site))).unwrap();
+        assert_eq!(judged.sites, [expected], "{case}");
+        // The report names the reader that was not asked.
+        let named: Vec<_> = judged.base_readers.into_iter().collect();
+        let expected = if expected == SiteAnswer::Confirmed {
+            vec![(site.location, BTreeSet::from([d(2)]))]
+        } else {
+            vec![]
+        };
+        assert_eq!(named, expected, "{case}");
+    }
+}
+
+/// `slip verify` without the migration's scope gives the same answer over the
+/// obligations (§10.3): it leaves out the reader only where the image asks the
+/// place of other readers and of nothing else, and no edit reaches the reader.
+#[test]
+fn wp798_an_obligation_is_not_asked_of_a_reader_that_no_edit_reaches() {
+    let role = |reader: u8, candidate_only| SpellingRole {
+        spelling: 0,
+        observer: d(reader),
+        role: SpellingRole::DEFINITION_CANDIDATES,
+        pre_lo: 5,
+        pre_hi: 7,
+        candidate_only,
+    };
+    let edited = BOTH[1].unwrap();
+    let first = || vec![role(1, true)];
+    for (case, roles, known, reads, left_out) in [
+        ("another file is edited", first(), true, [None; 2], true),
+        ("a file it reads is edited", first(), true, BOTH, false),
+        ("only the image parse read it", first(), true, [None, BOTH[1]], false),
+        ("it read other bytes", first(), true, [None, OTHER], false),
+        ("the image creates a file", first(), false, [None; 2], false),
+        ("an edit needs the place too", vec![role(1, false)], true, [None; 2], false),
+        ("it is asked", vec![role(1, true), role(2, true)], true, [None; 2], false),
+        ("the place is asked of nobody", vec![], true, [None; 2], false),
+    ] {
+        let report = kept_name_asked_of(roles, edited, known, reads);
+        assert_eq!(report.spellings()[0].passed(), left_out, "{case}");
+        let named = report.to_json().get("spellings").and_then(|s| s.get("base_readers").cloned());
+        let text = report.to_text();
+        let line = text.lines().find(|line| line.starts_with("spelling base reader"));
+        if left_out {
+            assert_eq!(line, Some("spelling base reader /s/main.cpp obligations 1"), "{case}");
+            let row = format!(
+                "[{{\"observer\":\"{}\",\"main\":\"/s/main.cpp\",\"obligations\":1}}]",
+                d(2)
+            );
+            assert_eq!(named, Some(json::parse(row.as_bytes()).unwrap()), "{case}");
+        } else {
+            assert_eq!((named, line), (None, None), "{case}");
+        }
     }
 }
 
@@ -1172,7 +1279,6 @@ fn wp463_original_input_missing_from_post_still_counts() {
 /// cannot even identify which reader's ownership evidence went missing.
 #[test]
 fn wp477_both_folds_must_cover_the_selected_readers() {
-    use std::collections::BTreeSet;
     let declared = existing_declared(&[], &[]);
     let both = BTreeSet::from([d(1), d(2)]);
     for completed in 0..=2 {

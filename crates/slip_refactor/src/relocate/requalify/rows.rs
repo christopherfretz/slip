@@ -2241,9 +2241,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// `Place::Arg`, WP-369; both ends macro locations, the row's range
     /// exact), and each component from the leader through the row is one
     /// token of that range at tier 1 ([`ranges::token_range_or_why`]), located
-    /// there by `Sites::name_token` when it names an identifier. A component
-    /// written in a replacement list, made by `#` or `##`, or in another
-    /// argument has no such range: the name is class X.
+    /// there by `Sites::name_token` when it names an identifier — or, at the
+    /// terminal of a qualified operator or literal-operator expression/redecl,
+    /// its multi-token argument range starting at the `operator` keyword token
+    /// (WP-766). A component written in a replacement list, made by `#` or
+    /// `##`, or in another argument has no such range: the name is class X.
     pub(in crate::relocate) fn argument_site(
         &self,
         id: WrittenRefId,
@@ -2266,9 +2268,22 @@ impl<'u, 'c> Classifier<'u, 'c> {
             if c.flags & REF_INEXACT != 0 {
                 return None;
             }
-            let t = ranges::token_range_or_why(self.unit, c.range).ok()?;
+            let terminal_op =
+                cur == id && super::spell::qualified_operator_anchor(self.ast, cur, c);
+            let t = if terminal_op {
+                ranges::file_range_or_why_in(&self.tokens, c.range).ok()?
+            } else {
+                ranges::token_range_or_why(self.unit, c.range).ok()?
+            };
             if t.file != fr.file || t.tier != Tier::MacroArgument || t.lo < fr.lo || t.hi > fr.hi {
                 return None;
+            }
+            if terminal_op {
+                let keyword_end = self.unit.token_end(c.range.lo)?;
+                match sites.name_token(Span::new(c.range.lo, keyword_end), b"operator") {
+                    Located::At { file, tier: tiers::T1, .. } if file == fr.file => {}
+                    _ => return None,
+                }
             }
             let ident = c
                 .found
@@ -3374,7 +3389,11 @@ fn holding_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
 
 /// [`Classifier::found`] over Kiln's table alone, so the order of its sources
 /// can be pinned on hand-built rows (`spec/migrate.md` §11.3).
-fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec<DeclId>> {
+pub(super) fn found_decls(
+    wr: &WrittenRefs,
+    id: WrittenRefId,
+    r: &WrittenRef,
+) -> Option<Vec<DeclId>> {
     match wr.route_state(id) {
         RouteState::Complete => {
             let routes = wr.routes(id);

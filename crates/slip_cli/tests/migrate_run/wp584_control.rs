@@ -262,20 +262,27 @@ fn wp584_a_split_entity_rejects_its_reader() {
 
 /// The halves of `f` are in two files. Each reader agrees with its own
 /// pre-image, so verify accepts both, but the program does not link. Only the
-/// split verdict holds this image back. `F` is a friend of `f` and has to stay
-/// with it, and the fold refuses each plan in which it does (WP-686). So `f`
-/// can stay neither before the judgment (WP-726) nor after it.
+/// split verdict holds this image back. The openings of `F` and `T` have the
+/// same using-directive. If `f` stays, its friend `F` stays with it, in an
+/// opening that is kept with its copy of the directive, and the other copy
+/// moves. The fold refuses a plan in which only one of them stays (WP-232). So
+/// `f` can stay neither before the judgment (WP-726) nor after it.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
-    let tied = "struct Gl {};\n\
-                namespace legacy { struct F { friend Gl; friend void f(); }; }\n";
+    let tied = "namespace ext { struct E {}; }\n\
+                namespace legacy { using namespace ::ext; struct F { friend void f(); E e; }; }\n\
+                namespace legacy { using namespace ::ext; struct T { E e; }; }\n";
     let main = format!("{OPEN}{both}{tied}");
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp584-two-readers-{standard}");
         let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
         assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{}", run.patch);
+        let [step] = rows(report(&run.summary), "unwritten_openings") else {
+            panic!("{:?}", run.summary)
+        };
+        assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
         let c = report(&run.summary).get("judged_control").unwrap();
         assert!(stays(&run.summary).iter().all(|stay| stay.1 == "opening"), "{c:?}");
         let why = c.get("unpublished").unwrap();
@@ -323,18 +330,27 @@ fn wp584_a_split_between_two_readers_is_not_published() {
 }
 
 /// Without `F` the fold has a plan. `f` stays before the first judgment, and
-/// the opening without a declaration is all that is written.
+/// the opening without a declaration is all that is written. So it is with an
+/// `F` that has a friend of the global namespace too: that friend gives no tie
+/// (WP-791), and `F` stays with `f`.
 #[test]
 fn wp726_a_function_in_two_files_stays_before_a_judgment() {
-    let main =
-        format!("{OPEN}#define BOTH(N) OPEN {{ }} namespace N {{ void f() {{}} }}\nBOTH(legacy)\n");
-    for standard in ["c++17", "c++20", "c++23"] {
-        let tag = format!("wp726-two-readers-{standard}");
-        let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
-        assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
-        assert_eq!(wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
-        let written: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
-        assert_eq!(written, ["+#define OPEN namespace acme"], "{standard}");
+    let tied = "struct Gl {};\n\
+                namespace legacy { struct F { friend Gl; friend void f(); }; }\n";
+    for (name, tied) in [("two-readers", ""), ("two-readers-friend", tied)] {
+        let main = format!(
+            "{OPEN}#define BOTH(N) OPEN {{ }} namespace N {{ void f() {{}} }}\nBOTH(legacy)\n{tied}"
+        );
+        for standard in ["c++17", "c++20", "c++23"] {
+            let tag = format!("wp726-{name}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
+            let written: Vec<_> =
+                run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
+            assert_eq!(written, ["+#define OPEN namespace acme"], "{tag}");
+            wp636_stays::same_value(standard, &run.root, &run.summary, 0);
+        }
     }
 }
 

@@ -2396,9 +2396,12 @@ would print:
   types with the named local types around each, in the order met.
 - An unnamed local type or a closure has no written name: nothing is
   written for it. A rename that nothing reads stays equal.
-- A reflection of a local entity can read its name; every reflection
-  is indeterminate today, and the package that writes reflections owes
-  the same rule.
+- A reflection of a local entity can read its name (`identifier_of`): a
+  reflected type writes the names of the named local types and block-scope
+  aliases it mentions, another reflected local entity its own name after those
+  of the named local types around it. A block-scope alias has no key, so where
+  its reflection is a template argument, the specialization has none either and
+  is indeterminate (`key/local`).
 - A template instantiated with a local type prints it too (`f<X>` in a
   specialisation's `__PRETTY_FUNCTION__`); its instantiated body, the
   resolved unit `definition` since WP-045, is held to the same rule,
@@ -3592,7 +3595,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  15; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  17; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4115,6 +4118,13 @@ that the image holds already, and does not say so. `slip declare` reads the list
 for an `enumerate` line, so with the older list a right image was not verified.
 The list carries `scheme`, and a reader refuses the older number
 (`slip_cli` `enumerate::wp783_an_older_store_is_refused`).
+
+WP-772 moves `scheme` to **17** (16 is left to a change made beside it).
+The reflection of a type or of an entity is written (`spec/digest-kinds.md`
+§10.8), as a constant and as an expression, with the names of local entities in
+it (§4.3 "Names a program reads"). A key that holds one has no cause any more,
+and other bytes. An older store has the unit marked instead, so nothing in it
+can be compared with an image of this scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

@@ -483,6 +483,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let partial_move = partial_paths
         .as_ref()
         .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let movement = match &partial_move {
+        Some(selected) => spell::Movement::Selected(selected),
+        // The guard keeps the change to the judged modes (WP-798). It decides
+        // nothing: no program is known that ends otherwise without it.
+        None if partial_paths.is_some() => spell::Movement::Unplanned,
+        None => spell::Movement::Unasked,
+    };
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
@@ -885,7 +892,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: partial_move.as_ref(),
+                                    partial_move: movement,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     keep_verdict: None,
@@ -964,7 +971,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 rule,
                                 sites: &sites,
                                 world: &world,
-                                partial_move: partial_move.as_ref(),
+                                partial_move: movement,
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
                                 keep_verdict: None,
@@ -1234,7 +1241,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: partial_move.as_ref(),
+                                    // Such a name ends in a member of the
+                                    // object, never in a call that a
+                                    // definition-time set answers.
+                                    partial_move: spell::Movement::Unasked,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     keep_verdict: None,
@@ -1306,7 +1316,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: None,
+                                    partial_move: spell::Movement::Unasked,
                                     requal: requal.as_ref(),
                                     retained,
                                     keep_verdict: None,
@@ -1635,7 +1645,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: partial_move.as_ref(),
+                        partial_move: movement,
                         requal: requal.as_ref(),
                         retained: Some(Ok(session)),
                         keep_verdict: None,
@@ -3560,6 +3570,10 @@ pub(super) fn head_member(
     Some((text, key))
 }
 
+fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
+    matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3664,7 +3678,7 @@ fn combine_landings(
         Combined::Replace { pieces, rooted: true } => {
             let written = if stage == "head" { "written" } else { "rung3" };
             *counters.entry(format!("m4.rq.{stage}.{written}")).or_default() += 1;
-            let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
+            let unkeyed = is_unkeyed_piece(pieces.last());
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
         // H3 (design macro-viability §3.1): the landings of a head site need

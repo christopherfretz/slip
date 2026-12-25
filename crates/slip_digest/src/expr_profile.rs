@@ -1092,8 +1092,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         }
 
         // ----- no equivalence rule: in full, a function of the spelling;
-        // and a reflection or a splice, whose profile needs facts the
-        // digest does not yet write in profile form (their package's)
+        // a reflection, whose operand is a type or an entity; and a splice,
+        // which the digest does not write yet
         K::CXXReflectExpr
         | K::CXXSpliceExpr
         | K::UserDefinedLiteral

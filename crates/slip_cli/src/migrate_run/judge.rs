@@ -575,7 +575,7 @@ impl Basis<'_> {
 
     /// Rule U accepts a reader that no edit reaches only in the judged control.
     pub(super) fn reach(&self, accept: bool) -> crate::verify_cmd::Migration<'_> {
-        crate::verify_cmd::Migration { command_files: Some(self.command_files), accept }
+        crate::verify_cmd::Migration { command_files: self.command_files, accept, verdicts: true }
     }
 
     /// Compare one exact image. Both migration drivers use this boundary.
@@ -1015,6 +1015,7 @@ pub(super) mod tests {
                 sites: BTreeSet::new(),
             }],
             sites: vec![],
+            base_readers: BTreeMap::new(),
             unattributed: BTreeSet::from([post]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([pre, post]),
@@ -1060,6 +1061,7 @@ pub(super) mod tests {
             run_wide_failure: true,
             observers: vec![],
             sites: vec![],
+            base_readers: BTreeMap::new(),
             unattributed: BTreeSet::from([other]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
@@ -1118,6 +1120,7 @@ pub(super) mod tests {
             run_wide_failure: true,
             observers: vec![],
             sites: vec![],
+            base_readers: BTreeMap::new(),
             unattributed: BTreeSet::from([reader]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
@@ -1273,6 +1276,7 @@ pub(super) mod tests {
             run_wide_failure: false,
             observers: vec![],
             sites: vec![],
+            base_readers: BTreeMap::new(),
             unattributed: BTreeSet::new(),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([r1, r2]),
