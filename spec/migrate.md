@@ -115,8 +115,9 @@ entry in the compilation database leaves the target's plan open-world.
 
 The premise changes verify's comparison, its outcome tier and its answer to a
 skipped inclusion (`spec/landed/verify/WP-242.md`). Raw facts, the fold, the
-stay set and the edits use the same rules. What the closed world lets through is still listed, and the places
-are counted (`closed world: <n> place(s) rest on the declaration`,
+stay set and the edits use the same rules. What the closed world lets through is
+still listed, and the places are counted
+(`closed world: <n> place(s) rest on the declaration`,
 `spec/landed/verify/WP-242.md` §3). No verdict depends on the number.
 
 **Limits.** Each of these two is a build that the database does not show, and it
@@ -138,9 +139,8 @@ Both are tested
 A third one changes in the closed world only. A read-only header skips a group
 with an include of an owned file. A build that the database does not show enters
 it, and a library function then finds another overload than before: 12 becomes
-45. The include is listed. With the
-build in the database the overload stays where it is, and with `--open-world`
-the include refuses the run
+45. The include is listed. With the build in the database the overload stays
+where it is, and with `--open-world` the include refuses the run
 (`wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part`).
 
 One answer is stricter in the closed world than it need be. A changed template
