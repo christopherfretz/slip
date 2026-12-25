@@ -421,21 +421,71 @@ int main() {
             let fails = format!("{ABSENT}={}", failing(&root).display());
             let clang = oracle::oracle().as_command_word().to_str().unwrap();
             // The second run has the store of the first.
-            for (options, compiler) in [
+            let mut runs: Vec<_> = compilers[..compilers.len() - 1]
+                .iter()
+                .map(|gcc| (vec![mode, &released], gcc.path.to_str().unwrap()))
+                .collect();
+            runs.extend([
                 (vec![mode, &released], clang),
                 (vec![mode, &released], clang),
                 (vec![mode, &missing], ABSENT),
                 (vec![mode, &missing, &released], ABSENT),
                 (vec![mode, "--compiler", &fails], ABSENT),
                 (vec![mode, "--compiler", &fails, &released], ABSENT),
-            ] {
+            ]);
+            for (options, compiler) in runs {
                 let extra = [("dep/dep.h", dep)];
                 let configure = |db: &Path| compiled_by(db, compiler);
                 let options = (&options[..], standard);
-                let (_, said) = run_text(&root, "20", &source, "", &extra, options, configure);
+                let (code, said) = run_text(&root, "20", &source, "", &extra, options, configure);
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert_eq!(patch, "", "{standard}{mode} {compiler}: {said}");
+                assert_eq!((code, &*patch), (0, ""), "{standard}{mode} {compiler}: {said}");
                 assert!(!said.contains("NOT CONFIRMED"), "{standard}{mode} {compiler}: {said}");
+            }
+        }
+    }
+}
+
+/// §1: a hole of verify that the comparison closes. The generic lambda stays
+/// and its caller moves. Clang then finds the other `operator!=` for the
+/// range-based `for`, which stops one element early: 7 becomes 3. No record
+/// shows it, and verify accepts the reader strictly. GCC keeps 7, so with GCC
+/// in the database the same image is right and is published.
+#[test]
+fn wp713_a_range_for_that_only_clang_reads_otherwise_is_refused() {
+    let dep = "#pragma once
+namespace other {
+struct It { const int *p; };
+struct Any { It i; Any(It x) : i(x) {} };
+inline bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }
+inline It &operator++(It &a) { ++a.p; return a; }
+inline int operator*(It a) { return *a.p; }
+struct R {
+  int d[3] = {1, 2, 4};
+  It begin() const { return {d}; }
+  It end() const { return {d + 3}; }
+};
+}
+namespace legacy { inline bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
+";
+    let main = "namespace legacy {
+inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
+int run() { return sum(other::R()); }
+}
+int main() { return legacy::run(); }
+";
+    let program = Program { tag: "range-for", dep, main };
+    let gccs = gccs("a range-based for in a lambda that stays");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for mode in LADDERS {
+            let ran = program.run(&clang(), standard, mode);
+            ran.refused(mode, "verified");
+            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+            let first = get_str(reader, "first").unwrap();
+            let named = first.contains("legacy::sum::{lambda") && first.contains("operator()");
+            assert!(named, "{}: {first}", ran.at);
+            for gcc in &gccs {
+                program.run(gcc, standard, mode).published(gcc, standard, [7, 7]);
             }
         }
     }
