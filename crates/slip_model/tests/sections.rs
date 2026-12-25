@@ -543,7 +543,7 @@ fn map_shard_bytes() -> Vec<u8> {
         "02 04  00 00 00 00", // outcome: ok, 0, 0, ""
         "04 0f  01  0c 64 69 67 65 73 74 2e 75 6e 69 74 73  03", // counters: digest.units = 3
         "16 97 02",           // digests (id 22), 279 bytes:
-        "08",                 //   scheme 8      @78
+        "0f",                 //   scheme 15     @78
         MAP_TU,               //   tu            @79
         "03",                 //   3 groups      @111
         "00  02 2f 61  02  01", //   declared "/a" count 2 (@116), indeterminate 1 (@117)   @112
@@ -695,7 +695,7 @@ fn verify_shard_bytes() -> Vec<u8> {
         &rep("47", 32),
         "00  01 78  00",        //     no post, name "x", no where   @367
         "16 8c 01",             // digests (id 22), 140 bytes:
-        "08",                   //   scheme 8                 @374
+        "0f",                   //   scheme 15                @374
         VERIFY_TU,              //   tu                       @375
         "01",                   //   1 group
         "00  02 2f 61  01  00", //   declared "/a" count 1, indeterminate 0   @408

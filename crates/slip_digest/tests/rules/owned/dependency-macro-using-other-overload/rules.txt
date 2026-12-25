@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. Wrong twin: the destination has an overload that the call selects after the move.
+relocate legacy => :: acme
