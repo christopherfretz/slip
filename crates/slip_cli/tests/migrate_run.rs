@@ -3485,6 +3485,8 @@ mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]
 mod wp609_gate;
 
+#[path = "migrate_run/zz_alias_findings.rs"]
+mod zz_alias_findings;
 #[path = "migrate_run/alias_targets.rs"]
 mod alias_targets;
 #[path = "migrate_run/defaulted_comparison.rs"]

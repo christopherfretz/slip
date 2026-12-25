@@ -1,0 +1,109 @@
+//! Probes for owned namespace aliases (`docs/wp/WP-776.md`). Each test states the wanted end.
+use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::*;
+
+const JUDGED: &[&str] = &["--judged-control"];
+
+/// Three movers that no alias and no failing unit reads.
+const OTHER: &str = "#pragma once
+namespace legacy::out { inline int o1() { return 1; } inline int o2() { return 2; } struct O { int v; }; }
+";
+const OTHER_UNIT: &str = "#include \"o.h\"
+int c() { return legacy::out::o1() + legacy::out::o2() + legacy::out::O{1}.v; }
+";
+
+fn moved(run: &Run) -> Option<u64> {
+    get_u64(run.summary.get("stayer_census")?, "movers")
+}
+
+fn go(tag: &str, main: &str, files: &[(&str, &str)], policy: &str, options: &[&str]) -> Run {
+    let tag = format!("zz-{tag}{}", options.concat());
+    let mut all = vec![("o.h", OTHER), ("c.cpp", OTHER_UNIT)];
+    all.extend(files);
+    migrate_at("c++20", &tag, main, &all, policy, options, None)
+}
+
+/// A header alias, and one unit that sees only the read-only part of its target. The refuted
+/// alias may hold `f`, but not the three units of `legacy::out`.
+#[test]
+fn zz_header_alias_seen_without_the_owned_opening_does_not_reject_the_run() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy::in { inline int d() { return 7; } }\n"),
+        ("h.h", "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n"),
+        ("al.h", "#pragma once\n#include \"dep/d.h\"\nnamespace L = legacy::in;\n"),
+        ("b.cpp", "#include \"al.h\"\n"),
+    ];
+    let main = "#include \"h.h\"\n#include \"al.h\"\nint main() { return L::f(); }\n";
+    for options in [LADDERS, &[], JUDGED] {
+        let run = go("unseen", main, &files, "", options);
+        let stop = get_str(&run.summary, "stop_reason");
+        assert_eq!((stop, moved(&run)), (Some("refusal_free"), Some(3)), "{options:?}");
+        assert_eq!(run.code, 7);
+    }
+}
+
+/// The same with an owned part that stays and an empty opening of what moves.
+#[test]
+fn zz_header_alias_seen_with_an_empty_opening_does_not_reject_the_run() {
+    let files = [
+        (
+            "al.h",
+            "#pragma once\nnamespace legacy::in { inline int st() { return 7; } }\n\
+             namespace legacy::in { }\nnamespace L = legacy::in;\n",
+        ),
+        ("m.h", "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n"),
+        ("b.cpp", "#include \"al.h\"\nint t() { return 7; }\n"),
+    ];
+    let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
+                int main() { return L::f() == 7 ? t() : 1; }\n";
+    for options in [LADDERS, &[], JUDGED] {
+        let run = go("empty", main, &files, "stay legacy::in::st()\n", options);
+        let stop = get_str(&run.summary, "stop_reason");
+        assert_eq!((stop, moved(&run)), (Some("refusal_free"), Some(3)), "{options:?}");
+        assert_eq!(run.code, 7);
+    }
+}
+
+/// A specialization that is written through the alias. The run has to end with a summary, and
+/// `legacy::out` moves.
+#[test]
+fn zz_a_specialization_written_through_an_alias_ends_the_run_in_order() {
+    let class = "template <class T> struct B { int v = 7; };";
+    let function = "template <class T> int g(T) { return 3; }";
+    let variable = "template <class T> constexpr int g = 3;";
+    for (tag, member, special, value) in [
+        ("class", class, "template <> struct L::B<char> { int v = 7; };", "L::B<char>{}.v"),
+        ("partial", class, "template <class T> struct L::B<T*> { int v = 7; };", "L::B<int*>{}.v"),
+        ("function", function, "template <> int L::g<char>(char) { return 7; }", "L::g('a')"),
+        ("variable", variable, "template <> constexpr int L::g<char> = 7;", "L::g<char>"),
+    ] {
+        let header = format!("#pragma once\nnamespace legacy::in {{ {member} }}\n");
+        let main = format!(
+            "#include \"h.h\"\nnamespace L = legacy::in;\n{special}\nint main() {{ return {value}; }}\n"
+        );
+        let run = go(&format!("special-{tag}"), &main, &[("h.h", &*header)], "", JUDGED);
+        assert!(moved(&run) >= Some(3), "{tag}");
+        assert_eq!(run.code, 7, "{tag}");
+    }
+}
+
+/// Two headers declare the same alias again and a read-only part of its target stays. Every
+/// use names a mover, so both lines are to name the new namespace.
+#[test]
+fn zz_an_alias_declared_again_in_another_file_moves_with_its_uses() {
+    let line = "#pragma once\nnamespace L = legacy::in;\n";
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy::in { inline int d() { return 7; } }\n"),
+        ("h.h", "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n"),
+        ("r1.h", line),
+        ("r2.h", line),
+    ];
+    let main = "#include \"dep/d.h\"\n#include \"h.h\"\n#include \"r1.h\"\n#include \"r2.h\"\n\
+                int main() { return L::f(); }\n";
+    for options in [LADDERS, &[], JUDGED] {
+        let run = go("again", main, &files, "", options);
+        let stop = get_str(&run.summary, "stop_reason");
+        assert_eq!((stop, moved(&run)), (Some("refusal_free"), Some(4)), "{options:?}");
+        assert_eq!(run.code, 7);
+    }
+}
