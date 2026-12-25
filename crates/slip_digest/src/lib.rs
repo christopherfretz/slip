@@ -623,6 +623,11 @@ pub struct OutcomeKey {
     /// miss, the entity whose operands it holds. Empty otherwise, including
     /// inherited pending defaults, where the tier takes the parent's name.
     pub template: String,
+    /// For each substitution unit of the key that has a Kiln key, that key's
+    /// own account ([`slip_kiln`]'s `SubstKey::unaccounted`), ascending: how
+    /// many choices it did not record, `None` without an account. It is in no
+    /// digest, which says only that there are some (WP-794).
+    pub choices: Vec<Option<u16>>,
 }
 
 /// One read-only skipped conditional group hidden by a command-line `-D` or

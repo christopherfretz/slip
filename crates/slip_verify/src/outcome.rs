@@ -86,6 +86,9 @@ pub struct KeyFacts {
     /// For a substitution: the template substituted into; for an operand
     /// unit's key or matched defaults, the entity. Otherwise empty.
     pub template: String,
+    /// `slip_digest::OutcomeKey::choices`: of each substitution unit of the
+    /// key, how many choices the front end did not record.
+    pub choices: Vec<Option<u16>>,
 }
 
 /// One image as the tier reads it.
@@ -309,7 +312,7 @@ pub fn by_outcome_with_nominations(
             }
         }
         for k in image.keys {
-            if let Some(c) = k.causes.iter().find(|c| NOT_WHOLE.contains(&c.as_str())) {
+            if let Some(c) = k.causes.iter().find(|c| not_whole(c)) {
                 return Err(Refused::NotWhole { post: is_post, cause: c.clone() });
             }
         }
@@ -398,6 +401,75 @@ pub fn by_outcome_with_nominations(
         templates_more: more,
         nominations: nominations.to_vec(),
     })
+}
+
+/// Of an observer that [`by_outcome_with_nominations`] refuses, how many
+/// undecided rows it has if they are all that speaks against it and each is
+/// equal in both images (WP-794). `None` for any other observer.
+///
+/// THIS ACCEPTS NOTHING. Equal rows leave open what the front end did not
+/// record, and there the image can be wrong. The answer only says that a
+/// comparison of what the compiler emits would decide the observer, which a
+/// migration with ladders makes (`spec/migrate.md`).
+///
+/// An undecided row is equal when both walks have the key indeterminate, with
+/// the same unit kinds, causes, pending defaults and number of choices that
+/// are not recorded, and with the same units ([`same_units`]). Every other
+/// finding has to be a side of a cleared nomination, which R1 waives: each is
+/// used exactly once. R5 holds as for the tier: where a table is not whole or
+/// a counter is not 0, a missing row would not show.
+pub fn equal_undecided(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    nominations: &[ClearedNomination],
+) -> Option<u64> {
+    let whole = |image: &Image<'_>| {
+        PRECONDITIONS.iter().all(|name| {
+            image.counters.iter().find(|c| c.name == *name).is_some_and(|c| c.value == 0)
+        }) && image
+            .keys
+            .iter()
+            .all(|k| !k.causes.is_empty() && k.causes.iter().all(|c| !not_whole(c)))
+    };
+    if !whole(pre) || !whole(post) {
+        return None;
+    }
+    let mut sides = nomination_sides(nominations);
+    if sides.len() != 2 * nominations.len() {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    for f in findings {
+        let key = f.key?;
+        if sides.remove(&(key, f.kind)) {
+            continue;
+        }
+        let undecided =
+            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
+        if !undecided || !keys.insert(key) {
+            return None;
+        }
+        let (p, q) = (facts_of(pre.keys, &key)?, facts_of(post.keys, &key)?);
+        // `template` is a name to print, and the walks can print it apart.
+        let same = p.kinds == q.kinds
+            && p.causes == q.causes
+            && p.subst_kind == q.subst_kind
+            && p.pending_defaults == q.pending_defaults
+            && p.choices == q.choices
+            && same_units(&key, pre.groups, post.groups);
+        if !same {
+            return None;
+        }
+    }
+    // An undecided key without a finding, or a side left over: the inputs do
+    // not belong together.
+    let found = |image: &Image<'_>| image.keys.iter().all(|k| keys.contains(&k.key));
+    (!keys.is_empty() && sides.is_empty() && found(pre) && found(post)).then_some(keys.len() as u64)
+}
+
+fn not_whole(cause: &str) -> bool {
+    NOT_WHOLE.contains(&cause)
 }
 
 fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {

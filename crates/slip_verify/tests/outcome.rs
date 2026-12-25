@@ -35,6 +35,7 @@ fn facts(key: u8, causes: &[&str], template: &str) -> KeyFacts {
         causes: causes.iter().map(|c| (*c).to_owned()).collect(),
         subst_kind: "class".to_owned(),
         template: template.to_owned(),
+        choices: vec![Some(1)],
     }
 }
 
@@ -131,6 +132,15 @@ impl Case {
         let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
         by_outcome(&self.findings, &pre, &post, self.relaxed, &self.attempts)
+    }
+
+    /// WP-794: how many equal undecided rows the case has, if nothing else
+    /// speaks against its observer.
+    fn equal_undecided(&self, pairs: &[slip_model::verdict::ClearedNomination]) -> Option<u64> {
+        let (a, b) = ([&self.pre_group], [&self.post_group]);
+        let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
+        let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
+        outcome::equal_undecided(&self.findings, &pre, &post, pairs)
     }
 
     /// What each rule did not waive (§4 step 5 "What was not waived").
@@ -1175,4 +1185,89 @@ fn wp492_clear_pair_and_pending_default_each_need_their_own_rule() {
     c.findings.remove(0);
     let (tier, _) = sides(&c, std::slice::from_ref(&claimed));
     assert_eq!(tier, Err(Refused::Inconsistent { key: d(1) }));
+}
+
+/// WP-794: undecided rows count as equal only if all that both walks recorded
+/// of them is equal, and if nothing else speaks against the observer. Each case
+/// takes back one of these conditions.
+#[test]
+fn wp794_undecided_rows_are_equal_only_as_a_whole() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let equal = |cause: &str| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, &[cause], "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = c.pre.clone();
+        c
+    };
+    for cause in [UNACC, DIVERGED, MISS_DISCARDED, MISS_GATE] {
+        assert_eq!(equal(cause).equal_undecided(&[]), Some(2), "{cause}");
+    }
+    let mut both_kinds = equal(UNACC);
+    both_kinds.findings[0].kind = FindingKind::Indeterminate;
+    assert_eq!(both_kinds.equal_undecided(&[]), Some(2));
+    // The name of a template is only for the report.
+    let mut named = equal(UNACC);
+    named.post[0].template = "other".into();
+    assert_eq!(named.equal_undecided(&[]), Some(2));
+
+    type Edit = fn(&mut Case);
+    let edits: [(&str, Edit); 17] = [
+        ("no row", |c| {
+            c.findings.clear();
+            c.pre.clear();
+            c.post.clear();
+        }),
+        ("another cause", |c| c.post[0].causes = vec![DIVERGED.into()]),
+        ("one cause more", |c| c.post[0].causes.push(DIVERGED.into())),
+        ("another kind of substitution", |c| c.post[0].subst_kind = "alias".into()),
+        ("another kind of unit", |c| c.post[0].kinds = vec![KeyKind::Operands]),
+        ("other pending defaults", |c| c.post[0].pending_defaults = vec![1]),
+        ("one choice more is not recorded", |c| c.post[0].choices = vec![Some(2)]),
+        ("no account", |c| c.post[0].choices = vec![None]),
+        ("decided in the source", |c| {
+            c.pre.remove(0);
+        }),
+        ("decided in the image", |c| {
+            c.post.remove(0);
+        }),
+        ("another unit", |c| c.post_group = group(&[(1, 11), (2, 20), (3, 30)])),
+        ("a unit of the source only", |c| c.post_group = group(&[(2, 20), (3, 30)])),
+        ("a changed row", |c| c.findings.push(finding(FindingKind::DerivedChanged, 3))),
+        ("an undecided key without a row", |c| {
+            c.findings.pop();
+        }),
+        ("a row counted twice", |c| c.findings.push(c.findings[0].clone())),
+        ("a side effect that nothing places", |c| {
+            c.findings[0].kind = FindingKind::SideEffectUnplaced;
+        }),
+        ("a count that is not 0", |c| c.post_counters = counters(1)),
+    ];
+    for (what, edit) in edits {
+        let mut c = equal(UNACC);
+        edit(&mut c);
+        assert_eq!(c.equal_undecided(&[]), None, "{what}");
+    }
+    // Where a table is not whole, a missing row would not show.
+    for cause in ["substitution/off", "substitution/local", "substitution/module-keys-left-out"] {
+        assert_eq!(equal(&format!("unaccounted {cause}")).equal_undecided(&[]), None, "{cause}");
+    }
+
+    // The two sides of a cleared pair stand beside the rows, each once.
+    let pair = ClearedNomination {
+        removed: d(8),
+        added: d(9),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let pairs = std::slice::from_ref(&pair);
+    let mut c = equal(UNACC);
+    assert_eq!(c.equal_undecided(pairs), None, "a pair without its rows");
+    c.findings.push(finding(FindingKind::Removed, 8));
+    assert_eq!(c.equal_undecided(pairs), None, "one side of the pair");
+    c.findings.push(finding(FindingKind::Added, 9));
+    assert_eq!(c.equal_undecided(pairs), Some(2));
+    assert_eq!(c.equal_undecided(&[]), None, "a pair that is not cleared");
+    c.findings.push(finding(FindingKind::Added, 9));
+    assert_eq!(c.equal_undecided(pairs), None, "a side used twice");
+    c.findings.pop();
+    assert_eq!(c.equal_undecided(&[pair.clone(), pair]), None, "one pair listed twice");
 }

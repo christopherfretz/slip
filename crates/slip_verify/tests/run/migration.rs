@@ -379,6 +379,48 @@ fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
     }
 }
 
+/// WP-794: a reader is listed for its equal undecided rows only if they are all
+/// that speaks against it, and it stays unaccepted all the same. Each case adds
+/// or takes away one thing.
+#[test]
+fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
+    use slip_model::Counter;
+    use slip_verify::run::acceptance::Tier;
+    use slip_verify::run::{EQUAL_UNDECIDED_COUNTER, RECORDED_PART_COUNTER};
+    let row = || finding(FindingKind::DerivedIndeterminate, 3, "/s/shared.h", "f<int>");
+    let shard = |counters: &[(&str, u64)]| {
+        let mut shard = mismatch(1, vec![row()]);
+        let more = counters.iter().map(|&(name, value)| Counter { name: name.to_owned(), value });
+        shard.counters.extend(more);
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard
+    };
+    let listed = |closed_world, residue, shard| {
+        let mut report = report(closed_world, residue);
+        add_parse(&mut report, 0, shard);
+        let tiers: Vec<_> = report.acceptance().observers.iter().map(|o| o.tier).collect();
+        (report.migration_equal_undecided().remove(&d(1)), tiers)
+    };
+    let refused = ("verify.outcome.refused.r3", 1);
+    let equal = (EQUAL_UNDECIDED_COUNTER, 1);
+    let kept = vec![Tier::NotAccepted];
+    assert_eq!(listed(false, false, shard(&[refused, equal])), (Some(1), kept.clone()));
+    let recorded = (RECORDED_PART_COUNTER, 1);
+    let none = [
+        ("the count is missing", listed(false, false, shard(&[refused]))),
+        ("a recorded part differs", listed(false, false, shard(&[refused, equal, recorded]))),
+        // The other reader of the two is missing.
+        ("no closed world", listed(true, false, shard(&[refused, equal]))),
+        ("not parsed", listed(false, false, unparsed_shard(1, Status::Diagnosed, "no"))),
+    ];
+    for (what, found) in none {
+        assert_eq!(found, (None, kept.clone()), "{what}");
+    }
+    // An accepted reader is in no need of it.
+    let waived = listed(false, false, tier_shard(1, 1, true));
+    assert_eq!(waived, (None, vec![Tier::ByOutcome]));
+}
+
 /// WP-609: a definition that is not recorded completely and stands in one
 /// image only is listed with its unit's key, by which the run finds the edit
 /// to take back. A unit that is the same in both images is not.
