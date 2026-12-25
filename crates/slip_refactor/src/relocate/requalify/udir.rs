@@ -1067,6 +1067,7 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 ///
 /// As [`after_image`] and [`fallback_set`], and a row that fits no class or has no
 /// holder.
+#[allow(clippy::too_many_lines, reason = "one loop over the pairs that a row demotes")]
 pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unit: &'u Unit<'u>,
     rule: &'c MigrateRule,

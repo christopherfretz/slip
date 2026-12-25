@@ -660,6 +660,7 @@ enum Read {
 impl<'u, 'c> Classifier<'u, 'c> {
     /// A classifier for `unit` under `rule` that walks with U1's after-image
     /// directive set `udirs` (WP-305; empty: every directive as written).
+    #[allow(clippy::too_many_arguments, reason = "what the after-image decides, one field each")]
     pub(in crate::relocate) fn with_after_image(
         unit: &'u Unit<'u>,
         rule: &'c MigrateRule,
