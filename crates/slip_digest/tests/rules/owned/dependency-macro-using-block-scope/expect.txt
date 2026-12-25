@@ -1,0 +1,1 @@
+# Equal, as before WP-783.

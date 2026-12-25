@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. Boundary: a using-declaration in a function body.
+relocate legacy => :: acme
