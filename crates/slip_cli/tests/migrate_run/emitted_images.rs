@@ -1233,6 +1233,34 @@ int main() { return n + legacy::spelled(); }
     assert_eq!((named, held, now, left.code), (0, 2, "unchanged", 0), "{}", left.said);
 }
 
+/// §10: one stay for the units that a difference names. `both` is equal while
+/// `spelled` and `mark` move together. After the stay of `spelled` it differs,
+/// and is not a second such stay: then all that the reader reads stays.
+#[test]
+fn wp713_what_a_second_difference_names_does_not_stay_alone() {
+    let both = "
+template <auto F> int letters() {
+  int n = 0;
+  for (const char *p = __PRETTY_FUNCTION__; *p; ++p) n += *p == 'l';
+  return n;
+}
+namespace legacy {
+int mark() { return 0; }
+__attribute__((noinline)) int both() { return letters<&spelled>() - letters<&mark>(); }
+}
+int main() { return legacy::spelled() + legacy::both() + legacy::Free{4}.v; }
+";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp713-second-{standard}"));
+        let left = judged(&root, &format!("{SPELLED}{both}"), standard, &[], &[], str::to_owned);
+        let (reason, named, held, now) = price(&left);
+        assert!(reason.contains("the operand 3 became 2"), "{reason}");
+        assert_eq!((named, now, left.code), (1, "unchanged", 0), "{}", left.said);
+        assert!(held > 1, "{}", left.said);
+        assert_eq!(left.patch, "");
+    }
+}
+
 /// §1 and §9: no edit reaches `r.cpp` by the front end's list, and its own
 /// compiler does not take the command, so it does not say what it reads. That
 /// refuses the reader. Nothing can stay for it, and the run names it, the
