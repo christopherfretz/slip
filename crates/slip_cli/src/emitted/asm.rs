@@ -114,23 +114,33 @@ pub(super) fn inside(word: &str, known: impl Fn(&str) -> bool) -> Option<(usize,
     }
 }
 
-/// The symbols that `text` defines and does not show to other files. One
-/// without a value of its own has no label, only `.local` and `.comm`.
+/// The symbols that `text` defines and does not show to other files, by a label
+/// or as a second name of another. One without a value of its own has only
+/// `.local` and `.comm`. What a directive shows it shows wherever it stands.
 pub(super) fn locals(text: &str) -> BTreeSet<&str> {
+    const SHOWN: [&str; 5] = [".globl", ".global", ".weak", ".symver", ".weakref"];
     let (mut defined, mut shown) = (BTreeSet::new(), BTreeSet::new());
-    let mut local = BTreeSet::new();
+    let (mut local, mut common) = (BTreeSet::new(), BTreeSet::new());
     for line in text.lines() {
+        let line = line.trim_end();
         if let Some(label) = line.strip_suffix(':') {
             defined.insert(label);
-        } else if let Some((name, symbol)) = line.trim().split_once(char::is_whitespace)
-            && matches!(name, ".globl" | ".global" | ".weak" | ".comm" | ".local" | ".lcomm")
-        {
-            let symbol = symbol.split(',').next().map(str::trim);
-            if matches!(name, ".local" | ".lcomm") { &mut local } else { &mut shown }
-                .extend(symbol);
+            continue;
+        }
+        let name = directive(line);
+        // Inline assembly can put several statements into one line.
+        if SHOWN.contains(&name) || line.contains(';') && SHOWN.iter().any(|s| line.contains(s)) {
+            shown.extend(words(line));
+        } else if name == ".comm" {
+            common.extend(words(line));
+        } else if matches!(name, ".local" | ".lcomm") {
+            local.extend(words(line));
+        } else if let Some((name, _)) = second_name(line.trim()).filter(|(_, v)| is_symbol(v)) {
+            defined.insert(name);
         }
     }
-    defined.difference(&shown).copied().chain(local).collect()
+    let own = defined.difference(&common).copied().chain(local);
+    own.filter(|name| !shown.contains(name)).collect()
 }
 
 /// A symbol of a text as the image writes it.
@@ -160,6 +170,13 @@ struct Block<'a> {
 
 fn directive(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or("")
+}
+
+/// Whether the value of a `.set` is one symbol, and no sum or place.
+fn is_symbol(value: &str) -> bool {
+    value != "."
+        && value.chars().all(symbol_char)
+        && !value.starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// `<name> , <value>` of `.set`.
@@ -414,10 +431,13 @@ impl<'a> Reader<'a> {
             ".section" | ".text" | ".data" | ".bss" | ".pushsection" | ".popsection" | ".previous"
         ) {
             self.enter(text, directive);
-        } else if let Some((name, value)) = second_name(text) {
+        } else if let Some((name, value)) =
+            second_name(text).filter(|(name, value)| is_made(name) || is_symbol(value))
+        {
             // A second name for a function or a constant, compared by what it
-            // names, or for a place in one or in this section (g++ on AArch64:
-            // `.set .LANCHOR0, . + 0`).
+            // names, or a label for a place in one or in this section (g++ on
+            // AArch64: `.set .LANCHOR0, . + 0`). Any other value is a line where
+            // it stands.
             self.blocks.push(Block {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
