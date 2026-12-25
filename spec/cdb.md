@@ -201,10 +201,15 @@ Only kept options are inspected, never values.
 decides.
 
 1. If there is no input, the entry is `not_a_compile`. If there is more than
-   one, it is `malformed_entry` ("several inputs").
+   one, it is `not_a_compile` when it links or archives (`clang++ a.o b.a -o x`,
+   `ar qc x.a a.o`): one input at least is no source by step 2, no other has
+   an extension, none is `-`, and the command has no `-x`. (A driver hands an
+   input without an extension to the linker, unless `-x` says what it is.)
+   Else it is `malformed_entry` ("several inputs").
 2. If the input's extension, as spelled and compared exactly, is one of `.o`
-   `.obj` `.a` `.so` `.dylib` `.lib` `.s` `.S` `.asm` `.ll` `.bc` `.rc`, the
-   entry is `not_a_compile`. (Before the file is looked for: a link step is
+   `.obj` `.a` `.so` `.dylib` `.lib` `.s` `.S` `.asm` `.ll` `.bc` `.rc`, or its
+   name ends in `.so.` and a version (`libz.so.1.2`), the entry is
+   `not_a_compile`. (Before the file is looked for: a link step is
    not a compile whether or not its object file has been built.)
 3. The input, resolved against `directory`, must exist (`missing_file`
    otherwise). Any failure to resolve its real path is `missing_file`, with
@@ -400,25 +405,28 @@ In this order; the first that applies decides.
 
 ### 6.3 Another language
 
-A database can hold commands whose sources are no C, C++ or Objective-C(++).
+A database can hold commands whose sources are not C++.
 No change of C++ code reaches them, so a command that §4, §5 or §6 refuses is
 excluded as `other_language`, and not for what it was refused for, when every
 source it compiles is known to be in such a language. The language is the last
-`-x` before the input, else the input's extension, compared exactly; the
-compiler's name is not asked. The list holds Fortran alone:
+`-x` before the input, else the input's extension, compared exactly. The
+compiler's name is asked for `.c` alone, which a C++ driver (§6.1, or
+`--driver-mode=g++`) compiles as C++. The list:
 
 | `detail` | extensions | `-x` |
 |---|---|---|
 | `Fortran` | `f` `for` `ftn` `f77` `f90` `f95` `f03` `f08` | `f77` `f95` |
 | `Fortran, preprocessed` | `F` `FOR` `FTN` `fpp` `FPP` `F77` `F90` `F95` `F03` `F08`; any of either row with `-cpp` or `-fpp` | `f77-cpp-input` `f95-cpp-input` |
+| `C` | `c`, not with a C++ driver | `c` `c-header` `cpp-output` |
+| `assembler` | `s` `S` `sx` `asm` | `assembler` `assembler-with-cpp` |
 
 - An input that is a directory, or that has no extension and is no file, is no
   source: §5 reads the directory after a separate `-J` as an input. Any other
   input that is not on the list keeps the command as it is (`gfortran x.f90
   y.cpp` stays `malformed_entry`: a C++ build could hide behind it), and so
-  does `-`. The entry's `file` must be one of the inputs.
+  do `-` and sources of two of the languages. The entry's `file` must be one of the inputs.
 - What is not on the list may be C++ by another name and keeps its reason: an
-  unknown extension (`.cu`, `.tpp`), an unknown `-x`, and assembler.
+  unknown extension (`.cu`, `.tpp`), an unknown `-x`, and Objective-C(++).
 - `not_a_compile` and an `unsupported_compiler` (its options are not read)
   keep their reason, and a command that the front end accepts is an observer.
 

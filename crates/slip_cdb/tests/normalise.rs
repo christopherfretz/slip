@@ -453,6 +453,38 @@ fn s5_step5_several_inputs_malformed() {
     assert!(e.detail.contains("several inputs"), "{}", e.detail);
 }
 
+/// A link or archive step has several inputs and none is a source. An input
+/// that may be one keeps the command.
+#[test]
+fn s5_step5_several_inputs_that_link_are_not_a_compile() {
+    let t = fixture();
+    let reason = |command: &str| {
+        let words: Vec<&str> = command.split(' ').collect();
+        normalise(t.dir(), &strings(&words), "a.o").unwrap_err().reason
+    };
+    for command in [
+        "clang++ a.o b.o -o x",
+        "clang++ a.o libz.so.1.2 lib.a -lm -o x",
+        "ar qc lib.a a.o",
+        "nasm -f elf64 a.asm",
+        ": && cmake -E rm -f lib.a && ar qc lib.a a.o",
+    ] {
+        assert_eq!(reason(command), Reason::NotACompile, "{command}");
+    }
+    for command in [
+        "clang++ a.o main.cpp",
+        "clang++ a.o main.txt",
+        "clang++ a.o -",
+        "clang++ -x c++ a.o main",
+        "clang++ -xc++ a.o main",
+        "clang++ --language=c++ a.o main",
+        "clang++ a.o x.so.cpp",
+        "clang++ main other",
+    ] {
+        assert_eq!(reason(command), Reason::MalformedEntry, "{command}");
+    }
+}
+
 #[test]
 fn s5_step5_dash_is_an_input() {
     let t = fixture();

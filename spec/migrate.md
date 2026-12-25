@@ -65,9 +65,61 @@ world: closed
 world: open
 world: open; <n> of <n> command(s) of the database not selected, the first <main file>
 world: open; the command of <file> left out (<reason>)
+world: open; <n> command(s) left out, the first <file> (<reason>)
 ```
 
-The third and the fourth can stand in one line, in that order.
+The parts can stand in one line, in that order. Commands that the user
+accepted (below) are a part of their own: `left out by the user's word`.
+
+**No answer without a command.** `migrate run` publishes nothing when the plan
+declares the closed world and left out a command. That command's source may
+declare or use the names that move, and its error shows at the link step or at
+run time. Here a dependency's own source is refused for one option of its
+command; it has a class `acme::Module` with an inline member, and the program
+goes from 12 to 10 when `legacy::Module` gets that name:
+
+```cpp
+// m.cpp
+namespace legacy { struct Module { int k = 1; int v() const { return k * 5; } }; }
+// dep.cpp, which nobody read
+namespace acme { struct Module { int k = 1; int v() const { return k * 7; } }; }
+```
+
+The run stops after the round-0 survey with the stop reason
+`left_out_commands`, names each command with its reason (the first 50 in the
+text, all in `world_left_out`), writes the summary with `closed_world: false`
+and exits 1. Every kind of refusal counts: an option or a language that Slip
+does not know, a response file that cannot be read, several sources in one
+command, a source that does not exist (it may be one that the build makes), a
+precompiled header the front end cannot read. It counts by command, not by
+file: a second command of a file with other options is another build. A source
+that was read and has an error, or skips an include, is no such command; the
+rules of its reader hold it.
+
+- `--accept-unread <file or @list>`, any number of times, is the user's word
+  that the run may answer without the commands of that file. The name is the
+  one that the database spells, or any path to the same file; `@list` is a
+  file with one name on each line. A name that no left-out command has is an
+  error (exit 2). An accepted command is listed as one, and nothing about it
+  is checked: the program above changes.
+- The world stays open for an accepted command, and so do the checks that ask
+  for a closed one. A change that the closed world lets through can then be
+  held back (a skipped include of owned code, above).
+- An accepted source is still an owned file that the run missed when it lies
+  under `--owned`: `closure_gap`, exit 2.
+- With `--open-world` nothing stops here: that run does not claim to know
+  every build.
+- A command that the run did not select (`--only`, `--limit`) does not stop
+  it. `closed_world` in the summary is then false too.
+
+**What no run checks.** The database is all that Slip reads. A source that is
+in no command of it, and a library that none of its commands reads, can
+declare the names too. Slip cannot see that they exist, so every `migrate run`
+says it, in the text and as `not_checked` in the summary:
+
+```
+not checked: names that only a command outside this database declares, or a library that no command of it reads
+```
 
 A run that selects part of the database judges nothing in the judged modes
 (`--site-ladders`, `--judged-control`), in either world: it publishes nothing
@@ -81,27 +133,34 @@ with `--owned`. Do not filter the database: the closed world then speaks for
 the commands that are left, a user of a moved name in another command is not
 seen, and it no longer compiles after the change.
 
-**Commands beside the run.** A Fortran source holds no C++ name. Its command
+**Commands beside the run.** A Fortran, C or assembler source holds no C++
+name. A C source that the front end accepts is a reader like any other. A refused command of one of the three
 (`other_language`, `spec/cdb.md` §6.3) neither opens the world nor makes
 `slip plan` exit 1, and an owned file that it names is no `closure_gap`,
-unless another command that is left out compiles that file too. That holds
-for both worlds. Preprocessed Fortran can include C headers, so it is beside
+unless another command that is left out compiles that file too. For plain
+Fortran that holds in both worlds. C, assembler and preprocessed Fortran can
+include C headers, so they are beside
 the run only in a plan that declares the closed world; without the
 declaration it is a command that is left out, like any other. The commands are
-counted, once in every text and report that gives the world, not one by one:
+counted, once for each language in every text and report that gives the world,
+not one by one:
 
 ```
 <n> Fortran command(s) not read, the first <file>
+<n> C command(s) not read, the first <file>
+<n> assembler command(s) not read, the first <file>
 <n> preprocessed Fortran command(s) among them; they can include C headers; the first <file>
 ```
 
-A limit: a header that preprocessed Fortran includes is not read for it. What
-the change edits there is C++ (behind `__cplusplus`, or a macro body), so a
-Fortran source sees it only if it tests or expands such a macro.
+A limit: a header that one of them includes is not read for it. What
+the change edits there is C++ (behind `__cplusplus`, or a macro body), so the
+source sees it only if it tests or expands such a macro. For C and assembler
+`migrate run` names the file with what it reads of the owned code (`excluded
+<file>: …`, §9).
 
 **What Slip does not know.** An unknown extension (`.cu`, `.tpp`), a source
-without one, an unknown `-x` and an assembler source that is not named `.s` or
-`.S` may be C++ by another name. Each is a command that is left out, so it
+without one and an unknown `-x` may be C++ by another name, and Objective-C++
+is. Each is a command that is left out, so it
 opens the world and is named. An owned file that only such a command compiles
 is a `closure_gap`, unless it has no extension. An input named `.s` or `.S` is
 `not_a_compile` (`spec/cdb.md` §5), like an object file: it does not open the

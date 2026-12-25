@@ -217,6 +217,12 @@ fn normalise_entry(
             return Err(exclude(Reason::NotACompile, "the command has no input".into()));
         }
         [input] => *input,
+        _ if !preprocess && links(&items) => {
+            return Err(exclude(
+                Reason::NotACompile,
+                format!("no input is a source file: {}", quoted_list(&inputs)),
+            ));
+        }
         _ => {
             return Err(exclude(
                 Reason::MalformedEntry,
@@ -224,10 +230,7 @@ fn normalise_entry(
             ));
         }
     };
-    if !preprocess
-        && let Some(extension) = Path::new(input).extension()
-        && extension.to_str().is_some_and(|e| NOT_SOURCE_EXTENSIONS.contains(&e))
-    {
+    if !preprocess && not_source(input) {
         return Err(exclude(Reason::NotACompile, format!("input `{input}` is not a source file")));
     }
     let directory_path = Path::new(directory);
@@ -339,6 +342,36 @@ pub(crate) fn is_action(option: &str) -> bool {
 /// The base name: everything after the last `/`.
 pub(crate) fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// §5 step 5: this input is no source file, by its name.
+fn not_source(input: &str) -> bool {
+    let extension = Path::new(input).extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| NOT_SOURCE_EXTENSIONS.contains(&e))
+        || base_name(input)
+            .split_once(".so.")
+            .is_some_and(|(_, version)| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// §5 step 5: a command with several inputs that links or archives. A driver
+/// takes an input without an extension as one for the linker, unless `-x` says
+/// what it is.
+fn links(items: &[Item<'_>]) -> bool {
+    let mut any = false;
+    for item in items {
+        match item {
+            Item::OptionValue("-x" | "--language", _) | Item::Input("-") => return false,
+            Item::Option(option)
+                if option.starts_with("-x") || option.starts_with("--language=") =>
+            {
+                return false;
+            }
+            Item::Input(input) if not_source(input) => any = true,
+            Item::Input(input) if Path::new(input).extension().is_some() => return false,
+            _ => {}
+        }
+    }
+    any
 }
 
 fn exclude(reason: Reason, detail: String) -> Exclusion {

@@ -1,6 +1,6 @@
-//! `spec/cdb.md` §6.3: a refused command whose sources are of a language that
-//! is no C, C++ or Objective-C(++) has a reason of its own, and one that may
-//! compile C++ keeps the reason it was refused for.
+//! `spec/cdb.md` §6.3: a refused command whose sources are Fortran, C or
+//! assembler has a reason of its own, and one that may compile C++ keeps the
+//! reason it was refused for.
 
 mod common;
 
@@ -8,14 +8,14 @@ use common::{TempDir, strings};
 use slip_cdb::check::{ByExtension, FrontEndCheck, Rejection};
 use slip_cdb::plan::{Source, Tool, build};
 use slip_model::json::{Value, write_pretty};
-use slip_model::{Command, FORTRAN, FORTRAN_PREPROCESSED, Language, Plan, Reason};
+use slip_model::{ASSEMBLER, C, Command, FORTRAN, FORTRAN_PREPROCESSED, Language, Plan, Reason};
 
 /// Refuses the options that the front end does not know.
 struct KnowsNoFortran;
 
 impl FrontEndCheck for KnowsNoFortran {
     fn check(&self, command: &Command, main: &[u8]) -> Result<Language, Rejection> {
-        for flag in ["-cpp", "-fpp", "-Jmod"] {
+        for flag in ["-cpp", "-fpp", "-Jmod", "-fbad"] {
             if command.argv.iter().any(|a| a == flag.as_bytes()) {
                 return Err(Rejection::UnsupportedFlag(flag.to_owned()));
             }
@@ -104,12 +104,30 @@ fn s6_3_fortran_by_extension_and_by_x() {
 }
 
 #[test]
+fn s6_3_c_and_assembler_that_are_refused() {
+    for (file, arguments, detail) in [
+        ("x.c", "gcc -fbad -c x.c", C),
+        ("x.c", "ccache clang-19 -fbad -c x.c", C),
+        ("x.c", "tool -c x.c y.c", C),
+        ("x.in", "g++ -x c -fbad -c x.in", C),
+        ("x.i", "gcc -x cpp-output -fbad -c x.i", C),
+        ("gone.c", "gcc -c gone.c", C),
+        ("x.sx", "g++ -c x.sx", ASSEMBLER),
+        ("x.in", "gcc -xassembler -c x.in", ASSEMBLER),
+        ("x.in", "gcc -x assembler-with-cpp -c x.in", ASSEMBLER),
+        ("x.sx", "gcc -c x.sx y.S", ASSEMBLER),
+    ] {
+        let got = excluded(file, arguments);
+        assert_eq!(got, (Reason::OtherLanguage, detail.to_owned()), "{arguments}");
+    }
+}
+
+#[test]
 fn s6_3_what_may_be_cxx_keeps_its_reason() {
     for (file, arguments, reason) in [
         ("x.cu", "nvcc -c x.cu", Reason::UnsupportedLanguage),
         ("x.tpp", "g++ -c x.tpp", Reason::UnsupportedLanguage),
         ("x.d", "gdc -c x.d", Reason::UnsupportedLanguage),
-        ("x.sx", "gcc -c x.sx", Reason::UnsupportedLanguage),
         ("x.cpp", "g++ -x cuda -c x.cpp", Reason::UnsupportedLanguage),
         ("x.f90", "gfortran -x weird -c x.f90", Reason::UnsupportedLanguage),
         // C++ hides behind it.
@@ -120,7 +138,19 @@ fn s6_3_what_may_be_cxx_keeps_its_reason() {
         ("x.f90", "gfortran -c x.f90 -", Reason::MalformedEntry),
         ("y.cpp", "gfortran -c x.f90", Reason::MalformedEntry),
         ("x.f90", "cl /c x.f90", Reason::UnsupportedCompiler),
+        // A C++ driver compiles a `.c` as C++, and `-x` has the last word.
+        ("x.c", "g++ -fbad -c x.c", Reason::UnsupportedFlag),
+        ("x.c", "clang++-19 -fbad -c x.c", Reason::UnsupportedFlag),
+        ("x.c", "clang --driver-mode=g++ -fbad -c x.c", Reason::UnsupportedFlag),
+        ("x.c", "gcc -xc++ -fbad -c x.c", Reason::UnsupportedFlag),
+        ("x.m", "gcc -fbad -c x.m", Reason::UnsupportedFlag),
+        ("x.c", "gcc -c x.c y.cpp", Reason::MalformedEntry),
+        // Sources of two languages.
+        ("x.c", "gcc -c x.c y.f90", Reason::MalformedEntry),
+        ("x.c", "gcc -c x.c y.sx", Reason::MalformedEntry),
         // It compiles nothing.
+        ("x.o", "g++ x.o y.a -lz -o x", Reason::NotACompile),
+        ("y.a", "ar qc y.a x.o", Reason::NotACompile),
         ("x.f90", "gfortran -E x.f90", Reason::NotACompile),
         ("x.o", "gfortran x.o -o x", Reason::NotACompile),
         ("x.S", "gcc -c x.S", Reason::NotACompile),
@@ -152,6 +182,8 @@ fn s6_3_which_of_them_are_beside_the_run() {
         ("gfortran -c x.f90", [true, true]),
         ("gfortran -cpp -c x.f90", [false, true]),
         ("gfortran -x weird -c x.f90", [false, false]),
+        ("gcc -x c -fbad -c x.f90", [false, true]),
+        ("gcc -x assembler-with-cpp -c x.f90", [false, true]),
     ] {
         let mut plan = plan("x.f90", arguments, &KnowsNoFortran);
         for (closed_world, beside) in [false, true].into_iter().zip(beside) {

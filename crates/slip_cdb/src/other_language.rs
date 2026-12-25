@@ -1,17 +1,17 @@
-//! Commands whose source is no C, C++ or Objective-C(++) (`spec/cdb.md`
-//! §6.3, WP-710). The front end refuses them, some by their extension, some
-//! by a flag it does not know. Their sources hold no name that a change of
-//! C++ code moves, so they are excluded under a reason of their own.
+//! Refused commands whose source is not C++ (`spec/cdb.md` §6.3, WP-710,
+//! WP-453). The front end refuses them, some by their extension, some by a
+//! flag it does not know. Their sources hold no name that a change of C++
+//! code moves, so they are excluded under a reason of their own.
 //!
-//! The languages are a positive list: today Fortran. What is not on it (an
-//! unknown extension, an unknown `-x`) may be C++ by another name and keeps
-//! the reason it was refused for.
+//! The languages are a positive list: Fortran, C and assembler. What is not on
+//! it (an unknown extension, an unknown `-x`, Objective-C) may hold C++ or be
+//! C++ by another name, and keeps the reason it was refused for.
 
 use std::path::Path;
 
-use slip_model::{FORTRAN, FORTRAN_PREPROCESSED};
+use slip_model::{ASSEMBLER, C, FORTRAN, FORTRAN_PREPROCESSED, Language};
 
-use crate::check::EXTENSIONS;
+use crate::check::{EXTENSIONS, LANGUAGE_NAMES, is_cxx_driver};
 use crate::database::Entry;
 use crate::normalise::{Item, LAUNCHERS, UNSUPPORTED_COMPILERS, base_name, scan};
 use crate::rsp;
@@ -30,6 +30,11 @@ pub const FORTRAN_PREPROCESSED_NAMES: &[&str] = &["f77-cpp-input", "f95-cpp-inpu
 /// §6.3: options that turn the preprocessor on.
 pub const FORTRAN_PREPROCESS_OPTIONS: &[&str] = &["-cpp", "-fpp"];
 
+/// §6.3: extensions of assembler, and its `-x` values. A command whose one
+/// input is a `.s`, `.S` or `.asm` is `not_a_compile` before this is asked.
+pub const ASSEMBLER_EXTENSIONS: &[&str] = &["s", "S", "sx", "asm"];
+pub const ASSEMBLER_NAMES: &[&str] = &["assembler", "assembler-with-cpp"];
+
 /// The `detail` of the exclusion when `entry`, which the front end refuses,
 /// compiles a source of another language: every input is one, and `file`
 /// names one of them.
@@ -44,7 +49,9 @@ pub(crate) fn of(entry: &Entry) -> Option<&'static str> {
         return None;
     }
 
-    let (mut name, mut preprocessed, mut named) = (None, false, false);
+    let mut cxx_driver = is_cxx_driver(argv0);
+    let (mut name, mut language, mut named) = (None, None, false);
+    let mut preprocess = false;
     for item in scan(rest).ok()? {
         match item {
             Item::OptionValue("-x" | "--language", value) => name = Some(value),
@@ -52,7 +59,8 @@ pub(crate) fn of(entry: &Entry) -> Option<&'static str> {
                 let joined = option.strip_prefix("--language=");
                 let joined = joined.or_else(|| option.strip_prefix("-x"));
                 name = joined.or(name);
-                preprocessed |= FORTRAN_PREPROCESS_OPTIONS.contains(&option);
+                cxx_driver |= option == "--driver-mode=g++";
+                preprocess |= FORTRAN_PREPROCESS_OPTIONS.contains(&option);
             }
             Item::Input(input) => {
                 let path = directory.join(input);
@@ -62,13 +70,42 @@ pub(crate) fn of(entry: &Entry) -> Option<&'static str> {
                 if !source || path.is_dir() {
                     continue;
                 }
-                preprocessed |= fortran(name, extension)?;
+                let this = language_of(name, extension, cxx_driver)?;
+                language = Some(match language {
+                    None => this,
+                    Some(before) if before == this => this,
+                    Some(FORTRAN | FORTRAN_PREPROCESSED) if this.starts_with(FORTRAN) => {
+                        FORTRAN_PREPROCESSED
+                    }
+                    Some(_) => return None,
+                });
                 named |= same_file(directory, input, &entry.file);
             }
             Item::OptionValue(..) | Item::Removed | Item::Output(_) => {}
         }
     }
-    named.then_some(if preprocessed { FORTRAN_PREPROCESSED } else { FORTRAN })
+    let language = language.filter(|_| named)?;
+    Some(if language == FORTRAN && preprocess { FORTRAN_PREPROCESSED } else { language })
+}
+
+/// The language of one input, as its `detail`. `None`: it may hold C++.
+fn language_of(
+    name: Option<&str>,
+    extension: Option<&str>,
+    cxx_driver: bool,
+) -> Option<&'static str> {
+    if let Some(preprocessed) = fortran(name, extension) {
+        return Some(if preprocessed { FORTRAN_PREPROCESSED } else { FORTRAN });
+    }
+    let (assembler, c) = match name {
+        Some(name) => (
+            ASSEMBLER_NAMES.contains(&name),
+            LANGUAGE_NAMES.iter().any(|&(n, l)| n == name && l == Language::C),
+        ),
+        // A C++ driver compiles a `.c` as C++ (§6).
+        None => (ASSEMBLER_EXTENSIONS.contains(&extension?), extension == Some("c") && !cxx_driver),
+    };
+    if c { Some(C) } else { assembler.then_some(ASSEMBLER) }
 }
 
 /// Is this input of Fortran preprocessed? `None`: it is not known to be
