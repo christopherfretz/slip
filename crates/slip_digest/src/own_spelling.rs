@@ -345,6 +345,55 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
     encode_facts(w, s, facts, relax_predicate, relax_prod);
 }
 
+/// Encodes a fact without a lookup set.
+fn write_plain_fact(w: &mut Walk<'_>, s: &mut Stream, fact: Fact) {
+    match fact {
+        Fact::Chosen(ds) => {
+            s.uv(FACT_CHOSEN).count(ds.len());
+            for d in ds {
+                w.write_ref_opt(s, d);
+            }
+        }
+        Fact::Alias(d) => {
+            s.uv(FACT_ALIAS);
+            w.write_ref(s, d);
+        }
+        Fact::Owner(d) => {
+            s.uv(FACT_OWNER);
+            w.write_ref(s, d);
+        }
+        Fact::MemberFound(ds) => {
+            s.uv(FACT_MEMBER_FOUND);
+            w.write_refs_sorted(s, &ds);
+        }
+        Fact::Align(log) => {
+            s.uv(FACT_ALIGN).uv(u64::from(log));
+        }
+        Fact::Profile(bytes) => {
+            s.uv(FACT_PROFILE).bytes(&bytes);
+        }
+        Fact::Round(root, modes) => {
+            s.uv(FACT_ROUND).uv(root).count(modes.len());
+            for (at, mode) in modes {
+                s.uv(at).tag(crate::tables::fp_round::row(&mode));
+            }
+        }
+        Fact::Conversion(root, targets) => {
+            s.uv(FACT_CONVERSION).uv(root).count(targets.len());
+            for (at, target) in targets {
+                s.uv(at).digest(&target);
+            }
+        }
+        Fact::Redecl(blobs) => {
+            s.uv(FACT_REDECL).count(blobs.len());
+            for b in blobs {
+                s.bytes(&b);
+            }
+        }
+        Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
+    }
+}
+
 /// Encodes `facts` into `s` in walk order (`write_unit_list` and rule 13's
 /// `redecl_spellings`): `relax_predicate` builds `list'` now (test-predicate
 /// mode), `relax_prod` records pending facts (production G-pat mode).
@@ -394,51 +443,7 @@ fn encode_facts(
             ),
             other => {
                 let start = s.as_bytes().len();
-                match other {
-                    Fact::Chosen(ds) => {
-                        s.uv(FACT_CHOSEN).count(ds.len());
-                        for d in ds {
-                            w.write_ref_opt(s, d);
-                        }
-                    }
-                    Fact::Alias(d) => {
-                        s.uv(FACT_ALIAS);
-                        w.write_ref(s, d);
-                    }
-                    Fact::Owner(d) => {
-                        s.uv(FACT_OWNER);
-                        w.write_ref(s, d);
-                    }
-                    Fact::MemberFound(ds) => {
-                        s.uv(FACT_MEMBER_FOUND);
-                        w.write_refs_sorted(s, &ds);
-                    }
-                    Fact::Align(log) => {
-                        s.uv(FACT_ALIGN).uv(u64::from(log));
-                    }
-                    Fact::Profile(bytes) => {
-                        s.uv(FACT_PROFILE).bytes(&bytes);
-                    }
-                    Fact::Round(root, modes) => {
-                        s.uv(FACT_ROUND).uv(root).count(modes.len());
-                        for (at, mode) in modes {
-                            s.uv(at).tag(crate::tables::fp_round::row(&mode));
-                        }
-                    }
-                    Fact::Conversion(root, targets) => {
-                        s.uv(FACT_CONVERSION).uv(root).count(targets.len());
-                        for (at, target) in targets {
-                            s.uv(at).digest(&target);
-                        }
-                    }
-                    Fact::Redecl(blobs) => {
-                        s.uv(FACT_REDECL).count(blobs.len());
-                        for b in blobs {
-                            s.bytes(&b);
-                        }
-                    }
-                    Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
-                }
+                write_plain_fact(w, s, other);
                 let end = s.as_bytes().len();
                 if let Some(lp) = &mut list_prime {
                     for &b in &s.as_bytes()[start..end] {

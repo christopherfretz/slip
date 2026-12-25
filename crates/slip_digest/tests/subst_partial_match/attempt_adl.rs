@@ -8,6 +8,7 @@
 //! a route of its own and still rejects the attempt.
 
 use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::whole_sets::WholeSets as _;
 
 use super::attempts::failed_match;
 use super::*;
@@ -53,11 +54,12 @@ fn adl_namespaces(ast: &Ast) -> Vec<String> {
         .subst_rows(id)
         .iter()
         .filter_map(|row| row.adl)
-        .filter(|&adl| !refs.adl_set_of(adl).namespaces().is_empty())
+        .filter(|&adl| !refs.whole_adl(adl).unwrap().namespaces().is_empty())
         .collect();
     let [adl] = rows.as_slice() else { panic!("one row with associated namespaces, got {rows:?}") };
     let mut names: Vec<String> = refs
-        .adl_set_of(*adl)
+        .whole_adl(*adl)
+        .unwrap()
         .namespaces()
         .iter()
         .map(|&ns| match ast.names.view(ast.decls.get(ns).name()) {

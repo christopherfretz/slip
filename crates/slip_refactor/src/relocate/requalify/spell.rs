@@ -42,7 +42,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
-    WrittenRefId,
+    WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
@@ -58,6 +58,7 @@ use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{Tier, body_range, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
 
@@ -1543,6 +1544,12 @@ fn check_using_body(
     Ok(())
 }
 
+/// The first declaration the lookup at the template definition found for `anchor`;
+/// none when Kiln marks what it found as not whole.
+fn definition_candidate(refs: &WrittenRefs, anchor: WrittenRefId) -> Option<DeclId> {
+    refs.whole_definition_set(anchor)?.ok()?.decls.first().map(|c| c.found)
+}
+
 /// An identifier or a recorded namespace operator redeclaration or
 /// using-declarator. An operator's multi-token name must retain its key.
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
@@ -1552,7 +1559,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let named = if definition {
         // The closed-set obligation proves the binding. Use a recorded candidate
         // only for the terminal identifier's spelling, checked at the token.
-        refs.found_at_definition(ask.anchor).and_then(|set| set.decls.first().map(|c| c.found))
+        definition_candidate(refs, ask.anchor)
     } else {
         r.found.or(r.entity)
     };
@@ -2817,6 +2824,43 @@ legacy::E<int> legacy::f() { return {1}; } }
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod definition_candidate_tests {
+    use slip_kiln::kiln::ast::written_refs::{
+        FOUND_INCOMPLETE_UNMAPPED, FoundDecl, RefLookup, RefQualifier,
+    };
+    use slip_kiln::kiln::source::Loc;
+
+    use super::*;
+
+    /// WP-802: a set that Kiln marks as not whole names no candidate to spell. Made by
+    /// hand: no program is known whose definition-time set has a mark.
+    #[test]
+    fn a_marked_definition_set_names_no_candidate() {
+        const FOUND: DeclId = DeclId::new(20);
+        for (mark, want) in [(0, Some(FOUND)), (FOUND_INCOMPLETE_UNMAPPED, None)] {
+            let mut refs = WrittenRefs::default();
+            refs.set_on(true);
+            let row = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            let id = refs.push(row).expect("push written ref");
+            let candidate = [FoundDecl { decl: FOUND, found: FOUND }];
+            let set = refs.intern_found(&candidate, RefLookup::Unqualified, mark);
+            refs.set_found(id, set);
+            assert_eq!(definition_candidate(&refs, id), want, "mark {mark}");
+        }
     }
 }
 

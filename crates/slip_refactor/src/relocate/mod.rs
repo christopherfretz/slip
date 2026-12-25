@@ -53,6 +53,7 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
@@ -463,6 +464,8 @@ fn discover_members(
 
 #[cfg(test)]
 mod discovery_tests;
+#[cfg(test)]
+mod whole_sets_tests;
 
 type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
 
@@ -528,14 +531,9 @@ fn collect_survey_rows(
         if has_using_to {
             return true;
         }
-        if let Some(kset) = ast.written_refs.adl_set(id)
-            && (kset.namespaces().iter().any(|&ns| ns_cache.under_from(ast, ns))
-                || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
-                || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en)))
-        {
-            return true;
-        }
-        false
+        ast.written_refs
+            .whole_adl_set(id)
+            .is_some_and(|set| survey_adl::recorded_set_reaches_from(ast, set, ns_cache))
     });
     let (sig_rows, adl_rows) =
         survey_adl::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);

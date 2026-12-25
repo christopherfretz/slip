@@ -140,9 +140,10 @@ use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{Nns, TypeView};
-use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT_CALL;
+use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT_CALL, WrittenRefId, WrittenRefs};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, NnsId, QualType, StmtId};
 use slip_kiln::kiln::source::{Loc, Span};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_kiln::written::{self, AdlSetId, DependentName, Instance as Row, Lookup, Role};
 use slip_model::edits::{Instance, KeyId, Reason, Report, Severity};
 use slip_model::transform::Dependent;
@@ -270,6 +271,26 @@ fn claim(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName, rows: &[Row]) {
     }
 }
 
+/// The declarations the unqualified lookup at the template definition found for `entry`,
+/// when no instantiation can add one; none for no set, and for one Kiln marks as not
+/// whole, from which a candidate of the name can be missing.
+fn closed_definition_set(refs: &WrittenRefs, entry: WrittenRefId) -> Option<Vec<DeclId>> {
+    let found = refs.whole_definition_set(entry)?.ok()?;
+    // `found.how` is derived from `WrittenRef::default_how`, so requiring
+    // `Lookup::Unqualified` already rejects qualified names (`qualifier !=
+    // NONE`) and member accesses (`REF_MEMBER`). A set that is not closed
+    // can grow at an instantiation: a dependent base of the class searched
+    // (`FOUND_DEPENDENT_BASE`), or an element that is a dependent
+    // using-declarator (`FOUND_UNRESOLVED_USING`, which Kiln also sets
+    // without the first for `using T::f;` in a block or in a class with
+    // no dependent base). An empty set needs no test here: with no
+    // element, none is a subject and none is named, and `claim_row1`
+    // claims it `unresolved`.
+    let closed =
+        found.how == Lookup::Unqualified && !found.dependent_base() && !found.unresolved_using();
+    closed.then(|| found.decls.iter().map(|fd| fd.decl).collect())
+}
+
 /// Row 1 (`spec/edits.md` §9.4): the unqualified callee of a dependent call
 /// when no instantiation is evidence, decided from Kiln's definition-time
 /// lookup set (`WrittenRefs::found_at_definition`).
@@ -289,26 +310,12 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
             ctx.claims.unresolved(&ctx.sites, name.name);
             return;
         }
-        let Some(found) = ast.written_refs.found_at_definition(name.entry) else {
+        let Some(decls) = closed_definition_set(&ast.written_refs, name.entry) else {
             ctx.claims.unresolved(&ctx.sites, name.name);
             return;
         };
         debug_assert!(!name.unresolved, "REF_DEPENDENT_CALL with found_at_definition is dependent");
-        // `found.how` is derived from `WrittenRef::default_how`, so requiring
-        // `Lookup::Unqualified` already rejects qualified names (`qualifier !=
-        // NONE`) and member accesses (`REF_MEMBER`). A set that is not closed
-        // can grow at an instantiation: a dependent base of the class searched
-        // (`FOUND_DEPENDENT_BASE`), or an element that is a dependent
-        // using-declarator (`FOUND_UNRESOLVED_USING`, which Kiln also sets
-        // without the first for `using T::f;` in a block or in a class with
-        // no dependent base). An empty set needs no test here: with no
-        // element, none is a subject and none is named, and the match below
-        // claims it `unresolved`.
-        if found.how != Lookup::Unqualified || found.dependent_base() || found.unresolved_using() {
-            ctx.claims.unresolved(&ctx.sites, name.name);
-            return;
-        }
-        found.decls.iter().map(|fd| fd.decl).collect()
+        decls
     };
 
     let mut subjects = BTreeSet::new();
@@ -689,7 +696,11 @@ fn check_adl(
     out: &mut Vec<Capture>,
 ) {
     let ast = ctx.unit.ast();
-    let adl = ast.written_refs.adl_set_of(adl_id);
+    // A namespace or class that is missing from the set could hold the new name.
+    let Ok(adl) = ast.written_refs.whole_adl(adl_id) else {
+        out.push(Capture { spec, kind: CaptureKind::ContextNotRecovered });
+        return;
+    };
     let namespaces: Vec<DeclId> = adl.namespaces().to_vec();
     let classes: Vec<DeclId> = adl.classes().to_vec();
     let mut found = Vec::new();
@@ -1512,6 +1523,38 @@ mod tests {
             })
             .unwrap();
         r.unwrap().unwrap()
+    }
+
+    /// WP-802: a definition-time set that Kiln marks as not whole decides no call. Made by
+    /// hand: no program is known whose definition-time set has a mark.
+    #[test]
+    fn a_marked_definition_set_is_not_closed() {
+        use slip_kiln::kiln::ast::written_refs::{
+            FOUND_INCOMPLETE_UNMAPPED, FoundDecl, REF_DEPENDENT, RefQualifier, RefRole, WrittenRef,
+        };
+        use slip_kiln::kiln::source::Loc;
+        const FOUND: DeclId = DeclId::new(20);
+        for (mark, want) in [(0, Some(vec![FOUND])), (FOUND_INCOMPLETE_UNMAPPED, None)] {
+            let mut refs = WrittenRefs::default();
+            refs.set_on(true);
+            let row = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: REF_DEPENDENT_CALL,
+                how: Lookup::None,
+            };
+            let id = refs.push(row).expect("push written ref");
+            assert_eq!(closed_definition_set(&refs, id), None, "no set");
+            let candidate = [FoundDecl { decl: FOUND, found: FOUND }];
+            let set = refs.intern_found(&candidate, Lookup::Unqualified, mark);
+            refs.set_found(id, set);
+            assert_eq!(closed_definition_set(&refs, id), want, "mark {mark}");
+        }
     }
 
     /// WP-152 fix round 1 item 3: hitting `WALK_LIMIT` fails closed when any

@@ -51,6 +51,7 @@ use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
@@ -277,7 +278,8 @@ pub struct Row {
 /// `m4.rq.unseen.<cause>` over class D and N names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cause {
-    /// Kiln marks a component's route set incomplete or ambiguous.
+    /// Kiln marks a component's route set incomplete or ambiguous, or its lookup
+    /// sets as not whole.
     RouteIncomplete,
     /// A namespace-qualified component found something and has no route set (a
     /// Kiln defect: §18.16.1 presence).
@@ -1353,6 +1355,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         ) {
             return Err(cause);
         }
+        // The routes name what the lookup found; Kiln says here that more can be.
+        if matches!(wr.whole_adl_set(id), Some(Err(_))) {
+            return Err(Cause::RouteIncomplete);
+        }
         let set = wr.routes(id);
         if state == RouteState::Complete && !set.is_empty() {
             // A using-declarator introduces every declaration its lookup found
@@ -1414,7 +1420,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // Kiln gives a definition set to a dependent row only (§18.12), and keeps
         // its candidates' first paths by canonical declaration (§18.16.4).
-        let candidates = wr.found_at_definition(id).is_some_and(|s| !s.decls.is_empty());
+        let candidates = match wr.whole_definition_set(id) {
+            Some(Ok(set)) => !set.decls.is_empty(),
+            Some(Err(_)) => return Err(Cause::RouteIncomplete),
+            None => false,
+        };
         let mut routes = Vec::with_capacity(found.len());
         for f in found {
             let (status, path, link) = if candidates {
@@ -3303,7 +3313,7 @@ fn drain_sorted(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
 /// the found declaration alone, from the holder's view).
 fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<DeclId>> {
     let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
-    let bringers = wr.adl_set(id)?.bringers(ns);
+    let bringers = wr.whole_adl_set(id)?.ok()?.bringers(ns);
     (!bringers.is_empty()).then(|| bringers.to_vec())
 }
 
@@ -3324,7 +3334,9 @@ fn is_adl(
     spec_adl: &HashSet<WrittenRefId>,
 ) -> bool {
     r.how == RefLookup::Adl
-        || (r.flags & REF_DEPENDENT != 0 && wr.found_at_definition(id).is_some_and(|f| f.adl()))
+        || (r.flags & REF_DEPENDENT != 0
+            // A set that is not whole can grow at an instantiation as well.
+            && wr.whole_definition_set(id).is_some_and(|f| f.map_or(true, |f| f.adl())))
         || spec_adl.contains(&id)
 }
 
@@ -3386,10 +3398,12 @@ fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec
         RouteState::NotInScope => {}
     }
     // Kiln gives a definition set to a dependent row only (§18.12).
-    if let Some(set) = wr.found_at_definition(id)
-        && !set.decls.is_empty()
-    {
-        return Some(set.decls.iter().map(|f| f.found).collect());
+    match wr.whole_definition_set(id) {
+        Some(Ok(set)) if !set.decls.is_empty() => {
+            return Some(set.decls.iter().map(|f| f.found).collect());
+        }
+        Some(Err(_)) => return None,
+        Some(Ok(_)) | None => {}
     }
     r.found.or(r.entity).map(|d| vec![d])
 }
@@ -3477,9 +3491,9 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL, FoundDecl,
-        QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
-        RouteKind, SpecRef, WrittenRef, WrittenRefs,
+        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL,
+        FOUND_INCOMPLETE_UNMAPPED, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup,
+        RefQualifier, RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -3670,6 +3684,36 @@ mod tests {
         assert!(adl(REF_DEPENDENT, NoLookup, Some(0), Some(Adl)));
         assert!(adl(REF_DEPENDENT, NoLookup, None, Some(Adl)));
         assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), Some(Unqualified)));
+        // A set Kiln marks as not whole is not a closed one. Made by hand: no program is
+        // known whose definition-time set has a mark.
+        assert!(adl(REF_DEPENDENT, NoLookup, Some(FOUND_INCOMPLETE_UNMAPPED), None));
+    }
+
+    /// WP-802: what a set that Kiln marks as not whole found is unknown, not the
+    /// declarations it still names. Made by hand, as above; the same row without the
+    /// mark is known.
+    #[test]
+    fn rq_found_marked_definition_set_is_unknown() {
+        for (mark, want) in [(0, Some(vec![DEFINED])), (FOUND_INCOMPLETE_UNMAPPED, None)] {
+            let mut wr = WrittenRefs::default();
+            wr.set_on(true);
+            let r = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            let id = wr.push(r).expect("push written ref");
+            let candidate = [FoundDecl { decl: DEFINED, found: DEFINED }];
+            let set = wr.intern_found(&candidate, RefLookup::Unqualified, mark);
+            wr.set_found(id, set);
+            assert_eq!(found_decls(&wr, id, &r), want, "mark {mark}");
+        }
     }
 
     /// The holder rule: the walk of an unrooted name starts at π of the holder;

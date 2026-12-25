@@ -17,10 +17,12 @@ use slip_kiln::kiln::ast::ids::{DeclId, ExprId, QualType, TypeId};
 use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TypeFlags, TypeNames};
+use slip_kiln::kiln::ast::written_refs::AdlSet;
 use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::whole_sets::{Whole, WholeSets as _};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, DetailedRef, Lookup, OperatorCallee, OperatorExpr, Role,
-    associated_set_of_types, collect_operand_types, is_uninstantiated_specialization,
+    AssocSet, AssocSetResult, AssocUnknown, DetailedRef, Lookup, OperatorCallee, OperatorExpr,
+    Role, associated_set_of_types, collect_operand_types, is_uninstantiated_specialization,
     operator_expr_operands, operator_exprs,
 };
 use slip_model::Digest;
@@ -278,7 +280,7 @@ fn collect_adl_refs_and_ops(
             let shadow_under_from =
                 r.using_shadow.is_some_and(|sh| ns_cache.under_from(ast, sh.shadow));
             let kiln_adl_touches =
-                r.adl.as_ref().is_some_and(|set| assoc_set_touches_from(ast, set, ns_cache));
+                r.adl.as_ref().is_some_and(|set| row_set_touches_from(ast, set, ns_cache));
             let missing_adl_non_ro = r.adl.is_none()
                 && file_cache
                     .expansion_class(sm, r.name.lo)
@@ -295,14 +297,19 @@ fn collect_adl_refs_and_ops(
         }
         let callee_under_from = ns_cache.under_from(ast, r.referent);
         let assoc_under_from =
-            r.adl.as_ref().is_some_and(|set| assoc_set_touches_from(ast, set, ns_cache));
+            r.adl.as_ref().is_some_and(|set| row_set_touches_from(ast, set, ns_cache));
         if !callee_under_from && !assoc_under_from {
             continue;
         }
         let Some((file, _)) = file_cache.expansion_file(sm, r.name.lo) else { continue };
-        let (assoc_entities, assoc_namespaces, _) = match &r.adl {
-            Some(set) => encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache),
-            None => (Vec::new(), Vec::new(), false),
+        let (assoc_unknown, assoc_entities, assoc_namespaces) = match &r.adl {
+            Some(AssocSetResult::Known(set)) => {
+                let (entities, namespaces, _) =
+                    encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+                (false, entities, namespaces)
+            }
+            Some(AssocSetResult::Unknown(_)) => (true, Vec::new(), Vec::new()),
+            None => (false, Vec::new(), Vec::new()),
         };
         let Some(callee_ent) = unit_holding_decl(ast, keys, params, r.referent) else { continue };
         let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else { continue };
@@ -324,7 +331,7 @@ fn collect_adl_refs_and_ops(
             is_operator: is_udl,
             how,
             op_spelling,
-            assoc_unknown: false,
+            assoc_unknown,
             assoc_entities,
             assoc_namespaces,
         });
@@ -448,7 +455,10 @@ fn record_operator_use(
         }
     };
 
-    if !callee_under_from && !shadow_under_from && !assoc_touches {
+    // A set that is not whole can lack what is under `--from`.
+    let not_whole =
+        matches!(r.adl, Some(AssocSetResult::Unknown(AssocUnknown::KilnSetIncomplete(_))));
+    if !callee_under_from && !shadow_under_from && !assoc_touches && !not_whole {
         return;
     }
     let Some((file, _)) = file_cache.expansion_file(sm, r.name.lo) else { return };
@@ -483,7 +493,7 @@ fn eval_operands_assoc(
     ast: &Ast,
     sm: &SourceManager,
     operands: &[ExprId],
-    kiln_adl: Option<&AssocSet>,
+    kiln_adl: Option<&AssocSetResult>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
     params: &mut HolderCache,
@@ -530,10 +540,13 @@ fn eval_operands_assoc(
     });
 
     match (&cached.result, kiln_adl) {
-        (AssocSetResult::Known(walk_set), Some(kset)) if kset.same_elements(walk_set) => {
+        (AssocSetResult::Known(walk_set), Some(AssocSetResult::Known(kset)))
+            if kset.same_elements(walk_set) =>
+        {
             (false, cached.entities.clone(), cached.namespaces.clone(), cached.touches_from)
         }
-        // Fail closed on walk `Unknown`, missing Kiln set (`NoKilnSet`), or
+        // Fail closed on walk `Unknown`, missing Kiln set (`NoKilnSet`), one Kiln
+        // marks as not whole, or
         // Kiln/walk disagreement (e.g. Kiln WP-3730), matching `operator_exprs`.
         _ => (true, Vec::new(), Vec::new(), false),
     }
@@ -572,12 +585,10 @@ fn collect_adl_specs(
             continue;
         }
         let callee_under_from = ns_cache.under_from(ast, raw_callee);
-        let kset_opt = inst.adl.map(|adl_id| ast.written_refs.adl_set_of(adl_id));
-        let assoc_under_from = kset_opt.as_ref().is_some_and(|kset| {
-            kset.namespaces().iter().any(|&ns| ns_cache.under_from(ast, ns))
-                || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
-                || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en))
-        });
+        let recorded = ast.written_refs.whole_spec_adl_set(inst);
+        let assoc_under_from =
+            recorded.is_some_and(|set| recorded_set_reaches_from(ast, set, ns_cache));
+        let kset_opt = recorded.map(|set| set.map(AssocSet::from_kiln));
         let missing_op_adl = is_op_role
             && kset_opt.is_none()
             && file_cache
@@ -592,12 +603,14 @@ fn collect_adl_specs(
             continue;
         };
 
-        let kset = kset_opt.map(|k| AssocSet {
-            namespaces: k.namespaces().to_vec(),
-            classes: k.classes().to_vec(),
-            enums: k.enums().to_vec(),
-        });
-        let (assoc_unknown, assoc_entities, assoc_namespaces) = if is_op_role {
+        let (kset, set_incomplete) = match kset_opt {
+            Some(Ok(set)) => (Some(set), false),
+            Some(Err(_)) => (None, true),
+            None => (None, false),
+        };
+        let (assoc_unknown, assoc_entities, assoc_namespaces) = if set_incomplete {
+            (true, Vec::new(), Vec::new())
+        } else if is_op_role {
             // WB1 (fix round 2): this specialisation's own operator expression, matched on
             // `op.spec == Some(inst.spec)` (a row keyed by the operator's range and callee
             // alone collapsed two instantiations of one template into one row), and
@@ -887,6 +900,24 @@ fn unit_holding_decl(
         Holder::Unit(u) => Some(u),
         Holder::Text | Holder::Outside => None,
     }
+}
+
+/// True when an associated class, enumeration or namespace of Kiln's set is under
+/// `--from`, or when the set is not whole: what is missing can be.
+pub(super) fn recorded_set_reaches_from(
+    ast: &Ast,
+    set: Whole<&AdlSet>,
+    ns_cache: &mut NsCache<'_>,
+) -> bool {
+    let Ok(set) = set else { return true };
+    let mut entities = set.namespaces().iter().chain(set.classes()).chain(set.enums());
+    entities.any(|&d| ns_cache.under_from(ast, d))
+}
+
+/// [`assoc_set_touches_from`] of a row's set; true for one that is not whole, since
+/// what is missing can be under `--from`.
+fn row_set_touches_from(ast: &Ast, set: &AssocSetResult, ns_cache: &mut NsCache<'_>) -> bool {
+    set.as_known().is_none_or(|set| assoc_set_touches_from(ast, set, ns_cache))
 }
 
 fn assoc_set_touches_from(ast: &Ast, set: &AssocSet, ns_cache: &mut NsCache<'_>) -> bool {

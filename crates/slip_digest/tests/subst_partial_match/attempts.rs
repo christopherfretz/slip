@@ -1,6 +1,7 @@
 //! WP-318. Pin the failed match even when the other image has no key for it.
 
 use super::*;
+use slip_kiln::whole_sets::WholeSets as _;
 
 const LOOKUP: &str = "
 namespace NS {
@@ -265,7 +266,7 @@ bool use() { return result<NS::X, void>; }";
         assert_eq!(refs.subst_key(id).unaccounted(), Some(0));
         let [row] = refs.subst_rows(id) else { panic!("expected the failed call row") };
         assert!(row.entity.is_none());
-        let adl = refs.adl_set_of(row.adl.expect("recorded ADL set"));
+        let adl = refs.whole_adl(row.adl.expect("recorded ADL set")).unwrap();
         assert_eq!(adl.namespaces().len(), 1);
         assert_eq!(adl.classes().len(), 1);
     };
@@ -475,4 +476,48 @@ fn diverged_attempt_keeps_the_failure_and_edge_causes_behind_it() {
         ],
         "{every:?}"
     );
+}
+
+/// WP-802: a failed attempt whose lookup Kiln marks as not whole is undecided, on one side
+/// and on both. `E` befriends a function of a namespace that is not associated: g++ 16
+/// searches it, the other compilers do not. Without the friend the same attempt compares.
+#[test]
+fn failed_attempt_with_a_lookup_that_is_not_whole_is_undecided() {
+    let source = |friend: &str| {
+        format!(
+            "namespace o {{ int touch(const int &, ...); }}
+namespace n {{
+struct E {{ {friend} }};
+int touch(...);
+template <class...> using Void = void;
+template <class T, class> struct Select {{ static constexpr bool value = false; }};
+template <class T> struct Select<T, Void<decltype(touch(T{{}}).none)>> {{
+  static constexpr bool value = true;
+}};
+bool use() {{ return Select<E, void>::value; }}
+}}"
+        )
+    };
+    let marked = |want: bool| {
+        move |ast: &Ast| {
+            let refs = &ast.written_refs;
+            let sets = refs.subst_rows(failed_match(ast)).iter().filter_map(|r| r.adl);
+            assert_eq!(sets.map(|id| refs.whole_adl(id)).any(|s| s.is_err()), want);
+        }
+    };
+    let lookup = Cause::Unaccounted("substitution/lookup-incomplete");
+    let friend = "friend int o::touch(const int &, ...);";
+    for std in ["c++17", "c++20", "c++23"] {
+        for (friend, undecided) in [("", false), (friend, true)] {
+            let (out, _) = inspect_std(
+                &source(friend),
+                std,
+                &RuleTable::empty(),
+                &Extra::default(),
+                marked(undecided),
+            );
+            let got = substitution_causes(&out).iter().any(|(_, c)| *c == lookup);
+            assert_eq!(got, undecided, "{std}, {friend:?}: {:?}", causes(&out));
+        }
+    }
 }

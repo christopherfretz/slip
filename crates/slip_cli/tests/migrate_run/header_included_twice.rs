@@ -13,6 +13,7 @@
 //! `array-bound` operand-only twin pins the written-reference ledger as its
 //! sole witness alongside three extra operand-only shapes, and two declarations
 //! written at one source place receive distinct entity and substitution keys.
+use slip_kiln::whole_sets::WholeSets as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::{Detail, Input, Options, ReadOnly};
@@ -1550,8 +1551,8 @@ fn check_frontend_two_differing_readings_at_offset(
             let defs = p
                 .ast
                 .written_refs
-                .found_at_definition(id)
-                .map(|fs| fs.decls.iter().map(|d| d.decl).collect::<Vec<_>>());
+                .whole_definition_set(id)
+                .map(|fs| fs.unwrap().decls.iter().map(|d| d.decl).collect::<Vec<_>>());
             by_inclusion.entry(inc_off).or_default().push((row.entity, defs));
         }
         let sides: Vec<_> = by_inclusion.into_values().collect();
