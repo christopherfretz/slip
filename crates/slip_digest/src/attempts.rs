@@ -11,7 +11,10 @@
 //! range-for's implicit call). This module says, for each attempt unit
 //! the walk wrote, which units hold
 //! those constructs: every unit of each holder entity (its own unit, its
-//! operand unit, its resolved and `default_argument` units). Those units
+//! operand unit, its resolved and `default_argument` units), or, for a
+//! local declaration with no unit of its own (a variable, a parameter, a
+//! closure, a member of a local class), of the unit whose streams write it
+//! in place ([`local_holder`]). Those units
 //! write what each construct selected, so when they are equal in both
 //! images, or accepted as a relaxed pair (§4 step 2r), the selection is.
 //!
@@ -36,7 +39,8 @@
 //!   operator (§18.13.6). The holder writes a built-in operator and a
 //!   selected function differently (another expression, no callee), so
 //!   its equality is the selection's;
-//! - a place's holder has no unit the walk wrote.
+//! - a place's holder has no unit the walk wrote, and is not a local
+//!   declaration that such a unit writes in place.
 //!
 //! An attempt made inside another substitution (an alias's bindings, a
 //! partial specialisation's match, a nested deduction) is linked to the
@@ -74,6 +78,9 @@ use slip_model::relaxed::AttemptFeed;
 use crate::units::Written;
 use crate::walk::Walk;
 
+/// How far a chain of local declarations is followed.
+const CHAIN_LIMIT: usize = 256;
+
 /// Why a key's places prove nothing: Kiln's flag (`PLACE_INCOMPLETE`).
 pub(crate) const INCOMPLETE: &str = "place/incomplete";
 /// Why: Kiln's flag is one of the four `unswept:*` site kinds.
@@ -84,7 +91,8 @@ pub(crate) const NO_PLACE: &str = "place/none";
 pub(crate) const NO_CONSTRUCT: &str = "place/no-construct";
 /// Why: a place's row records no selection.
 pub(crate) const NO_SELECTION: &str = "place/no-selection";
-/// Why: a place's holder has no unit the walk wrote.
+/// Why: a place's holder has no unit the walk wrote, and is not a local
+/// declaration that such a unit writes in place.
 pub(crate) const NO_HOLDER: &str = "place/no-holder-unit";
 /// Why: a place is a substitution whose key has no unit the walk wrote.
 pub(crate) const NO_OUTER: &str = "place/no-outer-unit";
@@ -196,7 +204,7 @@ fn place(ast: &Ast, refs: &WrittenRefs, p: SelectionPlace) -> Place {
 /// The feeds of every failed attempt unit in `written`, and of every
 /// substitution unit an attempt was made in, up the chain (WP-391), sorted
 /// by `(key, digest)`; see the module documentation.
-pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
+pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     let ast = w.ast;
     let attempts: Vec<(&Written, SubstKeyId)> = written
         .iter()
@@ -226,11 +234,14 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     // A template's pattern (a function template's function, where a
     // non-dependent call in its body is placed) has its units under the
     // template.
-    let units_of = |h: DeclId| -> Option<&Vec<Digest>> {
+    let written_units = |h: DeclId| -> Option<&Vec<Digest>> {
         let decls = |d: DeclId| std::iter::once(d).chain(ast.redecls_of(d));
         decls(h)
             .chain(ast.described_template(h).into_iter().flat_map(decls))
             .find_map(|d| by_entity.get(&d))
+    };
+    let mut units_of = |h: DeclId| -> Option<&Vec<Digest>> {
+        written_units(h).or_else(|| local_holder(w, h).and_then(written_units))
     };
     let mut out = Vec::with_capacity(attempts.len());
     let mut seen: HashSet<SubstKeyId> = attempts.iter().map(|&(_, id)| id).collect();
@@ -238,7 +249,7 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     let mut todo: Vec<(&Written, SubstKeyId, bool)> =
         attempts.into_iter().map(|(u, id)| (u, id, true)).collect();
     while let Some((u, id, attempt)) = todo.pop() {
-        let (holders, outers) = match proof(ast, id, attempt, &units_of, &by_subst) {
+        let (holders, outers) = match proof(ast, id, attempt, &mut units_of, &by_subst) {
             Ok((mut holders, outers)) => {
                 holders.sort_unstable();
                 holders.dedup();
@@ -262,6 +273,28 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     out
 }
 
+/// The unit whose streams write what the local declaration `h` holds: a
+/// variable, a parameter with its default argument, a closure or a member
+/// of a local class is written in place, in the unit of the declaration
+/// whose body or initialiser it is in (`local::unit_of`). `None` for any
+/// other declaration without a unit: the unit around it (its class, its
+/// namespace) does not write what a construct in it selected.
+fn local_holder(w: &mut Walk<'_>, h: DeclId) -> Option<DeclId> {
+    let ast = w.ast;
+    let mut x = w.entity(ast.written_refs.text_owner(h));
+    for _ in 0..CHAIN_LIMIT {
+        if !w.is_local(x) || w.is_local_extern(x) {
+            return None;
+        }
+        if let Some(u) = crate::local::unit_of(w, x) {
+            return Some(u);
+        }
+        // A member of a local type: the type is written in place.
+        x = w.entity(ast.decls.get(x).ctx()?);
+    }
+    None
+}
+
 /// What the places of key `id` give (the units of their holders; the outers as Kiln's
 /// keys, each with a unit the walk wrote): every place must prove. A key
 /// given as an `attempt` must have failed; an outer key need not, since
@@ -270,7 +303,7 @@ fn proof<'u>(
     ast: &Ast,
     id: SubstKeyId,
     attempt: bool,
-    units_of: &dyn Fn(DeclId) -> Option<&'u Vec<Digest>>,
+    units_of: &mut dyn FnMut(DeclId) -> Option<&'u Vec<Digest>>,
     by_subst: &HashMap<SubstKeyId, &Written>,
 ) -> Result<(Vec<Digest>, Vec<SubstKeyId>), &'static str> {
     let refs = &ast.written_refs;
