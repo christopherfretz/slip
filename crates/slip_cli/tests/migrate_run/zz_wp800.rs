@@ -61,3 +61,49 @@ constexpr int pick(const T &, int) { return 2; }
         }
     }
 }
+
+/// The spec sentence of this change (`spec/migrate.md`, kind 4) says that a
+/// function whose body declares `int g();` stays when `g` is defined in no file
+/// of the run. It stays only if `g` is used: here it is not, or only in an
+/// unevaluated operand, and `f` moves. The last row uses it, and `f` stays.
+#[test]
+fn zz_a_body_that_declares_a_function_no_file_defines() {
+    let second = "namespace legacy { inline int h() { return 1; } }
+int k() { return legacy::h(); }
+";
+    for (name, value, moves) in
+        [("unused", "1", true), ("unevaluated", "sizeof(g()) == 4", true), ("used", "g()", false)]
+    {
+        let main = format!(
+            "namespace legacy {{ inline int f() {{ int g(); return {value}; }} }}
+int main() {{ return legacy::f(); }}
+"
+        );
+        for (i, o) in ZZ.iter().enumerate() {
+            for std in ["c++17", "c++20", "c++23"] {
+                let root = test_root(&format!("zz-wp800-no-file-{name}-{i}-{std}"));
+                run_with_standard(&root, "", &main, "", &[("n.cpp", second)], o, std);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+                assert!(patch.contains("n.cpp"), "{name}: {patch}");
+                assert_eq!(patch.contains("m.cpp"), moves, "{name}: {patch}");
+            }
+        }
+    }
+}
+
+/// A function template whose body declares a function that stays. The template
+/// should stay and the other reader move. The run ends without a summary, on main
+/// too: `declared: no unit: no unit of the pre-images has a unit id`.
+#[test]
+fn zz_a_template_that_declares_a_function_that_stays() {
+    let main = "namespace legacy { template <class T> int f(T t) { int g(T); return g(t); } }
+int main() { return legacy::f(1); }
+";
+    let second = "namespace legacy { inline int h() { return 1; } }
+int k() { return legacy::h(); }
+";
+    let root = test_root("zz-wp800-template-stays");
+    run_with_standard(&root, "", main, "", &[("n.cpp", second)], &[], "c++17");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("n.cpp") && !patch.contains("m.cpp"), "{patch}");
+}
