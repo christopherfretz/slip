@@ -575,7 +575,7 @@ fn check_with(
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
         let again = root.join(format!("engine-{again}-beside"));
-        let kept = kept_by_the_engine(&again, &run, &stopped);
+        let kept = kept_by_the_engine(&again, &run, &stopped, options);
         let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
         assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
@@ -591,7 +591,12 @@ fn check_with(
 /// Which of the programs that the engine rejected at first it publishes a rest
 /// of. It publishes nothing at all beside a reader that it still rejects at the
 /// end, so the others are then run again without that one's program.
-fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> Vec<&'a str> {
+fn kept_by_the_engine<'a>(
+    again: &Path,
+    run: &Run,
+    stopped: &[&Program<'a>],
+    options: &[&str],
+) -> Vec<&'a str> {
     let stop = get_str(&run.summary, "stop_reason").unwrap();
     if stop != "rejected" {
         assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
@@ -605,8 +610,9 @@ fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> 
     if rest.is_empty() {
         return Vec::new();
     }
-    let run = Run::new(again.to_owned(), &rest, &["--judged-control"]);
-    kept_by_the_engine(&again.join("again"), &run, &rest)
+    let flags = [&["--judged-control"][..], options].concat();
+    let run = Run::new(again.to_owned(), &rest, &flags);
+    kept_by_the_engine(&again.join("again"), &run, &rest, options)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when
