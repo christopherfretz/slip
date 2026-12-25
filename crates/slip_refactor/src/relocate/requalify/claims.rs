@@ -705,7 +705,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     })
                             }
                             Some(Err(refusal)) => Err(format!("session_refused {refusal:?}")),
-                            None => Err("no_session".to_owned()),
+                            None => Err(format!(
+                                "no_session {}",
+                                retained::NO_SESSION.with(std::cell::Cell::get)
+                            )),
                         };
                         if spell::trace_786() {
                             let view = spell::LAST_VIEW_ERROR
@@ -1092,19 +1095,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
                             if spell::trace_786()
-                                && let Some(line) = spell::LAST_TRACE.with(|l| l.borrow_mut().take())
+                                && let Some(line) =
+                                    spell::LAST_TRACE.with(|l| l.borrow_mut().take())
                             {
                                 let main = unit.main_file().map(|f| unit.sm().file_name(f));
                                 let writer = classifier.writer_unit_of(keys, row.id).map(|d| {
                                     format!("{} #{}", slip_digest::display_name(ast, d), d.index())
                                 });
-                                let string = site_reads
-                                    .get(&site)
-                                    .is_some_and(SiteFates::stringized);
-                                let asked = spell::argument_rooted(&ask, keys, (view_side, view), match &planned {
-                                    Err(why) => *why,
-                                    Ok(_) => Why::from(SpellRejected::AnchorUnnamed),
-                                })
+                                let string =
+                                    site_reads.get(&site).is_some_and(SiteFates::stringized);
+                                let asked = spell::argument_rooted(
+                                    &ask,
+                                    keys,
+                                    (view_side, view),
+                                    match &planned {
+                                        Err(why) => *why,
+                                        Ok(_) => Why::from(SpellRejected::AnchorUnnamed),
+                                    },
+                                )
                                 .err()
                                 .unwrap_or_else(|| "proposable".to_owned());
                                 spell::trace_line(&format!(

@@ -295,6 +295,10 @@ fn find_culprits_individually(
     retained: &[DeclId],
     out: &mut Vec<DeclId>,
 ) {
+    // Throwaway: one projection for each mover and declaration takes minutes.
+    if std::env::var_os("SLIP_SKIP_S2_786").is_some() {
+        return;
+    }
     for &m in movers {
         if let Ok(plan) = DeclIdentityMove::new(ast, sm, rename, &[m], retained)
             && plan.declaration_key(d).as_deref() != Ok(pre_key)

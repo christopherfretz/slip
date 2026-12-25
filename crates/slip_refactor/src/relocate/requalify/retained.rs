@@ -630,6 +630,16 @@ fn plan_session<'u>(
     (session, observed, required.into_inner())
 }
 
+thread_local! {
+    // Throwaway: why the last asked session does not exist.
+    pub(super) static NO_SESSION: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
+}
+
+fn none_786<T>(why: &'static str) -> Option<T> {
+    NO_SESSION.with(|l| l.set(why));
+    None
+}
+
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -639,7 +649,7 @@ pub(super) fn session<'u>(
     allow_covered_nominations: bool,
 ) -> Result<Option<PlanSession<'u>>, String> {
     let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
-        return Ok(None);
+        return Ok(none_786("several_components"));
     };
     let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
         world.retained_openings(),
@@ -647,19 +657,20 @@ pub(super) fn session<'u>(
         std::str::from_utf8(old_root),
         std::str::from_utf8(new_root),
     ) else {
-        return Ok(None);
+        return Ok(none_786("no_openings_or_record"));
     };
     let ast = unit.ast();
     if rows.iter().any(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
-        return Ok(None);
+        return Ok(none_786("row_is_an_alias"));
     }
     let old_root = ast.symbols().intern(old_root);
     let Some((retargets, using_only)) = collect_retargets(unit, rows, after_image) else {
-        return Ok(None);
+        return Ok(none_786("retargets_unknown"));
     };
+    NO_SESSION.with(|l| l.set(if using_only { "directive_retargets" } else { "-" }));
     let refuse = |reason| {
         (!using_only).then_some(PlanSession {
             proof: Err(reason),
@@ -703,7 +714,7 @@ pub(super) fn session<'u>(
         Err(refusal) => return Ok(refuse(refusal)),
     };
     let Some(retargeted) = udir::certified_retargets(unit, &session, &retargets) else {
-        return Ok(None);
+        return Ok(none_786("retargets_not_certified"));
     };
     // The directive writer emits certified retargets directly from this image.
     // The remaining rows depend on exact replacement claims from the caller.
