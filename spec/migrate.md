@@ -3049,8 +3049,8 @@ A reflection of a type or of another entity as a template argument is recorded
 makes another specialisation
 (`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`), except
 where the reflected type has a function or a variable with C language linkage as
-an argument, by address or by reference (the last limit below). The engine leaves the reader in the old namespace and
-publishes the rest, if anything is left.
+an argument, by address or by reference (the last limit below). The engine leaves
+the reader in the old namespace and publishes the rest, if anything is left.
 
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
