@@ -3,7 +3,6 @@
 //! run publishes it. In its twin one instantiation selected that operator,
 //! and in the image, written here by hand, it selects another or none: the
 //! run refuses it, by a comparison of that instantiation.
-use super::super::wp630_definition_proposals::clang22;
 use super::*;
 
 /// The text of a program. `dep/` is read-only and stays in `legacy`. In owned
@@ -603,7 +602,19 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     for (name, first, (before, after), program, rows) in &twins {
         for standard in STANDARDS.into_iter().filter(|s| s >= first) {
             let ran = program.ran(name, standard, &[]);
-            ran.rejects();
+            // An owned template stays, and its caller moves without it. The
+            // operator of a read-only one is not named by the refusal.
+            match (name.strip_suffix("-owned").unwrap_or(name), name.ends_with("-read-only")) {
+                ("read-only" | "read-only-opened" | "written", _) | (_, true) => ran.rejects(),
+                ("specialization", _) => ran.goes_on(&[("legacy::has", "finding")]),
+                ("concept", _) => {
+                    ran.goes_on(&[("legacy::Mod", "finding"), ("legacy::pick", "finding")]);
+                }
+                ("overload", _) => {
+                    ran.goes_on(&[("legacy::pick", "finding"), ("legacy::run()", "finding")]);
+                }
+                _ => ran.goes_on(&[("legacy::pick", "finding")]),
+            }
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
@@ -656,7 +667,10 @@ fn wp730_a_range_for_that_selects_another_operator_is_refused() {
                 for standard in STANDARDS.into_iter().filter(|s| s >= from) {
                     let name = format!("for-{operator}-{kind}-{owner}");
                     let ran = program.ran(&name, standard, &[]);
-                    ran.rejects();
+                    match *owner {
+                        "owned" => ran.goes_on(&[("legacy::Sum", "finding")]),
+                        _ => ran.rejects(),
+                    }
                     let clang = if kind == "lambda" { 7 } else { *after };
                     assert_eq!(ran.before, [clang, 7][..ran.before.len()], "{name} {standard}");
                     // Clang looks from the caller of a generic lambda, which
@@ -702,12 +716,13 @@ fn apart(unit: &'static str, text: &str) -> Program {
     shows(SHOWN).with("m.cpp", format!("#include \"own.h\"\n{FAR}")).with(unit, text.to_owned())
 }
 
-/// The unit that instantiates the template is in the database: refused.
+/// The unit that instantiates the template is in the database: refused. The
+/// other unit then moves without the operator that this one reads.
 #[test]
 fn wp730_an_instantiation_in_another_command_is_compared() {
     for standard in STANDARDS {
         let ran = apart("w.cpp", SHOWS_FAR).ran("seen", standard, &[]);
-        ran.rejects();
+        ran.goes_on(&[("legacy::operator<<(legacy::os &, const other::W &)", "inputs")]);
         assert_eq!(ran.before, vec![11; ran.before.len()]);
         let rows = ["finding/Changed", "finding/DerivedChanged"].map(ToOwned::to_owned).into();
         assert_eq!(ran.refusing(), [("w.cpp".to_owned(), rows)]);
@@ -736,7 +751,11 @@ fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limi
             assert_eq!(ran.before, vec![11; ran.before.len()]);
             assert_eq!(ran.after, Some(vec![5; ran.before.len()]), "{}", ran.patch);
             let ran = program.ran(name, standard, &["--open-world"]);
-            ran.rejects();
+            match name {
+                // The owned template stays, and no edit is left for its caller.
+                "absent-owned" => ran.withholds("gate_rejected"),
+                _ => ran.rejects(),
+            }
             assert_eq!(
                 ran.refusing(),
                 [("m.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]

@@ -30,7 +30,11 @@ template <class T> int pick(T t) { return fn<5>(t); }\n",
         ] {
             let ran = program.ran(name, standard, &[]);
             if standard == "c++17" {
-                ran.rejects();
+                ran.never_changes(value);
+                match name {
+                    "template-name-owned" => ran.goes_on(&[("legacy::pick", "finding")]),
+                    _ => ran.rejects(),
+                }
                 let rows = BTreeSet::from(["finding/Changed".to_owned()]);
                 assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name}");
             } else {
@@ -143,7 +147,7 @@ fn wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong() {
                     // The caller is all that moves.
                     let call = "+namespace acme { int run() {";
                     assert!(ran.patch.contains(call), "{}", ran.patch);
-                    assert!(!ran.patch.contains("own.h"), "{}", ran.patch);
+                    assert_eq!(ran.patch.matches("\n+++ ").count(), 1, "{}", ran.patch);
                 }
             }
         }

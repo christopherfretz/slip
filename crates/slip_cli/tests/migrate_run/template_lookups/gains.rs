@@ -221,8 +221,10 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
             for mode in MODES {
                 let ran = program.ran_in(&name, standard, mode);
                 ran.never_changes(before);
-                if mode == ENGINE {
-                    ran.rejects();
+                match mode {
+                    ENGINE if name.ends_with("owned") => ran.goes_on(&[("legacy::has", "finding")]),
+                    ENGINE => ran.rejects(),
+                    _ => (),
                 }
             }
         }
@@ -231,7 +233,8 @@ fn wp730_a_specialization_that_an_operator_decides_changes_in_no_mode() {
 
 /// The gained operator makes the call AMBIGUOUS: it is better for the second
 /// argument, and the other for the first, which it takes by a conversion. The
-/// image does not compile, and the reader is refused for that.
+/// image does not compile, and the reader is refused for that. The operator
+/// then stays, and the engine publishes the rest.
 #[test]
 fn wp730_a_gained_operator_that_makes_a_call_ambiguous_is_refused() {
     let program = Form {
@@ -244,7 +247,8 @@ template <class T> int pick(T t) { return t % 1; }\n",
     .gained();
     for standard in STANDARDS {
         let ran = program.ran("ambiguous", standard, &[]);
-        ran.rejects();
+        ran.never_changes(5);
+        ran.goes_on(&[("legacy::operator%(legacy::M, int)", "diagnostic")]);
         assert_eq!(ran.refused(), [("m.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
         for mode in [LADDERS, &[]] {
             program.ran_in("ambiguous", standard, mode).never_changes(5);

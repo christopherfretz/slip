@@ -7,6 +7,7 @@ use super::built::{gcc, with_linker};
 use super::skipped_includes::image_tree;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp630_definition_proposals::clang22;
 use super::wp636_stays::first_search;
 use super::*;
 use std::collections::BTreeSet;
@@ -190,18 +191,23 @@ impl Ran {
         assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
     }
 
-    /// The engine rejected its first image. Every mover then stays, so nothing
-    /// is left to publish.
+    /// The engine rejected its first image and named no unit of it that can
+    /// stay alone. Every mover that the reader reads stays, and that is all.
     fn rejects(&self) {
         self.withholds("base_verified");
         assert!(!self.refusing().is_empty(), "{:?}", self.summary);
     }
 
-    /// The engine rejected its first image, left what broke it in the old
-    /// namespace, and published the rest.
-    fn goes_on(&self, value: i32) {
-        self.publishes(value);
+    /// The engine rejected its first image, left the units `held` in the old
+    /// namespace, each for the reason beside it, and published the rest. No
+    /// value changes.
+    fn goes_on(&self, held: &[(&str, &str)]) {
+        assert_eq!(self.stop(), "refusal_free", "{:?}", self.summary);
         assert!(!self.refusing().is_empty(), "{:?}", self.summary);
+        let units = rows(self.control(), "stays").iter().flat_map(|stay| rows(stay, "units"));
+        let units = units.map(|u| (get_str(u, "name").unwrap(), get_str(u, "reason").unwrap()));
+        assert_eq!(units.collect::<Vec<_>>(), held);
+        assert_eq!(self.after.as_ref(), Some(&self.before), "{}", self.patch);
     }
 
     fn control(&self) -> &Value {
@@ -337,7 +343,8 @@ int h() { return legacy::title(); }
                     ran.publishes(14);
                     continue;
                 }
-                ran.goes_on(14);
+                ran.never_changes(14);
+                ran.goes_on(&[("legacy::Info", "diagnostic")]);
                 let ran = first_end(&name, standard, files, mode, &ran);
                 assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
                 let round = rows(&ran.summary, "rounds").last().unwrap();
@@ -414,7 +421,8 @@ namespace legacy { inline int operator%(other::W, int) { return 11; } }
     .concat();
     for standard in STANDARDS {
         let ran = migrate("wrong", standard, &files, ENGINE);
-        ran.goes_on(18);
+        ran.never_changes(18);
+        ran.goes_on(&[("legacy::use", "finding"), ("legacy::Info", "diagnostic")]);
         let ran = first_end("wrong", standard, &files, ENGINE, &ran);
         let row = |file: &str, reason| (file.to_owned(), BTreeSet::from([reason]));
         assert_eq!(ran.refused(), [row("b.cpp", "diagnostic"), row("m.cpp", "finding")]);
@@ -448,7 +456,8 @@ int main() { return legacy::run() + g(); }
                 ran.publishes(14);
                 continue;
             }
-            ran.goes_on(14);
+            ran.never_changes(14);
+            ran.goes_on(&[("legacy::Info", "diagnostic")]);
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
             let ran = first_end("main-file", "c++20", &files, &[mode, &[world]].concat(), &ran);
             assert!(ran.provisional().is_none(), "{:?}", ran.summary);
@@ -509,7 +518,8 @@ struct P : Mixin<P> { static int name() { return 7; } };
         };
         run("pre-image", kept.clone()).0.publishes(14);
         let (ran, files) = run("no-pre-image", lost.clone());
-        ran.goes_on(14);
+        ran.never_changes(14);
+        ran.goes_on(&[("legacy::sys::Mixin", "finding"), ("legacy::sys::f()", "inputs")]);
         let ran = first_end("no-pre-image", standard, &files, &options, &ran);
         let changed = BTreeSet::from(["finding/Changed".to_owned()]);
         let mut refusing = ran.refusing();
