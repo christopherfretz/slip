@@ -1,6 +1,4 @@
-# A2 (O1): finding: a dependent destructor p->N::Q::~Q() (expr_nns with no found set).
-# Pinned as it is before WP-141's build.
-indeterminate template <class> void f(type-parameter-0-0)
-# WP-325: the tilde Type row also refuses the operand unit.
-indeterminate template <class> void f(type-parameter-0-0)::<operands>
+# A2 (O1): a dependent destructor p->N::Q::~Q() (expr_nns with no found set).
+# WP-802: both units of `f` were indeterminate until Kiln WP-5792 gave a destructor name behind a
+# dependent object its rows at the instantiation. `a2-dependent-destructor-member-class`: a wrong twin.
 use 1 via 1 direct 0

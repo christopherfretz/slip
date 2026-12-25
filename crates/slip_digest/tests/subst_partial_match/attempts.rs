@@ -8,15 +8,24 @@ namespace NS {
 template<class...> using Void = void;
 struct X { using first = int; MEMBER using last = long; };
 template<class T, class, class> struct Select { static constexpr bool value = false; };
-template<class T> struct Select<T, Void<typename T::first, typename T::missing>,
-                                   Void<typename T::last>> {
+template<class T> struct Select<T, PATTERN> {
   static constexpr bool value = true;
 };
 bool use() { return Select<X, void, void>::value; }
 }";
 
+/// The program of the tests here, C++20. The operator around the failed name is behind the
+/// failure and does not count (Kiln WP-5745, `needs-failed-operand`).
 fn lookup_source(ns: &str, member: &str) -> String {
-    LOOKUP.replace("NS", ns).replace("MEMBER", member)
+    let pattern = "Void<typename T::first, decltype(T::missing + 1)>, void";
+    LOOKUP.replace("NS", ns).replace("MEMBER", member).replace("PATTERN", pattern)
+}
+
+/// These tests' program before WP-802: another argument stands behind the failed one, and
+/// Kiln counts the name in it since WP-5745, so the attempt has no certificate.
+fn counted_source(ns: &str) -> String {
+    let pattern = "Void<typename T::first, typename T::missing>, Void<typename T::last>";
+    LOOKUP.replace("NS", ns).replace("MEMBER", "").replace("PATTERN", pattern)
 }
 
 pub(super) fn failed_match(ast: &Ast) -> slip_kiln::kiln::ast::written_refs::SubstKeyId {
@@ -35,7 +44,7 @@ fn assert_failed_lookup(ast: &Ast) {
     assert_eq!(refs.subst_key(id).unaccounted(), Some(0));
     assert!(!refs.subst_diverged(id));
     let failure = refs.subst_fail(id).expect("recorded point of failure");
-    assert_eq!(failure.reason.spelling(), "sema_typename_nested_not_found");
+    assert_eq!(failure.reason.spelling(), "sema_no_member");
     assert_eq!(refs.subst_after_failure(id).len(), 1);
     let row = refs
         .subst_rows(id)
@@ -62,19 +71,57 @@ fn failed_lookup_keeps_its_evidence_under_the_edit_map() {
     assert_eq!(pair.kind, VerdictKind::Verified, "{pair:?}");
 }
 
+/// A place in another argument behind the failure counts one (Kiln WP-5745): the program that
+/// the tests of this file used until WP-802, and the one of
+/// `failed_matches_compare_the_bindings_reached_before_failure`. Undecided on both images,
+/// also where they are the same.
+#[test]
+fn an_argument_behind_the_failed_one_is_counted() {
+    let wp318 = include_str!("../../../../tests/common/wp318_failed_lookup.cpp");
+    for source in [counted_source("n"), wp318.replacen("namespace legacy", "namespace n", 1)] {
+        let counted = |ast: &Ast| {
+            let refs = &ast.written_refs;
+            let id = failed_match(ast);
+            assert_eq!(refs.subst_key(id).unaccounted(), Some(1));
+            assert_eq!(refs.subst_after_failure(id).len(), 1);
+        };
+        let (pre, _) = inspect_cpp(&source, &RuleTable::empty(), &[], counted);
+        let moved = source.replacen("namespace n", "namespace m", 1);
+        let (post, _) = inspect_cpp(&moved, &relocate_rule(), &[], counted);
+        for out in [&pre, &post] {
+            let got = substitution_causes(out);
+            assert!(
+                matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/unaccounted"))]
+                if name.starts_with(UNIT_NAME)),
+                "{got:?}"
+            );
+        }
+        let pair = compare(&pre, &post);
+        assert_eq!(pair.kind, VerdictKind::Mismatch, "{pair:?}");
+        assert!(
+            pair.findings.iter().all(|(kind, _)| *kind == FindingKind::DerivedIndeterminate),
+            "{pair:?}"
+        );
+    }
+}
+
 #[test]
 fn failed_partial_is_different_from_elaborated_success() {
     let (pre, a) =
         inspect_cpp(&lookup_source("n", ""), &RuleTable::empty(), &[], assert_failed_lookup);
-    let (post, b) =
-        inspect_cpp(&lookup_source("m", "using missing = int;"), &relocate_rule(), &[], |ast| {
+    let (post, b) = inspect_cpp(
+        &lookup_source("m", "static constexpr int missing = 1;"),
+        &relocate_rule(),
+        &[],
+        |ast| {
             let keys = ast.written_refs.subst_keys().collect::<Vec<_>>();
             let [(id, key)] = keys.as_slice() else {
                 panic!("expected the successful counterpart");
             };
             assert_eq!(key.outcome, SubstOutcome::Substituted);
             assert!(ast.written_refs.subst_fail(*id).is_none());
-        });
+        },
+    );
     assert_eq!(a.streams.0.keys().collect::<Vec<_>>(), b.streams.0.keys().collect::<Vec<_>>());
     let pair = compare(&pre, &post);
     assert_eq!(pair.kind, VerdictKind::Mismatch, "{pair:?}");
@@ -88,6 +135,11 @@ fn failed_matches_compare_the_bindings_reached_before_failure() {
         include_str!("../../../../tests/common/wp318_failed_lookup.cpp")
             .replacen("namespace legacy", &format!("namespace {ns}"), 1)
             .replacen("struct X : A", &format!("struct X : {base}"), 1)
+            .replacen(
+                "Void<typename T::first::missing>, Void<typename T::last>",
+                "Void<decltype(T::first::missing + 1)>, void",
+                1,
+            )
     };
     let (pre, a) = inspect_cpp(&image("n", "A"), &RuleTable::empty(), &[], assert_failed_lookup);
     let (post, b) = inspect_cpp(&image("m", "B"), &relocate_rule(), &[], assert_failed_lookup);
@@ -109,7 +161,7 @@ fn failed_matches_compare_the_bindings_reached_before_failure() {
 
 #[test]
 fn only_failed_attempts_require_a_counterpart() {
-    for member in ["", "using missing = int;"] {
+    for member in ["", "static constexpr int missing = 1;"] {
         let (out, table) = digest_cpp(&lookup_source("n", member), &RuleTable::empty(), &[]);
         let key = *table.streams.0.keys().next().expect("partial match unit");
         let unit = *out

@@ -2026,7 +2026,7 @@ fn opt2_retired_pairs_are_equal_with_recorded_satisfaction() {
             T* ptr_add_assign(T* a, int n) { a += n; return a; }
 
             template <class T>
-                requires (decltype(sizeof(T) > 0)(sizeof(T) > 0) && decltype(sizeof(T) < 16)(sizeof(T) < 16))
+                requires (bool(sizeof(T) > 0) && bool(sizeof(T) < 16))
             int req_and(T) { return 1; }
 
             template <class... Ts>
@@ -2094,6 +2094,41 @@ fn opt2_retired_pairs_are_equal_with_recorded_satisfaction() {
     assert!(names[0].contains("sizeof_add"), "{names:?}");
     assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.sets"), 1);
     assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.not_admitted"), 0);
+}
+
+/// Until WP-802 the two tests around this one held these clauses. Kiln counts the operand
+/// that a satisfied `||` skips (WP-5745, `disjunct-after-satisfied`), and it cannot tell that a
+/// cast to a type written with `decltype` selects nothing (WP-5645, the closed list of forms):
+/// both satisfactions are undecided although the images are the same. C++20.
+#[test]
+fn a_skipped_disjunct_and_a_decltype_cast_leave_the_satisfaction_undecided() {
+    let dep_h = "namespace acme { struct D {}; }\n\
+        template <class T> constexpr bool flag1 = sizeof(T) >= 1;\n\
+        template <class T> constexpr bool flag2 = sizeof(T) <= 64;\n";
+    for (clause, undecided) in [
+        ("flag1<T> || flag2<T>", true),
+        ("flag1<T> && flag2<T>", false),
+        ("(decltype(sizeof(T) > 0)(sizeof(T) > 0))", true),
+        ("(bool(sizeof(T) > 0))", false),
+    ] {
+        let pre = format!(
+            "#include \"dep.h\"\nnamespace legacy {{\n\
+             template <class T> requires {clause} int f(T) {{ return 1; }}\n}}\n\
+             int use() {{ return legacy::f(1); }}\n"
+        );
+        let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+        let res = run_pair(&PairSpec {
+            pre_files: &[("dep.h", dep_h), ("main.cpp", &pre)],
+            post_files: &[("dep.h", dep_h), ("main.cpp", &post)],
+            read_only_files: &["dep.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        let kinds: Vec<_> = res.findings().iter().map(|f| f.kind).collect();
+        let want: &[FindingKind] =
+            if undecided { &[FindingKind::DerivedIndeterminate] } else { &[] };
+        assert_eq!(kinds, want, "{clause}: {:?}", res.post_out.causes);
+    }
 }
 
 /// WP-189 Option 2's negative pairs, after its retirement at Kiln pin
@@ -2958,7 +2993,7 @@ fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
             template <class T> bool ptr_ne(T* a, T* b) { return a != b; }
             template <class T> auto ptr_sub(T* a, T* b) { return a - b; }
             template <class T> T* ptr_inc(T* a, int n) { a += n; return a; }
-            template <class T> requires (decltype(sizeof(T) > 0)(sizeof(T) > 0) && decltype(sizeof(T) < 16)(sizeof(T) < 16)) int req_and(T) { return 0; }
+            template <class T> requires (bool(sizeof(T) > 0) && bool(sizeof(T) < 16)) int req_and(T) { return 0; }
             template <class... Ts> requires (IsInt<Ts> && ...) int fold_c(Ts...) { return 0; }
             template <class T> requires flag_a<T> && flag_b<T> int spine_req(T) { return 0; }
         }
@@ -3930,6 +3965,7 @@ fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
             bool operator&&(D, D) { return false; }
             bool operator||(D, D) { return false; }
         }
+        template <class T> constexpr bool flag0 = sizeof(T) >= 1000;
         template <class T> constexpr bool flag1 = sizeof(T) >= 1;
         template <class T> constexpr bool flag2 = sizeof(T) <= 64;
         template <class T> constexpr bool flag3 = alignof(T) >= 1;
@@ -3945,18 +3981,18 @@ fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
             int trail_and(T) requires flag1<T> && flag2<T> { return 2; }
 
             template <class T>
-                requires flag1<T> || flag2<T>
+                requires flag0<T> || flag2<T>
             int head_or(T) { return 3; }
 
             template <class T>
-                requires flag1<T> && flag2<T> || flag3<T>
+                requires flag1<T> && flag0<T> || flag3<T>
             int mixed_and_or(T) { return 4; }
 
             template <class T>
             concept BothFlags = flag1<T> && flag2<T>;
 
             template <class T>
-            concept EitherFlag = flag1<T> || flag2<T>;
+            concept EitherFlag = flag0<T> || flag2<T>;
         }
         int use() {
             static_assert(legacy::BothFlags<int>);
@@ -3985,8 +4021,8 @@ fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
             "legacy::BothFlags<int>",
             "legacy::EitherFlag<int>",
             "template <class> requires flag1<T> && flag2<T> int legacy::head_and(type-parameter-0-0)<int>",
-            "template <class> requires flag1<T> || flag2<T> int legacy::head_or(type-parameter-0-0)<int>",
-            "template <class> requires flag1<T> && flag2<T> || flag3<T> int legacy::mixed_and_or(type-parameter-0-0)<int>",
+            "template <class> requires flag0<T> || flag2<T> int legacy::head_or(type-parameter-0-0)<int>",
+            "template <class> requires flag1<T> && flag0<T> || flag3<T> int legacy::mixed_and_or(type-parameter-0-0)<int>",
             "template <class> int legacy::trail_and(type-parameter-0-0) requires flag1<T> && flag2<T><int>",
         ],
     );

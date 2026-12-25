@@ -6,3 +6,5 @@ removed legacy::mk(legacy::X *)
 derived-removed K::<operands>
 indeterminate-b bindings in the satisfaction of K<legacy::X> (unaccounted substitution/row-unresolved)
 derived-changed bindings in the satisfaction of K<legacy::X>
+# WP-802: the right side of a satisfied `||` counts since Kiln WP-5745 (`disjunct-after-satisfied`).
+indeterminate-a bindings in the satisfaction of K<legacy::X> (unaccounted substitution/unaccounted)

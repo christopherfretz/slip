@@ -31,13 +31,14 @@ use std::path::Path;
 use slip_model::digests::GroupClass;
 
 /// The properties of §11.1, as names write them.
-const PROPERTIES: [&str; 7] = [
+const PROPERTIES: [&str; 8] = [
     "exception_spec",
     "value",
     "key_function",
     "dtor_delete",
     "inherited_constructor",
     "default_immediates",
+    "eval_loops",
     "definition",
 ];
 

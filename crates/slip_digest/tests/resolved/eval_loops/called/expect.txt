@@ -1,0 +1,4 @@
+present std::meta::__kiln_reflect_constant_array<user::Ints &>(user::Ints &)::<eval_loops>
+added <static_assert>
+added y()
+indeterminate std::meta::info::<operands>

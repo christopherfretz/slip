@@ -984,12 +984,13 @@ fn known_limit_an_array_named_where_nothing_evaluates_it() {
     }
 }
 
-/// Too low with clang: clang++ 19 starts `X<int>::m`, g++ 13 and 14 do not.
+/// One too many with g++, the safe side: clang++ 19 and 22 start `X<int>::m`, g++ 13 and 14 do
+/// not. It was one too few with clang until WP-802: Kiln WP-5674 instantiates a variable where its use counts.
 #[test]
 fn known_limit_a_member_named_by_a_default_template_argument() {
     let user = "template<class T> constexpr int g(){ return &X<T>::m!=nullptr; } \
                 template<class T,int N=g<int>()> struct Y{};";
-    starts(&format!("{X}f(); {user}"), &[], 0);
+    starts(&format!("{X}f(); {user}"), &["X<int>::m"], 0);
 }
 
 /// Too low with GCC without optimization: g++ 13 and 14 write a function that
@@ -1010,38 +1011,51 @@ fn known_limit_a_function_marked_only_after_its_definition() {
     }
 }
 
-/// Too high: g++ 13, g++ 14 and clang++ 19 define nothing here, since no body
-/// that names `X<int>::m` is instantiated. The front end marks a variable
-/// as used inside a template too, which it does not do for a function. When it
-/// marks the variable only at the instantiation, this test fails, and the
-/// variable is to start in none of the three.
+/// g++ 13, g++ 14, clang++ 19 and clang++ 22 define nothing here, since no body that names
+/// `X<int>::m` is instantiated, and it does not start. A known limit until WP-802 (too high):
+/// Kiln WP-5674 no longer marks a variable that only an uninstantiated body names.
 #[test]
-fn known_limit_a_member_named_only_in_a_template_that_nothing_instantiates() {
+fn a_member_named_only_in_a_template_that_nothing_instantiates_does_not_start() {
     for user in [
         "template<class T> int u(){ return X<int>::m; }",
         "template<class T> struct C{ int u(){ return X<int>::m; } }; C<int> c;",
         "template<class T> int u(){ if constexpr(sizeof(T)==1) return X<int>::m; return 0; } \
          int w(){ return u<int>(); }",
+        "template<class T> int u(){ return X<T>::m; }",
     ] {
-        for (value, by) in [("f()", By::Runs), ("3", By::Undeclared)] {
-            let text = format!("{X}{value}; {user}");
-            starts(&text, &["X<int>::m"], 0);
-            for standard in STANDARDS {
-                let read = read_with(&text, standard, true).unwrap();
-                assert_eq!(read.starts[0].by, by, "{standard}\n{text}");
-            }
+        for value in ["f()", "3"] {
+            starts(&format!("{X}{value}; {user}"), &[], 0);
         }
     }
-    // Named in no body, it does not start.
-    starts(&format!("{X}f(); template<class T> int u(){{ return X<T>::m; }}"), &[], 0);
+    // The control: the body is instantiated.
+    let user = "template<class T> int u(){ return X<int>::m; } int w(){ return u<int>(); }";
+    for (value, by) in [("f()", By::Runs), ("3", By::Undeclared)] {
+        let text = format!("{X}{value}; {user}");
+        starts(&text, &["X<int>::m"], 0);
+        for standard in STANDARDS {
+            let read = read_with(&text, standard, true).unwrap();
+            assert_eq!(read.starts[0].by, by, "{standard}\n{text}");
+        }
+    }
 }
 
-/// Too high with clang: g++ 13 and 14 start `X<int>::m` here, and clang++ 19
-/// does not.
+/// The start-up list is one too short with GCC (g++ 13 / 14 run the initializer, clang++ 19 / 22
+/// do not). Until WP-802 it was one too long with clang: since Kiln WP-5674 a variable is
+/// instantiated where its use counts, as clang does it, and a default argument that no call
+/// takes is no such use.
 #[test]
 fn known_limit_a_variable_that_a_default_argument_names_itself() {
-    default_argument("void h(int* a=&X<int>::m);", true);
-    default_argument("void h(int a=X<int>::m);", true);
+    /// Whether the compiler runs the initializer of `X<int>::m`: measured at C++17, 20 and 23.
+    const RUN_BY: [(&str, bool); 4] =
+        [("g++-13", true), ("g++-14", true), ("clang++-19", false), ("clang++-22", false)];
+    let listed = false;
+    for function in ["void h(int* a=&X<int>::m);", "void h(int a=X<int>::m);"] {
+        default_argument(function, listed);
+        // A call takes it: all four compilers run it.
+        default_argument(&format!("{function} void k(){{ h(); }}"), true);
+    }
+    let too_short: Vec<_> = RUN_BY.iter().filter(|(_, runs)| *runs && !listed).collect();
+    assert_eq!(too_short, [&("g++-13", true), &("g++-14", true)]);
 }
 
 /// The controls. No compiler starts `X<int>::m` for the first four: a

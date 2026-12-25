@@ -1523,13 +1523,20 @@ CD<n::S> x;
 /// WP-350: the waivable class of Kiln's spec-row miss.
 const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
 
-/// A partial specialisation whose match fails for `P<int>` at a
-/// pseudo-destructor reached through the builtin `->` on a pointer
-/// (`dv<int *>()->~X()`), a site Kiln cannot record (spec/ast.md
-/// §18.14.2): the builtin `->` row is recorded only on success, so the
-/// failed key stays charged and Kiln frames the miss of `~X`'s row as
-/// discarded. Until Kiln WP-5030 this was `LATE_DESTRUCTOR_SRC`.
+/// An attempt that makes a closure commits no key (spec/ast.md §18.14.2), so
+/// the row of `missing` it could not write is a miss of a discarded
+/// substitution. Until WP-802 this was `ARROW_DESTRUCTOR_SRC`.
 const DISCARDED_SRC: &str = "\
+struct Agg { using X = Agg; };
+template <class T, class L = decltype([] {})> auto miss(int) -> typename T::missing;
+template <class T> long miss(...);
+int m = sizeof(miss<Agg>(0));
+";
+
+/// `DISCARDED_SRC` until Kiln WP-5792: a destructor name reached through the
+/// builtin `->` on a pointer (`dv<int *>()->~X()`) has its row in the failed
+/// key now, and is no miss.
+const ARROW_DESTRUCTOR_SRC: &str = "\
 template <class...> using void_t = void;
 template <class T> T &&dv();
 struct Agg { using X = Agg; };
@@ -1537,6 +1544,17 @@ template <class T, class = void> struct P { static constexpr int v = 0; };
 template <class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr int v = 1; };
 static_assert(P<int>::v == 0);
 ";
+
+/// Kiln WP-5792: no miss. The failed key has one count, for the bare `T` in
+/// front of the failure (Kiln WP-5745: an operand beside the failed one counts).
+#[test]
+fn wp350_a_destructor_name_behind_an_arrow_is_a_row_of_its_failed_key() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", ARROW_DESTRUCTOR_SRC)], "main.cpp", &empty, &[]);
+    assert!(miss_keys(&out).is_empty(), "{:?}", out.all_causes);
+    let causes: Vec<Cause> = out.causes.iter().map(|&(_, c)| c).collect();
+    assert_eq!(causes, [Cause::Unaccounted("substitution/unaccounted")], "{:?}", out.all_causes);
+}
 
 /// `DISCARDED_SRC` until Kiln WP-5030: a late `~X` on a scalar object
 /// (`dv<int &>().~X()`) reads no class, so the failed attempt commits a

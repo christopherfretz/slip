@@ -2,3 +2,6 @@ added v<int, int>
 changed <order>
 changed x
 derived-added f<int>(int)
+# WP-802: since Kiln WP-5745 the failed deduction has a key, and a name behind an ambiguous partial
+# specialisation counts.
+indeterminate-a bindings in deduction of template <class> decltype(v<T, int>) f(type-parameter-0-0)<int> (unaccounted substitution/unaccounted)
