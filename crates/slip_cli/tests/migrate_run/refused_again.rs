@@ -2,7 +2,8 @@
 //! text. The refusal does not say that the edit is wrong: another edit may have
 //! broken the reader. So a later plan has the edit again, but behind the other
 //! spellings of its place, and behind the original text. The remembered edits
-//! of one file are tried together, when there is nothing else left to try.
+//! of one file are tried together, when there is nothing else left to try. The
+//! files whose edits can all have been refused for another one go first.
 //!
 //! In these programs the edits in a file of macro calls break an enumeration.
 //! The first plan ends with that, and a function has to stay.
@@ -116,7 +117,9 @@ fn a_long_list_of_refused_edits_costs_no_more_than_a_short_one() {
         let def = long_list(count);
         let stays = [&*LOOK_STAYS.replace("l_square", "p0")];
         let end = ("refusal_free", 5, &stays[..], &["m.cpp", "spell.cpp", "spell.h"][..]);
-        for (summary, _) in patches(&format!("long-{count}"), TWO, &with_list(DEP, &def), 91, end) {
+        for (summary, _) in
+            patches(&format!("again-long-{count}"), TWO, &with_list(DEP, &def), 91, end)
+        {
             assert_eq!(refused_edits(&summary, "/kinds.def"), [0, 1]);
         }
     }
@@ -141,7 +144,7 @@ fn a_long_list_of_wrong_edits_is_refused_at_once() {
         let mut files = with_list(&dep, &def);
         files.push(("other.h", OTHER));
         let end = ("refusal_free", 7, &[][..], &["m.cpp", "other.h"][..]);
-        for (_, patch) in patches(&format!("long-wrong-{count}"), &main, &files, 94, end) {
+        for (_, patch) in patches(&format!("again-long-wrong-{count}"), &main, &files, 94, end) {
             assert!(patch.contains("+namespace acme { inline int other(int x)"), "{patch}");
         }
     }
@@ -164,10 +167,80 @@ fn a_right_edit_in_the_file_of_the_wrong_ones_is_published() {
     let main = format!("#include \"pick.h\"\n{main}");
     let changed = ["kinds.def", "m.cpp", "pick.h", "spell.cpp", "spell.h"];
     let end = ("refusal_free", 6, &[LOOK_STAYS][..], &changed[..]);
-    for (_, patch) in patches("same-file", &main, &files, 93, end) {
+    for (_, patch) in patches("again-same-file", &main, &files, 93, end) {
         assert!(patch.contains("+USE(::legacy::tok::r_square)\n"), "{patch}");
         assert!(!patch.contains("PUNCTUATOR(::"), "{patch}");
     }
+}
+
+/// Here a second function has to stay, in a source of its own. In the plan for
+/// that, both the right edits of `all.h` and the wrong ones of the list are
+/// left to try. Together they would all be refused once more. But only the list
+/// had the first error of a reader, so `all.h` is tried alone, and before it.
+#[test]
+fn right_edits_are_tried_before_the_file_that_broke_their_reader() {
+    let picks: String =
+        (0..3).map(|n| format!("inline int pick{n}() {{ return {n} + tok::kc; }}\n")).collect();
+    let all = format!("#pragma once\n#include \"kinds.h\"\n{LOOK}namespace legacy {{\n{picks}}}\n");
+    let two = LOOK.replace("inline int look", "int look2");
+    let two = format!(
+        "#include \"all.h\"\n{two}int two() {{ return legacy::tok::look2(legacy::tok::ka); }}\n"
+    );
+    let main = "#include \"all.h\"\nint two();\nint main() { return legacy::pick0() \
+                + legacy::pick1() + legacy::pick2() + two() + legacy::tok::look(legacy::tok::kb); }\n";
+    let files = [
+        ("dep/dep.h", DEP),
+        ("kinds.def", DEF),
+        ("kinds.h", KINDS),
+        ("all.h", &*all),
+        ("two.cpp", &*two),
+    ];
+    let second = "diagnostic: use of undeclared identifier 'ka': all of two.cpp: \
+                  legacy::tok::look2(legacy::tok::Kind)";
+    let stays = [STAYS[0], second];
+    let end = ("refusal_free", 7, &stays[..], &["all.h", "m.cpp"][..]);
+    for (_, patch) in patches("again-files", main, &files, 12, end) {
+        for n in 0..3 {
+            let moved = format!("+inline int pick{n}() {{ return {n} + ::legacy::tok::kc; }}\n");
+            assert!(patch.contains(&moved), "{patch}");
+        }
+    }
+}
+
+/// A KNOWN LIMIT, not wanted behaviour. The list also has the name for `pick`,
+/// and only its edit is right there. It is tried in one image with the wrong
+/// ones of the same file, so all fall together and everything stays. To move
+/// `pick` would be right, and would take 14 judgments if each of these few
+/// edits were tried apart.
+#[test]
+fn limit_a_right_and_a_wrong_refused_edit_of_one_file_fall_together() {
+    let def = format!("{DEF}#ifdef USE\nUSE(kc)\n#undef USE\n#endif\n");
+    let all = "#pragma once\n#include \"kinds.h\"\n\
+               namespace legacy { inline int mid() { return tok::kc; } }\n\
+               namespace legacy { namespace tok { int pick(); int look(Kind k); } }\nint used();\n";
+    let look = "#include \"all.h\"\nnamespace legacy { namespace tok { int look(Kind k) { \
+                switch (k) {\n#define TOK(X) case X: return 1 + X;\n#include \"kinds.def\"\n \
+                default: return 0; } } } }\n";
+    let used = "#include \"all.h\"\nnamespace legacy { namespace tok { int pick() { return 0\n\
+                #define USE(X) + X\n#include \"kinds.def\"\n; } } }\n\
+                int used() { return legacy::tok::pick(); }\n";
+    let main = "#include \"all.h\"\nint main() \
+                { return legacy::mid() + used() + legacy::tok::look(legacy::tok::kc); }\n";
+    let files = [
+        ("dep/dep.h", DEP),
+        ("kinds.def", &*def),
+        ("kinds.h", KINDS),
+        ("all.h", all),
+        ("look.cpp", look),
+        ("used.cpp", used),
+    ];
+    let stays = [
+        "diagnostic: legacy::mid()",
+        "diagnostic: use of undeclared identifier 'ka': all of look.cpp: \
+         legacy::tok::look(legacy::tok::Kind)",
+        "diagnostic: use of undeclared identifier 'kc': all of used.cpp: legacy::tok::pick()",
+    ];
+    patches("again-limit", main, &files, 7, ("base_verified", 5, &stays, &[]));
 }
 
 /// The same text is refused in `d0.def` and right in `h0.h`, so a refusal is

@@ -160,7 +160,7 @@ fn with_engine_over<R>(
         judges: 0,
         budget: 0,
         steps: BTreeMap::new(),
-        refused: BTreeSet::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
@@ -467,6 +467,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        causes: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
@@ -636,25 +637,59 @@ fn a_refuted_edit_goes_behind_the_others_in_each_later_plan() {
         p.ladders.sites[&at(10)].rungs().iter().map(|(_, rung)| rung.clone()).collect()
     };
     with_engine(&[], &[ENTITY], projection(), |engine| {
-        engine.remember_refuted(&BTreeSet::from([at(40)]));
+        let refuse = |engine: &mut Engine<'_, '_>, at: Site| {
+            let m = measured(engine.p, &[at], &[]);
+            engine.remember_refuted(&m);
+        };
+        refuse(engine, at(40));
         assert!(engine.p.trace.ledger.refuted_edits.is_empty() && !engine.p.defer_refuted());
-        engine.remember_refuted(&BTreeSet::from([at(10)]));
+        refuse(engine, at(10));
         // Two plans later as well as in the next one.
         for _ in 0..2 {
             assert!(later_plan(engine, projection()), "the plan had it");
             assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
             assert_eq!(rungs(engine.p), [write(b"::acme"), Rung::Base, write(b"acme")]);
         }
-        engine.remember_refuted(&BTreeSet::from([at(10)]));
+        refuse(engine, at(10));
         assert!(later_plan(engine, projection()));
         assert_eq!(rungs(engine.p), [Rung::Base, write(b"acme"), write(b"::acme")]);
         assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &Rung::Base);
-        engine.remember_refuted(&BTreeSet::from([at(10)]));
+        refuse(engine, at(10));
         assert_eq!(engine.p.trace.ledger.refuted_edits.len(), 2);
         // The same text at another place of the file is another edit.
-        assert!(engine.p.was_refuted(&at(10), &write(b"acme")));
-        assert!(!engine.p.was_refuted(&at(20), &write(b"acme")));
+        assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+        assert!(engine.p.was_refuted(&at(20), &write(b"acme")).is_none());
     });
+}
+
+/// An edit can be the cause as soon as one of its refusals can, whatever the
+/// others say, before that one or after it.
+#[test]
+fn a_refuted_edit_can_be_the_cause_if_one_refusal_says_so() {
+    for causes in [[false, false], [false, true], [true, false]] {
+        for plans in [false, true] {
+            with_engine(&[], &[ENTITY], projection(), |engine| {
+                for cause in causes {
+                    let mut m = measured(&projection(), &[at(10)], &[]);
+                    m.causes.retain(|_| cause);
+                    if plans {
+                        // The second plan writes the edit for want of another.
+                        later_plan(engine, projection());
+                        assert!(engine.p.ladders.retry(&at(10), &write(b"acme")));
+                        engine.remember_refuted(&m);
+                    } else {
+                        engine.wanted(&m, &protocol::Ledger::default(), false);
+                    }
+                }
+                if !plans {
+                    assert!(engine.p.ladders.advance(&at(10)));
+                    engine.remember_refuted(&measured(&projection(), &[], &[]));
+                }
+                let cause = causes.contains(&true);
+                assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")), Some(cause));
+            });
+        }
+    }
 }
 
 /// What the search refused is what its control wrote, not what the trial that
@@ -672,8 +707,8 @@ fn a_search_remembers_the_edit_of_its_control() {
             let ledger = protocol::Ledger::default();
             let units = protocol::Driver::last_resort(engine, &c, &ledger).unwrap();
             assert!(units.is_empty());
-            assert!(engine.p.was_refuted(&at(10), &write(b"acme")));
-            assert!(!engine.p.was_refuted(&at(10), &write(b"::acme")));
+            assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+            assert!(engine.p.was_refuted(&at(10), &write(b"::acme")).is_none());
         });
     });
 }
@@ -688,8 +723,8 @@ fn an_edit_that_was_stepped_past_is_remembered() {
         with_engine(&[], &[ENTITY], p, |engine| {
             assert!(!engine.wanted(&m, &protocol::Ledger::default(), false).is_empty());
             assert!(accepted || engine.p.ladders.advance(&at(10)));
-            engine.remember_refuted(&BTreeSet::new());
-            assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")), !accepted);
+            engine.remember_refuted(&measured(engine.p, &[], &[]));
+            assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some(), !accepted);
             assert_eq!(engine.p.trace.ledger.refuted_edits.len(), usize::from(!accepted));
         });
     }

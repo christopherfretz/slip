@@ -130,7 +130,7 @@ struct Engine<'a, 'b> {
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
     /// Every edit that some control of this search refuted at its own place.
-    refused: BTreeSet<(Site, Rung)>,
+    refused: BTreeMap<(Site, Rung), bool>,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -190,7 +190,7 @@ impl protocol::Driver for Engine<'_, '_> {
     /// same bytes mean something else in another inclusion.
     fn last_resort(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         c.judgment.evidence.frame.restore(self.p);
-        self.remember_refuted(&c.judgment.evidence.failures);
+        self.remember_refuted(&c.judgment.evidence);
         if self.p.trace.originals_tried {
             return Ok(Vec::new());
         }
@@ -257,7 +257,7 @@ pub(super) fn run(
         err,
         movers,
         steps: BTreeMap::new(),
-        refused: BTreeSet::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),

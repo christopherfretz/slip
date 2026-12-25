@@ -16,6 +16,9 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// Those of them that are not only named by a later error of a reader. An
+    /// earlier error of the same reader can have caused one that is.
+    pub causes: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -301,6 +304,7 @@ impl Engine<'_, '_> {
             .collect();
         let evidence = Measured {
             frame: Frame::capture(self.p),
+            causes: judged.blame.causes(),
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,

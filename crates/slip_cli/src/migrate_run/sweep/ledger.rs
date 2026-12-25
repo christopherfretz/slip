@@ -225,7 +225,10 @@ pub(crate) struct Ledger {
     /// did not end with, or ended with as refuted. In a later plan the judged
     /// control tries it after everything else for its place. No directive is
     /// among them.
-    pub refuted_edits: BTreeSet<(SiteId, WriteId)>,
+    ///
+    /// The value says whether it can be the cause: false if all refusals of it
+    /// were later errors of readers that had an earlier one.
+    pub refuted_edits: BTreeMap<(SiteId, WriteId), bool>,
 }
 
 impl Ledger {
@@ -306,10 +309,11 @@ impl Ledger {
 }
 
 impl Projection {
-    /// Whether a judgment of an earlier plan refuted this edit.
-    pub(super) fn was_refuted(&self, at: &Site, rung: &Rung) -> bool {
+    /// Whether a judgment of an earlier plan refuted this edit, and if so
+    /// whether the edit can be the cause.
+    pub(super) fn was_refuted(&self, at: &Site, rung: &Rung) -> Option<bool> {
         let edit = (SiteId::new(&self.ladders, at, rung), rung.into());
-        self.trace.ledger.refuted_edits.contains(&edit)
+        self.trace.ledger.refuted_edits.get(&edit).copied()
     }
 
     /// Put the edits that a judgment of an earlier plan refuted behind the
@@ -317,7 +321,9 @@ impl Projection {
     pub(super) fn defer_refuted(&mut self) -> bool {
         let mut known = BTreeMap::<Site, Vec<Rung>>::new();
         for (at, l) in &self.ladders.sites {
-            for (_, rung) in l.rungs().iter().filter(|(_, rung)| self.was_refuted(at, rung)) {
+            for (_, rung) in
+                l.rungs().iter().filter(|(_, rung)| self.was_refuted(at, rung).is_some())
+            {
                 known.entry(at.clone()).or_default().push(rung.clone());
             }
         }

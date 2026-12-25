@@ -65,14 +65,23 @@ impl Engine<'_, '_> {
     /// edits that its last control has at the places of `failures`, and those
     /// that it stepped past. One that is refused at first and then accepted, as
     /// another edit was put right, is not among them.
-    pub(super) fn remember_refuted(&mut self, failures: &BTreeSet<Site>) {
+    pub(super) fn remember_refuted(&mut self, m: &Measured) {
+        self.refuse(m);
         let ladders = &self.p.ladders;
-        self.refused.extend(refused(ladders, self.context.table, failures));
-        for (at, rung) in &self.refused {
-            if failures.contains(at) || ladders.sites[at].chosen() != rung {
+        for ((at, rung), cause) in &self.refused {
+            if m.failures.contains(at) || ladders.sites[at].chosen() != rung {
                 let edit = (ledger::SiteId::new(ladders, at, rung), rung.into());
-                self.p.trace.ledger.refuted_edits.insert(edit);
+                *self.p.trace.ledger.refuted_edits.entry(edit).or_default() |= cause;
             }
+        }
+    }
+
+    /// Note the edits that this control, which is the projection, has at the
+    /// places that its comparison refuted.
+    fn refuse(&mut self, m: &Measured) {
+        for edit in refused(&self.p.ladders, self.context.table, &m.failures) {
+            let cause = m.causes.contains(&edit.0);
+            *self.refused.entry(edit).or_default() |= cause;
         }
     }
 
@@ -101,8 +110,8 @@ impl Engine<'_, '_> {
         last: bool,
     ) -> Vec<VecDeque<Step>> {
         m.frame.restore(self.p);
+        self.refuse(m);
         let ladders = &self.p.ladders;
-        self.refused.extend(refused(ladders, self.context.table, &m.failures));
         let refuted: BTreeSet<_> =
             m.failures.union(&m.requests.keys().cloned().collect()).cloned().collect();
         let mut wanted = Vec::new();
@@ -142,9 +151,10 @@ impl Engine<'_, '_> {
     ///
     /// The steps back to edits that an earlier plan's judgments refuted wait
     /// until there is no other step: that one may be all that these places
-    /// need. Then they are one unit for each file. A list of names that is wrong
+    /// need. Then those of one file are one unit. A list of names that is wrong
     /// as a whole, one macro argument for each, is not split down to every
-    /// single name.
+    /// single name. A file in which no edit can have been the cause goes before
+    /// the others: a wrong file tried with it would break its readers again.
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
@@ -157,16 +167,24 @@ impl Engine<'_, '_> {
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
         })?;
         self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
-        let (mut units, mut again) = (Vec::new(), BTreeMap::<_, Unit>::new());
+        let (mut units, mut again) = (Vec::new(), BTreeMap::<_, (bool, Unit)>::new());
         for (delta, at, rung) in taken {
             let unit = m.unit(delta, &at);
-            if self.p.was_refuted(&at, &rung) {
-                again.entry(coordinates(&at).0.to_vec()).or_default().join(unit);
+            if let Some(cause) = self.p.was_refuted(&at, &rung) {
+                let file = again.entry(coordinates(&at).0.to_vec()).or_default();
+                file.0 |= cause;
+                file.1.join(unit);
             } else {
                 units.push(unit);
             }
         }
-        Ok(if units.is_empty() { again.into_values().collect() } else { units })
+        for causes in [false, true] {
+            if units.is_empty() {
+                let files = again.values().filter(|file| file.0 == causes);
+                units = files.map(|(_, unit)| unit.clone()).collect();
+            }
+        }
+        Ok(units)
     }
 }
 
