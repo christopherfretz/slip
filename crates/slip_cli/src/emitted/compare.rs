@@ -433,7 +433,6 @@ fn differs(
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));
     }
-    slots.push((START_UP, std::mem::take(&mut start_up.slots)));
     if let Some(entity) = slots::mixed(&slots).first() {
         return Some(((*entity).to_owned(), SLOT.to_owned()));
     }

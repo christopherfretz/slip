@@ -29,7 +29,10 @@ fn verdict(source: &Pair, image: &Pair) -> Verdict {
 }
 
 fn differs(source: &Pair, image: &Pair) -> bool {
-    matches!(verdict(source, image), Verdict::Differs { .. })
+    let Verdict::Differs { why, .. } = verdict(source, image) else { return false };
+    // The reason is for a reader: without marks.
+    assert!(!why.contains(char::is_control), "{why:?}");
+    true
 }
 
 /// `text` with `edit` made of each line that names a slot, given its number
@@ -105,10 +108,10 @@ fn wp713_a_slot_has_to_be_exchanged_at_every_use() {
     }
 }
 
-/// §3: a slot is that of its function. In one function a slot with two others
-/// would leave a place that the source does not have; in two it would not.
+/// §3: each slot has one other, and each function has one other. The second is
+/// not in the first where the functions use different slots.
 #[test]
-fn wp713_a_slot_has_one_other_in_all_functions() {
+fn wp713_a_slot_and_its_function_have_one_other() {
     let mixed = |slots: &[(Slot, Slot)]| {
         let found = Exchanged { slots: slots.to_vec(), raw: Default::default() };
         !mixed(&[("f()", found)]).is_empty()
@@ -116,8 +119,69 @@ fn wp713_a_slot_has_one_other_in_all_functions() {
     let exchanged = [((0, 8), (0, 16)), ((0, 16), (0, 8))];
     assert!(!mixed(&exchanged));
     assert!(mixed(&exchanged[..1]));
-    assert!(mixed(&[((0, 8), (0, 8)), ((0, 8), (1, 8))]));
-    assert!(mixed(&[((0, 8), (0, 8)), ((1, 8), (0, 8))]));
+    // One slot with two others, on either side.
+    let same = ((0, 8), (0, 8));
+    assert!(mixed(&[same, ((0, 8), (0, 16)), ((0, 16), (0, 24))]));
+    assert!(mixed(&[same, ((0, 16), (0, 8))]));
+    // One function with two others.
+    assert!(!mixed(&[same, ((1, 16), (1, 16))]));
+    assert!(mixed(&[same, ((0, 16), (1, 16))]));
+    assert!(mixed(&[same, ((1, 16), (0, 16))]));
+}
+
+/// §3: the names are asked for where a place on the stack differs, also if
+/// something else does: the reason is then that alone. A difference that has
+/// nothing to do with the stack takes no compile.
+#[test]
+fn wp713_names_are_asked_for_only_where_places_on_the_stack_differ() {
+    let text = |at: &str, to: &str| {
+        framed(&[
+            &format!("\tmovq\t%rax, {at}(%rsp)\t# tmp1, %sfp"),
+            &format!("\tmovq\t{at}(%rsp), %rdx\t# %sfp,"),
+            &format!("\tmovq\t%rdx, {to}\t#,"),
+        ])
+    };
+    let source = text("8", "%rdi");
+    for (image, asked) in [
+        (text("8", "%rdi"), false),
+        (text("8", "%rsi"), false),
+        (text("16", "%rsi"), true),
+        (text("16", "%rdi"), true),
+    ] {
+        let calls = std::cell::Cell::new(false);
+        let verbose = |_| {
+            calls.set(true);
+            None
+        };
+        let filter = filter();
+        let read = |names: &[&str]| demangle(&filter, names);
+        let moved = Moved::new("legacy", "acme", std::iter::empty());
+        compare(&source[0], &image[0], &moved, read, verbose).unwrap();
+        assert_eq!(calls.get(), asked, "{}", image[0]);
+    }
+}
+
+/// Each function whose slots are others is named, and not only the first.
+#[test]
+fn wp713_each_function_with_other_slots_names_its_units() {
+    let text = |g: &str, [a, b]: [&str; 2]| {
+        let one = framed(&[
+            &format!("\tmovq\t%rax, {a}(%rsp)\t# tmp1, %sfp"),
+            &format!("\tmovq\t%rdx, {b}(%rsp)\t# tmp2, %sfp"),
+            "\tmovq\t8(%rsp), %rdi\t# %sfp,",
+        ]);
+        one.map(|text| text.replace("_Z1fv", "_Z1av") + &text.replace("_Z1fv", g))
+    };
+    let source = text("_ZN6legacy1gEv", ["8", "16"]);
+    let image = text("_ZN4acme1gEv", ["16", "8"]);
+    let moved = super::super::tests::functions(&["legacy::g()"], &[]);
+    let filter = filter();
+    let verbose = |of_image: bool| Some(if of_image { &image } else { &source }[1].clone());
+    let read = |names: &[&str]| demangle(&filter, names);
+    let found = compare(&source[0], &image[0], &moved, read, verbose).unwrap();
+    let Verdict::Differs { first, why, movers } = found.verdict else { panic!("{found:?}") };
+    assert_eq!((&*first, &*why), ("a()", "it uses another place on the stack"));
+    assert_eq!(movers, BTreeSet::from(["legacy::g".to_owned()]));
 }
 
 /// §3: two slots of which only a part is used at some place. Each part has
@@ -153,6 +217,24 @@ fn wp713_a_part_of_a_slot_goes_with_it() {
     assert_eq!(verdict(&source, &sizes(["16", "0", "24", "0"])), Verdict::Equal);
     // They overlap in the image.
     assert!(differs(&source, &sizes(["8", "16", "16", "16"])));
+}
+
+/// §3: a use of a slot that stands for something else in the other text is
+/// compared by its number, and then nothing is exchanged in the function: the
+/// upper half of the first slot is a variable in the image.
+#[test]
+fn wp713_a_use_that_is_no_slot_in_the_other_text_is_compared_by_its_number() {
+    let text = |[whole, half]: [&str; 2], name: &str| {
+        framed(&[
+            &format!("\tmovq\t%rax, {whole}(%rsp)\t# tmp1, %sfp"),
+            &format!("\tmovl\t%edx, {half}(%rsp)\t# tmp2, %sfp"),
+            &format!("\tmovl\t12(%rsp), %edi\t# {name},"),
+            &format!("\tmovl\t{half}(%rsp), %esi\t# %sfp,"),
+        ])
+    };
+    let (source, image) = (text(["8", "16"], "%sfp"), text(["16", "8"], "a"));
+    assert!(differs(&source, &image));
+    assert!(differs(&image, &source));
 }
 
 /// §3: nothing is exchanged in a function with a line that says something
@@ -238,29 +320,32 @@ fn wp713_a_slot_is_a_place_in_the_frame() {
     assert!(differs(&text(["8", "16", "24", "16"]), &text(["16", "8", "24", "8"])));
 }
 
-/// §3: the cold part of a function has its frame.
+/// §3: the cold part of a function has its frame, whether its label stands
+/// behind the start of the frame, as g++ writes it, or before.
 #[test]
 fn wp713_a_cold_part_has_the_slots_of_its_function() {
-    let text = |[a, b]: [&str; 2], [c, d]: [&str; 2]| {
-        framed(&[
-            &format!("\tmovq\t%rax, {a}(%rsp)\t# tmp1, %sfp"),
-            &format!("\tmovq\t%rdx, {b}(%rsp)\t# tmp2, %sfp"),
-            "\tjne\t.L3\t#,",
-            "\t.cfi_endproc",
-            "\t.section\t.text.unlikely",
-            "\t.cfi_startproc",
-            "_Z1fv.cold:",
-            ".LFSB0:",
-            "\t.cfi_def_cfa_offset 48",
-            ".L3:",
-            &format!("\tmovq\t{c}(%rsp), %rdi\t# %sfp,"),
-            &format!("\tmovq\t{d}(%rsp), %rsi\t# %sfp,"),
-        ])
-    };
-    let source = text(["8", "16"], ["8", "16"]);
-    assert_eq!(verdict(&source, &text(["16", "8"], ["16", "8"])), Verdict::Equal);
-    assert!(differs(&source, &text(["16", "8"], ["8", "16"])));
-    assert!(differs(&source, &text(["8", "16"], ["16", "8"])));
+    for start in [["\t.cfi_startproc", "_Z1fv.cold:"], ["_Z1fv.cold:", "\t.cfi_startproc"]] {
+        let text = |[a, b]: [&str; 2], [c, d]: [&str; 2]| {
+            framed(&[
+                &format!("\tmovq\t%rax, {a}(%rsp)\t# tmp1, %sfp"),
+                &format!("\tmovq\t%rdx, {b}(%rsp)\t# tmp2, %sfp"),
+                "\tjne\t.L3\t#,",
+                "\t.cfi_endproc",
+                "\t.section\t.text.unlikely",
+                start[0],
+                start[1],
+                ".LFSB0:",
+                "\t.cfi_def_cfa_offset 48",
+                ".L3:",
+                &format!("\tmovq\t{c}(%rsp), %rdi\t# %sfp,"),
+                &format!("\tmovq\t{d}(%rsp), %rsi\t# %sfp,"),
+            ])
+        };
+        let source = text(["8", "16"], ["8", "16"]);
+        assert_eq!(verdict(&source, &text(["16", "8"], ["16", "8"])), Verdict::Equal);
+        assert!(differs(&source, &text(["16", "8"], ["8", "16"])));
+        assert!(differs(&source, &text(["8", "16"], ["16", "8"])));
+    }
 }
 
 /// §3: the names are read only where the two texts are the same but for
@@ -279,6 +364,7 @@ fn wp713_names_come_from_the_compiler_only() {
     assert!(marked(&plain, &verbose.replace("%rdi", "%rsi")).is_none());
     assert!(marked(&plain, &verbose.replace("\tret\t#\n", "")).is_none());
     assert!(marked(&plain, &format!("{verbose}\tnop\n")).is_none());
+    assert!(marked(&plain, &verbose.replace("\t.cfi_endproc\n", "")).is_none());
     // The program wrote the names itself.
     assert!(marked(&verbose, &verbose).is_none());
     let source = format!("# a.cpp:1:   f();\n{verbose}");

@@ -7,7 +7,7 @@
 //! for nothing else that is on the stack. A slot is read only in a function
 //! of which every line that touches the stack pointer is understood.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::compare::{self, Comparison, Verdict, operands};
 use super::names::Moved;
@@ -194,9 +194,8 @@ impl Frame {
         let Some((name, of)) = operands(line) else {
             return (!matches!(line, "leave") && !line.contains(';')).then_some(None);
         };
-        // g++ writes no comment of its own without the flag.
-        let names: Vec<&str> =
-            if line.contains('#') { Vec::new() } else { names.split(',').map(str::trim).collect() };
+        // They are what the flag adds, never a comment the plain text has.
+        let names: Vec<&str> = names.split(',').map(str::trim).collect();
         let spilled = |operand: usize| names.len() == of.len() && names[operand] == SPILLED;
         let access = |number: i64, end, width, spilled| Access {
             line: 0,
@@ -310,8 +309,8 @@ fn marked(plain: &str, verbose: &str) -> Option<String> {
     for (id, function) in functions.iter().enumerate() {
         let Some(slots) = function.slots() else { continue };
         for a in function.accesses.iter().filter(|a| a.spilled) {
-            let (from, to) = slots.range(..=a.at).next_back()?;
-            let mark = format!("{OPEN}{id},{from},{},{}{CLOSE}", to - from, a.at - from);
+            let (from, _) = slots.range(..=a.at).next_back()?;
+            let mark = format!("{OPEN}{id},{from},{}{CLOSE}", a.at - from);
             marks.insert(a.line, (a.end, mark));
         }
     }
@@ -394,7 +393,7 @@ pub(super) struct Exchanged {
     raw: [BTreeSet<usize>; 2],
 }
 
-/// The marks of a line: the slot, and its size with the place used in it.
+/// The marks of a line: the slot, and the place used in it.
 fn marks(line: &str) -> Vec<(Slot, &str)> {
     let pieces = line.split(OPEN).skip(1);
     let read = pieces.filter_map(|piece| {
@@ -420,7 +419,8 @@ fn without(line: &str) -> String {
 
 impl Exchanged {
     /// Two lines as they are to be compared further: with no number where
-    /// both have a slot of one size and use the same place in it.
+    /// both use the same place in a slot. Equal lines use equally many bytes,
+    /// so slots that are the same at every use have one size.
     pub fn lines(&mut self, a: &str, b: &str) -> Option<(String, String)> {
         if !a.contains(OPEN) && !b.contains(OPEN) {
             return None;
@@ -439,23 +439,29 @@ impl Exchanged {
 
 /// Those of `all`, by entity, in which the slots are not the ones of the
 /// source in another order, each one the same at every use.
+///
+/// A slot of the source has one in the image too, and the two have the same
+/// places: each slot of the image has one of the source, and is at a place of
+/// the source, so there are as many.
 pub(super) fn mixed<'a>(all: &[(&'a str, Exchanged)]) -> Vec<&'a str> {
-    let (mut now, mut before) = (HashMap::new(), HashMap::new());
+    let mut before = HashMap::new();
+    let (mut here, mut there) = (HashMap::new(), HashMap::new());
+    let mut own = HashSet::new();
     let mut wrong = BTreeSet::new();
     for (entity, found) in all {
         for &(a, b) in &found.slots {
-            if *now.entry(a).or_insert(b) != b || *before.entry(b).or_insert(a) != a {
+            own.insert(a);
+            if *before.entry(b).or_insert(a) != a
+                || *here.entry(a.0).or_insert(b.0) != b.0
+                || *there.entry(b.0).or_insert(a.0) != a.0
+            {
                 wrong.insert(*entity);
             }
         }
     }
     let raw = |side: usize, function| all.iter().any(|(_, f)| f.raw[side].contains(&function));
     let same = |(a, b): (Slot, Slot)| {
-        a.1 == b.1
-            || now.contains_key(&(a.0, b.1))
-                && before.contains_key(&(b.0, a.1))
-                && !raw(0, a.0)
-                && !raw(1, b.0)
+        a.1 == b.1 || own.contains(&(a.0, b.1)) && !raw(0, a.0) && !raw(1, b.0)
     };
     let other = all.iter().filter(|(_, found)| !found.slots.iter().all(|&pair| same(pair)));
     wrong.extend(other.map(|(entity, _)| *entity));
