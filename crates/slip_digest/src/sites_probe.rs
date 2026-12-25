@@ -9,13 +9,48 @@ use std::io::Write as _;
 use slip_kiln::kiln::abi::emission::{Emit, EmissionOpts};
 use slip_kiln::kiln::abi::mangle;
 use slip_kiln::kiln::ast::DeclId;
-use slip_kiln::kiln::ast::written_refs::{SelectionPlace, SubstKeyId};
+use slip_kiln::kiln::ast::written_refs::{SelectionPlace, SubstKeyId, SubstKind};
 use slip_kiln::kiln::source::Loc;
 
 use crate::units::Written;
 use crate::walk::Walk;
 
+/// `SLIP_BINDINGS_OUT`: one line for each structured binding outside of
+/// functions, of every walk (map or verify): side, main file, name, where.
+fn bindings(w: &Walk<'_>) {
+    let Some(out) = std::env::var_os("SLIP_BINDINGS_OUT") else { return };
+    let ast = w.ast;
+    let main = w
+        .inclusions
+        .and_then(|i| i.main_file)
+        .map_or_else(String::new, |f| w.sm.file_name(f).to_owned());
+    let side = if w.rules.is_empty() { "pre" } else { "post" };
+    let mut text = String::new();
+    let mut count = 0;
+    for d in ast.decls.ids().filter(|&d| ast.decls.is_decomposition(d)) {
+        if mangle::enclosing_function(ast, d).is_some() {
+            continue;
+        }
+        count += 1;
+        let at = match w.sm.line_col(w.sm.expansion_loc(ast.decls.get(d).loc())) {
+            Some(lc) => format!("{}:{}", w.sm.file_name(lc.file), lc.line),
+            None => "?".to_owned(),
+        };
+        let names: Vec<_> = (ast.decls.decomp_bindings(d).into_iter())
+            .flat_map(|l| ast.lists.iter::<DeclId>(l))
+            .map(|b| crate::names::display_name(ast, b))
+            .collect();
+        let name = names.join(", ");
+        text.push_str(&format!("binding\t{side}\t{main}\t{name}\t{at}\n"));
+    }
+    text.push_str(&format!("walked\t{side}\t{main}\t{count}\t{}\n", ast.decls.len()));
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(out) {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 pub(crate) fn print(w: &Walk<'_>, written: &[Written]) {
+    bindings(w);
     let (Some(keys), Some(out)) =
         (std::env::var_os("SLIP_SITE_KEYS"), std::env::var_os("SLIP_SITE_OUT"))
     else {
@@ -23,6 +58,7 @@ pub(crate) fn print(w: &Walk<'_>, written: &[Written]) {
     };
     let keys: HashSet<String> =
         std::fs::read_to_string(keys).unwrap_or_default().lines().map(str::to_owned).collect();
+    let also = std::env::var("SLIP_SITE_NAMES").ok();
     let ast = w.ast;
     let refs = &ast.written_refs;
     let side = if w.rules.is_empty() { "pre" } else { "post" };
@@ -77,10 +113,12 @@ pub(crate) fn print(w: &Walk<'_>, written: &[Written]) {
     let mut lines = BTreeSet::new();
     for u in written {
         let key = u.key.to_string();
-        if !keys.contains(&key) {
+        let name = names.get(&u.key).map_or("?", String::as_str);
+        // SLIP_SITE_NAMES: every row whose name has this text too, to try the
+        // tool on rows that do not differ.
+        if !keys.contains(&key) && !also.as_ref().is_some_and(|a| name.contains(a.as_str())) {
             continue;
         }
-        let name = names.get(&u.key).map_or("?", String::as_str);
         let head = format!("{side}\t{main}\t{key}\t{name}");
         let Some(id) = u.part.as_deref().and_then(|p| p.substitution.as_ref()).map(|s| s.key)
         else {
@@ -95,6 +133,12 @@ pub(crate) fn print(w: &Walk<'_>, written: &[Written]) {
         let mut seen: HashSet<SubstKeyId> = HashSet::from([id]);
         let mut todo = VecDeque::from([(id, 0u32)]);
         while let Some((id, depth)) = todo.pop_front() {
+            // Once the specialization is instantiated, a later use of the match
+            // can have no place, whatever the mark. A key with a place that is
+            // such a match is no better known.
+            if refs.subst_key(id).kind == SubstKind::PartialMatch {
+                lines.insert(format!("{head}\t{depth}\tpartial\t{}\t-", holder(None)));
+            }
             if let Some(why) = refs.subst_place_incomplete(id) {
                 let row = format!("{head}\t{depth}\tincomplete:{why:?}:{outcome}");
                 lines.insert(format!("{row}\t{}\t-", holder(None)));
