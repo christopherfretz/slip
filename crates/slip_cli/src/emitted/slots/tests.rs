@@ -105,6 +105,21 @@ fn wp713_a_slot_has_to_be_exchanged_at_every_use() {
     }
 }
 
+/// §3: a slot is that of its function. In one function a slot with two others
+/// would leave a place that the source does not have; in two it would not.
+#[test]
+fn wp713_a_slot_has_one_other_in_all_functions() {
+    let mixed = |slots: &[(Slot, Slot)]| {
+        let found = Exchanged { slots: slots.to_vec(), raw: Default::default() };
+        !mixed(&[("f()", found)]).is_empty()
+    };
+    let exchanged = [((0, 8), (0, 16)), ((0, 16), (0, 8))];
+    assert!(!mixed(&exchanged));
+    assert!(mixed(&exchanged[..1]));
+    assert!(mixed(&[((0, 8), (0, 8)), ((0, 8), (1, 8))]));
+    assert!(mixed(&[((0, 8), (0, 8)), ((1, 8), (0, 8))]));
+}
+
 /// §3: two slots of which only a part is used at some place. Each part has
 /// to go with its slot, whatever number it has.
 #[test]

@@ -331,7 +331,8 @@ int main() { f(); return sum; }
                 ran.published(&compiler, standard, [7, 7]);
                 let again = ran.summary.get("emitted_again").unwrap();
                 assert_eq!(get_u64(again, "commands"), Some(1), "{}", ran.at);
-                assert!(ran.said.contains("names of stack slots: 1 command(s)"), "{}", ran.at);
+                let output = fs::read_to_string(ran.root.join("stdout")).unwrap();
+                assert!(output.contains("names of stack slots: 1 command(s)"), "{output}");
                 let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
                 assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
             }

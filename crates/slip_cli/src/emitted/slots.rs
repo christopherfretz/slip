@@ -441,15 +441,10 @@ impl Exchanged {
 /// source in another order, each one the same at every use.
 pub(super) fn mixed<'a>(all: &[(&'a str, Exchanged)]) -> Vec<&'a str> {
     let (mut now, mut before) = (HashMap::new(), HashMap::new());
-    let (mut here, mut there) = (HashMap::new(), HashMap::new());
     let mut wrong = BTreeSet::new();
     for (entity, found) in all {
         for &(a, b) in &found.slots {
-            if *now.entry(a).or_insert(b) != b
-                || *before.entry(b).or_insert(a) != a
-                || *here.entry(a.0).or_insert(b.0) != b.0
-                || *there.entry(b.0).or_insert(a.0) != a.0
-            {
+            if *now.entry(a).or_insert(b) != b || *before.entry(b).or_insert(a) != a {
                 wrong.insert(*entity);
             }
         }
