@@ -5578,7 +5578,12 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   then published: 7 before the move, and after it 7 under clang 19 but 50
   under g++ 14, where the lambda asks whether `k({}, 0)` is a valid call, the
   directive makes a dependency's `k` visible after the move and an explicit
-  default constructor is one candidate.
+  default constructor is one candidate. The ordinary mode publishes it, and
+  the engine and the ladders do not: the lambda's rows are indeterminate, as
+  in the right image
+  (`wp584_known_wrong_two_compilers_that_disagree_on_a_deduction`). An
+  acceptance of such rows (WP-713) needs the answer of the database's compiler
+  as well.
 
 - **A failed lookup in a namespace that a dependency also opens** (WP-753). A
   right image is refused if a failed substitution looks a name up in the
