@@ -37,36 +37,69 @@ const OWN: &str = "#pragma once\nnamespace legacy { inline int h() { return 2; }
 const ALONE: &str = "namespace legacy { int solo() { return 1; } struct Alone { int v; }; }
 int n() { return legacy::solo() + legacy::Alone{2}.v; }\n";
 
+/// Read-only, so nobody can respell what it expands to.
+const CALL: &str = "#pragma once\n#define CALL() legacy::h()\n";
+const CALLER: &str = "#include \"h.h\"\n#include \"dep/dep.h\"\n";
+const LOST: &str = "use of undeclared identifier 'legacy'";
+
 /// `n.cpp` shares nothing with `m.cpp`, whose use of `h` nobody can respell:
-/// the name of an alias, and the text of a read-only macro. `h` is not in
-/// `m.cpp`, so all that `m.cpp` reads stays, after a mover of its own has been
-/// tried.
+/// it is the text of a read-only macro. `h` is not in `m.cpp`, so all that
+/// `m.cpp` reads stays, after a mover of its own has been tried.
 #[test]
 fn wp636_a_rejected_reader_costs_what_it_reads_and_not_the_run() {
-    let alias =
-        "#include \"h.h\"\nnamespace L = legacy;\nint n();\nint main() { return L::h() + n(); }\n";
-    let own = "#include \"h.h\"\nnamespace L = legacy;
-namespace legacy { int mine() { return 0; } }\nint n();
-int main() { return L::h() + legacy::mine() + n(); }\n";
-    let by_macro = "#include \"h.h\"\n#include \"dep/dep.h\"\nint n();
-int main() { return CALL() + n(); }\n";
-    let dep = "#pragma once\n#define CALL() legacy::h()\n";
-    let [expected, undeclared] =
-        ["expected namespace name", "use of undeclared identifier 'legacy'"]
-            .map(|why| format!("diagnostic: {why}: all that m.cpp reads: legacy::h()"));
-    let mine = "diagnostic: expected namespace name: all of m.cpp: legacy::mine()".to_owned();
+    let by_macro = format!("{CALLER}int n();\nint main() {{ return CALL() + n(); }}\n");
+    let own = format!(
+        "{CALLER}namespace legacy {{ int mine() {{ return 0; }} }}\nint n();
+int main() {{ return CALL() + legacy::mine() + n(); }}\n"
+    );
+    let all = |why: &str| format!("diagnostic: {why}: all that m.cpp reads: legacy::h()");
+    let mine = format!("diagnostic: {LOST}: all of m.cpp: legacy::mine()");
     for standard in ["c++17", "c++20", "c++23"] {
         for (name, main, then) in [
-            ("alias", alias, vec![&expected]),
-            ("own", own, vec![&mine, &expected]),
-            ("macro", by_macro, vec![&undeclared]),
+            ("own", &own, vec![mine.clone(), all("no member named 'h' in namespace 'legacy'")]),
+            ("macro", &by_macro, vec![all(LOST)]),
         ] {
-            let extra = [("h.h", OWN), ("dep/dep.h", dep), ("n.cpp", ALONE)];
+            let extra = [("h.h", OWN), ("dep/dep.h", CALL), ("n.cpp", ALONE)];
             let run = run(name, standard, main, &extra, 5);
             assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
-            assert_eq!(causes(&run.root, &run.summary).iter().collect::<Vec<_>>(), then, "{name}");
+            assert_eq!(causes(&run.root, &run.summary), then, "{name}");
             assert_eq!(run.side("movers").len(), 2, "{name}");
             assert_eq!(passes(&run), then.len() + 1, "{name}");
+        }
+    }
+}
+
+/// An alias of the moving namespace was such a cause until its target was
+/// respelled. These programs were the examples of the tests around this one,
+/// and nothing stays in them now.
+#[test]
+fn wp636_a_reader_with_an_alias_of_the_moving_namespace_is_not_rejected() {
+    let use_ = "#include \"h.h\"\nnamespace L = legacy;\n";
+    let alone = format!("{use_}int main() {{ return L::h(); }}\n");
+    let beside = format!("{use_}int n();\nint main() {{ return L::h() + n(); }}\n");
+    let own = format!(
+        "{use_}namespace legacy {{ int mine() {{ return 0; }} }}\nint n();
+int main() {{ return L::h() + legacy::mine() + n(); }}\n"
+    );
+    let two = "#include \"m.h\"\nnamespace L = legacy;\nint a();\nint n();
+int main() { return L::m::u0() + a() + n(); }\n";
+    let other = "#include \"a.h\"\nnamespace L = legacy;\nint a() { return L::a::u0(); }\n";
+    let (one_a, two_m) = (units_in("a", 1), units_in("m", 2));
+    let extra = [("h.h", OWN), ("n.cpp", ALONE)];
+    let headers = [("m.h", &*two_m), ("a.h", &*one_a), ("a.cpp", other), ("n.cpp", ALONE)];
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (name, main, extra, movers, value) in [
+            ("alone", &*alone, &extra[..1], 1, 2),
+            ("beside", &beside, &extra, 3, 5),
+            ("own", &own, &extra, 4, 5),
+            ("two-readers", two, &headers, 5, 5),
+        ] {
+            let run = run(&format!("alias-{name}"), standard, main, extra, value);
+            assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
+            assert!(rows(control(&run.summary), "stays").is_empty(), "{name}: {:?}", run.summary);
+            assert_eq!(said(&run), "judged control: published, 1 judgment(s)", "{name}");
+            assert_eq!(run.side("movers").len(), movers, "{name}");
+            assert!(run.patch.contains("+namespace L = ::acme;"), "{name}: {}", run.patch);
         }
     }
 }
@@ -143,22 +176,31 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
     }
 }
 
+/// A header with `count` functions in `legacy::space`.
+fn units_in(space: &str, count: usize) -> String {
+    let units = (0..count).map(|i| format!("inline int u{i}() {{ return 1; }} "));
+    let units: String = units.collect();
+    format!("#pragma once\nnamespace legacy {{ namespace {space} {{ {units}}} }}\n")
+}
+
 /// The printed text has the file that holds back most first, whichever file
 /// the run read first. Two that hold back the same are in the order of their
 /// paths.
 #[test]
 fn wp636_the_file_that_holds_back_most_is_printed_first() {
-    let header = |space: &str, count: usize| {
-        let units = (0..count).map(|i| format!("inline int u{i}() {{ return 1; }} "));
-        let units: String = units.collect();
-        format!("#pragma once\nnamespace legacy {{ namespace {space} {{ {units}}} }}\n")
-    };
+    let dep = "#pragma once\n#define A() legacy::a::u0()\n#define M() legacy::m::u0()\n";
+    let main = "#include \"m.h\"\n#include \"dep/dep.h\"\nint a();\nint n();
+int main() { return M() + a() + n(); }\n";
+    let other = "#include \"a.h\"\n#include \"dep/dep.h\"\nint a() { return A(); }\n";
     for (a, m) in [(1, 2), (2, 1), (1, 1)] {
-        let [of_a, of_m] = [header("a", a), header("m", m)];
-        let main = "#include \"m.h\"\nnamespace L = legacy;\nint a();\nint n();
-int main() { return L::m::u0() + a() + n(); }\n";
-        let other = "#include \"a.h\"\nnamespace L = legacy;\nint a() { return L::a::u0(); }\n";
-        let extra = [("m.h", &*of_m), ("a.h", &*of_a), ("a.cpp", other), ("n.cpp", ALONE)];
+        let [of_a, of_m] = [units_in("a", a), units_in("m", m)];
+        let extra = [
+            ("m.h", &*of_m),
+            ("a.h", &*of_a),
+            ("a.cpp", other),
+            ("n.cpp", ALONE),
+            ("dep/dep.h", dep),
+        ];
         let run = run(&format!("order-{a}-{m}"), "c++23", main, &extra, 5);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
         assert_eq!(rows(control(&run.summary), "stays").len(), 1, "{:?}", run.summary);
@@ -463,13 +505,14 @@ fn wp636_two_searches_share_one_budget_and_one_count() {
 /// the rest is published.
 #[test]
 fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
-    let use_ = "#include \"h.h\"\nnamespace L = legacy;\n";
-    let alone = format!("{use_}int main() {{ return L::h(); }}\n");
-    let beside = format!("{use_}int n();\nint main() {{ return L::h() + n(); }}\n");
+    let alone = format!("{CALLER}int main() {{ return CALL(); }}\n");
+    let beside = format!("{CALLER}int n();\nint main() {{ return CALL() + n(); }}\n");
+    let lost = format!("diagnostic: {LOST}");
+    let extra = [("h.h", OWN), ("dep/dep.h", CALL), ("n.cpp", ALONE)];
     for standard in ["c++17", "c++20", "c++23"] {
         for (name, main, extra, stop, movers, value) in [
-            ("fields-none", &alone, &[("h.h", OWN)][..], "base_verified", 0, 2),
-            ("fields-rest", &beside, &[("h.h", OWN), ("n.cpp", ALONE)], "refusal_free", 2, 5),
+            ("fields-none", &alone, &extra[..2], "base_verified", 0, 2),
+            ("fields-rest", &beside, &extra, "refusal_free", 2, 5),
         ] {
             let run = run(name, standard, main, extra, value);
             let summary = &run.summary;
@@ -487,7 +530,7 @@ fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
             let [of] = rows(stay, "files") else { panic!("{stay:?}") };
             assert_eq!(
                 ["main", "reason", "why"].map(|key| get_str(of, key).unwrap()),
-                [file, "inputs", "diagnostic: expected namespace name"]
+                [file, "inputs", &lost]
             );
             assert_eq!(get_u64(of, "held"), Some(1));
             let why = stay.get("unpublished").unwrap();
@@ -499,10 +542,17 @@ fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
             assert!(Digest::from_hex(get_str(row, "row").unwrap()).is_some(), "{row:?}");
             assert_eq!(get_str(row, "reason"), Some("diagnostic"));
             let evidence = row.get("evidence").unwrap();
-            assert_eq!(get_str(evidence, "message"), Some("expected namespace name"));
-            let [site] = rows(evidence, "sites") else { panic!("{row:?}") };
-            assert_eq!(get_str(site, "path"), Some(file));
-            assert_eq!(get_u64(site, "lo"), main.find("legacy").map(|at| at as u64), "{site:?}");
+            assert_eq!(get_str(evidence, "message"), Some(LOST));
+            // The name in the macro, and the use of the macro.
+            let [caret, expansion] = rows(evidence, "sites") else { panic!("{row:?}") };
+            let dep = run.root.join("src/dep/dep.h");
+            for (site, path, at) in [
+                (caret, dep.to_str().unwrap(), CALL.find("legacy")),
+                (expansion, file, main.find("CALL")),
+            ] {
+                assert_eq!(get_str(site, "path"), Some(path));
+                assert_eq!(get_u64(site, "lo"), at.map(|at| at as u64), "{site:?}");
+            }
         }
     }
 }
@@ -520,31 +570,31 @@ fn said(run: &Run) -> String {
 /// first row if a unit is. A run with nothing to move has no reader to name.
 #[test]
 fn wp636_a_run_that_writes_nothing_does_not_print_published() {
-    let file = "#include \"h.h\"\nnamespace L = legacy;\nint main() { return L::h(); }\n";
+    let file = format!("{CALLER}int main() {{ return CALL(); }}\n");
     let unit = "#include \"dep/dep.h\"\nnamespace legacy { int f() { return K() + 1; } }
 int main() { return legacy::f(); }\n";
     let nothing = "#include \"dep/dep.h\"\nint main() { return legacy::only() + 1; }\n";
-    let extra = [("h.h", OWN), ("dep/dep.h", ONLY)];
+    let extra = [("h.h", OWN), ("dep/dep.h", CALL), ("dep/dep.h", ONLY)];
     for standard in ["c++20", "c++23"] {
         for (name, main, extra, lines) in [
             (
                 "said-file",
-                file,
-                &extra[..1],
+                &*file,
+                &extra[..2],
                 "judged control: nothing to publish, 1 judgment(s)
-first rejected /m.cpp: diagnostic: expected namespace name",
+first rejected /m.cpp: diagnostic: use of undeclared identifier 'legacy'",
             ),
             (
                 "said-unit",
                 unit,
-                &extra[1..],
+                &extra[2..],
                 "judged control: nothing to publish, 1 judgment(s)
 first rejected /m.cpp: diagnostic",
             ),
             (
                 "said-nothing",
                 nothing,
-                &extra[1..],
+                &extra[2..],
                 "judged control: nothing to publish, 1 judgment(s)",
             ),
         ] {
