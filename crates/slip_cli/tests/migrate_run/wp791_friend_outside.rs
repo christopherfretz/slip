@@ -11,9 +11,10 @@ use super::wp584_operators::write_image;
 use super::wp636_stays::{gccs, same_value};
 use super::*;
 
-/// Whether `X::see(a, 0)` can read the private `n` is what it returns. So each
-/// program returns 10 for the class that the friend line names and 1 for a
-/// class that it does not name: 12, or 21 with the two exchanged.
+/// Whether `X::see(a, 0)` can read the private `n` is what it returns. So a
+/// program whose friend is a class returns 10 for the class that the friend line
+/// names and 1 for a class that it does not name: 12, or 21 with the two
+/// exchanged. The programs with a function as the friend read the member in it.
 const SEE: &str =
     "{ template <class A> static auto see(const A &a, int) -> decltype((void)a.n, 1) { return 1; }
 template <class A> static int see(const A &, long) { return 2; } };\n";
@@ -138,36 +139,32 @@ fn main_of(p: &Program) -> String {
 const MODES: [(&str, &str, &str); 2] =
     [("engine", "--judged-control", "40"), ("ladders", "--site-ladders", "20")];
 
-const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
-/// Runs the program in both modes at both standards. `ends` is how the engine
+/// Runs the program in both modes at each standard. `ends` is how the engine
 /// and the ladders end, and `refusal_free` is the one end that publishes.
 fn ends(p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
-    ends_at(&STANDARDS, p, body, ends, value)
-}
-
-fn ends_at(standards: &[&str], p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
     let files = files(p, body);
     let files: Vec<_> = files.iter().map(|(path, text)| (*path, &**text)).collect();
     let tag = format!("{}-{}", p.name, if body.is_empty() { "moves" } else { "stays" });
-    run_all(standards, &tag, &main_of(p), &files, ends, value)
+    run_all(&tag, &main_of(p), &files, "", ends, value)
 }
 
 fn run_all(
-    standards: &[&str],
     tag: &str,
     main: &str,
     files: &[(&str, &str)],
+    policy: &str,
     ends: [&str; 2],
     value: i32,
 ) -> Vec<Run> {
     let mut runs = Vec::new();
-    for &standard in standards {
+    for standard in STANDARDS {
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
             let at = format!("wp791-{tag}-{mode}-{standard}");
             let options = ["--closed-world", option];
             let flags = [&*format!("-std={standard}")];
-            let run = migrate_limited(rounds, &flags, &at, main, files, "", &options);
+            let run = migrate_limited(rounds, &flags, &at, main, files, policy, &options);
             assert_eq!(run.stop(), end, "{at}: {}\n{:?}", run.patch, run.summary);
             same_value(standard, &run.root, &run.summary, value);
             runs.push(run);
@@ -189,7 +186,7 @@ fn home(run: &Run, file: &str, what: &str) -> String {
 #[test]
 fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
-        for run in ends_at(&["c++17", "c++20", "c++23"], p, STAYS, PUBLISHED, 12) {
+        for run in ends(p, STAYS, PUBLISHED, 12) {
             assert_eq!(home(&run, "a.h", "class Args"), "legacy", "{}: {}", p.name, run.patch);
         }
     }
@@ -253,10 +250,29 @@ fn wp791_a_friend_line_from_a_read_only_macro_keeps_its_class() {
     }
 }
 
-/// A `friend class` line does not see the injected name of the base. It
-/// declares a class of its own beside `Args`, so `acme::Plain` has no access,
-/// and the line would name that one from the new place. The class stays with
-/// the name that it declares.
+/// A `friend class` line finds the injected name of the base too, and declares
+/// no class of its own. So `acme::Plain` has access, and there is no tie.
+#[test]
+fn wp791_a_friend_class_line_finds_the_injected_name_of_the_base() {
+    let p = Program {
+        name: "friend-class-base",
+        before: "",
+        head: "class Args : acme::Plain",
+        friend: "friend class Plain;",
+        named: ["acme::Plain", "other::Resident"],
+        ..RESIDENT
+    };
+    for (body, side) in [(STAYS, "legacy"), (MOVES, "acme")] {
+        for run in ends(&p, body, PUBLISHED, 12) {
+            assert_eq!(home(&run, "a.h", "class Args"), side, "{}", run.patch);
+        }
+    }
+}
+
+/// Without the base, the same line finds no `Plain` in the old namespace. It
+/// declares `legacy::Plain`, so `acme::Plain` has no access. From the new place
+/// the line would name `acme::Plain`, so the class stays with the one that the
+/// line declares.
 #[test]
 fn wp791_a_friend_class_line_still_ties_the_class_that_it_declares() {
     let p = Program {
@@ -292,10 +308,37 @@ fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
     }
 }
 
+/// The friend line is in a class template. There is no tie, so the policy holds
+/// the class alone, and without the policy the class moves.
+#[test]
+fn wp791_a_friend_line_in_a_class_template() {
+    let injected = Program {
+        name: "in-template-injected",
+        before: "",
+        head: "template <class X> class Args : acme::Trailing<Token, Token>",
+        friend: "friend Trailing;",
+        named: ["acme::Trailing<Token, Token>", "acme::Plain"],
+        ..RESIDENT
+    };
+    let using =
+        Program { name: "in-template-using", head: "template <class X> class Args", ..RESIDENT };
+    for p in [injected, using] {
+        let main = main_of(&p).replace("Args a(4)", "Args<int> a(4)");
+        let files = files(&p, MOVES);
+        let files: Vec<_> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+        for (policy, side) in [("stay legacy::Args\n", "legacy"), ("", "acme")] {
+            let tag = format!("{}-{side}", p.name);
+            for run in run_all(&tag, &main, &files, policy, PUBLISHED, 12) {
+                assert_eq!(home(&run, "a.h", "class Args"), side, "{tag}: {}", run.patch);
+            }
+        }
+    }
+}
+
 /// One C function has declarations in more than one scope, and the friend
 /// declares it once more. One of them is under `--from`, so the function has a
 /// side: the class stays with it, and `Other` moves. The answer may not depend
-/// on which declaration comes first.
+/// on which declaration comes first or last.
 ///
 /// Without the tie the function moves alone. Clang takes the friend of the old
 /// class for the function of the new namespace, and the value is the same. GCC
@@ -308,19 +351,23 @@ fn wp791_a_c_function_with_a_name_in_two_scopes_still_holds_the_class() {
     let here = "namespace legacy { extern \"C\" int cf(int); }\n";
     let file = "extern \"C\" int cf(int);\n";
     let third = "namespace third { extern \"C\" int cf(int); }\n";
-    let main = "#include \"dep/shape.h\"
-namespace legacy { class A { friend int cf(int); int v = 7; }; }
-namespace legacy { extern \"C\" int cf(int) { return A{}.v; } }
-namespace legacy { struct Other { int v = 7; }; }
-int other() { return legacy::Other{}.v; }
-int main() { return sizeof(legacy::A) ? legacy::cf(7) : 0; }\n";
-    for (tag, dep) in [
-        ("c-file", format!("{file}{here}")),
-        ("c-third", format!("{third}{here}")),
-        ("c-file-after", format!("{here}{file}")),
+    for (tag, dep, last) in [
+        ("c-file", format!("{file}{here}"), ""),
+        ("c-third", format!("{third}{here}"), ""),
+        ("c-file-after", format!("{here}{file}"), ""),
+        ("c-file-last", here.to_owned(), file),
+        ("c-third-last", here.to_owned(), third),
     ] {
+        let main = format!(
+            "#include \"dep/shape.h\"
+namespace legacy {{ class A {{ friend int cf(int); int v = 7; }}; }}
+namespace legacy {{ extern \"C\" int cf(int) {{ return A{{}}.v; }} }}
+{last}namespace legacy {{ struct Other {{ int v = 7; }}; }}
+int other() {{ return legacy::Other{{}}.v; }}
+int main() {{ return sizeof(legacy::A) ? legacy::cf(7) : 0; }}\n"
+        );
         let files = [("dep/shape.h", &*dep)];
-        for run in run_all(&["c++17", "c++20", "c++23"], tag, main, &files, PUBLISHED, 7) {
+        for run in run_all(tag, &main, &files, "", PUBLISHED, 7) {
             for (what, side) in
                 [("class A", "legacy"), ("int cf(int) {", "legacy"), ("struct Other", "acme")]
             {
