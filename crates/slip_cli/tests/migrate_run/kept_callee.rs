@@ -667,3 +667,8 @@ fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
         .with("c.cpp", "int two() { return 5; }\n");
     program.value(2).ends(ALL, [REFUSED, MOVED]);
 }
+
+#[path = "zz_review641r2.rs"]
+mod zz_review641r2;
+#[path = "zz_unlisted641.rs"]
+mod zz_unlisted641;
