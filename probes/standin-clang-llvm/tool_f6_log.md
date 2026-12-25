@@ -58,3 +58,10 @@
   2. `clang::isASCII(char)` (`56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6`)
   3. `clang::isDigit(unsigned char)` (`9b7ec43e139ca5087462ef67924e02ceecb37ae67b82dccdaac0b16e7fff76f6`)
   4. `clang::isHexDigit(unsigned char)` (`d2b3fe7391be7276d2fe34895f8d606bc437c12dc45b7d914e1509d382ccf54c`)
+
+### jr=6 (`mr=3`, `vr=9223372036854775813`)
+- **Readers:** `30/104` accepted (`30/30` parsed readers accepted — including `Diagnostic.cpp`, `LiteralSupport.cpp`, and `PPDirectives.cpp`!), `74/104` refused (`74/104` not parsed, `0` parsed readers refused).
+- **Refutations:** `total=508`; all `diagnostic`: `unedited/diagnostic=507`, `edited/diagnostic=1`.
+- **Findings / binding / spelling:** **`0`** (`Changed=0`, `Removed=0`, `Added=0`, `binding=0`, `spelling=0`).
+- **First diagnostic per non-parsing reader (74):** `expected namespace name` (72, directive repair after re-plan), `use of undeclared identifier 'tok'` (2).
+- **Pins / openings / `TokenKinds.def`:** `pins=4` (`clang::TargetOptions`, `clang::isASCII(char)`, `clang::isDigit(unsigned char)`, `clang::isHexDigit(unsigned char)`), `unwritten_openings=0`, `TokenKinds.def_changed=0`.
