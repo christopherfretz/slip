@@ -20,9 +20,9 @@
 //!   when a declared unit holds the text it was made from: nothing of the
 //!   declaration depends on a template argument, and that text's unit
 //!   holds it;
-//! - an **operand unit** writes only that one stands there, when a declared
-//!   unit has a nominee unit for the text: a closure in a type is written
-//!   nowhere else;
+//! - an **operand unit** and a **derived unit** that reads the source, as the
+//!   unit of a closure in a type does, write only that one stands there, when
+//!   a declared unit has a nominee unit for the text;
 //! - every other stream (a content-keyed unit's, a type's) writes what is
 //!   named in place, with no alternate.
 //!
@@ -52,7 +52,7 @@ use crate::walk::Walk;
 /// the forms of `ref` (`refs.rs`, `ns_refs.rs`): in a holder's own stream,
 /// then the ordinal.
 const MARK_OWN: u64 = 8;
-/// In an instantiated body or an operand unit: nothing more.
+/// In an instantiated body, an operand unit or a derived unit: nothing more.
 const MARK_INSTANCE: u64 = 9;
 
 /// Instantiations of instantiations followed to the text they were made
@@ -72,6 +72,9 @@ enum Form {
     Own,
     /// Nothing more: another unit holds the text.
     Instance,
+    /// As `Instance` where a declared unit has a nominee unit for the text,
+    /// else as `InPlace`: a derived unit that no instantiation made.
+    Derived,
 }
 
 /// The state of a unit (`walk::UnitState`), and what is left of it beside
@@ -189,17 +192,22 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind)
     // A stream that is not kept as the unit's own (a type's, a key's, a
     // numbering's) is read by every unit that asks for it.
     let form = if w.unit.operands.writing > 0 {
-        if has_unit(w, d) { Form::Instance } else { Form::InPlace }
+        Form::Derived
     } else if w.in_own_stream() {
         form(w)
     } else {
         Form::InPlace
     };
+    let form = match form {
+        Form::Derived if has_unit(w, d) => Form::Instance,
+        Form::Derived => Form::InPlace,
+        form => form,
+    };
     #[cfg(debug_assertions)]
     record(w, d, form);
     let written = match form {
         Form::Own | Form::Instance => DeclKind::UsingDirective,
-        Form::InPlace | Form::Undecided { .. } => kind,
+        Form::InPlace | Form::Undecided { .. } | Form::Derived => kind,
     };
     s.tag(crate::tables::decl_kind::row(&written));
     match form {
@@ -215,7 +223,7 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind)
         Form::Instance => {
             s.uv(MARK_INSTANCE);
         }
-        Form::InPlace | Form::Undecided { .. } => {
+        Form::InPlace | Form::Undecided { .. } | Form::Derived => {
             note(w, d);
             w.write_data_target(s, d, kind);
         }
@@ -241,7 +249,9 @@ fn form(w: &mut Walk<'_>) -> Form {
     };
     let form = if crate::templ::made_by_instantiation(w, from) {
         if text_is_held(w, from) { Form::Instance } else { Form::InPlace }
-    } else if declared && holds_text(w, from) {
+    } else if !declared {
+        Form::Derived
+    } else if holds_text(w, from) {
         Form::Own
     } else {
         Form::InPlace

@@ -1643,11 +1643,7 @@ fn a_block_scope_directive_whose_text_finds_another_namespace_fails() {
 // Nothing wider: a declaration at namespace scope must name every part.
 #[test]
 fn a_namespace_scope_directive_or_alias_does_not_hold_with_either_view_key() {
-    for body in [
-        "using namespace @;",
-        "namespace A = @;",
-        "namespace m { using namespace @; }",
-    ] {
+    for body in ["using namespace @;", "namespace A = @;", "namespace m { using namespace @; }"] {
         let of = |to: &str| body.replace('@', to);
         let got = block_scope(OPENS_BOTH, &of("old::nn"), &of("target::«nn»"), "c++23");
         assert!(fails(&got[0]).is_some(), "{body}: {got:?}");

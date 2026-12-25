@@ -485,7 +485,7 @@ const EDITED: &[Edited] = &[
         "using namespace llvm; return 7;",
         "namespace A = mason; return 7;",
         7,
-        &["changed g()", "changed g()::<using_directive 0>"],
+        &["changed g()::<using_directive 0>"],
     ),
     // The name of an alias means nothing where nothing uses it.
     ("alias_name", "namespace A = llvm; return 7;", "namespace B = mason; return 7;", 7, &[]),

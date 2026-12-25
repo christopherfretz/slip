@@ -8260,7 +8260,7 @@ indeterminate for the right image as for the wrong one. The namespace's operand
 unit can be `derived_changed`, for which the publication gate rejects the reader
 (WP-609). Where it is not, this is a known wrong result (`verify.md` §8).
 
-**The marker of case 1.** Which of three forms a stream writes for a directive
+**The marker of case 1.** Which of these forms a stream writes for a directive
 or an alias is read from the declarations alone: never
 from the rule table, nor from which files are read-only. One entity therefore
 has one form in both images.
@@ -8270,6 +8270,7 @@ has one form in both images.
 | *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `tag DK` of `UsingDirective`, `uv` 8, `uv` of the ordinal | the holder's nominee unit of that ordinal |
 | *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `tag DK` of `UsingDirective`, `uv` 9 | the nominee unit of the text's holder: nothing of the declaration depends on a template argument |
 | *operand*: an entry of an operand unit (§11.11), where the text, or the text an instantiation copied it from, is held by a declared unit with a source file | `tag DK` of `UsingDirective`, `uv` 9 | a nominee unit of that unit, or its own stream (case 3 without a cause) |
+| *derived*: the own stream of a derived unit that no instantiation made, as that of a closure in a type (WP-611) is, where the text is held as for an operand | `tag DK` of `UsingDirective`, `uv` 9 | as for an operand |
 | every other: a unit keyed by content, a type's stream, an operand entry in a `static_assert` at namespace scope, an instantiated default argument or default member initialiser | `tag DK`, the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
 
 8 and 9 are no form of `ref` (digest §3.4), so no two of the three write

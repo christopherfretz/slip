@@ -88,6 +88,13 @@ fn migrate(
     ran
 }
 
+/// Programs whose names start so have a lambda in a type, which is C++20's.
+const CLOSURE: &str = "closure-type";
+
+fn is_in(standard: &str, name: &str) -> bool {
+    standard != "c++17" || !name.starts_with(CLOSURE)
+}
+
 const LEGACY: [&str; 2] = ["legacy", "acme"];
 const OLD: [&str; 2] = ["old", "target"];
 const OPENS: &str = "namespace target { namespace NN { } }\n";
@@ -158,6 +165,17 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64, &'static str)> {
             3,
             "using namespace util;",
         ),
+        // The closure of a type has a unit of its own (WP-611).
+        (
+            CLOSURE,
+            LEGACY,
+            body(
+                "int footprint() { using X = decltype([] { using namespace util; \
+                 return weigh(Tag<Unit>{}); }); return X{}() + pick(lib::Arg{}, 1); }",
+            ),
+            2,
+            NEW,
+        ),
         ("one-file", OLD, opened(OPENS, &[("a.cpp", &same)]), 1, TARGET),
         (
             "two-files",
@@ -175,7 +193,7 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64, &'static str)> {
 /// function whose directive names another namespace (`spec/verify.md` §2.2).
 fn right_images_are_published(standard: &str) {
     for (name, names, files, movers, new) in right() {
-        for mode in ALL {
+        for mode in ALL.into_iter().filter(|_| is_in(standard, name)) {
             let ran = migrate(standard, name, names, &files, mode);
             let at = format!("{name} {standard} {}", mode.0);
             assert_eq!(ran.stop(), "refusal_free", "{at}");
@@ -259,6 +277,64 @@ fn better() -> Vec<(&'static str, Files)> {
                  }} }}; return L{{}}.m(); }}"
             )),
         ),
+        // An alias of the alias, and a directive for it.
+        (
+            "alias-of-alias",
+            hit("int footprint() { namespace U = util; namespace V = U; \
+                 return V::weigh(V::Tag<Unit>{}) + V::hit(1) + pick(lib::Arg{}, 1); }"),
+        ),
+        (
+            "through-alias",
+            hit(&format!(
+                "int footprint() {{ namespace U = util; using namespace U; return {call}; }}"
+            )),
+        ),
+        // The function names both halves.
+        (
+            "both-halves",
+            hit("int footprint() { using namespace util; using namespace acme::util; \
+                 return weigh(Tag<Unit>{}) + util::hit(1) + pick(lib::Arg{}, 1); }"),
+        ),
+        // Found by its argument, in the merged namespace.
+        (
+            "argument",
+            footprint(
+                "template <class T> inline int hit(T, int) { return 43; }",
+                "",
+                "struct A {}; inline int hit(A, long) { return 0; }",
+                &format!(
+                    "int footprint() {{ using namespace util; return {}; }}",
+                    call.replace("hit(1)", "hit(A{}, 1)")
+                ),
+            ),
+        ),
+        (
+            "closure-type",
+            hit(&format!(
+                "int footprint() {{ using X = decltype([] {{ using namespace util; \
+                 return {call}; }}); return X{{}}(); }}"
+            )),
+        ),
+        (
+            "closure-type-member",
+            hit(&format!(
+                "struct S {{ decltype([] {{ using namespace util; return {call}; }}) m; }};\n\
+                 int footprint() {{ return S{{}}.m(); }}"
+            )),
+        ),
+        (
+            "closure-type-alias",
+            hit("int footprint() { using X = decltype([] { namespace U = util; \
+                 return U::weigh(U::Tag<Unit>{}) + U::hit(1); }); \
+                 return X{}() + pick(lib::Arg{}, 1); }"),
+        ),
+        (
+            "closure-type-template",
+            hit("template <class T> int of(T x) { \
+                 using X = decltype([](T y) { using namespace util; \
+                 return weigh(Tag<Unit>{}) + hit(y); }); return X{}(x); }\n\
+                 int footprint() { return of(1) + pick(lib::Arg{}, 1); }"),
+        ),
         (
             "undecided",
             hit(&format!(
@@ -325,7 +401,7 @@ fn better() -> Vec<(&'static str, Files)> {
 /// was is the function that has the use, or every unit.
 fn a_better_match_is_not_published(standard: &str) {
     for (name, files) in better() {
-        for mode in ALL {
+        for mode in ALL.into_iter().filter(|_| is_in(standard, name)) {
             let ran = migrate(standard, &format!("better-{name}"), LEGACY, &files, mode);
             if ran.movers().1 == 0 {
                 let text = ran.image("r.cpp");
@@ -343,4 +419,77 @@ fn a_better_match_in_the_opened_namespace_is_not_published_at_cxx17() {
 #[test]
 fn a_better_match_in_the_opened_namespace_is_not_published_at_cxx23() {
     a_better_match_is_not_published("c++23");
+}
+
+/// What a run in each mode publishes of a program that returns 7:
+/// why it stops and how many units move, with the engine first.
+fn ends(name: &str, files: &Files, standards: &[&str], want: [(&str, u64); 3]) {
+    for standard in standards {
+        for (mode, (stop, movers)) in ALL.into_iter().zip(want) {
+            let ran = migrate(standard, name, LEGACY, files, mode);
+            let at = format!("{name} {standard} {}", mode.0);
+            assert_eq!((ran.stop(), ran.movers().0), (stop, movers), "{at}");
+            assert_eq!(ran.published(), movers > 0, "{at}");
+        }
+    }
+}
+
+/// The read-only part has a better `operator+`. No mode publishes anything.
+/// Before WP-785 the ladders moved every unit but the operator here, with the
+/// value kept. Without the better match every unit moves.
+#[test]
+fn an_operator_in_the_opened_namespace_that_is_a_better_match_keeps_every_unit() {
+    let program = |theirs: &str| {
+        footprint(
+            theirs,
+            "struct E {}; struct L { L(E) {} }; inline int operator+(L, long) { return 7; }",
+            "",
+            "int footprint() { using namespace util; \
+             return weigh(Tag<Unit>{}) + (E{} + 1L) - 7 + pick(lib::Arg{}, 1); }",
+        )
+    };
+    let better = program("template <class T> inline int operator+(T, long) { return 50; }");
+    let nothing = ("base_verified", 0);
+    ends("operator", &better, &STANDARDS, [nothing; 3]);
+    ends("operator-right", &program(""), &STANDARDS, [("refusal_free", 5); 3]);
+}
+
+/// The limit of a function that has an array of variable bound: it is
+/// indeterminate in both images. The ordinary mode publishes the right image;
+/// the engine and the ladders do not accept such a row. This test turns when
+/// WP-713 lands, whose acceptance of equal undecided rows lifts the limit.
+#[test]
+fn limit_a_directive_beside_an_array_of_variable_bound_moves_in_the_ordinary_mode() {
+    let variable = footprint(
+        "",
+        "",
+        "",
+        "int footprint() { using namespace util; int n = 1; int a[n + 1]; a[0] = 0; \
+         return weigh(Tag<Unit>{}) + pick(lib::Arg{}, 1) + a[0]; }",
+    );
+    let bound = footprint(
+        "",
+        "struct E {}; struct L { L(E) {} }; inline int operator+(L, long) { return 7; }",
+        "",
+        "int footprint() { using namespace util; int a[E{} + 1L]; a[0] = 0; \
+         return weigh(Tag<Unit>{}) + (int)(sizeof(a) / sizeof(int)) - 7 + pick(lib::Arg{}, 1); }",
+    );
+    let judged = [("base_verified", 0), ("reader_not_accepted", 0)];
+    ends("limit-variable", &variable, &STANDARDS, [judged[0], judged[1], ("refusal_free", 2)]);
+    ends("limit-bound", &bound, &STANDARDS, [judged[0], judged[1], ("refusal_free", 5)]);
+}
+
+/// An alias of the namespace that moves, in a function that stays: a run does
+/// not write it anew, so no image parses. This test turns when WP-776 lands,
+/// which writes such an alias; verify accepts the right image already.
+#[test]
+fn lost_move_of_an_alias_of_an_opened_namespace() {
+    let alias = footprint(
+        "",
+        "",
+        "",
+        "int footprint() { namespace U = util; \
+         return U::weigh(U::Tag<Unit>{}) + pick(lib::Arg{}, 1); }",
+    );
+    ends("alias", &alias, &STANDARDS, [("base_verified", 0); 3]);
 }

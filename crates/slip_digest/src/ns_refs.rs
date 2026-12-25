@@ -1177,8 +1177,7 @@ impl Walk<'_> {
         if !matches!(
             self.ast.decls.get(d).kind(),
             DeclKind::UsingDirective | DeclKind::NamespaceAlias
-        )
-            || self.directive_scope(d).is_some()
+        ) || self.directive_scope(d).is_some()
         {
             return false;
         }
