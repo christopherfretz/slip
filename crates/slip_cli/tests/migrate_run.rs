@@ -3504,6 +3504,8 @@ mod emitted_unlisted;
 mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/zz_emitted_places.rs"]
+mod zz_emitted_places;
 
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
