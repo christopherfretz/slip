@@ -24,6 +24,7 @@ use slip_kiln::kiln::abi::mangle::{
     AnonIds, Structor, mangle_class_special, mangle_decl, mangle_structor, mangle_structor_comdat,
 };
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_model::Counter;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
