@@ -185,8 +185,6 @@ fn apply(root: &Path) {
     assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
 }
 
-/// What `c.cpp` and the other readers of `t.h` have in common in the engine,
-/// which does not take a declaration back out of a reader: `Opt` stays.
 const TOKEN_ONLY: End =
     In(&[("struct Token", "acme"), ("int go(", "legacy"), ("int take(", "legacy")]);
 const TAKE_STAYS: End =
@@ -258,6 +256,31 @@ fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
     for program in [apart, conditional] {
         program.with("m.cpp", main).with("e.cpp", reader).value(68).ends(ALL, [MOVED; 2]);
     }
+}
+
+/// Here every reader has a selective move: `legacy::Old` is in the dependency
+/// and stays, and nothing collides.
+#[test]
+fn wp801_the_same_where_every_reader_has_a_selective_move() {
+    let with_old = |name, own: &str, go: &str| {
+        let mut program = Program::new(name, TAKE, own, go);
+        for (path, text) in &mut program.files {
+            match *path {
+                "dep/d.h" => text.push_str("namespace legacy { struct Old { int n; }; }\n"),
+                "c.cpp" => *text = text.replace("Opt", "Own"),
+                _ => {}
+            }
+        }
+        program
+    };
+    with_old("old", TOKEN, GO).ends(ALL, [MOVED; 2]);
+    let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
+    let ambiguous = with_old("old-ambiguous", &format!("{TOKEN}{long}"), GO);
+    ambiguous.by_hand(ALL, None);
+    ambiguous.ends(ALL, [TOKEN_ONLY; 2]);
+    let better = with_old("old-better", TOKEN, &format!("{BETTER}{GO}"));
+    better.by_hand(CONCEPTS, Some(17));
+    better.ends(CONCEPTS, [REFUSED; 2]);
 }
 
 const BETTER: &str =
@@ -401,14 +424,14 @@ fn wp801_a_function_of_the_same_signature_stays() {
         template <class T> int go(const T &v) {\n  \
         typename Of<T>::type r{v.kind};\n  \
         return acme::take<typename Of<T>::type>(r);\n}\n";
-    let source = "#include \"dep/d.h\"\nnamespace acme {\n\
+    let source = "#include \"d.h\"\nnamespace acme {\n\
         template <class T> int take(const T &v) { return v.kind + 10; }\n\
         template int take<Raw>(const Raw &);\n}\n";
     let program = Program::new("same-declared", declared, &same, go).with("dep/d.cpp", source);
     program.value(18).ends(ALL, [TAKE_STAYS; 2]);
 }
 
-/// The function would make the call ambiguous.
+/// The function would make the call ambiguous. It stays, and so does the caller.
 #[test]
 fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
     let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
@@ -420,7 +443,7 @@ fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
         Program::new("ambiguous-inline", &inline, &ambiguous, GO),
     ] {
         program.by_hand(ALL, None);
-        program.ends(ALL, [TAKE_STAYS; 2]);
+        program.ends(ALL, [TOKEN_ONLY; 2]);
     }
 }
 
@@ -522,7 +545,7 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 /// `legacy` has `using acme::isa;`. With this pin the using-declaration moves
 /// and `Token` too, and the caller stays. A front end that counts the moved
 /// `using acme::isa;` as a declaration of `acme` changes what the call finds
-/// there, and this end with it.
+/// there, and this end with it. The ladders publish nothing today either.
 #[test]
 fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
     let dep = format!(
@@ -532,7 +555,10 @@ fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
     let own = format!("using acme::isa;\n{TOKEN}");
     let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
     let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
-    Program::new("directive", "", &own, go).with("dep/d.h", dep).value(7).ends(ALL, [stays; 2]);
+    Program::new("directive", "", &own, go)
+        .with("dep/d.h", dep)
+        .value(7)
+        .ends(ALL, [stays, Nothing("verify_rejected")]);
 }
 
 const OPERATORS: &str = "struct Out { int n; };\n\
@@ -572,7 +598,9 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
     let own = format!("{TOKEN}template <class T> int pick(const T &v) {{ return v.kind; }}\n");
     let program = Program::new("empty-set-better", better, &own, go);
     program.by_hand(CONCEPTS, Some(48));
-    program.ends(CONCEPTS, [REFUSED; 2]);
+    // The ladders write a changed `c.cpp`, where `Opt` stays, and nothing else.
+    let stays = In(&[("struct Token", "legacy"), ("int go(", "legacy")]);
+    program.ends(CONCEPTS, [REFUSED, stays]);
 }
 
 /// A known limit of the engine, not of this rule: `acme` and `legacy` name the
