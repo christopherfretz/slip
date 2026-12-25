@@ -466,20 +466,26 @@ fn a_row_that_differs_is_classed_by_all_of_its_places() {
     let one = |holders: &[RowHolder]| [sites(holders), None];
     let nobody = || one(&[at(HolderKind::Compiled, 6, 9)]);
     let known = |class, line| Some((class, line, false, String::new()));
-    assert_eq!(judged(one(&[here.clone()]), nobody(), true), known(RowClass::Compiled, 1));
+    assert_eq!(
+        judged(one(std::slice::from_ref(&here)), nobody(), true),
+        known(RowClass::Compiled, 1)
+    );
     let both = one(&[here.clone(), class.clone()]);
     assert_eq!(judged(both, nobody(), true), known(RowClass::Class, 3));
     let all = [here.clone(), not.clone(), class];
     assert_eq!(judged(one(&all), nobody(), true), known(RowClass::NotCompiled, 2));
     // The place that counts is in the other image.
-    let split = [sites(&[here.clone()]), sites(&[not.clone()])];
+    let split = [sites(std::slice::from_ref(&here)), sites(std::slice::from_ref(&not))];
     assert_eq!(judged(split, nobody(), true), known(RowClass::NotCompiled, 2));
     // Another reader compiles the function of that place, not of any place.
     let other = || one(&[at(HolderKind::Compiled, 8, 5)]);
-    assert_eq!(judged(one(&[not.clone()]), other(), true), known(RowClass::OtherReader, 2));
+    assert_eq!(
+        judged(one(std::slice::from_ref(&not)), other(), true),
+        known(RowClass::OtherReader, 2)
+    );
     // One image does not know its places.
     let unknown = Some(RowSites { unknown: "place/none".into(), ..RowSites::default() });
-    let found = judged([sites(&[here.clone()]), unknown], other(), true);
+    let found = judged([sites(std::slice::from_ref(&here)), unknown], other(), true);
     assert_eq!(found, Some((RowClass::Unknown, 0, false, "place/none".into())));
     let further = Some(RowSites { further: true, holders: vec![here], ..RowSites::default() });
     let found = judged([None, further], other(), true);

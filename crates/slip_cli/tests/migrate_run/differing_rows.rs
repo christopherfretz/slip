@@ -189,12 +189,13 @@ template <class T> requires puts<T> struct can<T> {{ static constexpr int v = 11
 int later() { return can<legacy::K>::v; }";
     let class = "template <class T> struct C { char a[can<T>::v]; };";
     let used = "int use() { return can<legacy::K>::v; }";
-    let here = Some(("compiled_here", "m.cpp:2"));
-    let forms: [(&str, &str, &str, &str, Option<(&str, &str)>); 6] = [
-        ("class", CAN, class, "sizeof(C<legacy::K>)", Some(("site_is_a_class", "m.cpp:2"))),
+    let here = Some("compiled_here");
+    // The class of the row; the places of those not compiled here are line 2.
+    let forms: [(&str, &str, &str, &str, Option<&str>); 6] = [
+        ("class", CAN, class, "sizeof(C<legacy::K>)", Some("site_is_a_class")),
         // The second use is not recorded: only the first is listed.
         ("later", CAN, &later, "later()", here),
-        ("later-unused", CAN, unused, "later()", Some(("compiled_by_no_reader", "m.cpp:2"))),
+        ("later-unused", CAN, unused, "later()", Some("compiled_by_no_reader")),
         ("itself", &itself, size, "can<legacy::K>::own()", here),
         ("constrained", &constrained, used, "use()", here),
         // The front end does not record the place in a template's body: a loss.
@@ -213,7 +214,7 @@ int later() { return can<legacy::K>::v; }";
                 };
                 left_open(&run("wrong", AMBIGUOUS), OTHER);
                 let right = run("right", DROPPED);
-                let Some((class, at)) = site else {
+                let Some(class) = site else {
                     left_open(&right, "place/incomplete (UnsweptSpecReplay)");
                     continue;
                 };
@@ -222,7 +223,7 @@ int later() { return can<legacy::K>::v; }";
                 assert_eq!((&*found, further), (class, true), "{}", right.at);
                 assert!(place.starts_with("m.cpp:"), "{}: {place}", right.at);
                 if class != "compiled_here" {
-                    assert_eq!(place, at, "{}", right.at);
+                    assert_eq!(place, "m.cpp:2", "{}", right.at);
                 }
             }
         }
@@ -265,7 +266,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
 /// binding at namespace scope that moves, and refuses the right program.
 #[test]
 fn a_structured_binding_that_moves_is_refused() {
-    let binding = "auto [x, y] = legacy::Two();";
+    let outside = "auto [x, y] = legacy::Two();";
     let moves = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
     let used = "int use() { return can<legacy::K>::v; }";
@@ -277,7 +278,7 @@ fn a_structured_binding_that_moves_is_refused() {
                 let case = asking_with(tag, &own, DROPPED, &uses, &value);
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
-            let stays = run("binding-stays", binding, "x - y");
+            let stays = run("binding-stays", outside, "x - y");
             moved(&stays, &compiler, standard, [0, 0]);
             let refused = run("binding-moves", moves, "legacy::x - legacy::y");
             left_open(&refused, "the entity map does not tell whether it moved");

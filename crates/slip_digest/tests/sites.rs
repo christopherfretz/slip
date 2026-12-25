@@ -157,10 +157,23 @@ template <class T> struct R<T, decltype(void(put(o::Os(), T())))> { static const
 int f() { return R<n::K>::v; }";
     let in_f = |line| vec![(HolderKind::Compiled, line, "f()".to_owned())];
     assert_eq!(deduced(chain), (in_f(6), true, String::new()));
-    let constrained = "template <class T> struct R { static constexpr int v = 0; };
-template <class T> requires requires { put(o::Os(), T()); } struct R<T> { static constexpr int v = 1; };
-int f() { return R<n::K>::v; }";
-    assert_eq!(deduced(constrained), (in_f(6), true, String::new()));
+    // The place is the check of the constraints of `R<T>`, whose place is `f`.
+    let constrained = |concept: &str, by: &str| {
+        format!(
+            "{put}{concept}template <class T> struct R {{ static constexpr int v = 0; }};
+template <class T> requires {by} struct R<T> {{ static constexpr int v = 1; }};
+int f() {{ return R<n::K>::v; }}
+"
+        )
+    };
+    let asks = "requires { put(o::Os(), T()); }";
+    let concept = format!("template <class T> concept puts = {asks};\n");
+    let named = one(&constrained(&concept, "puts<T>"), "satisfaction of puts");
+    assert_eq!(named, (in_f(7), true, String::new()));
+    // Written there itself, its place is the partial specialization, which is
+    // no class that a use makes: not known, and a loss.
+    let written = one(&constrained("", asks), "deduction of");
+    assert_eq!(written, (Vec::new(), false, "place/class".to_owned()));
     let plain = "int f() { return put(o::Os(), n::K()); }";
     assert_eq!(deduced(plain), (in_f(4), false, String::new()));
 }
