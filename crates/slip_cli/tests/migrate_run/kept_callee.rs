@@ -632,6 +632,22 @@ fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
     through.ends(ALL, [Nothing("gate_rejected"), MOVED]);
 }
 
+/// A known limit: the plan edits the call. Its qualifier is an alias of the old
+/// root, and the function it finds is in `acme` already. The rule is for a call
+/// that keeps its text, so the readers with a selective move state this set,
+/// and `c.cpp`, whose own move collides, does not. The engine publishes
+/// nothing. The ladders publish and keep the text.
+#[test]
+fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
+    let take = TAKE.replace("v.kind;", "v.kind + 1;");
+    let own = format!("{TOKEN}namespace al = ::acme;\n");
+    let go = format!("}}\nnamespace user {{\n{}", GO.replace("acme::", "legacy::al::"));
+    let edited = Program::new("edited-alias", &take, &own, &go)
+        .with("m.cpp", MAIN.replace("legacy::go", "user::go"));
+    let published = In(&[("struct Token", "acme"), ("int go(", "user")]);
+    edited.value(9).ends(ALL, [Nothing("gate_rejected"), published]);
+}
+
 /// A known limit of the engine, not of this rule: `acme` and `legacy` name the
 /// same function of a third namespace with a using-declaration each. The
 /// ladders publish.
