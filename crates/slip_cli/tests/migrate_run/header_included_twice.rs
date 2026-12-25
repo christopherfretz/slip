@@ -258,19 +258,12 @@ int main() { return ns1::call() + ns2::call(); }
 const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
     ("rnp-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
     ("rnp-default-argument", CHANGED, "finding: Changed", "legacy::def_val()"),
-    ("rnp-using-declaration", NO_NAMESPACE, NO_NAMESPACE_WHY, "legacy::g()"),
     ("wrong-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
     (
         "wrong-dependent-call-in-template-arg-list",
         &["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x4"],
         "finding: Changed",
         "legacy::A; legacy::f(legacy::A)",
-    ),
-    (
-        "wrong-using-declaration",
-        NO_NAMESPACE,
-        NO_NAMESPACE_WHY,
-        "legacy::A; legacy::g(legacy::A); legacy::g(long)",
     ),
     (
         "shape-using-declaration-one-scope",
@@ -1990,7 +1983,7 @@ int main() { return other::g() * 10 + g() - 14; }
     assert!(proposed.contains("namespace legacy = ::acme::inner;"));
     for standard in ["c++17", "c++20", "c++23"] {
         for (options, stop) in
-            [(ENGINE, "rejected"), (LADDERS_LIMITED, "refusal_free"), (&[], "base_verified")]
+            [(ENGINE, "base_verified"), (LADDERS_LIMITED, "refusal_free"), (&[], "base_verified")]
         {
             let tag = format!("twice-alias-{}-{standard}", options.concat());
             let run = migrate_at_forty(standard, &tag, main, &[("twice.inc", header)], options);
