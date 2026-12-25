@@ -537,9 +537,7 @@ fn stands_in_destination(ask: &Ask<'_>) -> bool {
         return false;
     };
     let mut namespaces = NsCache::new(ask.rule);
-    if set
-        .iter()
-        .any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
+    if set.iter().any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
     {
         return false;
     }

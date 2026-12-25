@@ -1,0 +1,596 @@
+//! WP-801: a call in a template that keeps its text and finds a function of the
+//! destination, while only a part of the old root moves. A reader with a
+//! selective move stated what the call finds. A reader with nothing to move, or
+//! one whose own move collides, did not, and one such reader kept the whole
+//! patch back. Now no reader states it, as none does when all of the old root
+//! moves, and the comparison of the two images decides.
+//!
+//! The first half has programs that are right to publish. The second half has
+//! programs in which a function of the old root would land beside the one the
+//! call finds. The values are those of clang++ and g++ 13 at every standard.
+
+use std::collections::BTreeSet;
+
+use super::wp438_judge::run_fixture;
+use super::*;
+
+const MODES: [(&str, &[&str]); 2] = [
+    ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
+    ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
+];
+const ALL: &[&str] = &["c++17", "c++20", "c++23"];
+/// For programs with a requires-clause.
+const CONCEPTS: &[&str] = &["c++20", "c++23"];
+
+/// How a run ends.
+#[derive(Clone, Copy)]
+enum End {
+    /// Published. Each declaration, found by its text, is in this namespace.
+    In(&'static [(&'static str, &'static str)]),
+    /// Nothing is published, with this reason.
+    Nothing(&'static str),
+}
+use End::{In, Nothing};
+
+struct Program {
+    name: &'static str,
+    files: Vec<(&'static str, String)>,
+    value: i32,
+}
+
+const TOKEN: &str = "struct Token { int kind; static constexpr int K = 3; };\n";
+/// `legacy::Opt` of `c.cpp` cannot move beside this one.
+const OPT: &str = "struct Opt { int d; };\n";
+const TAKE: &str = "template <class T> int take(const T &v) { return v.kind; }\n";
+const GO: &str = "template <class T> int go(const T &v) { return acme::take<T>(v); }\n";
+const MAIN: &str = "#include \"a.h\"\nint two();\n\
+    int main() { legacy::Token t{3}; return legacy::go(t) + two(); }\n";
+const MOVED: End = In(&[("struct Token", "acme"), ("int go(", "acme")]);
+
+impl Program {
+    /// `dep` is in the read-only `acme`, beside its `Opt`. `t.h` has `own` and
+    /// `a.h` has `go`, both in `legacy`. `m.cpp` calls `go` with a `Token`
+    /// of 3, and `c.cpp`, which has a `legacy::Opt` too, adds 5.
+    fn new(name: &'static str, dep: &str, own: &str, go: &str) -> Program {
+        let files = vec![
+            ("dep/d.h", format!("#pragma once\nnamespace acme {{\n{OPT}{dep}}}\n")),
+            ("t.h", format!("#pragma once\n#include \"dep/d.h\"\nnamespace legacy {{\n{own}}}\n")),
+            ("a.h", format!("#pragma once\n#include \"t.h\"\nnamespace legacy {{\n{go}}}\n")),
+            ("m.cpp", MAIN.to_owned()),
+            (
+                "c.cpp",
+                "#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
+                 int two() { legacy::Opt o{5}; return o.x; }\n"
+                    .to_owned(),
+            ),
+        ];
+        Program { name, files, value: 8 }
+    }
+
+    fn with(mut self, path: &'static str, text: impl Into<String>) -> Program {
+        self.files.retain(|(old, _)| *old != path);
+        self.files.push((path, text.into()));
+        self
+    }
+
+    fn value(mut self, value: i32) -> Program {
+        self.value = value;
+        self
+    }
+
+    /// Runs the program in both modes. What is published keeps the value.
+    fn ends(&self, standards: &[&str], ends: [End; 2]) {
+        for std in standards {
+            for ((mode, options), end) in MODES.into_iter().zip(ends) {
+                let tag = format!("{} {mode} {std}", self.name);
+                let root = test_root(&format!("kept-callee-{}-{mode}-{}", self.name, &std[3..]));
+                let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+                let files: Vec<_> = self
+                    .files
+                    .iter()
+                    .filter(|(path, _)| *path != "m.cpp")
+                    .map(|(path, text)| (*path, text.as_str()))
+                    .collect();
+                let summary = run_fixture(&root, "20", main, "", &files, (options, std), |_| {});
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+                let stop = get_str(&summary, "stop_reason");
+                assert_eq!(self.exit(&root, "src", std), Some(self.value), "{tag}");
+                match end {
+                    Nothing(reason) => {
+                        assert_eq!(stop, Some(reason), "{tag}\n{patch}");
+                        assert!(patch.is_empty(), "{tag}\n{patch}");
+                    }
+                    In(places) => {
+                        assert_eq!(stop, Some("refusal_free"), "{tag}\n{patch}");
+                        apply(&root);
+                        assert_eq!(
+                            self.exit(&root, "src", std),
+                            Some(self.value),
+                            "{tag}\n{patch}"
+                        );
+                        for (text, namespace) in places {
+                            assert_eq!(
+                                &self.holder(&root, text),
+                                namespace,
+                                "{tag} {text}\n{patch}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The value of the program with the whole old root renamed by hand. `None`
+    /// if it does not build. `c.cpp` keeps its `Opt`.
+    fn by_hand(&self, standards: &[&str], expected: Option<i32>) {
+        for std in standards {
+            let root = test_root(&format!("kept-callee-{}-hand-{}", self.name, &std[3..]));
+            for (path, text) in &self.files {
+                let text = match *path {
+                    path if path.starts_with("dep/") => text.clone(),
+                    _ => text.replace("legacy", "acme").replace("Opt", "Own"),
+                };
+                let path = root.join("hand").join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            assert_eq!(self.exit(&root, "hand", std), expected, "{} by hand {std}", self.name);
+        }
+    }
+
+    /// The exit of the program in `dir` with each compiler. They have to agree.
+    /// `None` if it does not build.
+    fn exit(&self, root: &Path, dir: &str, std: &str) -> Option<i32> {
+        let units: Vec<_> = self
+            .files
+            .iter()
+            .map(|(path, _)| *path)
+            .filter(|path| path.ends_with(".cpp"))
+            .collect();
+        let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
+        let exits: BTreeSet<_> = [oracle::oracle().link(), gcc.command()]
+            .into_iter()
+            .map(|mut compiler| {
+                let program = root.join(format!("{dir}.out"));
+                compiler.env("TMPDIR", root).current_dir(root.join(dir));
+                // The driver of g++ looks for the linker on PATH.
+                compiler.env("PATH", ::std::env::var_os("PATH").unwrap());
+                compiler.args([&format!("-std={std}"), "-w", "-o"]).arg(&program).args(&units);
+                let built = compiler.output().unwrap().status.success();
+                built.then(|| proc::program(program).output().unwrap().status.code().unwrap())
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "{} {dir} {std}: {exits:?}", self.name);
+        exits.into_iter().next().unwrap()
+    }
+
+    /// The namespace that the declaration with `text` is in.
+    fn holder(&self, root: &Path, text: &str) -> String {
+        let own = self.files.iter().filter(|(path, _)| !path.starts_with("dep/"));
+        let texts: Vec<_> = own
+            .map(|(path, _)| fs::read_to_string(root.join("src").join(path)).unwrap())
+            .filter(|file| file.contains(text))
+            .collect();
+        assert_eq!(texts.len(), 1, "{} {text}", self.name);
+        let before = &texts[0][..texts[0].find(text).unwrap()];
+        let open = before.rfind("namespace ").unwrap();
+        before[open + "namespace ".len()..].split_whitespace().next().unwrap().to_owned()
+    }
+}
+
+fn apply(root: &Path) {
+    let mut patch = proc::tool("patch");
+    patch.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+    assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
+}
+
+/// What `c.cpp` and the other readers of `t.h` have in common in the engine,
+/// which does not take a declaration back out of a reader: `Opt` stays.
+const TOKEN_ONLY: End =
+    In(&[("struct Token", "acme"), ("int go(", "legacy"), ("int take(", "legacy")]);
+const TAKE_STAYS: End =
+    In(&[("struct Token", "acme"), ("int go(", "acme"), ("int take(", "legacy")]);
+const ALL_MOVE: End = In(&[("struct Token", "acme"), ("int go(", "acme"), ("int take(", "acme")]);
+
+/// The program the rule is for. `c.cpp` has no selective move, since its `Opt`
+/// collides, and it stated nothing for `acme::take`. The engine published
+/// nothing.
+#[test]
+fn wp801_a_call_of_the_destination_does_not_keep_a_partial_move_back() {
+    Program::new("plain", TAKE, TOKEN, GO).ends(ALL, [MOVED; 2]);
+}
+
+/// The other forms of such a call and of the set it finds.
+#[test]
+fn wp801_every_form_of_the_callee_moves_with_its_caller() {
+    let nested = format!("namespace d {{ {TAKE} }}\n");
+    let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
+    let pointer = "template <class T> int take(const T *v) { return v->kind; }\n";
+    let default_argument = "struct Tag { static constexpr int n = 4; };\n\
+        template <class T, class A = Tag> int take(const T &v) { return v.kind + A::n; }\n";
+    let own_size = format!("{TOKEN}inline int size(const Token &) {{ return 5; }}\n");
+    let by_argument = "inline int size(...) { return 1; }\n\
+        template <class T> int take(const T &v) { return size(v) + v.kind; }\n";
+    let deduced = GO.replace("take<T>", "take");
+    for program in [
+        Program::new("nested", &nested, TOKEN, &GO.replace("acme::", "acme::d::")),
+        Program::new("inline", &inline, TOKEN, GO),
+        Program::new("set", &format!("{TAKE}{pointer}"), TOKEN, GO),
+        Program::new("deduced", TAKE, TOKEN, &deduced),
+        Program::new("default-argument", default_argument, TOKEN, GO).value(12),
+        // `size` moves with `Token` and is found by its argument.
+        Program::new("by-argument", by_argument, &own_size, GO).value(13),
+        // Only `i.cpp` makes the instance.
+        Program::new("other-unit", TAKE, TOKEN, GO)
+            .with("i.cpp", "#include \"a.h\"\nint three(int k) { legacy::Token t{k}; return legacy::go(t); }\n")
+            .with("m.cpp", "#include \"a.h\"\nint two();\nint three(int);\n\
+                  int main() { legacy::Token t{3}; return three(t.kind) + two(); }\n"),
+    ] {
+        program.ends(ALL, [MOVED; 2]);
+    }
+}
+
+/// Twelve readers of LLVM's `hash_combine` in one: a header with a kept call in
+/// `acme`'s own text. `m.cpp` moves `Token`, `c.cpp` collides, and `e.cpp`
+/// reads the header without anything of the old root, or, with `OWN` not
+/// defined, without the part that changes.
+#[test]
+fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
+    let twice = "namespace acme { template <class T> int twice(const T &v) \
+                 { return acme::take<T>(v) + 1; } }\n";
+    let main = "#include \"a.h\"\nint two();\nint four();\n\
+        int main() { legacy::Token t{3}; return legacy::go(t) + two() + 20 * four(); }\n";
+    let reader = "#include \"k.h\"\nstruct Pin { int kind; };\n\
+        int four() { Pin p{2}; return acme::twice(p); }\n";
+    let apart = Program::new("no-root", TAKE, TOKEN, GO)
+        .with("k.h", format!("#pragma once\n#include \"dep/d.h\"\n{twice}"))
+        .with("t.h", format!("#pragma once\n#include \"k.h\"\nnamespace legacy {{\n{TOKEN}}}\n"));
+    let conditional = Program::new("some-movers", TAKE, TOKEN, GO)
+        .with(
+            "k.h",
+            format!(
+                "#pragma once\n#include \"dep/d.h\"\n#ifdef OWN\nnamespace legacy {{\n{TOKEN}}}\n\
+                 #endif\n{twice}"
+            ),
+        )
+        .with("t.h", "#pragma once\n#define OWN\n#include \"k.h\"\n");
+    for program in [apart, conditional] {
+        program.with("m.cpp", main).with("e.cpp", reader).value(68).ends(ALL, [MOVED; 2]);
+    }
+}
+
+const BETTER: &str =
+    "template <class T> requires (sizeof(T) > 1) int take(const T &v) { return v.kind + 9; }\n";
+const ONE_TYPE: &str =
+    "template <class T> requires (T::K == 3) int take(const T &v) { return v.kind + 9; }\n";
+const PLAIN: &str = "inline int take(const Token &v) { return v.kind + 9; }\n";
+const REFUSED: End = Nothing("base_verified");
+
+impl Program {
+    /// Nobody makes an instance of `go`.
+    fn uninstantiated(self) -> Program {
+        self.with("m.cpp", MAIN.replace("legacy::go(t)", "t.kind"))
+    }
+
+    /// Only `i.cpp` makes an instance of `go`.
+    fn elsewhere(self) -> Program {
+        self.with(
+            "i.cpp",
+            "#include \"a.h\"\n\
+             int three(int k) { legacy::Token t{k}; return legacy::go(t); }\n",
+        )
+        .with(
+            "m.cpp",
+            "#include \"a.h\"\nint two();\nint three(int);\n\
+             int main() { legacy::Token t{3}; return three(t.kind) + two(); }\n",
+        )
+    }
+
+    /// The nodes that the refused images of the engine differ in.
+    fn rows(&self, std: &str) -> BTreeSet<String> {
+        let root = test_root(&format!("kept-callee-{}-rows-{}", self.name, &std[3..]));
+        let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+        let files: Vec<_> = self
+            .files
+            .iter()
+            .filter(|(path, _)| *path != "m.cpp")
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        let summary = run_fixture(&root, "20", main, "", &files, (MODES[0].1, std), |_| {});
+        let mut nodes = BTreeSet::new();
+        collect(&summary, &mut nodes);
+        nodes
+    }
+}
+
+/// The kind of each finding and the node it is at, `kind node`.
+fn collect(value: &Value, nodes: &mut BTreeSet<String>) {
+    if let Some(evidence) = get_field(value, "evidence") {
+        let node = get_field(evidence, "post").and_then(|post| get_str(post, "node"));
+        if let (Some(kind), Some(node)) = (get_str(evidence, "kind"), node) {
+            nodes.insert(format!("{kind} {node}"));
+        }
+    }
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| collect(item, nodes)),
+        Value::Object(fields) => fields.iter().for_each(|(_, item)| collect(item, nodes)),
+        _ => {}
+    }
+}
+
+/// `legacy::take` lands before the kept call and is the better match: the
+/// program goes from 8 to 17. The comparison refuses it by the call's lookup
+/// in the template and by the function the instance calls.
+#[test]
+fn wp801_a_better_function_before_the_call_is_not_published() {
+    let deduced = GO.replace("take<T>", "take");
+    for (name, own, go, standards) in [
+        ("better", BETTER, GO, CONCEPTS),
+        ("better-deduced", BETTER, &deduced, CONCEPTS),
+        ("function", PLAIN, &deduced, ALL),
+    ] {
+        let go = format!("{own}{go}");
+        let program = Program::new(name, TAKE, TOKEN, &go);
+        program.by_hand(standards, Some(17));
+        program.ends(standards, [REFUSED; 2]);
+        assert_eq!(
+            program.rows("c++23"),
+            ["Changed UnresolvedLookupExpr", "DerivedChanged DeclRefExpr"].map(String::from).into()
+        );
+    }
+    let go = format!("{BETTER}{GO}");
+    let program = Program::new("better-elsewhere", TAKE, TOKEN, &go).elsewhere();
+    program.by_hand(CONCEPTS, Some(17));
+    program.ends(CONCEPTS, [REFUSED; 2]);
+}
+
+/// Nobody makes an instance, so no value can change. The lookup in the
+/// template is another one all the same, and its row alone refuses.
+#[test]
+fn wp801_a_better_function_is_refused_by_the_lookup_alone_where_nothing_calls_it() {
+    let program =
+        Program::new("better-unused", TAKE, TOKEN, &format!("{BETTER}{GO}")).uninstantiated();
+    program.by_hand(CONCEPTS, Some(8));
+    program.ends(CONCEPTS, [REFUSED; 2]);
+    assert_eq!(program.rows("c++23"), ["Changed UnresolvedLookupExpr".to_owned()].into());
+}
+
+/// A function that is declared after a qualified call is not found by it.
+#[test]
+fn wp801_a_better_function_after_the_call_is_published() {
+    let deduced = GO.replace("take<T>", "take");
+    for (name, own, go, standards) in [
+        ("after", BETTER, GO, CONCEPTS),
+        ("after-deduced", BETTER, &deduced, CONCEPTS),
+        ("after-function", PLAIN, &deduced, ALL),
+    ] {
+        let program = Program::new(name, TAKE, TOKEN, &format!("{go}{own}"));
+        program.by_hand(standards, Some(8));
+        program.ends(standards, [ALL_MOVE; 2]);
+    }
+}
+
+/// The function is a match for `Token` alone. The engine moves `Token` and
+/// keeps the function and the caller. The ladders have no candidate for a
+/// kept name and take everything back.
+#[test]
+fn wp801_a_function_for_one_type_stays_with_the_caller() {
+    for (name, go) in
+        [("one-type", GO.to_owned()), ("one-type-deduced", GO.replace("take<T>", "take"))]
+    {
+        let program = Program::new(name, TAKE, TOKEN, &format!("{ONE_TYPE}{go}"));
+        program.by_hand(CONCEPTS, Some(17));
+        program.ends(CONCEPTS, [TOKEN_ONLY, REFUSED]);
+    }
+}
+
+/// `legacy::take` has the signature of the function the call finds. It stays,
+/// also where only the dependency's own unit defines the other one, so that
+/// the image would compile and be right by chance.
+#[test]
+fn wp801_a_function_of_the_same_signature_stays() {
+    let same = format!("{TOKEN}template <class T> int take(const T &v) {{ return v.kind + 1; }}\n");
+    let defined = Program::new("same", TAKE, &same, GO);
+    defined.by_hand(ALL, None);
+    defined.ends(ALL, [TAKE_STAYS; 2]);
+
+    let declared = "struct Raw { int kind; };\ntemplate <class T> int take(const T &v);\n\
+        extern template int take<Raw>(const Raw &);\n";
+    let go = "template <class T> struct Of { using type = acme::Raw; };\n\
+        template <class T> int go(const T &v) {\n  \
+        typename Of<T>::type r{v.kind};\n  \
+        return acme::take<typename Of<T>::type>(r);\n}\n";
+    let source = "#include \"dep/d.h\"\nnamespace acme {\n\
+        template <class T> int take(const T &v) { return v.kind + 10; }\n\
+        template int take<Raw>(const Raw &);\n}\n";
+    let program = Program::new("same-declared", declared, &same, go).with("dep/d.cpp", source);
+    program.value(18).ends(ALL, [TAKE_STAYS; 2]);
+}
+
+/// The function would make the call ambiguous.
+#[test]
+fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
+    let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
+    let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
+    let ambiguous = format!("{TOKEN}{TAKE}");
+    for program in [
+        Program::new("ambiguous", TAKE, &format!("{TOKEN}{long}"), GO),
+        // Not a redefinition: the one of the destination is in `acme::v1`.
+        Program::new("ambiguous-inline", &inline, &ambiguous, GO),
+    ] {
+        program.by_hand(ALL, None);
+        program.ends(ALL, [TAKE_STAYS; 2]);
+    }
+}
+
+/// The call finds the function through a using-declaration of the destination,
+/// or in its inline namespace, and `legacy::take` would be a better match.
+#[test]
+fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not_published() {
+    let own = format!("{TOKEN}{BETTER}");
+    let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
+    let dep = format!(
+        "#pragma once\nnamespace third {{ {TAKE} }}\nnamespace acme {{\n{OPT}using third::take;\n}}\n"
+    );
+    for program in [
+        Program::new("better-using", TAKE, &own, GO).with("dep/d.h", dep),
+        Program::new("better-inline", &inline, &own, GO),
+    ] {
+        program.by_hand(CONCEPTS, Some(17));
+        program.ends(CONCEPTS, [REFUSED; 2]);
+    }
+}
+
+/// A friend that only its argument finds changes nothing for a qualified call.
+#[test]
+fn wp801_a_hidden_friend_moves_with_its_class() {
+    let own = "struct Token { int kind; static constexpr int K = 3;\n  \
+        friend int take(const Token &v) { return v.kind + 9; } };\n";
+    for (name, go) in [("friend", GO.to_owned()), ("friend-deduced", GO.replace("take<T>", "take"))]
+    {
+        let program = Program::new(name, TAKE, own, &go);
+        program.by_hand(ALL, Some(8));
+        program.ends(ALL, [MOVED; 2]);
+    }
+}
+
+/// In `c.cpp` the set of the call has a function of the old root too, since
+/// `acme` names it with a using-declaration there. That reader states no
+/// other set than the others can, and the patch is kept back as before.
+#[test]
+fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
+    let other = "#pragma once\n#include \"t.h\"\nnamespace legacy {\n\
+        template <class T> int take(const T *v) { return v->kind + 9; }\n}\n\
+        namespace acme { using legacy::take; }\n";
+    let reader = "#include \"v.h\"\n#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
+        int two() { legacy::Token t{1}; legacy::Opt o{4}; return o.x + t.kind; }\n";
+    Program::new("another-set", TAKE, TOKEN, GO)
+        .with("v.h", other)
+        .with("c.cpp", reader)
+        .ends(ALL, [REFUSED, Nothing("verify_rejected")]);
+}
+
+/// The kept text would find `acme::acme` once the caller is in `acme`. The
+/// caller stays, and no run had another spelling to write for it.
+#[test]
+fn wp801_a_text_that_would_find_another_namespace_keeps_its_caller() {
+    let inner = "template <class T> int take(const T &v) { return v.kind + 40; }";
+    let wrong =
+        Program::new("nested-root", &format!("{TAKE}namespace acme {{ {inner} }}\n"), TOKEN, GO);
+    wrong.by_hand(ALL, Some(48));
+    let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
+    wrong.ends(ALL, [stays; 2]);
+    let empty = "namespace acme { struct none {}; }\n";
+    let missing = Program::new("nested-root-empty", &format!("{TAKE}{empty}"), TOKEN, GO);
+    missing.by_hand(ALL, None);
+    missing.ends(ALL, [stays, REFUSED]);
+}
+
+const ISA: &str = "template <class To, class From> bool isa(const From &f) { return f.kind == To::K; }\n\
+    inline int f(int a) { return a + 1; }\n";
+
+/// `legacy` names two functions of `acme` with using-declarations, and they
+/// move. Two calls that name `acme` itself keep their text: one in a template
+/// that moves, one in `acme`'s own.
+#[test]
+fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
+    let using = "using acme::isa;\nusing acme::f;\n";
+    let own = format!("{using}{TOKEN}");
+    let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
+    Program::new("beside-using", ISA, &own, go).value(7).ends(ALL, [MOVED; 2]);
+
+    let late =
+        "#pragma once\nnamespace acme {\nstruct Q { int kind; static constexpr int K = 3; };\n}\n";
+    let header = format!(
+        "#pragma once\n#include \"t.h\"\n#include \"dep/late.h\"\nnamespace legacy {{\n\
+         template <class T> int go(const T &v) {{ return v.kind; }}\n}}\nnamespace acme {{\n\
+         template <class T> int use(const T &q) {{ return acme::isa<Q>(q) + isa<Q>(q) + f(q.kind); }}\n\
+         inline int use2() {{ return acme::f(1) + f(2); }}\n}}\n"
+    );
+    let main = "#include \"a.h\"\nint two();\nint main() {\n  legacy::Token t{3};\n  acme::Q q{3};\n  \
+        return legacy::go(t) + acme::use(q) + acme::use2() + two();\n}\n";
+    Program::new("own-text", ISA, &own, "")
+        .with("dep/late.h", late)
+        .with("a.h", header)
+        .with("m.cpp", main)
+        .value(19)
+        .ends(ALL, [MOVED; 2]);
+}
+
+/// The call finds `third::isa` only through a using-directive of `acme`, and
+/// `legacy` has `using acme::isa;`. With this pin the using-declaration moves
+/// and `Token` too, and the caller stays. A front end that counts the moved
+/// `using acme::isa;` as a declaration of `acme` changes what the call finds
+/// there, and this end with it.
+#[test]
+fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
+    let dep = format!(
+        "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
+         namespace acme {{ {OPT} }}\n"
+    );
+    let own = format!("using acme::isa;\n{TOKEN}");
+    let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
+    let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
+    Program::new("directive", "", &own, go).with("dep/d.h", dep).value(7).ends(ALL, [stays; 2]);
+}
+
+const OPERATORS: &str = "struct Out { int n; };\n\
+    template <class A, class B> bool operator==(const A &a, const B &b) { return a.kind == b.kind; }\n\
+    template <class S, class B> S &operator<<(S &s, const B &b) { s.n += b.kind; return s; }\n";
+const OPERATOR_CALLS: &str = "template <class T> int go(const T &v) {\n  \
+    T w = v;\n  acme::Out o{0};\n  acme::operator<<(o, w);\n  \
+    return o.n * (acme::operator==(v, w) ? 1 : 20);\n}\n";
+
+/// Operators called by name, and one that would be the better match.
+#[test]
+fn wp801_a_call_of_an_operator_by_its_name() {
+    let using = "template <class T> int go(const T &v) {\n  using acme::operator==;\n  \
+        T w = v;\n  return v.kind * (operator==(v, w) ? 1 : 20);\n}\n";
+    Program::new("operator", OPERATORS, TOKEN, OPERATOR_CALLS).ends(ALL, [MOVED; 2]);
+    Program::new("operator-using", OPERATORS, TOKEN, using).ends(ALL, [MOVED; 2]);
+    let equal =
+        "inline bool operator==(const Token &a, const Token &b) { return a.kind != b.kind; }\n";
+    let shift = "inline acme::Out &operator<<(acme::Out &s, const Token &b) \
+        { s.n += b.kind + 9; return s; }\n";
+    for (name, own, wrong) in [("operator-equal", equal, 65), ("operator-shift", shift, 17)] {
+        let program = Program::new(name, OPERATORS, &format!("{TOKEN}{own}"), OPERATOR_CALLS);
+        program.by_hand(ALL, Some(wrong));
+        program.ends(ALL, [REFUSED; 2]);
+    }
+}
+
+/// Only argument-dependent lookup finds the function, so the set at the
+/// definition is empty. No reader has a key for an empty set, before or now.
+#[test]
+fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
+    let go = "template <class T> int go(const T &v) { return pick(v); }\n";
+    let own = format!("{TOKEN}inline int pick(const Token &v) {{ return v.kind; }}\n");
+    Program::new("empty-set", "", &own, go).ends(ALL, [MOVED; 2]);
+
+    let better = "template <class T> requires (sizeof(T) > 1) int pick(const T &v) { return v.kind + 40; }\n";
+    let own = format!("{TOKEN}template <class T> int pick(const T &v) {{ return v.kind; }}\n");
+    let program = Program::new("empty-set-better", better, &own, go);
+    program.by_hand(CONCEPTS, Some(48));
+    program.ends(CONCEPTS, [REFUSED; 2]);
+}
+
+/// A known limit of the engine, not of this rule: `acme` and `legacy` name the
+/// same function of a third namespace with a using-declaration each. The
+/// ladders publish.
+#[test]
+fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+    let dep = format!(
+        "#pragma once\nnamespace other {{ {ISA} }}\nnamespace acme {{ using other::isa; }}\n"
+    );
+    let own = format!("using other::isa;\n{TOKEN}");
+    let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
+    let program = Program::new("same-using", "", &own, go)
+        .with("dep/d.h", dep)
+        .with(
+            "m.cpp",
+            "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n",
+        )
+        .with("c.cpp", "int two() { return 5; }\n");
+    program.value(2).ends(ALL, [REFUSED, MOVED]);
+}
