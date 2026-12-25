@@ -381,6 +381,7 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         declared,
         declared_id,
         image,
+        symbols: false,
         limit: 100_000,
         locate: 64,
     };

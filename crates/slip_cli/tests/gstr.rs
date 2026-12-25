@@ -382,6 +382,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -409,6 +410,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -552,7 +554,7 @@ void check() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             let plain = digest(input, &opts);
             let rel = digest_relaxed(
@@ -1501,7 +1503,7 @@ void check() { ASSERT( acme::f() == 0); }
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,
@@ -1583,7 +1585,7 @@ void check() { ASSERT(lacme::f() == 0); }
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,
@@ -1707,7 +1709,7 @@ SPLIT(one, acme::g)
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             let out_f = digest_relaxed(
                 input,
@@ -1977,7 +1979,7 @@ void corpus_probe() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             let out = digest_relaxed(
                 input,
@@ -3178,7 +3180,7 @@ void check() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
-                    symbols: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,

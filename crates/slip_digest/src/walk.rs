@@ -2217,8 +2217,8 @@ fn run_decided<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
-    let symbols = if options.symbols {
-        let (symbols, missed) = crate::symbols::rows(&w);
+    let symbols = if let Some(touch) = options.symbols {
+        let (symbols, missed) = crate::symbols::rows(&w, touch);
         counters.extend(missed);
         counters.sort_by(|a, b| a.name.cmp(&b.name));
         symbols

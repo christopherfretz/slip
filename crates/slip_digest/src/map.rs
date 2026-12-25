@@ -119,7 +119,7 @@ pub fn map_unit_owned(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: true,
-                symbols: false,
+                symbols: None,
             };
             digest(input, &options)
         })

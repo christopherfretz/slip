@@ -682,17 +682,17 @@ pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
     // Workers never acquire jobserver tokens (the coordinator owns the slot);
     // removing MAKEFLAGS prevents any worker or descendant from touching the FIFO.
     env_remove.push(OsString::from("MAKEFLAGS"));
-    Ok(WorkerCommand {
-        program,
-        args: vec![
-            "__worker".into(),
-            "--worker-jobs".into(),
-            a.worker_jobs.to_string().into(),
-            "--worker-stack".into(),
-            a.worker_stack.to_string().into(),
-        ],
-        env_remove,
-    })
+    let mut args = vec![
+        "__worker".into(),
+        "--worker-jobs".into(),
+        a.worker_jobs.to_string().into(),
+        "--worker-stack".into(),
+        a.worker_stack.to_string().into(),
+    ];
+    if let Some((from, to)) = &a.symbols {
+        args.extend(["--symbols-from".into(), from.into(), "--symbols-to".into(), to.into()]);
+    }
+    Ok(WorkerCommand { program, args, env_remove })
 }
 
 // ----- dump (§8.3) ------------------------------------------------------------

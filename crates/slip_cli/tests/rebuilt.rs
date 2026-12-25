@@ -228,6 +228,7 @@ impl Tree {
             declared,
             declared_id,
             image: self.image(form),
+            symbols: false,
             limit: 64,
             locate: 16,
         }

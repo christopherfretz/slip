@@ -208,7 +208,7 @@ mod tests {
                             reach_net: false,
                             tokens: &[],
                             owned_lists: false,
-                            symbols: false,
+                            symbols: None,
                         };
                         (r, crate::digest(&input, &options))
                     })

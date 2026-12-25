@@ -113,7 +113,8 @@ fn replay(
     let job =
         Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
     let (_, _, params, _) =
-        worker::make_params(store, &job, 0, 0, (false, declared_world), None).map_err(input)?;
+        worker::make_params(store, &job, 0, 0, (false, declared_world, false), None)
+            .map_err(input)?;
     let declared = &params.declared;
     if declared.rules_id() != verdict.rules {
         return Err(input(format!(
@@ -272,7 +273,7 @@ fn walk(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
-        symbols: false,
+        symbols: None,
     };
     trace::fields(input, &options, key)
 }

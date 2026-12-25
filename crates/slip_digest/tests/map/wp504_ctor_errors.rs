@@ -57,7 +57,7 @@ fn inspect(src: &str, diagnosed: bool, expected: &[Entry]) {
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         // Use a real file on the front-end thread. The walk asks for its
         // subject path on the clean control. Even walking a diagnosed

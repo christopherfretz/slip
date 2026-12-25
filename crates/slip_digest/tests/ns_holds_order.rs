@@ -94,7 +94,7 @@ fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         slip_digest::digest(&input, &options)
     })
@@ -235,7 +235,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             };
             slip_digest::digest(&input, &options)
         })
@@ -327,7 +327,7 @@ fn wp223_existing_openings_key_agreement_and_inertness() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             },
         );
         let inert_out = slip_digest::digest(
@@ -344,7 +344,7 @@ fn wp223_existing_openings_key_agreement_and_inertness() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             },
         );
         assert_eq!(inert_out.digests, empty_out.digests);
@@ -440,7 +440,7 @@ fn wp223_m5_existing_opening_probe_abort_fail_closed() {
                             reach_net: false,
                             tokens: &[],
                             owned_lists: false,
-                            symbols: false,
+                            symbols: None,
                         },
                     );
                     let names: BTreeMap<Digest, String> = out.names.iter().cloned().collect();
@@ -526,7 +526,7 @@ fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
-                symbols: false,
+                symbols: None,
             },
         );
         // Both `namespace A = acme;` and `using namespace acme;` target `acme`
@@ -584,7 +584,7 @@ fn digest_target(target: &'static str, rules: &RuleTable, dep: &str, main: &str)
             reach_net: false,
             tokens: &[],
             owned_lists: false,
-            symbols: false,
+            symbols: None,
         };
         slip_digest::digest(&input, &options)
     })
