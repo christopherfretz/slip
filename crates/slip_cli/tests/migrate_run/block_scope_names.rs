@@ -987,7 +987,10 @@ fn moves(tag: &str, files: &[(&str, &str)], (moved, stayed): (u64, u64), frozen:
 fn a_directive_into_a_dependency_s_namespace_is_published() {
     for (tag, rest) in [
         ("opened-one", DIRECTIVE),
-        ("opened-both", "int g() { using namespace llvm; using namespace mason; return f() + d(); }"),
+        (
+            "opened-both",
+            "int g() { using namespace llvm; using namespace mason; return f() + d(); }",
+        ),
         (
             "opened-two-functions",
             "int k() { using namespace mason; return d(); }\n\

@@ -93,8 +93,10 @@ const OLD: [&str; 2] = ["old", "target"];
 const OPENS: &str = "namespace target { namespace NN { } }\n";
 const K: &str = "namespace old { namespace NN { inline int k() { return 7; } } }\n";
 
-/// `(name, names, files, units that move)`; no unit stays.
-fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
+/// `(name, names, files, units that move, the directive in the image)`.
+fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64, &'static str)> {
+    const NEW: &str = "using namespace ::acme::util;";
+    const TARGET: &str = "using namespace target::NN;";
     let body = |body: &str| footprint("", "", "", body);
     let main = "int main() { using namespace old::NN; return k(); }\n";
     let same = format!("#include \"dep.h\"\nnamespace target {{ struct Q {{ }}; }}\n{K}{main}");
@@ -109,6 +111,7 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
                  return weigh(Tag<Unit>{}) + pick(lib::Arg{}, 1); }",
             ),
             2,
+            NEW,
         ),
         // The program names the part in `acme` already.
         (
@@ -119,6 +122,7 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
                  return util::weigh(util::Tag<Unit>{}) + clamp(0) + pick(lib::Arg{}, 1); }",
             ),
             2,
+            "using namespace acme::util;",
         ),
         (
             "both-parts",
@@ -128,9 +132,23 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
                  return weigh(Tag<Unit>{}) + clamp(0) + pick(lib::Arg{}, 1); }",
             ),
             2,
+            NEW,
         ),
+        // Two instantiations, and only the pattern has the directive's unit.
         (
             "pattern",
+            LEGACY,
+            body(
+                "template <class T> int of(T) { using namespace util; \
+                 return weigh(Tag<Unit>{}) + pick(lib::Arg{}, 1) - (int)sizeof(T); }\n\
+                 int footprint() { return of(1) + of('a') - 2; }",
+            ),
+            3,
+            NEW,
+        ),
+        // The pattern moves as well, so its directive is right as it is.
+        (
+            "moved-pattern",
             LEGACY,
             body(
                 "template <class T> int of(T) { using namespace util; \
@@ -138,15 +156,17 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
                  int footprint() { return of(1) + of('a') + pick(lib::Arg{}, 1) - 1; }",
             ),
             3,
+            "using namespace util;",
         ),
-        ("one-file", OLD, opened(OPENS, &[("a.cpp", &same)]), 1),
+        ("one-file", OLD, opened(OPENS, &[("a.cpp", &same)]), 1, TARGET),
         (
             "two-files",
             OLD,
             opened(OPENS, &[("a.cpp", &apart), ("b.cpp", "namespace target { struct Q { }; }\n")]),
             1,
+            TARGET,
         ),
-        ("no-dependency", OLD, opened(OPENS, &[("a.cpp", &alone)]), 1),
+        ("no-dependency", OLD, opened(OPENS, &[("a.cpp", &alone)]), 1, TARGET),
     ]
 }
 
@@ -154,20 +174,16 @@ fn right() -> Vec<(&'static str, [&'static str; 2], Files, u64)> {
 /// that a function changes: only a user's `changed` line makes verify accept a
 /// function whose directive names another namespace (`spec/verify.md` §2.2).
 fn right_images_are_published(standard: &str) {
-    for (name, names, files, movers) in right() {
+    for (name, names, files, movers, new) in right() {
         for mode in ALL {
             let ran = migrate(standard, name, names, &files, mode);
             let at = format!("{name} {standard} {}", mode.0);
             assert_eq!(ran.stop(), "refusal_free", "{at}");
             assert_eq!(ran.movers().0, movers, "{at}: {:?}", ran.movers());
             assert!(ran.frozen().is_empty(), "{at}: {:?}", ran.frozen());
-            let (user, new) = if names == OLD {
-                ("a.cpp", "using namespace target::NN;")
-            } else {
-                ("r.cpp", "acme::util;")
-            };
-            let text = ran.image(user);
-            assert!(text.contains(new) && !text.contains("using namespace util;"), "{at}: {text}");
+            let text = ran.image(if names == OLD { "a.cpp" } else { "r.cpp" });
+            let old = "using namespace util;";
+            assert!(text.contains(new) && (new == old || !text.contains(old)), "{at}: {text}");
             let declared = fs::read(ran.root.join("declared.decl")).unwrap();
             let declared = Declared::from_bytes(&declared).unwrap();
             assert!(declared.changed().is_empty(), "{at}: {declared:?}");

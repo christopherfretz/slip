@@ -12,13 +12,17 @@
 //! mode publishes the image (`explicit_constraint` and `explicit_deduction` of
 //! `common/failed_lookup.rs`).
 //!
-//! No mode publishes the first two now, and not because of the overload: the
-//! block's directive is redirected to a namespace that a dependency opens too,
-//! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
-//! the compilers agree are lost with them. WP-613 is to bring them back. With
-//! the engine `f` then stays (WP-636), and nothing is left to publish. Verify
-//! still cannot decide the lambda in the array bound, but no edit reaches it
-//! (WP-623).
+//! In the first two the lambda has a directive and stands in an array bound, and
+//! the directive is redirected to a namespace that a dependency opens too.
+//!
+//! No mode publishes the first one, and not because of the overload: the
+//! instantiation of the generic lambda writes the directive's namespace in its
+//! place, with no alternate (`spec/digest-kinds.md` §11.12). So the twin on
+//! which the compilers agree is lost with it. With the engine `f` then stays
+//! (WP-636), and nothing is left to publish. Verify still cannot decide the
+//! lambda in the array bound, but no edit reaches it (WP-623).
+//!
+//! The ordinary mode publishes the second one since WP-785.
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
@@ -168,8 +172,72 @@ fn wp584_limit_two_compilers_that_disagree_on_a_constraint() {
 }
 
 #[test]
-fn wp584_limit_two_compilers_that_disagree_on_a_deduction() {
-    limit("decltype", DECLTYPE);
+fn wp584_known_wrong_two_compilers_that_disagree_on_a_deduction() {
+    let gcc = gcc("the two-compiler limit on a deduction");
+    for (i, (x, y, list)) in LISTS.iter().enumerate() {
+        let main = &DECLTYPE.replace("LIST", list);
+        let standards: &[&str] = if i == 0 { &["c++17", "c++20", "c++23"] } else { &["c++23"] };
+        for (name, by_gcc) in [("k", 50), ("other", 7)] {
+            let dep = format!(
+                "struct X {{ {x} }};\nstruct Y {{ {y} }};\n\
+                 namespace acme {{ constexpr int {name}(X, int) {{ return 9; }} }}\n"
+            );
+            for standard in standards {
+                let at = format!("wp584-compilers-decltype-{i}-{name}-{standard}");
+                undecided(&at, main, &dep, gcc.as_ref(), by_gcc, standard);
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG with `by_gcc` 50: the ordinary run publishes an image that gives
+/// 50 with GCC 14, and 7 with Clang. Verify has the same rows for the twin that
+/// is right with both, so no row tells them apart. The database names Clang
+/// here, and for that build the image is right.
+///
+/// The engine and the ladders refuse both, for verify cannot decide the lambda.
+/// These rows turn with WP-713, which asks the database's compiler: with Clang
+/// both images are then published, and with GCC only the right twin.
+fn undecided(
+    at: &str,
+    main: &str,
+    dep: &str,
+    gcc: Option<&oracle::Subject>,
+    by_gcc: i32,
+    standard: &str,
+) {
+    // The engine is first, so that its own row fails if it publishes.
+    for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+        let root = test_root(&format!("{at}{}", mode.concat()));
+        let at = format!("{at} {mode:?}");
+        let extra = [("dep/dep.h", dep)];
+        let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        let stop = get_str(&summary, "stop_reason").unwrap();
+        if mode == ["--judged-control"] {
+            assert_eq!((stop, &*patch, movers(&summary)), ("base_verified", "", Some(0)), "{at}");
+            let first = first_rejection(&summary);
+            let open = |row: &String| row.starts_with("m.cpp: finding: DerivedIndeterminate");
+            assert!(!first.is_empty() && first.iter().all(open), "{at}: {first:?}");
+        } else if !mode.is_empty() {
+            assert_eq!((stop, &*patch), ("reader_not_accepted", ""), "{at}");
+            let [reader] = rows(get_field(&summary, "not_accepted").unwrap(), "readers") else {
+                panic!("{at}: {summary:?}")
+            };
+            let reason = get_field(reader, "reason").unwrap();
+            assert_eq!(get_str(reason, "kind"), Some("derived_indeterminate"), "{at}");
+        } else {
+            assert_eq!((stop, movers(&summary)), ("refusal_free", Some(1)), "{at}");
+            for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), by_gcc)] {
+                let clang = oracle::oracle().link();
+                assert_eq!(code_at(standard, &root, clang, &text), Some(7), "{at}");
+                if let Some(gcc) = gcc {
+                    let gcc = with_linker(gcc);
+                    assert_eq!(code_at(standard, &root, gcc, &text), Some(by_gcc), "{at}");
+                }
+            }
+        }
+    }
 }
 
 /// The function stands in the moving namespace, so no directive is redirected.
