@@ -2261,6 +2261,11 @@ fn fold_from_summary(
             prov.entry((key, StayReason::S1gGenerated))
                 .or_insert(Prov { at: Some(at), ..Prov::arm("unwritable_opening") });
         }
+        table.name_locals(
+            local_entities
+                .iter()
+                .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.clone())),
+        );
     }
     // S6: pins from earlier rounds.
     let mut pins_sorted =

@@ -209,11 +209,12 @@ impl Ran {
         }
     }
 
-    /// The rows for which the judged engine publishes nothing: why, and the kind
-    /// of finding.
+    /// The rows for which the judged engine rejected its first image, so that a
+    /// unit stays (WP-636): why, and the kind of finding.
     fn engine_rows(&self) -> Vec<(&str, &str)> {
         let control = report(&self.summary).get("judged_control").unwrap();
-        let readers = rows(control.get("unpublished").unwrap(), "readers");
+        let first = &rows(control, "stays")[0];
+        let readers = rows(first.get("unpublished").unwrap(), "readers");
         let row = |r| {
             let kind = get_field(r, "evidence").and_then(|e| get_str(e, "kind"));
             (get_str(r, "reason").unwrap(), kind.unwrap_or_default())
@@ -594,7 +595,7 @@ fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison(
                 match mode {
                     "ladders" => assert_eq!(ran.rejecting(), [PICKED], "{tag}"),
                     "engine" => {
-                        assert_eq!(ran.stop(), "rejected", "{tag}");
+                        assert_eq!(ran.stop(), "base_verified", "{tag}");
                         assert!(
                             ran.engine_rows().contains(&("finding", "DerivedChanged")),
                             "{tag}"
@@ -812,9 +813,12 @@ fn closure_in_a_key(program: &closures::Program) -> bool {
         .contains(&program.tag.as_str())
 }
 
-/// The judged engine publishes no form of these programs, right or wrong. The
-/// tests above check that the programs return 7, but for the form that only
-/// the engine runs.
+/// The judged engine publishes no form of these programs, right or wrong. It
+/// refuses the image that has the edit: for a finding where a wrong image has a
+/// row that says so ([`has_a_row`]), else for undecided rows alone. Then all that
+/// `m.cpp` declares stays, and the run ends with the program as it was: no edit
+/// reaches the reader any more, which is `unchanged` (WP-623). Each program
+/// returns 7.
 fn rejected_by_the_engine(
     form: &str,
     names: [&str; 2],
@@ -827,11 +831,14 @@ fn rejected_by_the_engine(
         let tag = format!("{}-{form}", program.tag);
         for standard in ["c++20", "c++23"] {
             let ran = run_mode(standard, &tag, names, &files, None, ENGINE);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "rejected", "{tag} {standard}");
-            if form == "alone" {
-                assert_eq!(value(&ran.root, standard, &files, false), 7, "{tag} {standard}");
-            }
+            ran.assert_source_kept(standard, &files, &tag);
+            let first = ran.engine_rows();
+            assert!(!first.is_empty(), "{tag} {standard}");
+            let changes = matches!(form, "wrong" | "moved") && has_a_row(program);
+            let reason = if changes { "finding" } else { "unverified" };
+            assert!(first.iter().all(|row| row.0 == reason), "{tag} {standard}: {first:?}");
+            let control = report(&ran.summary).get("judged_control").unwrap();
+            assert_eq!(rows(control, "overruled").len(), 1, "{tag} {standard}");
         }
     }
 }

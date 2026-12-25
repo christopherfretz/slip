@@ -21,6 +21,7 @@ use slip_model::keys::RuleTable;
 
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
+use super::wp636_stays::{answered, first_search};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -249,6 +250,58 @@ int main() { return ns1::call() + ns2::call(); }
 ",
     },
 ];
+
+/// The programs with which the judged engine goes on after its first refusal
+/// until nothing is left that could move: it ends `base_verified` and publishes
+/// nothing. The rows of that refusal, why the units of `m.cpp` stay, and which.
+/// A name has the list of the program before it: `rnp` is [`ENGINE_REFUSED_CASES`].
+const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
+    ("rnp-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
+    ("rnp-default-argument", CHANGED, "finding: Changed", "legacy::def_val()"),
+    ("rnp-using-declaration", NO_NAMESPACE, NO_NAMESPACE_WHY, "legacy::g()"),
+    ("wrong-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
+    (
+        "wrong-dependent-call-in-template-arg-list",
+        &["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x4"],
+        "finding: Changed",
+        "legacy::A; legacy::f(legacy::A)",
+    ),
+    (
+        "wrong-using-declaration",
+        NO_NAMESPACE,
+        NO_NAMESPACE_WHY,
+        "legacy::A; legacy::g(legacy::A); legacy::g(long)",
+    ),
+    (
+        "shape-using-declaration-one-scope",
+        &["m.cpp: diagnostic: use of undeclared identifier 'legacy'"],
+        "diagnostic: use of undeclared identifier 'legacy'",
+        ALL_WITH_G_OF_A,
+    ),
+    ("shape-using-directive-one-scope", NO_NAMESPACE, NO_NAMESPACE_WHY, ALL_WITH_G_OF_A),
+    (
+        "shape-adjacent-directives-second-hidden",
+        NO_NAMESPACE,
+        NO_NAMESPACE_WHY,
+        "legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); legacy::b(); legacy::c(); \
+         legacy::f(legacy::A); legacy::f(long); legacy::g(long)",
+    ),
+];
+const CHANGED: &[&str] = &["m.cpp: finding: Changed"];
+const NO_NAMESPACE: &[&str] = &["m.cpp: diagnostic: expected namespace name"];
+const NO_NAMESPACE_WHY: &str = "diagnostic: expected namespace name";
+const ALL_WITH_G_OF_A: &str = "legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); \
+     legacy::b(); legacy::c(); legacy::f(legacy::A); legacy::f(long); legacy::g(legacy::A)";
+
+/// Whether `program` is one of [`ENGINE_GOES_ON`]. If so, its run is as there.
+fn engine_goes_on(program: &str, run: &Run) -> bool {
+    let found = ENGINE_GOES_ON.iter().find(|(name, ..)| *name == program);
+    if let Some((_, first, why, units)) = found {
+        let stays = format!("{why}: all of m.cpp: {units}");
+        answered(&run.root, &run.summary, first, "base_verified", &[&stays]);
+    }
+    found.is_some()
+}
 
 /// Right programs that the judged engine does not publish (pinned with exact
 /// stop reasons and refusal rows, engine first then site ladders).
@@ -497,7 +550,7 @@ namespace acme = trap;
 }
 int main() { return ns1::get() + ns2::get(); }
 ",
-        engine_stop: "rejected",
+        engine_stop: "base_verified",
         engine_publishes: false,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
@@ -662,7 +715,7 @@ namespace acme = trap;
 }
 int main() { return ns1::Box<acme::A>::val + ns2::Box<long>::val; }
 ",
-        engine_stop: "rejected",
+        engine_stop: "base_verified",
         engine_publishes: false,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
@@ -1152,7 +1205,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         post: 37,
         gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using trap::g>"),
-        engine_stop: "rejected",
+        engine_stop: "base_verified",
         engine_publishes: false,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
@@ -1167,7 +1220,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         post: 37,
         gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using_directive trap>"),
-        engine_stop: "rejected",
+        engine_stop: "base_verified",
         engine_publishes: false,
         ladders_stop: "base_verified",
         ladders_publishes: false,
@@ -1264,7 +1317,7 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         post: 37,
         gcc: GccSupport::Both,
         expected_finding: ("added", "<using_directive trap>"),
-        engine_stop: "rejected",
+        engine_stop: "base_verified",
         engine_publishes: false,
         ladders_stop: "base_verified",
         ladders_publishes: false,
@@ -1401,12 +1454,24 @@ fn migrate_at_forty(
     extra: &[(&str, &str)],
     options: &[&str],
 ) -> Run {
+    migrate_within(JUDGE_ROUNDS, standard, tag, main, extra, options)
+}
+
+/// [`migrate_at_forty`] with another number of `--judge-rounds`.
+fn migrate_within(
+    judge_rounds: &str,
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    options: &[&str],
+) -> Run {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let opts: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
     let flag = format!("-std={standard}");
-    let summary = run_configured(&root, JUDGE_ROUNDS, main, "", extra, &opts, |db| {
+    let summary = run_configured(&root, judge_rounds, main, "", extra, &opts, |db| {
         let raw = fs::read_to_string(db).unwrap();
         let with = format!("\"{flag}\"");
         fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
@@ -1836,16 +1901,19 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
             );
             // Engine row first.
             let eng_tag = format!("twice-rnp-{}-engine-{standard}", case.name);
-            let eng = migrate_at_forty(
-                standard,
-                &eng_tag,
-                case.main,
-                &[("twice.inc", case.header)],
-                ENGINE,
-            );
+            let extra = [("twice.inc", case.header)];
+            let mut eng = migrate_at_forty(standard, &eng_tag, case.main, &extra, ENGINE);
+            let (mut stop, mut forward) = ("rejected", "nothing_to_propose");
+            if engine_goes_on(&format!("rnp-{}", case.name), &eng) {
+                // The first refusal is the answer with the budget of its search.
+                let budget = first_search(&eng.summary).to_string();
+                let tag = format!("{eng_tag}-first");
+                eng = migrate_within(&budget, standard, &tag, case.main, &extra, ENGINE);
+                (stop, forward) = ("budget_exhausted", "budget");
+            }
             assert_eq!(eng.code, 7, "{eng_tag}");
             assert_gcc_exits(&format!("{eng_tag}-pre"), standard, &eng.root.join("src"), 7);
-            assert_eq!((eng.stop(), &*eng.patch), ("rejected", ""), "{eng_tag}: {:?}", eng.summary);
+            assert_eq!((eng.stop(), &*eng.patch), (stop, ""), "{eng_tag}: {:?}", eng.summary);
             let [unit] = rows(&eng.summary, "units") else {
                 panic!("{eng_tag}: {:?}", eng.summary);
             };
@@ -1862,12 +1930,8 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
                 .get("site_ladders")
                 .and_then(|v| v.get("judged_control"))
                 .expect("judged_control");
-            assert_eq!(get_str(jc, "stop"), Some("rejected"), "{eng_tag}: {jc:?}");
-            assert_eq!(
-                get_str(jc, "forward_stop"),
-                Some("nothing_to_propose"),
-                "{eng_tag}: {jc:?}"
-            );
+            assert_eq!(get_str(jc, "stop"), Some(stop), "{eng_tag}: {jc:?}");
+            assert_eq!(get_str(jc, "forward_stop"), Some(forward), "{eng_tag}: {jc:?}");
             let unverified = rows(jc, "unverified");
             assert_eq!(unverified.len(), 1, "{eng_tag}: {jc:?}");
             assert_eq!(
@@ -2102,6 +2166,10 @@ fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
                 );
                 assert_eq!(run.code, 7, "{tag}: pre-image exit");
                 assert_eq!(run.stop(), expected_stop, "{tag}: {:?}", run.summary);
+                if mode_name == "engine" {
+                    let goes_on = engine_goes_on(&format!("wrong-{}", case.name), &run);
+                    assert_eq!(goes_on, expected_stop == "base_verified", "{tag}");
+                }
                 assert_eq!(
                     !run.patch.is_empty(),
                     expected_publishes,
@@ -2385,6 +2453,10 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 );
                 assert_eq!(run.code, case.pre, "{mtag}");
                 assert_eq!(run.stop(), want_stop, "{mtag}: {:?}", run.summary);
+                if mode == "engine" {
+                    let goes_on = engine_goes_on(&format!("shape-{}", case.name), &run);
+                    assert_eq!(goes_on, want_stop == "base_verified", "{mtag}");
+                }
                 assert_eq!(!run.patch.is_empty(), want_pub, "{mtag}: patch={}", run.patch);
                 if !case.gcc.rejects_pre() {
                     assert_published_image_exits(&mtag, standard, &run, case.pre);
