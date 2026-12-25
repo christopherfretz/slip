@@ -50,8 +50,8 @@ impl Projection {
         m.frame.restore(self);
         // The last stay takes all that the rejected readers read. Otherwise a
         // type that a function which stays is found through comes first, then
-        // the units that are named, those around the names, what a name that no
-        // edit can write refers to, whole files.
+        // the units that are named, what a name that no edit can write refers
+        // to, the units around the names, whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
@@ -63,6 +63,11 @@ impl Projection {
             units.clone_from(&m.units);
         }
         if units.is_empty() {
+            let named = m.failures.iter().flat_map(|at| self.refusals.named(at));
+            let named = named.filter(|key| movers.contains(key));
+            units.extend(named.map(|key| (key, "refused_name")));
+        }
+        if units.is_empty() {
             units.clone_from(&m.around);
             // An error can cause others, so the first one is tried alone. If
             // its reader has errors after that, then they are all taken: each
@@ -70,11 +75,6 @@ impl Projection {
             let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
-        }
-        if units.is_empty() {
-            let named = m.failures.iter().flat_map(|at| self.refusals.named(at));
-            let named = named.filter(|key| movers.contains(key));
-            units.extend(named.map(|key| (key, "refused_name")));
         }
         if units.is_empty() {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
