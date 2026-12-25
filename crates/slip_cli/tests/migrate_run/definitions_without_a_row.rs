@@ -130,7 +130,7 @@ fn friends(goes: bool, two: bool) -> Vec<Program> {
                 two,
                 clang: if goes { [50, 7] } else { [7, 50] },
                 gcc: two.then_some([7, 7]),
-                names: &["hook(int)"],
+                names: &["_Z4hooki"],
             }
         })
         .collect()
@@ -266,7 +266,7 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_or
             clang: [7, 50],
             // GCC does not compile a section of a variable at block scope.
             gcc: (name != "section-variable").then_some([7, 7]),
-            names: &["acme::k"],
+            names: &["_ZN4acme1kE"],
         };
         is_published_by_the_ordinary_mode_alone(&p, &STANDARDS);
     }

@@ -64,7 +64,7 @@ fn through(tag: &str, standard: &str, options: &[&str], member: &str, form: [&st
     // GCC reads.
     let same = base == "Plain" || matches!(object, "this->" | "c.");
     if !same {
-        let calls = &["acme::B::m()", "acme::OB::m()", "first at `C<Hides>::g()`"];
+        let calls = &["1B1mEv", "2OB1mEv", "first at `_ZN1CI5HidesE1gEv`"];
         refused_after_a_compile(tag, &summary, &patch, options, calls);
         assert_eq!(values, [(); 2].map(|()| row(before)), "{tag}");
         return;

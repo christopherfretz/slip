@@ -2315,7 +2315,7 @@ fn moved_positions(standard: &str, family: &str, cases: &[Changed]) {
         assert_ne!(case.before, case.after, "{tag}");
         // Both are of the sources.
         assert_eq!(values, [(); 2].map(|()| (case.before.0, case.before.1.to_owned())), "{tag}");
-        let reader = if case.main.contains("int f(") { "`int f<int>(int)`" } else { "`main`" };
+        let reader = if case.main.contains("int f(") { "`_Z1fIiEiT_`" } else { "`main`" };
         refused(&tag, &run.summary, &run.patch, JUDGED, &[&format!("first at {reader}")]);
     }
 }

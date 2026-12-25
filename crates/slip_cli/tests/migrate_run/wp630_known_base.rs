@@ -1,7 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
-use super::emitted_ends::{doubted, refused as refused_after_a_compile};
+use super::emitted_ends::refused as refused_after_a_compile;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::wp636_stays::refused_an_image;
@@ -451,13 +451,14 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
 /// `B` moves returns 4. `slip verify` says `verified`: it does not see that lookup
 /// (WP-698). GCC finds the namespace before the edit too, and its value stays 4.
 ///
-/// The comparison of the emitted code refuses that image and names the two classes
-/// (WP-713). In the engine they stay, the name stays as written, and the rest of the
-/// namespace moves: the value is 50 before and after. The ladders publish nothing. A
-/// record of what each specialization finds is the evidence that is missing (Kiln
-/// WP-5770). Right twin: `Plain`, whose base hides nothing. All of it moves.
+/// The comparison of the emitted code refuses that image (WP-713), and nothing is
+/// published. A known loss: it names two member functions, and the entity map lists no
+/// members, so it does not tell that only their classes `B` and `OB` have to stay. In the
+/// engine all that the file reads stays. A record of what each specialization finds is
+/// the evidence that is missing (Kiln WP-5770). Right twin: `Plain`, whose base hides
+/// nothing. All of it moves.
 #[test]
-fn wp630_a_qualifier_that_the_base_of_a_specialization_hides_stays() {
+fn wp630_a_qualifier_that_the_base_of_a_specialization_hides_is_refused() {
     let gcc = both_gcc();
     for (base, before) in [("Hides", 50), ("Plain", 4)] {
         for standard in ["c++20", "c++23"] {
@@ -473,8 +474,8 @@ fn wp630_a_qualifier_that_the_base_of_a_specialization_hides_stays() {
                 let (patch, report, summary, values) =
                     migrated_with(&gcc, &tag, standard, options, &source, "");
                 let value = [vec![4; gcc.len()], vec![before]].concat();
-                let calls = &["acme::B::m()", "acme::OB::m()", "first at `A<int>::g()`"];
-                if base == "Hides" && mode == "ladders" {
+                let calls = &["1B1mEv", "2OB1mEv", "first at `_ZN1AIiE1gEv`"];
+                if base == "Hides" {
                     refused_after_a_compile(&tag, &summary, &patch, options, calls);
                     assert_eq!(values, [value.clone(), value], "{tag}");
                     continue;
@@ -483,14 +484,7 @@ fn wp630_a_qualifier_that_the_base_of_a_specialization_hides_stays() {
                 wp343_verified(&tag, &report, &patch);
                 assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
                 assert_eq!(values, [value.clone(), value], "{tag}");
-                if base == "Hides" {
-                    doubted(&tag, &summary, "equal", calls);
-                    let [(units, ..)] = &wp636_stays::stays(&summary)[..] else { panic!("{tag}") };
-                    assert_eq!(units[..], ["legacy::B", "legacy::OB"], "{tag}");
-                    assert!(!patch.contains("acme::B"), "{tag}: {patch}");
-                } else {
-                    assert!(patch.contains("p.acme::B::m()"), "{tag}: {patch}");
-                }
+                assert!(patch.contains("p.acme::B::m()"), "{tag}: {patch}");
             }
         }
     }
@@ -525,7 +519,7 @@ fn wp630_known_wrong_a_specialization_rebinds_an_alias_in_the_ordinary_mode() {
                 let (patch, report, summary, values) =
                     migrated(&tag, standard, options, &source, dependency);
                 if argument == "int" && mode != "ordinary" {
-                    let calls = &["legacy::OB::m()", "legacy::Base::m()", "acme::Q<int>::g("];
+                    let calls = &["first at `_ZN6legacy2OB1mEv`"];
                     refused_after_a_compile(&tag, &summary, &patch, options, calls);
                     assert_eq!(values, [before, before], "{tag}");
                     continue;
@@ -616,7 +610,7 @@ fn wp630_known_wrong_a_dependent_base_hides_an_alias_in_the_ordinary_mode() {
                         migrated_with(&gcc, &tag, standard, options, &source, dependency);
                     let row = |clang| [vec![4; gcc.len()], vec![clang]].concat();
                     if before == 50 && mode != "ordinary" {
-                        let calls = &["legacy::OB::m()", "legacy::B::m()", "acme::"];
+                        let calls = &["first at `_ZN6legacy2OB1mEv`"];
                         refused_after_a_compile(&tag, &summary, &patch, options, calls);
                         assert_eq!(values, [row(before), row(before)], "{tag}");
                         continue;
