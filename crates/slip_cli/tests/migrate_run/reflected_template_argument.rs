@@ -612,51 +612,65 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
 /// read-only file, the program without its `main`, and what the image returns
 /// with g++ 16.1, 7 or 50 for the program's 7. In the first four both images
 /// have a declaration in each of two namespaces, in the next two only the image
-/// after the move or only the program before it. In the last three one
-/// namespace declares the entity, and the image is right.
-const C_LINKAGE: [(&str, &str, &str, i32); 9] = [
+/// after the move or only the program before it. In the last four one namespace
+/// declares the entity, and an image would be right. The last one has the
+/// specialisation in the moved namespace: its key is undecided too, so no mode
+/// moves it.
+const C_LINKAGE: [(&str, &str, &str, Option<i32>); 10] = [
     (
         "function",
         "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
         SELECTS,
-        50,
+        Some(50),
     ),
-    ("variable", "extern \"C\" int cv;\nnamespace acme { extern \"C\" int cv; }\n", SELECTS, 50),
+    (
+        "variable",
+        "extern \"C\" int cv;\nnamespace acme { extern \"C\" int cv; }\n",
+        SELECTS,
+        Some(50),
+    ),
     (
         "unnamed",
         "extern \"C\" int cv();\nnamespace acme { namespace { extern \"C\" int cv(); } }\n",
         SELECTS,
-        50,
+        Some(50),
     ),
     (
         "compared",
         "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
         "namespace legacy { struct M {};\n\
          int h() { constexpr bool one = ^^cv == ^^::cv; return one ? 7 : 50; } }\n",
-        50,
+        Some(50),
     ),
     (
         "after",
         "namespace legacy { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        50,
+        Some(50),
     ),
     (
         "before",
         "namespace acme { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ::acme::ref; return one ? 50 : 7; } }\n",
-        50,
+        Some(50),
     ),
-    ("one-stays", "extern \"C\" int cv(const char *, ...);\n", SELECTS, 7),
-    ("one-variable-stays", "extern \"C\" int cv;\n", SELECTS, 7),
+    ("one-stays", "extern \"C\" int cv(const char *, ...);\n", SELECTS, Some(7)),
+    ("one-variable-stays", "extern \"C\" int cv;\n", SELECTS, Some(7)),
     (
         "one-moves",
         "",
+        "namespace legacy { extern \"C\" void cv();\n\
+         int h() { constexpr bool one = ^^cv == ^^cv; return one ? 7 : 50; } }\n",
+        Some(7),
+    ),
+    (
+        "one-specialised",
+        "",
         "namespace legacy { extern \"C\" void cv(); template <auto R> constexpr int Q = 50;\n\
          template <> constexpr int Q<^^cv> = 7; int h() { return Q<^^cv>; } }\n",
-        7,
+        None,
     ),
 ];
 const SELECTS: &str = "template <auto R> constexpr int Q = 50;\n\
@@ -665,19 +679,23 @@ const SELECTS: &str = "template <auto R> constexpr int Q = 50;\n\
 
 /// The front end has one reflection for all declarations of the entity, so none
 /// is decided, with one namespace or with two. The engine and the ladders
-/// publish nothing. The ordinary mode publishes the image and names the file as
-/// not verified, as for every reader that is only undecided.
+/// publish nothing. The ordinary mode publishes the image, if it has one, and
+/// names the file as not verified, as for every reader that is only undecided.
 #[test]
 fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
     for (name, dep, program, after) in C_LINKAGE {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         let tag = format!("c-linkage-{name}");
         for mode in [ENGINE, LADDERS] {
-            let ran = migrated_to(&tag, mode, dep, &main, after);
+            let ran = migrated_to(&tag, mode, dep, &main, after.unwrap_or(7));
             assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
         }
-        let ran = migrated_to(&tag, ORDINARY, dep, &main, after);
-        assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
+        let ran = migrated_to(&tag, ORDINARY, dep, &main, after.unwrap_or(7));
+        assert_eq!((&ran.stop[..], ran.image.is_some()), ("refusal_free", after.is_some()));
+        if after.is_none() {
+            assert!(ran.at.contains("moved 0/3"), "{}", ran.at);
+            continue;
+        }
         let [(cause, _)] = &ran.not_verified[..] else { panic!("{}", ran.at) };
         assert_eq!(cause, "unsupported kiln/reflected-c-linkage", "{}", ran.at);
     }
@@ -794,7 +812,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
         "using-in-the-new-namespace",
         "extern \"C\" void cv();\nnamespace acme { using ::cv; }\n",
         SELECTS,
-        ["refusal_free", "base_verified", "base_verified"],
+        ["base_verified", "base_verified", "verify_rejected"],
     ),
     (
         "using-of-a-second-declaration",
@@ -813,13 +831,13 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
     // `^^` may name what a using-declarator introduces only if that is
     // reflection-transparent ([expr.reflect]/5.1): its namespace has to contain
     // the declaration, with only inline or unnamed namespaces between
-    // ([namespace.udecl]/17). An unnamed one is right in every mode.
+    // ([namespace.udecl]/17). The front end follows that for an unnamed one.
     (
         "using-unnamed",
         "",
         "namespace legacy { namespace { extern \"C\" int cv(); constexpr auto ref = ^^cv; }\n\
          using legacy::cv; int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["refusal_free"; 3],
+        ["base_verified", "reader_not_accepted", "refusal_free"],
     ),
     (
         "using-unnamed-in-the-dependency",
@@ -827,7 +845,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
          using legacy::cv; }\n",
         "namespace legacy { struct M {};\n\
          int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["refusal_free"; 3],
+        ["base_verified", "reader_not_accepted", "refusal_free"],
     ),
     // A loss: an inline one is as good, and the front end rejects it, with C
     // language linkage or without. The run ends.

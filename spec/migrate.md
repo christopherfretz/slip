@@ -3075,7 +3075,9 @@ publishes the rest, if anything is left.
   one for each namespace. The engine and the ladders publish no image that moves
   the declaration that has it. So a declaration that reflects a system function
   does not move with them. The ordinary mode publishes the image, also when it
-  is wrong, and names the file as not verified;
+  is wrong, and names the file as not verified. A specialisation in the moved
+  namespace that has such a reflection as an argument has an undecided key, and
+  no mode moves it;
 - a reflection of a name that a using-declaration introduces is rejected by the
   front end, and the run ends. That is right where the using-declarator is not
   reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
