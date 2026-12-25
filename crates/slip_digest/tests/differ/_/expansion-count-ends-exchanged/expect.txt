@@ -1,4 +1,3 @@
 changed f()
-changed R
 changed R::begin() const
 changed R::end() const
