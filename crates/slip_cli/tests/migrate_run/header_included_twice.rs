@@ -250,12 +250,6 @@ const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
         NO_NAMESPACE_WHY,
         "legacy::A; legacy::g(legacy::A); legacy::g(long)",
     ),
-    (
-        "shape-using-declaration-one-scope",
-        &["m.cpp: diagnostic: use of undeclared identifier 'legacy'"],
-        "diagnostic: use of undeclared identifier 'legacy'",
-        ALL_WITH_G_OF_A,
-    ),
     ("shape-using-directive-one-scope", NO_NAMESPACE, NO_NAMESPACE_WHY, ALL_WITH_G_OF_A),
     (
         "shape-adjacent-directives-second-hidden",
@@ -273,6 +267,13 @@ const ALL_WITH_G_OF_A: &str = "legacy::A; legacy::Base; legacy::Base<legacy::A>;
 
 /// Whether `program` is one of [`ENGINE_GOES_ON`]. If so, its run is as there.
 fn engine_goes_on(program: &str, run: &Run) -> bool {
+    // The function that the refused using-declaration names stays, and the rest
+    // is published (WP-787).
+    if program == "shape-using-declaration-one-scope" {
+        let first = ["m.cpp: diagnostic: use of undeclared identifier 'legacy'"];
+        let stays = ["refused_name: legacy::g(legacy::A)"];
+        answered(&run.root, &run.summary, &first, "refusal_free", &stays);
+    }
     let found = ENGINE_GOES_ON.iter().find(|(name, ..)| *name == program);
     if let Some((_, first, why, units)) = found {
         let stays = format!("{why}: all of m.cpp: {units}");
@@ -1209,8 +1210,8 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         post: 37,
         gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using trap::g>"),
-        engine_stop: "base_verified",
-        engine_publishes: false,
+        engine_stop: "refusal_free",
+        engine_publishes: true,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
     },

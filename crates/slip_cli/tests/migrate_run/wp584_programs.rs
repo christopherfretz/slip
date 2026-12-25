@@ -768,7 +768,7 @@ int g() { return legacy::S{}.n; }")],
         then: Then {
             stop: "base_verified",
             stays: &[
-                "diagnostic: legacy::go()",
+                "refused_name: legacy::go()",
                 "unverified: Indeterminate: all of m.cpp: legacy::(anonymous namespace)::S",
             ],
             value: 0,
@@ -1542,8 +1542,7 @@ int main() { return S::f(); }";
         "m.cpp: diagnostic: use of undeclared identifier 'S'",
         "m.cpp: diagnostic: use of undeclared identifier 'sys'",
     ];
-    let stays = "diagnostic: use of undeclared identifier 'sys': \
-                 all that m.cpp reads: llvm::sys::fs::f()";
+    let stays = "refused_name: llvm::sys::fs::f()";
     answered(&run.root, &run.summary, &first, "rejected", &[stays]);
     let c = report(&run.summary).get("judged_control").unwrap();
     assert_eq!(rejection(c.get("unpublished").unwrap()), first);

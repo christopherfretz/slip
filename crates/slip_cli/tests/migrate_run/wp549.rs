@@ -2,7 +2,7 @@
 //! calling both. Replay the published image in a fresh verify store.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, same_value};
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
 
@@ -18,8 +18,22 @@ void check(const char*, int);
 const FIRST: &str = "void first(){ CALL(1); }\n";
 const SECOND: &str = "void second(){ CALL(1L); }\n";
 /// What stays when the judged control has rejected an image for `both.cpp`.
-const STAYS: &str = "finding: Changed: all that both.cpp reads: \
-legacy::choose(int); legacy::choose(long); legacy::other()";
+const STAYS: &str = "refused_name: legacy::choose(int); refused_name: legacy::choose(long)";
+
+/// The control goes on with `STAYS` and publishes `other` alone. The three
+/// readers, called one after the other, sum up to `value` before and after.
+fn published_without_the_overloads(root: &Path, summary: &Value, standard: &str, value: i32) {
+    let files: Vec<_> = rows(summary, "changed_files")
+        .iter()
+        .map(|file| file.as_str().unwrap().rsplit_once('/').unwrap().1)
+        .collect();
+    assert_eq!(files, ["def.h"], "{standard}");
+    let caller = "int sum;\nvoid check(const char *, int v) { sum += v; }\n\
+                  void first();\nvoid second();\nvoid both();\n\
+                  int main() { first(); second(); both(); return sum; }\n";
+    fs::write(root.join("src/caller.cpp"), caller).unwrap();
+    same_value(standard, root, summary, value);
+}
 
 fn run(root: &Path, header: &str, readers: [&str; 3]) -> Value {
     let summary = migrate(root, header, readers, "--site-ladders", "c++20");
@@ -175,9 +189,10 @@ fn wp549_three_readers_agree_on_the_first_judgment_and_on_replay() {
     accepted(&root, &result, [1, 1, 2], "::acme::choose");
 }
 
-/// A lost move. `acme::choose` is wrong for one reader, and the original
-/// spelling would need a declaration that no run adds here. Nothing is
-/// published, by the ladder loop or by the control.
+/// `acme::choose` is wrong for one reader, and the original spelling would need
+/// a declaration that no run adds here. The ladder loop publishes nothing. The
+/// control rejects that image too. Then both overloads stay (WP-787), and
+/// `other` moves.
 #[test]
 fn wp549_one_reader_rebinding_a_nested_call_refutes_the_body_write() {
     // Only this reader sees a better match at the destination. Its other
@@ -189,13 +204,15 @@ void both(){ CALL(1L); NEST(short(1)); }
         for loop_ in ["--site-ladders", "--judged-control"] {
             let root = test_root("wp549-rebound");
             let summary = migrate(&root, OVERLOADS, [FIRST, SECOND, both], loop_, standard);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{standard}");
             if loop_ == "--judged-control" {
                 let first = ["both.cpp: finding: Changed"];
-                answered(&root, &summary, &first, "base_verified", &[STAYS]);
+                answered(&root, &summary, &first, "refusal_free", &[STAYS]);
+                published_without_the_overloads(&root, &summary, standard, 14);
+            } else {
+                assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{standard}");
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                assert!(patch.is_empty(), "{patch}");
             }
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert!(patch.is_empty(), "{patch}");
             assert_eq!(get_u64(&summary, "alias_count"), Some(0));
             only_the_last_reader_is_refuted(&root, &summary);
         }
@@ -254,7 +271,8 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
                 let readers = [FIRST, SECOND, both];
                 let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
                 if loop_ == "--judged-control" {
-                    answered(&root, &summary, &[first], "base_verified", &[STAYS]);
+                    answered(&root, &summary, &[first], "refusal_free", &[STAYS]);
+                    published_without_the_overloads(&root, &summary, standard, 10);
                 }
                 selected_by_the_last_reader(&root, &summary)
             });

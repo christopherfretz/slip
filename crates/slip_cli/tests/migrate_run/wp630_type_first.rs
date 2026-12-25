@@ -1,7 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a member access whose qualifier starts with, or ends
 //! in, an alias of a class or a class template. Every end is that of Kiln `93c1f65b6`.
 use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected, rejected, run};
-use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp630_known_base::{both_gcc, migrated_with, only_this_stays};
 use super::*;
 
 const DECLARED: &str = "namespace legacy {\nstruct Base { int m() { return 4; } };\n\
@@ -119,7 +119,8 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 
 /// Limits, one program for each reason, and each of the four forms with `legacy::`. The
 /// name depends on the template's argument, no spelling is proposed for it, and the
-/// judged image without one does not build. Nothing is published.
+/// judged image without one does not build. What the name finds stays, if it could move
+/// (WP-787), and the rest is published. If it stays already, nothing is published.
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
     let undeclared = "use of undeclared identifier 'legacy'";
@@ -162,7 +163,14 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
         let source = format!("{include}{declared}{class}");
         let tag = format!("limit-{tag}");
         let (patch, _, summary) = run(&tag, "c++23", ENGINE, &source, dependency);
-        assert_eq!(rejected(&tag, &summary, &patch), [("diagnostic", message)], "{tag}");
+        if space.is_empty() {
+            assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
+            let unit = format!("legacy::{}", &name[..2]);
+            only_this_stays(&tag, &summary, &unit);
+            assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
+        } else {
+            assert_eq!(rejected(&tag, &summary, &patch), [("diagnostic", message)], "{tag}");
+        }
     }
 }
 

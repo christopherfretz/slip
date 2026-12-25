@@ -164,7 +164,8 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
-/// The ladder loop pins here. The control has no step left and stops.
+/// The ladder loop pins here. The control has no step left and stops. With
+/// judgments left `f` stays, and the rest is published.
 #[test]
 fn wp584_no_rung_left_is_a_stop_and_not_a_pin() {
     let source = "namespace legacy { int f() { return 0; } }
@@ -178,12 +179,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["diagnostic: use of undeclared identifier 'legacy': \
-                      all of m.cpp: legacy::S; legacy::f(); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refused_name: legacy::f()"], value: 0 },
         parts,
         run,
     );
