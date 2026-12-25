@@ -29,6 +29,7 @@ use slip_verify::run::{Header, MapShard, Report};
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
+use crate::migrate_run::command_files::CommandFiles;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 
@@ -154,9 +155,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
-    let migration = a.harness_selection.is_some()
-        && image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
-    let of_migration = migration.then(Migration::default);
+    // The image of a migration, some of whose places are asked of named
+    // readers only (`spec/verify.md` §10.2).
+    let named_readers = image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
+    let migration = named_readers && a.harness_selection.is_some();
+    let command_files = CommandFiles::default();
+    let of_migration = named_readers.then_some(Migration {
+        command_files: &command_files,
+        accept: false,
+        verdicts: migration,
+    });
     let (summary, report) = verify_pass(
         a,
         &store,
@@ -243,13 +251,14 @@ fn observation_args(
 
 /// How a verify pass over the image of a migration treats a reader that no
 /// edit reaches (`spec/verify.md` §5.5).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct Migration<'a> {
-    /// The response files of the readers. `None`: nothing in this pass asks
-    /// which readers no edit reaches.
-    pub command_files: Option<&'a crate::migrate_run::command_files::CommandFiles>,
+    /// The response files of the readers.
+    pub command_files: &'a CommandFiles,
     /// Such a reader is `unchanged`, whatever its comparison says (Rule U).
     pub accept: bool,
+    /// The caller asks for the verdict of each reader (§10.5).
+    pub verdicts: bool,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -270,6 +279,7 @@ pub(crate) fn verify_pass(
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
+    let verdicts = migration.is_some_and(|m| m.verdicts);
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
@@ -292,8 +302,7 @@ pub(crate) fn verify_pass(
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
-    let diagnostics =
-        diagnostic_dir(store, &mut worker.args, migration.is_some() || evidence.is_some());
+    let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         ..JobExtra::default()
@@ -332,12 +341,12 @@ pub(crate) fn verify_pass(
     );
     if evidence.is_some() {
         report.enable_ladder_findings();
-    } else if migration.is_some() {
+    } else if verdicts {
         report.enable_migration_verdicts();
     }
     let mut files = crate::transform::check::Identities::default();
-    let reach = migration.and_then(|m| Some((m, m.command_files?, image.overlay_of()?.1)));
-    if let Some((migration, _, overlay)) = reach {
+    let reach = migration.and_then(|m| Some((m, image.overlay_of()?.1)));
+    if let Some((migration, overlay)) = reach {
         report.migration_edits(migration.accept);
         report.identities(files.of_each(overlay.files.iter().map(|f| &f.path)).collect());
     }
@@ -366,10 +375,10 @@ pub(crate) fn verify_pass(
         };
         let position = positions[&o.id];
         let pre = pre.as_deref().filter(|_| reach.is_some());
-        if let (Some((_, command_files, _)), Some(pre)) = (reach, pre) {
+        if let (Some((migration, _)), Some(pre)) = (reach, pre) {
             let inputs = pre.inputs.iter().flatten().map(|i| &i.path);
             report.more_identities(files.of_each(inputs));
-            if let Some(named) = command_files.of(plan, &o.id) {
+            if let Some(named) = migration.command_files.of(plan, &o.id) {
                 report.more_identities(files.of_each(named.iter().flatten()));
                 report.command_files(o.id, named.clone());
             }
@@ -387,7 +396,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, ownership_limit(a, migration.is_some()), &|pos| {
+        .finish(&mut report, ownership_limit(a, verdicts), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;

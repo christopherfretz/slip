@@ -36,10 +36,14 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::collections::HashSet;
+
 use slip_digest::query::Keys;
-use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+use slip_digest::spelling::{
+    Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
+};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
@@ -69,7 +73,7 @@ use slip_model::migrate::MigrateRule;
 
 use crate::relocate::NsCache;
 
-use super::rows::Site;
+use super::rows::{Site, found_decls};
 use super::world::{Side, World};
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
@@ -294,13 +298,24 @@ fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), W
     Err(R::QualifierTooDeep.into())
 }
 
+/// Which declarations move, for the definition set of a dependent name when not
+/// the whole namespace is renamed.
+#[derive(Clone, Copy)]
+pub(super) enum Movement<'a> {
+    /// The set is not asked for.
+    Unasked,
+    /// The declarations of this reader give no selective move.
+    Unplanned,
+    Selected(&'a DeclIdentityMove<'a>),
+}
+
 /// The inputs of one spelling.
 pub(super) struct Ask<'a> {
     pub(super) unit: &'a Unit<'a>,
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
-    pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
+    pub(super) partial_move: Movement<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     /// The plan's projection with its certified directive retargets, which
@@ -534,13 +549,11 @@ pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expecte
 /// the same key under every selection, and keeps it.
 fn stands_in_destination(ask: &Ask<'_>) -> bool {
     let ast = ask.unit.ast();
-    let Ok(DefinitionCandidates::Closed(set)) =
-        definition_candidates(ast, ask.unit.sm(), ask.terminal, None)
-    else {
-        return false;
-    };
+    let Some(set) = closed_set(ask.unit, ask.terminal) else { return false };
     let mut namespaces = NsCache::new(ask.rule);
-    if set.iter().any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
+    if set
+        .iter()
+        .any(|&(d, found)| namespaces.under_from(ast, d) || namespaces.under_from(ast, found))
     {
         return false;
     }
@@ -548,6 +561,79 @@ fn stands_in_destination(ask: &Ask<'_>) -> bool {
         let rename = NamespaceRename { from: &from, to: &to };
         definition_set_key(ask.unit, ask.terminal, rename).is_none()
     })
+}
+
+/// The candidates of the call's closed set, each with the declaration found.
+fn closed_set(unit: &Unit<'_>, id: WrittenRefId) -> Option<Vec<(DeclId, DeclId)>> {
+    match definition_candidates(unit.ast(), unit.sm(), id, None) {
+        Ok(DefinitionCandidates::Closed(set)) => {
+            Some(set.into_iter().map(|c| (c.decl, c.found)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Whether a using-declaration that moves can answer in place of what the call
+/// found. In `acme::f(v)` that `namespace acme { using namespace third; }`
+/// answers, a moved `using third::f;` stands in `acme` and is found first. The
+/// function is the same and the way to it is not, which neither the rename of
+/// the whole namespace nor that of nothing shows. A member of the namespace
+/// that the call names is found first in any case. In a namespace of the old
+/// root such a declaration would have answered before the move too.
+fn moved_name_can_answer(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    named: &HashSet<DeclId>,
+) -> bool {
+    if named.is_empty() {
+        return false;
+    }
+    let ast = unit.ast();
+    let mut namespaces = NsCache::new(rule);
+    let refs = &ast.written_refs;
+    let qualifier = match refs.get(id).qualifier.link() {
+        QualLink::Entry(q) => found_decls(refs, q, refs.get(q)),
+        QualLink::None | QualLink::Global | QualLink::Specifier => None,
+    };
+    let qualifier = qualifier.and_then(|found| found.first().copied());
+    if qualifier.is_some_and(|q| namespaces.under_from(ast, q)) {
+        return false;
+    }
+    closed_set(unit, id).is_some_and(|set| {
+        set.iter().any(|&(d, found)| {
+            named.contains(&ast.entity_key(d))
+                && !qualifier.is_some_and(|q| is_member_of(ast, found, q))
+        })
+    })
+}
+
+/// The key that a reader without a movement states for the call at `id`.
+/// `named` is [`named_by_old_root`](super::world::named_by_old_root).
+pub(super) fn unplanned_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    rename: NamespaceRename<'_>,
+    named: &HashSet<DeclId>,
+) -> Option<Digest> {
+    let key = unmoved_definition_set_key(unit, id, rename)?;
+    (!moved_name_can_answer(unit, id, rule, named)).then_some(key)
+}
+
+/// Whether `d` is a member of `namespace` or of an inline namespace in it.
+fn is_member_of(ast: &Ast, d: DeclId, namespace: DeclId) -> bool {
+    let mut parent = ast.semantic_parent(d);
+    while let Some(p) = parent {
+        if ast.primary_context(p) == ast.primary_context(namespace) {
+            return true;
+        }
+        if !ast.decls.namespace(ast.first(p)).is_some_and(NamespaceData::is_inline) {
+            return false;
+        }
+        parent = ast.semantic_parent(p);
+    }
+    false
 }
 
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
@@ -742,11 +828,21 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
+    let (from, to) = namespace_paths(ask.rule)?;
+    let rename = NamespaceRename { from: &from, to: &to };
     let key = if ask.world.whole_namespace_renamed() {
-        let (from, to) = namespace_paths(ask.rule)?;
-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+        definition_set_key(ask.unit, ask.terminal, rename)?
     } else {
-        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+        match ask.partial_move {
+            Movement::Unasked => return None,
+            // The reader still knows the set when no candidate depends on
+            // what moves.
+            Movement::Unplanned => {
+                let named = ask.world.named_by_old_root(ask.rule);
+                unplanned_key(ask.unit, ask.terminal, ask.rule, rename, named)?
+            }
+            Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
+        }
     };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
@@ -2344,7 +2440,7 @@ mod judge_tests {
                     rule: &rule,
                     sites: &sites,
                     world: &world,
-                    partial_move: None,
+                    partial_move: Movement::Unasked,
                     requal: Some(&session),
                     retained: None,
                     keep_verdict: None,
@@ -3008,7 +3104,7 @@ mod wp404_tests {
             rule,
             sites: &sites,
             world: &world,
-            partial_move: None,
+            partial_move: Movement::Unasked,
             requal: Some(&session),
             retained: None,
             keep_verdict: None,
@@ -3456,7 +3552,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,
@@ -3642,7 +3738,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,

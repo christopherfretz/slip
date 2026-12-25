@@ -3389,7 +3389,11 @@ fn holding_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
 
 /// [`Classifier::found`] over Kiln's table alone, so the order of its sources
 /// can be pinned on hand-built rows (`spec/migrate.md` §11.3).
-fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec<DeclId>> {
+pub(super) fn found_decls(
+    wr: &WrittenRefs,
+    id: WrittenRefId,
+    r: &WrittenRef,
+) -> Option<Vec<DeclId>> {
     match wr.route_state(id) {
         RouteState::Complete => {
             let routes = wr.routes(id);
