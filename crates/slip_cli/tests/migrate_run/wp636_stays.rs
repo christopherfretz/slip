@@ -35,6 +35,8 @@ pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
 
 /// How a run ends after its first image was rejected, in a pin.
 pub(super) struct Then<'a> {
+    /// The stop reason. For a run that publishes, `refusal_free, 2 moved` also
+    /// says how many units move.
     pub(super) stop: &'a str,
     /// The cause of each stay, the file it speaks of, and what stays.
     pub(super) stays: &'a [&'a str],
@@ -126,8 +128,14 @@ pub(super) fn refused_an_image(tag: &str, summary: &Value) {
 /// `stop` and `stays` are as in [`Then`].
 pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str, stays: &[&str]) {
     let kept = causes(root, summary);
+    let (stop, moved) = stop.split_once(", ").map_or((stop, None), |(s, m)| (s, Some(m)));
     assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
     assert_eq!(kept, stays);
+    if let Some(moved) = moved {
+        let census = get_field(summary, "stayer_census").unwrap();
+        let movers = get_u64(census, "movers").unwrap();
+        assert_eq!(format!("{movers} moved"), moved, "{census:?}");
+    }
     assert_eq!(first_rejection(summary), first, "{kept:?}");
     ended(root, summary);
 }
@@ -212,6 +220,23 @@ pub(super) fn parts(run: &Run) -> (&Path, &Value) {
 /// published: with Clang, GCC 14, and GCC 13 where it is installed.
 pub(super) fn same_value(standard: &str, root: &Path, summary: &Value, value: i32) {
     values(standard, root, summary, [value; 2]);
+}
+
+/// The `outcome_verdict` of `slip verify` on the published image, under the
+/// plan of the run and its declaration, `<root>/declared.decl`.
+pub(super) fn outcome_of_verify(root: &Path, summary: &Value) -> String {
+    let path = |name: &str| root.join(name).into_os_string().into_string().unwrap();
+    let (store, declared) = (path("store"), path("declared.decl"));
+    let plan = get_str(summary, "plan").unwrap();
+    let parse = ["parse", "-j", "1", "--plan", plan, "--store", &store];
+    let (code, out, err) = run_slip_env(&os(&parse), None);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let mut verify = os(&["verify", "--round", "1", "-j", "1", "--plan", plan]);
+    let overlay = get_str(summary, "overlay").unwrap();
+    verify.extend(os(&["--overlay", overlay, "--store", &store, "--declared", &declared]));
+    let (_, out, err) = run_slip_env(&verify, None);
+    let verdict = out.lines().find_map(|line| line.strip_prefix("outcome_verdict "));
+    verdict.unwrap_or_else(|| panic!("{out}\n{err}")).to_owned()
 }
 
 /// Errors of GCC 13 and 14 for sources that Clang builds: a lambda as the
@@ -333,6 +358,35 @@ fn is_refused(run: &Run, tag: &str, kept: &[&[&str]], reason: &str, file: &[&str
     assert!(matches!(run.stop(), "base_verified" | "refusal_free"), "{tag}: {:?}", run.summary);
 }
 
+/// With the units `kept` staying, the image was still wrong: a reader refused
+/// it for a `reason`. Then `last` stays, the least that WP-702 finds for it, and
+/// `movers` move. Without that the rest of the file would stay.
+fn one_more_stays(
+    run: &Run,
+    tag: &str,
+    kept: &[&[&str]],
+    reason: &str,
+    (last, movers): (&str, usize),
+) {
+    let all = stays(&run.summary);
+    let Some(((units, "lookup_apart", _), first)) = all.split_last() else {
+        panic!("{tag}: {all:?}")
+    };
+    assert_eq!(first.iter().map(|s| &s.0[..]).collect::<Vec<_>>(), kept, "{tag}");
+    assert_eq!(*units, [last], "{tag}");
+    assert_eq!(run.side("movers").len(), movers, "{tag}");
+    // The rejection of the image in which only `kept` stays.
+    let last = rows(control(&run.summary), "stays").last().unwrap();
+    let [reader] = rows(last.get("unpublished").unwrap(), "readers") else {
+        panic!("{tag}: {last:?}")
+    };
+    assert!(get_str(reader, "main").unwrap().ends_with("/m.cpp"), "{tag}: {reader:?}");
+    let mut reasons = rows(reader, "rows").iter().map(|r| get_str(r, "reason").unwrap());
+    assert!(reasons.any(|r| r == reason), "{tag}: {reader:?}");
+    let stop = if movers == 0 { "base_verified" } else { "refusal_free" };
+    assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+}
+
 /// A read-only header whose macro names `B`, and a `B` of the destination.
 fn header(more: &str, macro_text: &str, size: u32) -> String {
     format!(
@@ -378,8 +432,9 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none: that image is refused, and then the whole file stays. The
-/// program returns 5, and the wrong image of the first two returns 9.
+/// function or none: that image is refused. In the first two the function that
+/// moved stays then, and in the third nothing smaller than the whole file is
+/// found. The program returns 5, and the wrong image of the first two 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
@@ -418,7 +473,11 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            let kept: &[&[&str]] = &[&["legacy::f()"]];
+            match file {
+                [one] => one_more_stays(&run, name, kept, reason, (one, 0)),
+                _ => is_refused(&run, name, kept, reason, file),
+            }
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
@@ -707,10 +766,10 @@ int main() { return legacy::g(); }\n";
                 gcc_agrees(standard, &wrong);
                 continue;
             }
-            let file = ["legacy::pick(int)", "legacy::unrelated()"];
+            // Without WP-702 `unrelated` stayed too, with the whole file.
             let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
             let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
-            is_refused(&wrong, name, &steps, "finding", &file);
+            one_more_stays(&wrong, name, &steps, "finding", ("legacy::pick(int)", 1));
         }
     }
 }
@@ -748,7 +807,9 @@ int g() { return legacy::f(); }
         assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
         let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
         assert_eq!(wrong.code, 7);
-        is_refused(&wrong, "two", &[&[f], &[go]], "finding", &["legacy::pick(int)"]);
+        // The two `f` share a key without their files. A separate `slip verify`
+        // counts that of `b.cpp` as stale, and the run does not (WP-571).
+        one_more_stays(&wrong, "two", &[&[f], &[go]], "finding", ("legacy::pick(int)", 1));
     }
 }
 

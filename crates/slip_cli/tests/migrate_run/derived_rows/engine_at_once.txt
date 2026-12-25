@@ -1,7 +1,7 @@
 # The first run of the judged engine for each database of derived_rows.rs, with
 # all of its programs: the database, how many readers the first judgment refuses,
 # and the files that are published in the end, by name.
-added 7 argument_variable_same_23.cpp constructor_array_same_23.cpp constructor_inline_same_23.cpp constructor_static_same_23.cpp constructor_thread_local_same_23.cpp constructor_variable_same_23.cpp member_variable_same_23.cpp
+added 7 argument_variable_23.cpp argument_variable_same_23.cpp constructor_array_same_23.cpp constructor_inline_same_23.cpp constructor_static_same_23.cpp constructor_thread_local_same_23.cpp constructor_variable_same_23.cpp member_variable_23.cpp member_variable_same_23.cpp
 argument 2 decl_same_23_m.cpp member_same_23_m.cpp
 bounds 26 alias_directive_before_same_23_m.cpp argument_directive_before_same_23_m.cpp initialised_directive_before_same_23_m.cpp nested_directive_before_same_23_m.cpp nested_using_before_same_23_m.cpp return_directive_before_same_23_m.cpp
 c-linkage 6
@@ -19,10 +19,10 @@ failed-templates 96
 failed-unnamed 10
 found-sets 8 control_found.cpp
 holder 4 control_holder.cpp plain_23.cpp
-indeterminate 19 control_indeterminate.cpp
+indeterminate 19 control_indeterminate.cpp fdef.cpp pre_dtor.cpp pre_dtor_delete.cpp pre_dtor_holder.cpp pre_dtor_static.cpp
 lambdas 6 control_lambda.cpp
-library 6
-local-bodies 22 control_local_bodies.cpp
+library 6 class_moves.cpp eq_base.cpp hash_template.cpp lt_conv.cpp std_swap.cpp
+local-bodies 22 control_local_bodies.cpp type_alias_23.cpp type_alias_local_23.cpp type_field_23.cpp type_nttp_call_23.cpp type_nttp_class_23.cpp type_ret_23.cpp type_static_field_23.cpp type_targ_alias_23.cpp type_targ_class_23.cpp type_targ_type_23.cpp type_var_23.cpp type_var_local_23.cpp
 local-right 0 control_right_bodies.cpp type_alias_23.cpp type_alias_local_23.cpp type_field_23.cpp type_nttp_call_23.cpp type_nttp_class_23.cpp type_ret_23.cpp type_static_field_23.cpp type_targ_alias_23.cpp type_targ_class_23.cpp type_targ_type_23.cpp type_var_23.cpp type_var_local_23.cpp
 local-templates 9 gain_adl_local_dependent_same_23.cpp gain_adl_local_plain_same_23.cpp pure_expl_lambda_dependent_same_23.cpp pure_expl_lambda_plain_same_23.cpp pure_expl_local_dependent_same_23.cpp pure_expl_local_plain_same_23.cpp
 lookup 5 w_independent_a.cpp
@@ -32,9 +32,9 @@ lost-lookup 40 constraint_klass_23_m.cpp control_lost_lookup_records.cpp
 lost-recorded 44 control_call_23_m.cpp control_member_23_m.cpp control_operand_23_m.cpp control_tdefault_23_m.cpp
 lost-string 3 control_lost_string_constant.cpp
 not-recorded 14
-one-image 58 control_one_image.cpp
+one-image 58 control_one_image.cpp key_other_tmpl_k.cpp
 order 2
-other-callee 20 control_other_callee.cpp
+other-callee 20 control_other_callee.cpp lambda_never_run_23.cpp
 outside 16 control_outside_same_name.cpp
 places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_23_m.cpp same_default_member_23_m.cpp same_generic_lambda_23_m.cpp same_member_init_23_m.cpp same_var_tmpl_23_m.cpp
 recorded 34 control_recorded.cpp

@@ -81,7 +81,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x;
 int g() { return x(0); }
 int main() { return g(); }
-//== type_var_23 c++23 7 - derived_changed x::local(0)
+//== type_var_23 c++23 7 -/-/-+7 derived_changed x::local(0)
+//held llvm::sys::type_var_23::f(const llvm::msys::type_var_23::E &, int)
+//moved 1
+//refused 50 derived_changed x::local(0)
 namespace llvm::msys { namespace type_var_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_var_23 { int f(const msys::type_var_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_var_23::E;
@@ -96,7 +99,10 @@ using E = llvm::msys::type_var_local_20::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 int g() { decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x; return x(0); }
 int main() { return g(); }
-//== type_var_local_23 c++23 7 - derived_changed g()::local(0)
+//== type_var_local_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_var_local_23::f(const llvm::msys::type_var_local_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_var_local_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_var_local_23 { int f(const msys::type_var_local_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_var_local_23::E;
@@ -111,7 +117,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 using A = decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; });
 int g() { return A{}(0); }
 int main() { return g(); }
-//== type_alias_23 c++23 7 - derived_changed A::local(0)
+//== type_alias_23 c++23 7 -/-/-+7 derived_changed A::local(0)
+//held llvm::sys::type_alias_23::f(const llvm::msys::type_alias_23::E &, int)
+//moved 1
+//refused 50 derived_changed A::local(0)
 namespace llvm::msys { namespace type_alias_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_alias_23 { int f(const msys::type_alias_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_alias_23::E;
@@ -126,7 +135,10 @@ using E = llvm::msys::type_alias_local_20::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 int g() { using A = decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }); return A{}(0); }
 int main() { return g(); }
-//== type_alias_local_23 c++23 7 - derived_changed g()::local(0)
+//== type_alias_local_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_alias_local_23::f(const llvm::msys::type_alias_local_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_alias_local_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_alias_local_23 { int f(const msys::type_alias_local_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_alias_local_23::E;
@@ -141,7 +153,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 struct K { decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x; };
 int g() { return K{}.x(0); }
 int main() { return g(); }
-//== type_field_23 c++23 7 - derived_changed K::x::local(0)
+//== type_field_23 c++23 7 -/-/-+7 derived_changed K::x::local(0)
+//held llvm::sys::type_field_23::f(const llvm::msys::type_field_23::E &, int)
+//moved 1
+//refused 50 derived_changed K::x::local(0)
 namespace llvm::msys { namespace type_field_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_field_23 { int f(const msys::type_field_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_field_23::E;
@@ -157,7 +172,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 struct K { static inline decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x; };
 int g() { return K::x(0); }
 int main() { return g(); }
-//== type_static_field_23 c++23 7 - derived_changed K::x::local(0)
+//== type_static_field_23 c++23 7 -/-/-+7 derived_changed K::x::local(0)
+//held llvm::sys::type_static_field_23::f(const llvm::msys::type_static_field_23::E &, int)
+//moved 1
+//refused 50 derived_changed K::x::local(0)
 namespace llvm::msys { namespace type_static_field_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_static_field_23 { int f(const msys::type_static_field_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_static_field_23::E;
@@ -173,7 +191,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 auto r() -> decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) { return {}; }
 int g() { return r()(0); }
 int main() { return g(); }
-//== type_ret_23 c++23 7 - derived_changed r()::local(0)
+//== type_ret_23 c++23 7 -/-/-+7 derived_changed r()::local(0)
+//held llvm::sys::type_ret_23::f(const llvm::msys::type_ret_23::E &, int)
+//moved 1
+//refused 50 derived_changed r()::local(0)
 namespace llvm::msys { namespace type_ret_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_ret_23 { int f(const msys::type_ret_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_ret_23::E;
@@ -189,7 +210,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<auto F> int call() { return F(0); }
 int g() { return call<[](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }>(); }
 int main() { return g(); }
-//== type_nttp_call_23 c++23 7 - derived_changed g()::local(0)
+//== type_nttp_call_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_nttp_call_23::f(const llvm::msys::type_nttp_call_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_nttp_call_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_nttp_call_23 { int f(const msys::type_nttp_call_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_nttp_call_23::E;
@@ -205,7 +229,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<auto F> struct K { static int go() { return F(0); } };
 int g() { return K<[](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }>::go(); }
 int main() { return g(); }
-//== type_nttp_class_23 c++23 7 - derived_changed g()::local(0)
+//== type_nttp_class_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_nttp_class_23::f(const llvm::msys::type_nttp_class_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_nttp_class_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_nttp_class_23 { int f(const msys::type_nttp_class_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_nttp_class_23::E;
@@ -221,7 +248,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class F> int call() { return F{}(0); }
 int g() { return call<decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; })>(); }
 int main() { return g(); }
-//== type_targ_type_23 c++23 7 - derived_changed g()::local(0)
+//== type_targ_type_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_targ_type_23::f(const llvm::msys::type_targ_type_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_targ_type_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_targ_type_23 { int f(const msys::type_targ_type_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_targ_type_23::E;
@@ -237,7 +267,10 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class F> struct K { static int go() { return F{}(0); } };
 int g() { return K<decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; })>::go(); }
 int main() { return g(); }
-//== type_targ_class_23 c++23 7 - derived_changed g()::local(0)
+//== type_targ_class_23 c++23 7 -/-/-+7 derived_changed g()::local(0)
+//held llvm::sys::type_targ_class_23::f(const llvm::msys::type_targ_class_23::E &, int)
+//moved 1
+//refused 50 derived_changed g()::local(0)
 namespace llvm::msys { namespace type_targ_class_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_targ_class_23 { int f(const msys::type_targ_class_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_targ_class_23::E;
@@ -254,7 +287,10 @@ template<class F> struct K { static int go() { return F{}(0); } };
 using A = K<decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; })>;
 int g() { return A::go(); }
 int main() { return g(); }
-//== type_targ_alias_23 c++23 7 - derived_changed A::local(0)
+//== type_targ_alias_23 c++23 7 -/-/-+7 derived_changed A::local(0)
+//held llvm::sys::type_targ_alias_23::f(const llvm::msys::type_targ_alias_23::E &, int)
+//moved 1
+//refused 50 derived_changed A::local(0)
 namespace llvm::msys { namespace type_targ_alias_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace type_targ_alias_23 { int f(const msys::type_targ_alias_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::type_targ_alias_23::E;

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use slip_model::formats::content_id;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
@@ -86,11 +87,44 @@ pub(crate) struct Evidence {
     /// The files each reader opened in the image, if the caller asks. A
     /// reader whose parse did not end has no entry.
     pub inputs: Option<std::collections::BTreeMap<Digest, std::collections::BTreeSet<Vec<u8>>>>,
+    /// Every difference of each reader, if the caller asks for `inputs`. The
+    /// report has only the differences that reject a reader by themselves.
+    pub differences: std::collections::BTreeMap<Digest, Vec<Difference>>,
+}
+
+/// Where a difference starts in the original files.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Difference {
+    pub file: Vec<u8>,
+    /// The start of the token or of the invocation that delivers it, and the
+    /// place where a macro has it written.
+    pub at: Vec<u64>,
+    /// What it refers to only after the edits.
+    pub refs: Vec<Digest>,
+}
+
+impl Difference {
+    fn of(f: &Finding) -> Option<Self> {
+        if matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate) {
+            return None;
+        }
+        let place = f.location.as_ref()?;
+        let at = place.pre.source.map(|p| [p.offset].into_iter().chain(p.spelled).collect());
+        let refs = place.post.refs.clone();
+        Some(Self { file: place.pre.file.clone(), at: at.unwrap_or_default(), refs })
+    }
 }
 
 impl Evidence {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn differences(&mut self, reader: Digest, findings: &[Finding]) {
+        let mut found: Vec<_> = findings.iter().filter_map(Difference::of).collect();
+        found.sort();
+        found.dedup();
+        self.differences.insert(reader, found);
     }
 
     pub fn observe(&mut self, rows: Option<Vec<(Digest, bool)>>) {
@@ -257,6 +291,10 @@ fn write_sources(
                 }
             }
         }
+        e.count(place.post.refs.len());
+        for key in &place.post.refs {
+            e.digest(key);
+        }
     }
     let path = dir.join(format!("{id}.points"));
     let tmp = crate::verify_cmd::beside(&path);
@@ -283,8 +321,9 @@ pub(crate) fn restore_sources(
     {
         return None;
     }
-    let mut points = Vec::new();
-    for place in verdict.findings.iter_mut().filter_map(|f| f.location.as_mut()) {
+    let (mut points, mut refs) = (Vec::new(), Vec::new());
+    for (i, f) in verdict.findings.iter_mut().enumerate() {
+        let Some(place) = f.location.as_mut() else { continue };
         for mark in [&mut place.pre, &mut place.post] {
             if d.bool().ok()? {
                 let offset = d.uv().ok()?;
@@ -308,10 +347,16 @@ pub(crate) fn restore_sources(
                 points.push((mark, SourcePoint { offset, spelled, buffer, directive }));
             }
         }
+        for _ in 0..d.count().ok()? {
+            refs.push((i, d.digest().ok()?));
+        }
     }
     d.finish().ok()?;
     for (mark, point) in points {
         mark.source = Some(point);
+    }
+    for (i, key) in refs {
+        verdict.findings[i].location.as_mut()?.post.refs.push(key);
     }
     Some(())
 }

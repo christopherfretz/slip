@@ -61,11 +61,7 @@ fn judge_within(
     Judged { root, summary, patch }
 }
 
-/// What of [`LIBRARY`] can stay, after what the rejected files declare.
-const REST: &str = "legacy::helper(); \
-legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
-legacy::swap(legacy::Arg &, legacy::Arg &); legacy::swaps; legacy::text()";
-/// The row and the stay of a file whose comparison of two `Arg` is lost.
+/// The row of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
 /// The first answer of a run that is rejected. It then ends as `then` says.
@@ -161,7 +157,8 @@ const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 
 /// The library has a `swap` of its own, so the image builds and returns 50.
 /// The one row is verify's `DerivedChanged`, which rejects a reader (WP-609).
-/// No other rule sees it.
+/// No other rule sees it. After it the `swap` stays with its class, and that
+/// image is published.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let main = format!(
@@ -171,12 +168,10 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let stays = [
-        "finding: DerivedChanged: \
-         all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
-        &format!("finding: DerivedChanged: all that m.cpp reads: {REST}"),
-    ];
-    let then = ("base_verified", &stays[..]);
+    let then = (
+        "refusal_free, 6 moved",
+        &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"][..],
+    );
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
     assert_eq!(rejection(split.why()), ["m.cpp: finding: DerivedChanged"]);
     let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
@@ -189,6 +184,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
 /// `b.cpp` does not build after the move, so nobody answers for its reading
 /// of the shared site in `text`: `site_blinded`, in `m.cpp` too. That alone
 /// does not reject `m.cpp`. A changed answer in the same reader still does.
+/// Each run ends with the lost function staying, and the rest moves.
 #[test]
 fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let programs = |swap: &str, equal: &str| {
@@ -209,14 +205,17 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
-    let changed = "finding: DerivedChanged: all";
-    let of_b = format!("diagnostic: {OPERANDS}: all that b.cpp reads");
-    let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
-    let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
-    let all = format!("{of_b}; {changed} that m.cpp reads: {REST}");
-    let stays = ["diagnostic: legacy::eq()", &own, &all];
-    let both = run("blind-changed", swap, breaks, ("base_verified", &stays[..]));
+    let both = run(
+        "blind-changed",
+        swap,
+        breaks,
+        (
+            "refusal_free, 6 moved",
+            &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
+               lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"],
+        ),
+    );
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
@@ -224,21 +223,27 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     assert!(rejected["m.cpp"].contains(&("finding", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
-    let then = ("refusal_free", &["diagnostic: legacy::eq()", &*lost][..]);
-    let blind = run("blind-only", "swap(a, b)", breaks, then);
+    let blind = run(
+        "blind-only",
+        "swap(a, b)",
+        breaks,
+        (
+            "refusal_free, 7 moved",
+            &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &)"],
+        ),
+    );
     assert_eq!(rejection(blind.why()), [&*row]);
     let rejected = blind.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
     assert_eq!(blind.unverified(), ("site_blinded", true));
 
-    let own = format!(
-        "{changed} of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"
+    let alone = run(
+        "changed-only",
+        swap,
+        "a == b",
+        ("refusal_free, 7 moved", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"]),
     );
-    let all =
-        format!("{}; {changed} that m.cpp reads: {REST}", of_b.replace("legacy::Arg'", "Arg'"));
-    let stays = [&*own, &*all];
-    let alone = run("changed-only", swap, "a == b", ("base_verified", &stays[..]));
     assert_eq!(rejection(alone.why()), ["m.cpp: finding: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
@@ -288,7 +293,8 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
 
 /// `h(A)` stays, by the policy or because the second half of its macro is
 /// also made a string. `A` and the generic `h` move, so the call no longer
-/// finds `h(A)`. The image builds and returns 50, and nothing is published.
+/// finds `h(A)`. The image builds and returns 50, and is not published. Then
+/// `A` stays too, and the generic `h` moves.
 #[test]
 fn wp584_a_moved_type_that_loses_its_kept_overload_is_not_published() {
     let start = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
@@ -316,7 +322,7 @@ int main() { return c(legacy::A{1}); }
             &main,
             &[],
             policy,
-            ("base_verified", &["finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h"]),
+            ("refusal_free, 1 moved", &["lookup_apart: legacy::A"]),
         );
         let row = ("finding", "DerivedChanged");
         assert_eq!(

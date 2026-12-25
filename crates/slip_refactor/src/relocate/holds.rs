@@ -16,9 +16,11 @@ use slip_kiln::kiln::ast::assoc::associated_entities_with_bringers;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, TokenLessCause, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::Digest;
@@ -33,6 +35,8 @@ use super::holder::{
     Holder, HolderCache, RowHolders, definition_holders, unit_holding, using_directive_in,
 };
 use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
+
+pub(super) mod unresolved;
 
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
 const MAX_MACRO_STEPS: usize = 1 << 16;
@@ -300,7 +304,13 @@ fn collect_from_refs(
             route_state,
             routes,
             holders: RowHolders::for_token_less(tl),
-            site_loc: tl.loc,
+            // The lookup of a range-`for` has its errors at the colon.
+            site_loc: match tl.cause {
+                TokenLessCause::Stmt(s) if ast.stmts.get(s).kind() == StmtKind::CXXForRangeStmt => {
+                    ast.stmts.range_for_data(s).colon
+                }
+                _ => tl.loc,
+            },
             token_span: None,
         };
         process_row(

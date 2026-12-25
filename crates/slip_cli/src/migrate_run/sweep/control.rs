@@ -10,6 +10,7 @@ use super::*;
 use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
+mod apart;
 #[cfg(test)]
 mod audit;
 mod compare;
@@ -390,6 +391,11 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
         let (units, more) = named(&stay);
         for unit in units {
             let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));
+            for at in rows(&unit, "lookups") {
+                let offset = at.get("offset").and_then(Value::as_u64).unwrap_or_default();
+                let (path, reader) = (field(&at, "path"), field(&at, "reader"));
+                let _ = writeln!(out, "  looked up at {path}:{offset}, in {reader}");
+            }
         }
         files.extend(more);
     }

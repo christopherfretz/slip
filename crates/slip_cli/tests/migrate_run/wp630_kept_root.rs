@@ -6,8 +6,9 @@
 use super::built::with_linker;
 use super::wp463_ladders;
 use super::wp584_compilers::code_at;
-use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected};
 use super::wp630_known_base::both_gcc;
+use super::wp636_stays::stays;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -211,11 +212,11 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 }
 
 /// The printer calls a function with a deduced return type, so the attempt that vanishes
-/// does not account for all that it looked up. The engine publishes nothing for that
-/// open account in `kit.h`: every mover stays. With the ladders the end is
-/// `base_verified` too, because the gate rejects the reader for a definite finding and
-/// freezes it, so the base stands. The directives and `sys::host` beside it are not the
-/// cause: without them it ends the same way.
+/// does not account for all that it looked up. The engine refuses its first image for
+/// that open account in `kit.h`. Then `Info` stays, through which the dependency's
+/// operator is found, and all the rest moves (WP-702). With the ladders nothing is
+/// published: the gate rejects the reader for a definite finding and freezes it, so the
+/// base stands. The directives and `sys::host` beside it are not the cause.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
     let gcc = both_gcc();
@@ -284,8 +285,23 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
     for standard in STANDARDS {
         let tag = format!("open-account-engine-{standard}");
         let (patch, _, summary, values) = migrated(&gcc, &tag, standard, ENGINE, &files);
-        let reasons = rejected(&tag, &summary, &patch);
+        let reasons = first_rejected(&tag, &summary);
         assert!(reasons.iter().all(|row| *row == ("finding", "")), "{tag}: {reasons:?}");
+        assert_eq!(
+            stays(&summary),
+            [(vec!["legacy::Info"], "lookup_apart", vec!["a.cpp"])],
+            "{tag}"
+        );
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+        let census = get_field(&summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(4), "{tag}");
+        for line in [
+            "+} namespace legacy { struct Info {",
+            "+Ref acme::sys::host() {",
+            "+int main() { return acme::sys::host().n + kit::show(legacy::Info{3}); }",
+        ] {
+            assert!(patch.contains(line), "{tag}: {line}: {patch}");
+        }
         let control = wp463_ladders::report(&summary).get("judged_control").unwrap();
         let first = &wp463_ladders::rows(control, "stays")[0];
         let readers = wp463_ladders::rows(first.get("unpublished").unwrap(), "readers");
@@ -295,7 +311,7 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
                 && get_str(evidence, "file").is_some_and(|file| file.ends_with("dep/kit.h"))
         });
         assert!(open, "{tag}: {readers:?}");
-        assert_eq!(values[0], row, "{tag}");
+        assert_eq!(values, [row.clone(), row.clone()], "{tag}");
         let tag = format!("open-account-ladders-{standard}");
         let (patch, _, summary, values) = migrated(&gcc, &tag, standard, LADDERS, &files);
         let stop = get_str(&summary, "stop_reason");

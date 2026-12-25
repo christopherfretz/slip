@@ -112,12 +112,20 @@ namespace llvm { namespace msys { namespace op_tmpl { struct E { int v; }; templ
 template<class T> int h(T x) { return x == x ? 7 : 50; }
 int g() { return h(llvm::msys::op_tmpl::E{}); }
 int main() { return g(); }
-//== range_tmpl c++17 7 - derived_changed h<llvm::msys::range_tmpl::R>(llvm::msys::range_tmpl::R)::<definition>
+//== range_tmpl c++17 7 -/-/-+7 derived_changed h<llvm::msys::range_tmpl::R>(llvm::msys::range_tmpl::R)::<definition>
+//held llvm::sys::range_tmpl::begin(llvm::msys::range_tmpl::R &)
+//held llvm::sys::range_tmpl::end(llvm::msys::range_tmpl::R &)
+//moved 1
+//refused 50 derived_changed h<llvm::msys::range_tmpl::R>(llvm::msys::range_tmpl::R)::<definition>
 namespace llvm { namespace msys { namespace range_tmpl { struct R { }; inline int q7[1] = {7}; template<class T> inline int* begin(T&) { return q7; } template<class T> inline int* end(T&) { return q7 + 1; } } } namespace sys { namespace range_tmpl { inline int q5[1] = {50}; inline int* begin(msys::range_tmpl::R&) { return q5; } inline int* end(msys::range_tmpl::R&) { return q5 + 1; } } } }
 template<class T> int h(T r) { for (int i : r) return i; return 0; }
 int g() { return h(llvm::msys::range_tmpl::R{}); }
 int main() { return g(); }
-//== range_glambda c++17 7 - derived_changed g()::local(0)::operator()<llvm::msys::range_glambda::R>(llvm::msys::range_glambda::R) const::<definition>
+//== range_glambda c++17 7 -/-/-+7 derived_changed g()::local(0)::operator()<llvm::msys::range_glambda::R>(llvm::msys::range_glambda::R) const::<definition>
+//held llvm::sys::range_glambda::begin(llvm::msys::range_glambda::R &)
+//held llvm::sys::range_glambda::end(llvm::msys::range_glambda::R &)
+//moved 1
+//refused 50 derived_changed g()::local(0)::operator()<llvm::msys::range_glambda::R>(llvm::msys::range_glambda::R) const::<definition>
 namespace llvm { namespace msys { namespace range_glambda { struct R { }; inline int q7[1] = {7}; template<class T> inline int* begin(T&) { return q7; } template<class T> inline int* end(T&) { return q7 + 1; } } } namespace sys { namespace range_glambda { inline int q5[1] = {50}; inline int* begin(msys::range_glambda::R&) { return q5; } inline int* end(msys::range_glambda::R&) { return q5 + 1; } } } }
 int g() { return [](auto r) { for (int i : r) return i; return 0; }(llvm::msys::range_glambda::R{}); }
 int main() { return g(); }
@@ -208,7 +216,10 @@ inline int g() { return h(llvm::msys::w_header_only::E{}); }
 //-- b.cpp
 #include "w_header_only_a.h"
 int main() { return g(); }
-//== w_same_file_spare c++17 7 - derived_changed h<llvm::msys::w_same_file_spare::E>(llvm::msys::w_same_file_spare::E)::<definition>
+//== w_same_file_spare c++17 7 -/-/-+7 derived_changed h<llvm::msys::w_same_file_spare::E>(llvm::msys::w_same_file_spare::E)::<definition>
+//held llvm::sys::w_same_file_spare::f(const llvm::msys::w_same_file_spare::E &)
+//moved 1
+//refused 50 derived_changed h<llvm::msys::w_same_file_spare::E>(llvm::msys::w_same_file_spare::E)::<definition>
 //-- a.h
 #pragma once
 namespace llvm { namespace msys { namespace w_same_file_spare { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_same_file_spare { inline int f(const msys::w_same_file_spare::E&) { return 50; } } } }
@@ -422,7 +433,10 @@ template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { sta
 template<class T> struct D : sw<T>::type { };
 int g() { return D<llvm::msys::w_m_base_shp2::E>::run(); }
 int main() { return g(); }
-//== wa_m_base c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
+//== wa_m_base c++17 7 -/-/-+7 derived_changed bindings in alias tt::enable_if_t<false, RT>
+//held llvm::sys::wa_m_base::f(const llvm::msys::wa_m_base::E &)
+//moved 1
+//refused 50 derived_changed bindings in alias tt::enable_if_t<false, RT>
 namespace tt {
 template<class T> T&& declval();
 template<bool, class T = void> struct enable_if { };

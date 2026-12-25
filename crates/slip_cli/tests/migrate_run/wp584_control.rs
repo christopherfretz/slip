@@ -649,10 +649,17 @@ fn lookup(rounds: u64, name: &str, parts: &[&str], dep: &str, policy: &str) -> R
     migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], policy, JUDGED, None)
 }
 
-/// The first answer of such a run. In the end every mover of the file stays.
-fn lost_lookup(name: &str, text: &[&str], dep: &str, policy: &str, stays: &str) -> Run {
+/// The first answer of such a run. In the end only what the call finds stays
+/// with it (WP-702), and the image is published if anything is left to move.
+fn lost_lookup(
+    name: &str,
+    text: &[&str],
+    dep: &str,
+    policy: &str,
+    (stop, stays): (&str, &str),
+) -> Run {
     let run = |rounds, mark: &str| lookup(rounds, &format!("{name}-{mark}"), text, dep, policy);
-    first_answer("c++23", &Then { stop: "base_verified", stays: &[stays], value: 9 }, parts, run)
+    first_answer("c++23", &Then { stop, stays: &[stays], value: 9 }, parts, run)
 }
 
 /// Only the argument's namespace leads the kept call to the later overload.
@@ -665,7 +672,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
         &[CALL, LATER],
         GENERIC,
         STAY,
-        "finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A)",
+        ("base_verified", "lookup_apart: legacy::f(legacy::A)"),
     );
     stopped_by_the_judge(&run, "later overload");
 
@@ -675,8 +682,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
         &[GENERIC, CALL, LATER],
         "",
         STAY,
-        "diagnostic: use of undeclared identifier 'f': \
-         all of m.cpp: legacy::f; legacy::f(legacy::A)",
+        ("base_verified", "lookup_apart: legacy::f; lookup_apart: legacy::f(legacy::A)"),
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
@@ -686,6 +692,8 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
 /// which returns 9 as they do. It needs a `using` declaration that lets the
 /// kept call find the moved template. The ladder loop adds one as a repair.
 /// The control only chooses among the steps of the sites, and has none here.
+/// So the template stays. In the first program the type and its overload move
+/// all the same, and in the second nothing is left to move.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
     let run = lost_lookup(
@@ -693,7 +701,7 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
         &[GENERIC, CALL, LATER],
         "",
         "stay legacy::call\n",
-        "finding: Changed: all of m.cpp: legacy::A; legacy::f; legacy::f(legacy::A)",
+        ("refusal_free, 2 moved", "lookup_apart: legacy::f"),
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
@@ -703,8 +711,7 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
         &[GENERIC, LATER, CALL],
         "",
         STAY,
-        "diagnostic: use of undeclared identifier 'f': \
-         all of m.cpp: legacy::f; legacy::f(legacy::A)",
+        ("base_verified", "lookup_apart: legacy::f; lookup_apart: legacy::f(legacy::A)"),
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
@@ -803,8 +810,8 @@ int main() { return legacy::gr() - legacy::w(); }
             migrate_limited(&rounds.to_string(), &[&flag], &tag, source, &[], "", JUDGED)
         };
         let then = Then {
-            stop: "refusal_free",
-            stays: &["diagnostic: legacy::gr(); diagnostic: legacy::q2::dr()"],
+            stop: "refusal_free, 1 moved",
+            stays: &["lookup_apart: legacy::gr(); lookup_apart: legacy::q2::dr()"],
             value: 0,
         };
         let run = first_answer(standard, &then, parts, run);

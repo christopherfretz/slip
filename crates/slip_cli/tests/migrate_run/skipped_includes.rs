@@ -1333,10 +1333,12 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
         }
         did.is_published(what, (40, 40));
         let kept = stays(&did.summary);
-        // The rows are in the dependency's headers and `m.cpp` has no mover, so
-        // what stays is all that `m.cpp` reads.
-        let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+        // The dependency finds its operator through `Info`, the only mover that
+        // `m.cpp` reads.
+        let [(units, "lookup_apart", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
         assert_eq!(units, &["legacy::Info"], "{what}");
+        let census = get_field(&did.summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(1), "{what}");
         assert!(!did.patch.contains("code/a.h"), "{what}: {}", did.patch);
         // The rows of the reader in the judgment that the stay answers.
         let first = control(&did.summary).get("stays").and_then(Value::as_array).unwrap()[0]
