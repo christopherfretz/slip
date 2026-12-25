@@ -343,6 +343,18 @@ fn s5_2_verified_at_the_sums() {
     assert_eq!(v.digests, m.digests);
 }
 
+// `spec/landed/migrate/WP-623.md` §3: only a job over an overlay says that its
+// unit has text for the linker. This one is over a tree.
+#[test]
+fn wp623_a_job_over_a_tree_does_not_count_linker_text() {
+    let tree = Tree::new("linker-text", &[("a.cpp", "int f() __asm__(\"g\");\n")]);
+    let o = tree.observer();
+    tree.map(&o);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Verified);
+    assert_eq!(counter(&v, slip_verify::run::LINKER_TEXT_COUNTER), None);
+}
+
 // §5.2 steps 4 to 6: a call that now resolves to another overload is a
 // mismatch, found by the comparison, named from the pre-image. Step 6
 // traces the post unit of step 1. Only step 4 needs another parse.
@@ -983,6 +995,37 @@ fn r2_digests_not_those_of_the_map_shard() {
     let v = tree.verify(&o);
     assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
     assert_eq!(counter(&v, "verify.reparsed"), Some(1));
+    check_post_shard(&v);
+}
+
+// R2 of a store that an older binary wrote (WP-611): the initialiser of a
+// variable that is written in source and has no pattern came into its
+// `definition`. The scheme tells such a store apart; under one scheme R2 does,
+// as here. The digests differ in that unit and in nothing else: they are those
+// of the same file with another initialiser.
+#[test]
+fn r2_digests_that_differ_in_a_definition() {
+    let file = |init| {
+        format!(
+            "template<class T> struct P {{ template<class U, int n> struct B {{ }}; }};\n\
+             template<> template<class U> struct P<long>::B<U*, 3> {{ \
+             static inline int w = {init}; }};\n"
+        )
+    };
+    let [tree, other] = ["7", "9"]
+        .map(|init| Tree::new(&format!("r2-definition-{init}"), &[("a.cpp", &file(init))]));
+    let observer = tree.observer();
+    let (mut map, newer) = (tree.map(&observer), other.map(&other.observer()));
+    assert_eq!(kind(&tree.verify(&observer)), VerdictKind::Verified);
+    let groups = |shard: &Shard| shard.digests.as_ref().unwrap().groups.clone();
+    let (left, right) = (groups(&map), groups(&newer));
+    assert_eq!(left.len(), right.len());
+    let differ = left.iter().zip(&right).filter(|(a, b)| a.digest != b.digest).count();
+    assert_eq!(differ, 1, "the group of the variable's definition");
+    map.digests = newer.digests;
+    tree.put_map(&observer, &map);
+    let v = tree.verify(&observer);
+    assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
     check_post_shard(&v);
 }
 

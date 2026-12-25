@@ -3,6 +3,7 @@
 //! run with both.
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp636_stays::causes;
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -19,6 +20,9 @@ namespace D = legacy::d;
 ";
 /// A namespace in reach at file scope which holds another `acme`.
 const OTHER: &str = "namespace other { namespace acme { int q(); } }\nusing namespace other;\n";
+
+/// Why the class of a head beside [`OTHER`] stays with the engine.
+const AMBIGUOUS: &str = "reference to 'acme' is ambiguous: all of m.cpp: legacy::X";
 
 /// What GCC builds. It rejects a program with a head that begins with `::`.
 #[derive(Clone, Copy, PartialEq)]
@@ -88,9 +92,11 @@ fn assert_ambiguous(run: &Run, tag: &str) {
     assert!(matches!(reasons, [Value::Str(why)] if why == "to_ambiguous"), "{tag}: {reasons:?}");
 }
 
-/// The engine rejects the image, and publishes nothing.
-fn assert_rejected(run: &Run, tag: &str) {
-    assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{tag}: {:?}", run.summary);
+/// The engine rejects the image. What moved in the file stays for `why`, and
+/// nothing is left to move (WP-636).
+fn assert_stays(run: &Run, tag: &str, why: &str) {
+    assert_eq!((run.stop(), &*run.patch), ("base_verified", ""), "{tag}: {:?}", run.summary);
+    assert_eq!(causes(&run.root, &run.summary), [format!("diagnostic: {why}")], "{tag}");
 }
 
 /// The one changed file keeps `head`, and the rest of the move is published.
@@ -234,8 +240,8 @@ int main() { return one.value & two.value & d::V<int>{}.value; }
 }
 
 /// The path without the `::` starts at the head, where another `acme` can be
-/// nearer. The check of the image refuses such a head: the engine publishes
-/// nothing, and with site ladders the head stays as written. The ordinary run
+/// nearer. The check of the image refuses such a head: with the engine its
+/// class stays, and with site ladders the head stays as written. The ordinary run
 /// has no such head to check, since its plan holds the move already.
 #[test]
 fn a_head_that_another_name_captures_is_not_published() {
@@ -280,7 +286,34 @@ namespace legacy { using z::acme; }"
             let run = migrate(standard, tag, dep, main, &[], Gcc::Both);
             assert_ambiguous(&run, tag);
             let run = migrate(standard, tag, dep, main, ENGINE, Gcc::Both);
-            assert_rejected(&run, tag);
+            let incomplete = "invalid use of incomplete type '::acme::d::X::A': all of m.cpp";
+            match *tag {
+                "namespace" => {
+                    let units = "legacy::acme::d::X; legacy::d::X";
+                    assert_stays(&run, tag, &format!("{incomplete}: {units}"));
+                }
+                "class" => {
+                    assert_stays(&run, tag, &format!("{incomplete}: legacy::acme; legacy::d::X"));
+                }
+                "directive" => assert_stays(&run, tag, AMBIGUOUS),
+                // Only the opening that brings the other `acme` moves.
+                _ => {
+                    assert_keeps(&run, tag, head);
+                    let edits = |l: &&str| l.starts_with(['-', '+']) && !l.contains(" m.cpp");
+                    let edits: Vec<_> = run.patch.lines().filter(edits).collect();
+                    let [old, new] = edits[..] else { panic!("{tag}: {}", run.patch) };
+                    let acme = main.lines().find(|l| {
+                        l.contains(match *tag {
+                            "empty" => "namespace acme { int q(); }",
+                            "alias" => "namespace acme = z;",
+                            _ => "using z::acme;",
+                        })
+                    });
+                    assert_eq!(old.strip_prefix('-'), acme, "{tag}");
+                    assert_eq!(new[1..], old[1..].replace("legacy", "acme"), "{tag}");
+                    assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::d::X"]);
+                }
+            }
             let run = migrate(standard, tag, dep, main, LADDERS, Gcc::Both);
             if *tag == "directive" {
                 // Nothing but the head's class can move, and the head holds it.
@@ -324,7 +357,7 @@ int main() { return legacy::X::A{}.value; }
     for standard in STANDARDS {
         let run =
             |options| migrate(standard, "written-captured", OTHER, main, options, Gcc::Neither);
-        assert_rejected(&run(ENGINE), standard);
+        assert_stays(&run(ENGINE), standard, AMBIGUOUS);
         assert_keeps(&run(LADDERS), standard, "\nstruct ::legacy::X::A { int value = 7; };");
         assert_ambiguous(&run(&[]), standard);
     }

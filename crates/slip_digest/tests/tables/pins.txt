@@ -2,6 +2,8 @@
 # (spec/digest.md §13 obligation 3; WP-023): `<SCHEMA_HASH> <type>`, one per
 # line, sorted by type. A type is listed by hand; SLIP_BLESS=1 rewrites the
 # hashes. Each line is a visibility request to Kiln.
+0xada3_ddb9_f8ea_3fa2 kiln_ast::lexical_lists::PlacedMember
+0x148b_e26d_d4a1_1d6b kiln_ast::lexical_lists::Restored
 0x9891_7d51_5c9f_70c1 kiln_ast::odr_uses::DmiMark
 0x58f5_fca3_0c6f_2e93 kiln_ast::odr_uses::PatternRec
 0x9953_d241_9b43_ebea kiln_ast::odr_uses::Row
