@@ -186,4 +186,81 @@ mod tests {
             .unwrap();
         ran.unwrap();
     }
+
+    /// `using acme::Dep;` in the old root collides with the class it names, so
+    /// the reader has no movement. It still knows the sets that no movement
+    /// changes. For any other set the answer is the reason for the collision.
+    #[test]
+    fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
+        let body = "namespace lib { template<class T> T mv(T &); }
+namespace legacy { struct S {}; namespace d { template<class T> T tw(T); using lib::mv; }
+template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y); } }
+";
+        let collides = format!(
+            "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
+        );
+        for standard in ["c++17", "c++23"] {
+            let scratch = Scratch::in_test_root_or_temp("wp798-recheck").unwrap();
+            let files = [("moves.cpp", body.as_bytes()), ("collides.cpp", collides.as_bytes())];
+            let tree = Tree::new(&scratch, "recheck", &files).unwrap();
+            let [with, without] = ["moves.cpp", "collides.cpp"].map(|main| {
+                let observer = tree.observer(main, standard, &[]);
+                let mut options = ParseOptions::default();
+                options.written = true;
+                tree.parse(&observer, &options, answers).unwrap().1.unwrap()
+            });
+            // With a movement every set has a key.
+            let [mv, tw, by_using] = ["lib::mv", "d::tw", "d::mv"]
+                .map(|name| with.1.iter().find(|(text, _)| text == name).unwrap().1.unwrap());
+            assert!(with.0.is_ok() && mv != tw && mv != by_using, "{standard}: {with:?}");
+            // Without one the key of an unmoved set is the same.
+            let why = without.0.unwrap_err();
+            assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
+            for (name, answer) in without.1 {
+                let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
+                assert_eq!(answer, expected, "{standard} {name}");
+            }
+        }
+    }
+
+    /// The answer for no site, then for each qualified call alone.
+    type Answers = (Result<(), Failure>, Vec<(String, Result<Digest, Failure>)>);
+
+    /// Everything under the old root moves.
+    fn answers(unit: &Unit<'_>) -> Answers {
+        let ast = unit.ast();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (movers, sites) = with_input(unit, &<[u8]>::to_vec, |input| {
+            let mut keys = Keys::new(input);
+            let mut ns = NsCache::new(&rule);
+            let movers: BTreeSet<_> = world::identity_declarations(ast)
+                .filter(|&d| ns.under_from(ast, d))
+                .filter_map(|d| {
+                    let holder = namespace_scope_unit(ast, &keys, ast.entity_key(d));
+                    keys.unit_id(holder).ok()
+                })
+                .collect();
+            let sites: Vec<DefinitionSite> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, row)| row.role == RefRole::Expr)
+                .filter_map(|(id, _)| slip_kiln::written::expression_name_span(unit, id))
+                .filter_map(|span| file_range_of_span_in(&unit.tokens(), span))
+                .map(|at| ((input.subject_path)(at.file), at.lo, at.hi))
+                .collect();
+            (movers, sites)
+        })
+        .unwrap();
+        let text = |at: &DefinitionSite| {
+            let file = unit.main_file().unwrap();
+            unit.sm().text(file)[at.1 as usize..at.2 as usize].to_owned()
+        };
+        let ask = |sites| recheck_definitions(unit, &rule, &movers, &sites);
+        let each = sites
+            .iter()
+            .filter(|at| text(at).contains("::"))
+            .map(|at| (text(at), ask(BTreeSet::from([at.clone()])).map(|keys| keys[at])))
+            .collect();
+        (ask(BTreeSet::new()).map(|_| ()), each)
+    }
 }

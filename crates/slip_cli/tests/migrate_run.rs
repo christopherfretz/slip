@@ -3439,6 +3439,8 @@ mod wp474_gate;
 
 #[path = "migrate_run/friend_first.rs"]
 mod friend_first;
+#[path = "migrate_run/unplanned_reader.rs"]
+mod unplanned_reader;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 #[path = "migrate_run/wp631_friend.rs"]
