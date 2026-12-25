@@ -174,6 +174,7 @@ impl Driver {
                 let decided = |(reader, covered)| covered && self.emits_the_same(id, reader);
                 self.accepted.contains(&id)
                     && (!self.needs_second || self.images.compared(id))
+                    && self.images.outside_passes(id)
                     && self.images.undecided(id).all(decided)
             })
     }

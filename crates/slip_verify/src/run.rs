@@ -1236,7 +1236,7 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
-/// Fold check configuration for section 45 (`relaxed`, `spec/verify.md` §9.3,
+/// Fold check configuration for section 54 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
 struct RelaxedFold {
@@ -1304,7 +1304,7 @@ pub struct AcceptedPatternNote {
     pub sites: u64,
 }
 
-/// Cross-observer fold of section 45 accepted pattern differences (`WP-189`).
+/// Cross-observer fold of section 54 accepted pattern differences (`WP-189`).
 #[derive(Clone, Debug, Default)]
 struct PatternsFold {
     accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
@@ -1569,7 +1569,7 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
-    /// Cross-observer G-pat witness fold of section 45 (`spec/verify.md` §9.3,
+    /// Cross-observer G-pat witness fold of section 54 (`spec/verify.md` §9.3,
     /// `m4-trusted-base-gaps.md` §3.3; WP-189).
     patterns: PatternsFold,
     /// Section 44 of every accepted `ok` shard that has one, whatever its
@@ -2498,7 +2498,7 @@ impl Report {
                 _ => {}
             }
             // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
-            // section 45 (`relaxed`) fold checks.
+            // section 54 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
@@ -3422,7 +3422,7 @@ impl Report {
             }
         }
         // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
-        // fold section 45 (`relaxed`) over verified and mismatch shards,
+        // fold section 54 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, observer, main, relaxed);

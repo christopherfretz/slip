@@ -147,33 +147,36 @@ fn each_wrong(standard: &str, modes: &[&str], check: impl Fn(&Program<'_>, &Comp
     }
 }
 
-/// §1 and §10: the reader is compared and refused. Its difference names `f`
-/// by what the other command knows of `lib.h`. The judged control keeps `f`
-/// back and moves the rest, and then no edit reaches this reader.
+/// What a reader is refused for that only its compiler leads to `lib.h`.
+fn held(program: &Program<'_>, compiler: &Compiler, standard: &str, mode: &str, ran: &Ran) {
+    let at = &ran.at;
+    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{at}: {:?}", ran.summary) };
+    assert!(get_str(reader, "main").unwrap().ends_with("x.cpp"), "{at}: {reader:?}");
+    let why = get_str(reader, "reason").unwrap();
+    assert!(why.contains("only the compiler reads `") && why.contains("lib.h`"), "{at}: {why}");
+    // No name is known, so the price is what moves in `lib.h`: `f`, and not
+    // `free`, which has nothing to do with the reader.
+    let price = ["named_movers", "held_movers"].map(|key| get_u64(reader, key).unwrap());
+    let now = get_str(reader, "now");
+    if mode == "--judged-control" {
+        assert_eq!((price, now), ([0, 1], Some("unchanged")), "{at}");
+        assert!(
+            ran.patch.contains("+int a() { return CALL + acme::free(); }"),
+            "{at}: {}",
+            ran.patch
+        );
+        assert_eq!(program.values(ran, compiler, standard), [Some(7); 2], "{at}");
+    } else {
+        assert_eq!((price, now, &*ran.patch), ([0, 0], Some("refused"), ""), "{at}");
+    }
+}
+
+/// §1 and §10: the reader is compared and refused.
 #[test]
 fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
     for standard in STANDARDS {
         each_wrong(standard, &LADDERS, |program, compiler, mode, ran| {
-            let judged = mode == "--judged-control";
-            let at = &ran.at;
-            let [reader] = rows(&ran.summary, "unconfirmed") else {
-                panic!("{at}: {:?} {}", ran.summary, ran.patch)
-            };
-            assert!(get_str(reader, "main").unwrap().ends_with("x.cpp"), "{at}: {reader:?}");
-            let why = get_str(reader, "reason").unwrap();
-            assert!(why.starts_with("the compiler emits something else: "), "{at}: {why}");
-            let price = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
-            let now = get_str(reader, "now");
-            let stop = get_str(&ran.summary, "stop_reason");
-            if judged {
-                assert_eq!((price, now), ([Some(1), Some(0)], Some("unchanged")), "{at}");
-                assert_eq!(stop, Some("refusal_free"), "{at}");
-                assert!(ran.patch.contains("acme::free()"), "{at}: {}", ran.patch);
-                assert_eq!(program.values(&ran, compiler, standard), [Some(7); 2], "{at}");
-            } else {
-                assert_eq!((price, now), ([Some(0); 2], Some("refused")), "{at}");
-                assert_eq!((stop, &*ran.patch), (Some("reader_not_accepted"), ""), "{at}");
-            }
+            held(program, compiler, standard, mode, &ran);
         });
     }
 }
@@ -238,11 +241,12 @@ fn wp713_known_wrong_a_reader_that_only_the_compiler_sees_in_the_ordinary_mode()
     }
 }
 
-/// §1 and §2: such a reader is no reason to refuse. It is published where it
-/// emits the same, with the names of a file that only its compiler read. A
-/// file that the image does not change makes it no reader of the image.
+/// §2, a limit: the front end names nothing for this reader in a file that
+/// only the compiler reads, so the right twin is held like the wrong one, and
+/// the judged control keeps the movers of that file back for it. A file that the image does
+/// not change makes it no reader of the image.
 #[test]
-fn wp713_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
+fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
     let of = |file: &str| {
         format!(
             "#if __GNUC__ >= 13\n#include \"{file}\"\n#else\n#define CALL 7\n#endif\n\
@@ -256,6 +260,10 @@ fn wp713_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
                 for (tag, text) in [("changed", &changed), ("unchanged", &unchanged)] {
                     let program = Program { tag, file: "x.cpp", text };
                     let ran = program.run(&compiler, standard, mode);
+                    if tag == "changed" {
+                        held(&program, &compiler, standard, mode, &ran);
+                        continue;
+                    }
                     let at = &ran.at;
                     let stop = get_str(&ran.summary, "stop_reason");
                     assert_eq!(stop, Some("refusal_free"), "{at}: {:?}", ran.summary);
@@ -265,12 +273,7 @@ fn wp713_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
                         ran.patch
                     );
                     assert_eq!(program.values(&ran, &compiler, standard), [Some(7); 2], "{at}");
-                    let answer = ran.answer("x.cpp").map(|row| {
-                        (get_str(row, "result").unwrap(), get_u64(row, "moved_entities"))
-                    });
-                    // `f` and `main`, which calls it.
-                    let equal = (tag == "changed").then_some(("equal", Some(2)));
-                    assert_eq!(answer, equal, "{at}");
+                    assert!(ran.answer("x.cpp").is_none(), "{at}: {:?}", ran.summary);
                 }
             }
         }

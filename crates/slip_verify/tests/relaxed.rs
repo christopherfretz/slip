@@ -1,5 +1,5 @@
 //! Tests for step 2r (`spec/verify.md` §4 step 2r) and the fold's checks for
-//! section 45 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
+//! section 54 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
 
 mod common;
@@ -15,7 +15,7 @@ use slip_model::relaxed::{
     Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
     RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
     SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
-    payload_digest, relaxed_digest, set_payload_digest,
+    payload_digest, relaxed_digest, set_payload_digest, text_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -54,6 +54,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         main: false,
         marks: Vec::new(),
+        text: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         main: false,
         marks,
+        text: Some(text_digest(payload_bytes)),
     }
 }
 
@@ -81,6 +83,7 @@ fn relaxed_unit(
 ) -> RelaxedUnit {
     RelaxedUnit {
         class,
+        entity: None,
         key: d(key),
         digest: d(dig),
         relaxed: relaxed_digest(sp, b"", b"sel"),
@@ -1121,6 +1124,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         main: false,
         marks: Vec::new(),
+        text: None,
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
@@ -1584,6 +1588,7 @@ fn verify_shard_with_relaxed(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -1608,6 +1613,8 @@ fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
         pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
         changed,
         strings,
+        texts: Vec::new(),
+        entity: None,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
     }
@@ -1766,6 +1773,8 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
             ChangedSite { index: 1, rows: rows1, flags: CHANGED_EXPOSED },
         ],
         strings: 0,
+        texts: Vec::new(),
+        entity: None,
     };
 
     // Observer 0 witnesses site 0 only; observer 1 witnesses site 1 only.
@@ -1861,6 +1870,8 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
             ChangedSite { index: 2, rows: 3, flags: CHANGED_EXPOSED },
         ],
         strings: 0,
+        texts: Vec::new(),
+        entity: None,
     };
 
     let mut set = common::set(common::SetFacts::default());
@@ -1995,6 +2006,8 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
         pattern: d(0x77),
         changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
         strings: 0,
+        texts: Vec::new(),
+        entity: None,
     };
     let acc1 = Accepted {
         changed: vec![ChangedSite { index: 0, rows: 5, flags: CHANGED_EXPOSED }],
@@ -2052,6 +2065,8 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
             pattern: Digest(pat_bytes),
             changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
             strings: 0,
+            texts: Vec::new(),
+            entity: None,
         });
     }
     let (h, s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(accepted));
@@ -2114,6 +2129,8 @@ fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
                 ChangedSite { index: 1, rows: 1, flags },
             ],
             strings: 0,
+            texts: Vec::new(),
+            entity: None,
         }
     };
     let accepted =

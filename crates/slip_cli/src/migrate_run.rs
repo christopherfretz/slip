@@ -90,6 +90,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
         .join(format!("observations-{verify}")))
 }
 pub(crate) mod command_files;
+mod outside;
 mod repairs;
 mod requal_chains;
 mod rollback;
@@ -393,9 +394,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
-    let released = second::released(a, &selected)?;
+    let (outside, left_out) = outside::of_plan(&plan, &a.run);
+    let released = second::released(a, &selected, &outside)?;
     let with_second = a.site_ladders && !a.records_only;
-    let second = with_second.then(|| second::judge(a, &store, &selected, err)).transpose()?;
+    let readers = (selected.as_slice(), outside.as_slice());
+    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    // Without a second judge none of these is asked anything.
+    let mut outside = second
+        .as_ref()
+        .map_or_else(outside::Rows::default, |judge| outside::Rows::ask(judge, &outside, err));
+    outside
+        .release(&released, &a.compilers.not_asked)
+        .map_err(|e| Failure::Input(format!("migrate run: {e}")))?;
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -634,6 +644,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second =
         second.map(|judge| second::Second::new(judge, &rule, &ownership, entities, released));
+    judge_driver.images.outside = outside;
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -2191,9 +2202,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let published = judged.filter(|_| final_edit_set.is_some());
     let images = &judge_driver.images;
     let not_compiled = published.map_or_else(Vec::new, |image| images.not_compiled(image));
-    let not_confirmed =
-        published.map_or_else(Vec::new, |image| images.not_confirmed(image, &selected));
-    let exceptions = [&*not_confirmed, &*not_compiled].concat();
+    let not_confirmed = published.map_or_else(Vec::new, |image| {
+        images.not_confirmed(image, &selected, &a.compilers.not_asked)
+    });
+    let by_another = published.map_or_else(Vec::new, |image| images.compiled_by_another(image));
+    let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
+    let not_selected = outside::not_selected(&plan, &selected, &left_out);
     let (emitted_readers, compared) = images.readers(judged, a.records_only);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let mut overlay_id: Option<Digest> = None;
@@ -2408,9 +2422,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
             fields.push(("unconfirmed".into(), unconfirmed));
-            for (name, lines) in
-                [("not_confirmed", &not_confirmed), ("not_compiled", &not_compiled)]
-            {
+            let outside = judge_driver.images.outside_json(judged);
+            fields.push(("not_taken_by_the_front_end".into(), outside));
+            for (name, lines) in [
+                ("not_confirmed", &not_confirmed),
+                ("not_compiled", &not_compiled),
+                ("compiled_by_another", &by_another),
+                ("not_selected", &not_selected),
+            ] {
                 let lines = lines.iter().cloned().map(Value::Str).collect();
                 fields.push((name.into(), Value::Array(lines)));
             }
@@ -2464,7 +2483,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
-    for line in compared.iter().chain(&doubts).chain(&exceptions) {
+    let left_out = (a.site_ladders && !not_selected.is_empty()).then(|| {
+        format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
+    });
+    let asked = judge_driver.images.outside.output();
+    let lines = compared.iter().chain(&left_out).chain(&asked).chain(&doubts);
+    for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
@@ -2507,7 +2531,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         status::FINDINGS
     } else if !not_confirmed.is_empty() {
         status::UNCONFIRMED
-    } else if !not_compiled.is_empty() {
+    } else if !not_compiled.is_empty() || !by_another.is_empty() {
         status::INCOMPLETE
     } else {
         status::OK

@@ -610,6 +610,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             Ok::<_, String>(slip_digest::digest_counted(&input, &options))
         });

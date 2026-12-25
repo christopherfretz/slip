@@ -5,15 +5,15 @@
 
 use std::collections::BTreeSet;
 
-use super::built::{gcc, with_linker};
+use super::built::{gcc, gcc_13, with_linker};
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
 use super::wp630_flipped_value::{findings_of, hand_report};
 use super::*;
 
-const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
-const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+pub(super) const LADDERS: [&str; 2] = ["--site-ladders", "--judged-control"];
+pub(super) const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const BY_OUTCOME: &str = "verified_by_outcome";
 const SAID: &str = "the compiler emits something else";
 /// No program of this name exists.
@@ -38,7 +38,7 @@ pub(super) fn gccs(what: &str) -> Vec<Compiler> {
         path: gcc.path().to_owned(),
         build: Box::new(move || with_linker(&gcc)),
     };
-    let old = oracle::find_subject(&["g++-13"]).map(|gcc| of("gcc-13", gcc));
+    let old = gcc_13(what).map(|gcc| of("gcc-13", gcc));
     old.into_iter().chain(gcc(what).map(|gcc| of("gcc-14", gcc))).collect()
 }
 
@@ -50,10 +50,10 @@ pub(super) fn compiled_by(db: &Path, compiler: &str) {
     fs::write(db, raw.replace(&own, &format!("[\"{compiler}\""))).unwrap();
 }
 
-struct Program<'a> {
-    tag: &'a str,
-    dep: &'a str,
-    main: &'a str,
+pub(super) struct Program<'a> {
+    pub tag: &'a str,
+    pub dep: &'a str,
+    pub main: &'a str,
 }
 
 impl Program<'_> {
@@ -64,7 +64,7 @@ impl Program<'_> {
     }
 
     /// The same with `flags` in the command.
-    fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
+    pub fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
@@ -104,6 +104,45 @@ impl Ran {
         }
     }
 
+    /// The difference is not in `any`, which only gives the source a symbol.
+    pub fn not_any(&self, reader: &Value) {
+        let first = get_str(reader, "first").unwrap_or_default();
+        assert!(!first.starts_with("_Z3any"), "{}: {reader:?}", self.at);
+    }
+
+    /// The image is refused, since it has `name`, for which there is no name.
+    /// With the judged control only what `name` names stays, if the judge finds
+    /// a unit in it, and otherwise all `units` that the reader reads.
+    fn no_name(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        mode: &str,
+        name: &str,
+        units: [u64; 2],
+    ) {
+        let at = &self.at;
+        let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
+        let why = get_str(reader, "reason").unwrap();
+        assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
+        let first = get_str(reader, "first").unwrap();
+        assert!(first.starts_with(name), "{at}: {first}");
+        if mode == "--judged-control" {
+            let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
+            assert_eq!(held, units.map(Some), "{at}: {reader:?}");
+            if units[1] == 0 {
+                assert_eq!(get_str(reader, "now"), Some("equal"), "{at}: {reader:?}");
+                self.published(compiler, standard, [7, 7]);
+            } else {
+                assert_eq!(get_str(reader, "now"), Some("unchanged"), "{at}: {reader:?}");
+                assert_eq!(self.patch, "", "{at}");
+            }
+        } else {
+            assert_eq!(self.patch, "", "{at}");
+            assert_eq!(get_str(reader, "now"), Some("refused"), "{at}: {reader:?}");
+        }
+    }
+
     /// Nothing is published: verify accepts the reader, as `level` says, and
     /// the comparison refuses it. The order at start-up names no unit, so
     /// the judged control keeps all that the reader reads.
@@ -123,6 +162,7 @@ impl Ran {
             assert_eq!(get_str(reader, key), Some(value), "{}: {reader:?}", self.at);
         }
         assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", self.at);
+        self.not_any(reader);
         let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
         assert_eq!(
             held,
@@ -246,12 +286,65 @@ int main() { return n; }
     }
 }
 
-/// §3: the text that a macro makes of its argument gets shorter by the move
-/// and goes to the pool of short strings, where g++ puts the constants before
-/// and after it. So g++ does not come back to that pool, and does not write
-/// its short form as it does in the source. The code is the same.
+/// §3: templates put an object each into one section, and the program reads the
+/// section from its start. In the image an overload beside the moved class has
+/// one of them instantiated earlier, in the middle of the section: the objects
+/// are the same and stand in another order. Without the overload the image is
+/// right. g++ 13 drops the attribute from all that a template makes, so it has
+/// no such section and is left out here. The unit tests of the comparison hold
+/// the rule for every compiler.
 #[test]
-fn wp713_a_text_that_changes_its_pool_is_published() {
+fn wp713_another_order_in_a_section_with_a_name_is_refused() {
+    let dep = "#pragma once
+template <class T, class U> struct Second { using type = U; };
+template <class T> using Early = typename Second<T, long>::type;
+template <class T> struct St { __attribute__((section(\"regset\"), used)) static int v; };
+template <class T> int St<T>::v = sizeof(T) == 1 ? 1 : sizeof(T) == 2 ? 2 : sizeof(T) == 4 ? 7 : 50;
+extern int __start_regset[];
+template <class T> struct K { static constexpr int *p = &St<Early<T>>::v; char c[p ? 1 : 2]; };
+struct B {};
+constexpr int hit(const B &) { return 1; }
+namespace OTHER { constexpr int hit(const K<int> &) { return 1; } }
+";
+    let main = "int *zeroth = &St<char>::v;
+namespace legacy { struct E : B { int v; }; }
+int x = hit(legacy::E{}) * 0;
+int *first = &St<int>::v;
+int *second = &St<long>::v;
+int size = sizeof(K<int>);
+int *last = &St<short>::v;
+int main() { return __start_regset[1]; }
+";
+    let [right, wrong] = ["other", "acme"].map(|space| dep.replace("OTHER", space));
+    let right = Program { tag: "section-right", dep: &right, main };
+    let wrong = Program { tag: "section-wrong", dep: &wrong, main };
+    let gccs = gccs("the order in a section with a name");
+    for compiler in gccs.iter().filter(|gcc| gcc.name != "gcc-13") {
+        for standard in STANDARDS {
+            for flags in [&[][..], &["-O2"]] {
+                for mode in LADDERS {
+                    let ran = right.run_with(compiler, standard, mode, flags);
+                    ran.published(compiler, standard, [7, 7]);
+                    let ran = wrong.run_with(compiler, standard, mode, flags);
+                    ran.refused(mode, "verified");
+                    let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+                    let why = get_str(reader, "reason").unwrap();
+                    assert!(why.contains("another place in the section `regset`"), "{why}");
+                }
+                // KNOWN WRONG: a run without ladders has no comparison.
+                let ran = wrong.run_with(compiler, standard, "", flags);
+                ran.published(compiler, standard, [7, 50]);
+            }
+        }
+    }
+}
+
+/// §4, a limit: the text that a macro makes of its argument follows the move,
+/// and the image is right. The code of g++ does not show which text of the
+/// source a constant is, so with g++ the reader is held. With clang the
+/// recorded pair explains the text, and the image is published.
+#[test]
+fn wp713_known_loss_a_text_that_a_macro_makes_with_gcc() {
     let main = "const char *volatile last;
 namespace legacy { inline int f(int, int, int) { return 7; } }
 #define TRY(x) said(#x, x)
@@ -264,14 +357,24 @@ __attribute__((noinline)) static int said(const char *text, int value) {
 int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
 ";
     let program = Program { tag: "pool", dep: "", main };
-    for compiler in gccs("the pools of short and of long strings") {
+    let mut compilers = gccs("the texts that a macro makes");
+    compilers.push(clang());
+    for compiler in &compilers {
         for standard in ["c++17", "c++20", "c++23"] {
             for flags in [&["-O2"][..], &["-O2", "-ffunction-sections"]] {
                 for mode in LADDERS {
-                    let ran = program.run_with(&compiler, standard, mode, flags);
-                    ran.published(&compiler, standard, [7, 7]);
-                    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
-                    assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
+                    let ran = program.run_with(compiler, standard, mode, flags);
+                    if compiler.name == "clang" {
+                        ran.published(compiler, standard, [7, 7]);
+                        continue;
+                    }
+                    assert_eq!(ran.patch, "", "{}", ran.at);
+                    let [reader] = rows(&ran.summary, "unconfirmed") else {
+                        panic!("{}", ran.said)
+                    };
+                    let why = get_str(reader, "reason").unwrap();
+                    let part = "does not show which text of the source it is";
+                    assert!(why.contains(part), "{}: {why}", ran.at);
                 }
             }
         }
@@ -456,14 +559,8 @@ int main() {
     }
 }
 
-/// §1: a hole of verify that the comparison closes. The generic lambda stays
-/// and its caller moves. Clang then finds the other `operator!=` for the
-/// range-based `for`, which stops one element early: 7 becomes 3. No record
-/// shows it, and verify accepts the reader strictly. GCC keeps 7, so with GCC
-/// in the database the same image is right and is published.
-#[test]
-fn wp713_a_range_for_that_only_clang_reads_otherwise_is_refused() {
-    let dep = "#pragma once
+/// `other::It` has a `!=` with one conversion, and `legacy` one without.
+const RANGE: &str = "#pragma once
 namespace other {
 struct It { const int *p; };
 struct Any { It i; Any(It x) : i(x) {} };
@@ -478,13 +575,66 @@ struct R {
 }
 namespace legacy { inline bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
 ";
-    let main = "namespace legacy {
+/// `any` calls the function that the wrong image finds: see
+/// [`wp713_limit_a_function_that_only_the_image_calls_has_no_name`].
+const SUMMED: &str = "namespace legacy {
 inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
 int run() { return sum(other::R()); }
 }
-int main() { return legacy::run(); }
+bool any(other::It a) { return a != other::Any(a); }
 ";
-    let program = Program { tag: "range-for", dep, main };
+
+/// §2, a limit: the wrong image calls a function that the source calls nowhere
+/// and that no rule touches. The front end's names leave such a one out, so the
+/// image is refused for a missing name and not for what it does. A right image
+/// would be held too. None is known: in 300 generated programs with g++ 13 and 14
+/// and Clang, `-O1` to `-O3` and `-Os`, the rename changed nothing in which of the
+/// functions that stay have a symbol.
+#[test]
+fn wp713_limit_a_function_that_only_the_image_calls_has_no_name() {
+    let which = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+inline int which(legacy::v1::S *) { return 13; }
+inline int which(void *) { return 11; }
+int main() { struct legacy::S *p = nullptr; return which(p); }
+";
+    let dep = "namespace acme { namespace { typedef int S; } }\n";
+    let sum = SUMMED.replace("bool any(other::It a) { return a != other::Any(a); }\n", "");
+    assert_ne!(sum, SUMMED);
+    let sum = format!("{sum}int main() {{ return legacy::run(); }}\n");
+    let gccs = gccs("a function that only the image calls");
+    let clang = [clang()];
+    // Clang does not compile the first and reads the second otherwise, g++ the
+    // other way round.
+    let programs = [
+        (Program { tag: "only-image", dep, main: which }, &gccs[..]),
+        (Program { tag: "only-image-for", dep: RANGE, main: &sum }, &clang[..]),
+    ];
+    for (program, compilers) in programs {
+        for compiler in compilers {
+            for standard in STANDARDS {
+                let ran = program.run_with(compiler, standard, LADDERS[0], &["-O0"]);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                let one = "cannot be compared: the symbol is in one text only";
+                assert!(why.contains(one), "{}: {why}", ran.at);
+                assert_eq!(ran.patch, "", "{}", ran.at);
+            }
+        }
+    }
+}
+
+/// §1: a hole of verify that the comparison closes. The generic lambda stays
+/// and its caller moves. Clang then finds the other `operator!=` for the
+/// range-based `for`, which stops one element early: 7 becomes 3. No record
+/// shows it, and verify accepts the reader strictly. GCC keeps 7, so with GCC
+/// in the database the same image is right and is published.
+#[test]
+fn wp713_a_range_for_that_only_clang_reads_otherwise_is_refused() {
+    let main = format!("{SUMMED}int main() {{ return legacy::run(); }}\n");
+    let program = Program { tag: "range-for", dep: RANGE, main: &main };
     let gccs = gccs("a range-based for in a lambda that stays");
     for standard in ["c++17", "c++20", "c++23"] {
         for mode in LADDERS {
@@ -492,10 +642,85 @@ int main() { return legacy::run(); }
             ran.refused(mode, "verified");
             let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
             let first = get_str(reader, "first").unwrap();
-            let named = first.contains("legacy::sum::{lambda") && first.contains("operator()");
+            let named = first.starts_with("_ZNK6legacy3sum") && first.contains("clI");
             assert!(named, "{}: {first}", ran.at);
             for gcc in &gccs {
                 program.run(gcc, standard, mode).published(gcc, standard, [7, 7]);
+            }
+        }
+    }
+}
+
+/// §2: a constructor of `std::pair` has its constraint in its name, in one
+/// form for C++17 and in another since. `c++filt` reads neither. The name
+/// holds a class that moves and one that stays, and it is placed by the front end's name like any other, so the right
+/// program is published. The wrong twin has another `!=` in its image, and the
+/// reason is that difference and not a name.
+#[test]
+fn wp713_a_constrained_constructor_is_placed_by_its_name() {
+    let pair = "#include <utility>
+namespace dep { struct Ref { const char *p = nullptr; unsigned long n = 0; }; }
+";
+    let dep = format!("{RANGE}{pair}");
+    let class = "namespace legacy { struct Loc { unsigned id = 7; }; }
+";
+    let right =
+        format!("{class}int main() {{ std::pair<legacy::Loc, dep::Ref> p; return p.first.id; }}\n");
+    let wrong = format!(
+        "{class}{SUMMED}int main() {{
+  std::pair<legacy::Loc, dep::Ref> p;
+  return legacy::run() - 7 + p.first.id;
+}}
+"
+    );
+    for standard in ["c++17", "c++20", "c++23"] {
+        for mode in LADDERS {
+            let right = Program { tag: "constrained", dep: &dep, main: &right };
+            let ran = right.run_with(&clang(), standard, mode, &["-O0"]);
+            ran.published(&clang(), standard, [7, 7]);
+            let wrong = Program { tag: "constrained-wrong", dep: &dep, main: &wrong };
+            let ran = wrong.run_with(&clang(), standard, mode, &["-O0"]);
+            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+            assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", ran.at);
+            ran.not_any(reader);
+        }
+    }
+}
+
+/// §3: with `-fPIC` g++ gives a function that calls itself a second, local name,
+/// `walk.localalias`. No other file sees it and the front end does not know it.
+/// The right image is published. In the wrong one the call in `main` goes to the
+/// other `which`, as in the test below, and the reason is that and not the name.
+#[test]
+fn wp713_a_function_that_calls_itself_by_a_local_name_is_compared() {
+    let walk = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+int walk(int n, int v) { return n < 2 ? v : walk(n - 1, v) - walk(n - 2, v) + walk(n / 2, v); }
+}
+int which(legacy::v1::S *) { return 7; }
+int which(void *) { return 50; }
+int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
+";
+    let other = "namespace acme { namespace { typedef int S; } }\n";
+    let flags = ["-O2", "-fPIC"];
+    for gcc in gccs("a function that calls itself with -fPIC") {
+        for standard in STANDARDS {
+            for mode in LADDERS {
+                let right = Program { tag: "calls-itself", dep: "", main: walk };
+                let ran = right.run_with(&gcc, standard, mode, &flags);
+                ran.published(&gcc, standard, [7, 7]);
+                let mut compile = (gcc.build)();
+                compile.args(flags).arg(format!("-std={standard}")).args(["-S", "-o", "-"]);
+                let text = compile.arg(ran.root.join("src/m.cpp")).output().unwrap().stdout;
+                let text = String::from_utf8(text).unwrap();
+                assert!(text.contains(".set\t_ZN6legacy4walkEii.localalias"), "{}", ran.at);
+                let wrong = Program { tag: "calls-itself-wrong", dep: other, main: walk };
+                let ran = wrong.run_with(&gcc, standard, mode, &flags);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains(SAID), "{}: {why}", ran.at);
+                assert_eq!(ran.patch, "", "{}", ran.at);
             }
         }
     }
@@ -528,8 +753,10 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
                 ran.refused(mode, "verified");
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let why = get_str(reader, "reason").unwrap();
-                let call = "`call which(acme::v1::S*)` became `call which(void*)`";
-                assert!(why.contains(call), "{}: {why}", ran.at);
+                // The instruction before the name is another on each machine.
+                for call in [" _Z5whichPN4acme2v11SE` became `", " _Z5whichPv`"] {
+                    assert!(why.contains(call), "{}: {why}", ran.at);
+                }
             }
             // KNOWN WRONG: a run without ladders has no comparison.
             program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
@@ -537,12 +764,11 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
     }
 }
 
-/// §2, a limit: clang writes the kind of the `auto` parameter into the name of
-/// `h`, which `c++filt` does not read. `h` moves, and `k`, which the name
-/// holds shortened, stays. So this right image is refused by name with
-/// clang, and published with g++.
+/// §2, a limit: `h` moves, and its name holds the lambda in `k`, for which the
+/// front end gives no name. So this right image is refused by name with g++.
+/// With Clang verify keeps `k`, and `h` is published.
 #[test]
-fn wp713_known_loss_a_symbol_that_the_demangler_does_not_read() {
+fn wp713_known_loss_a_name_that_holds_a_lambda() {
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
     let main = "constexpr int g(int) { return 7; }
 namespace legacy {
@@ -556,37 +782,118 @@ int main() { return legacy::k(); }
     compilers.push(clang());
     for standard in STANDARDS {
         for compiler in &compilers {
-            let ran = program.run(compiler, standard, "--judged-control");
-            let at = &ran.at;
+            // With ladders alone verify keeps the file before anything is compared.
+            let mode = "--judged-control";
+            let ran = program.run_with(compiler, standard, mode, &["-O0"]);
             if compiler.name == "clang" {
-                assert_eq!(ran.patch, "", "{at}");
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                let first = get_str(reader, "first").unwrap();
-                assert!(why.contains("the entity map does not tell whether it moved"), "{why}");
-                assert!(first.starts_with("_ZN6legacy1hITnDa"), "{at}: {first}");
-            } else {
                 ran.published(compiler, standard, [7, 7]);
-                assert!(ran.patch.contains("inline int k()"), "{at}: {}", ran.patch);
+            } else {
+                ran.no_name(compiler, standard, mode, "_ZN4acme1hI", [0, 1]);
             }
         }
     }
 }
 
-const RIGHT: &str = "namespace legacy { struct E { int v; }; }
+/// §2, a limit: the front end hands over no name for a thunk, for the guard of
+/// an inline variable or for the functions of a `thread_local` one, so a right
+/// image is refused where such a name changes.
+#[test]
+fn wp713_limit_what_is_made_for_an_entity_has_no_name() {
+    let thunk = "namespace legacy {
+struct A { virtual int a() { return 1; } int x = 0; };
+struct B { virtual int b() { return 2; } int y = 0; };
+struct S : A, B { int b() override { return 7; } };
+}
+int main() { legacy::S s; legacy::B *b = &s; return b->b(); }
+";
+    let variable = |kind: &str| {
+        format!(
+            "namespace legacy {{\ninline int made() {{ return 7; }}\ninline {kind}int value = made();\n}}\n\
+             int main() {{ return legacy::value; }}\n"
+        )
+    };
+    let mut compilers = gccs("a thunk, a guard and a thread_local");
+    compilers.push(clang());
+    for (tag, main, made, units) in [
+        ("thunk", thunk.to_owned(), "_ZThn", [1, 0]),
+        ("guard", variable(""), "_ZGVN4acme", [0, 2]),
+        ("thread", variable("thread_local "), "_Z", [0, 2]),
+    ] {
+        let program = Program { tag, dep: "", main: &main };
+        for standard in STANDARDS {
+            for compiler in &compilers {
+                for mode in LADDERS {
+                    let ran = program.run_with(compiler, standard, mode, &["-O0"]);
+                    ran.no_name(compiler, standard, mode, made, units);
+                }
+            }
+        }
+    }
+}
+
+/// §2, a limit: g++ and Clang write a condition of a template in other bytes,
+/// and the front end's names are Clang's. So a right image is refused with g++
+/// where such a name holds a class that moves, and published with Clang.
+#[test]
+fn wp713_known_loss_a_condition_in_a_name_with_gcc() {
+    let forms = [
+        "template <class T, tr::enable_if_t<(sizeof(T) > 1), int> = 0> int f(const T &t)",
+        "template <class T> requires(sizeof(T) > 1) int f(const T &t)",
+        "template <class T> auto f(const T &t) -> decltype(tr::declval<T>().id)",
+        "template <class T> tr::enable_if_t<tr::is_convertible<T, T>::value, int> f(const T &t)",
+        "template <class T> tr::enable_if_t<tr::is_convertible_v<T, T>, int> f(const T &t)",
+    ];
+    let main = "namespace legacy { struct Loc { int id = 7; }; }
+int main() { return dep::f(legacy::Loc{}); }
+";
+    // No header, so that the front end needs no library of the compiler's version.
+    let traits = "namespace tr {
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval() noexcept;
+template <class, class> struct is_convertible { static constexpr bool value = true; };
+template <class A, class B> inline constexpr bool is_convertible_v = is_convertible<A, B>::value;
+}
+";
+    let mut compilers = gccs("a condition in the name of a template");
+    compilers.push(clang());
+    for form in forms {
+        let dep = format!("{traits}namespace dep {{\n{form} {{ return t.id; }}\n}}\n");
+        let program = Program { tag: "condition", dep: &dep, main };
+        for standard in STANDARDS {
+            for compiler in &compilers {
+                let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
+                let at = format!("{form}: {}", ran.at);
+                if compiler.name == "clang" {
+                    ran.published(compiler, standard, [7, 7]);
+                    continue;
+                }
+                assert_eq!(ran.patch, "", "{at}");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
+                let first = get_str(reader, "first").unwrap();
+                assert!(first.starts_with("_ZN3dep1fIN4acme3LocE"), "{at}: {first}");
+            }
+        }
+    }
+}
+
+pub(super) const RIGHT: &str = "namespace legacy { struct E { int v; }; }
 int main() { return legacy::E{7}.v; }
 ";
 
 /// What a run left behind: its exit code, output, patch and summary.
-struct Left {
-    code: i32,
-    said: String,
-    patch: String,
-    summary: Option<Value>,
+pub(super) struct Left {
+    pub code: i32,
+    pub said: String,
+    pub patch: String,
+    pub summary: Option<Value>,
 }
 
 impl Left {
-    fn summary(&self) -> &Value {
+    pub fn summary(&self) -> &Value {
         self.summary.as_ref().unwrap_or_else(|| panic!("no summary: {}", self.said))
     }
 }
@@ -866,7 +1173,7 @@ int main() { return n + legacy::spelled(); }
         let main = format!("#include \"dep/dep.h\"\n{SPELLED}{uses}");
         let left = judged(&root, &main, standard, &[("dep/dep.h", order)], &[], str::to_owned);
         let (reason, named, held, now) = price(&left);
-        assert!(reason.contains("the initialisers run in another order"), "{reason}");
+        assert!(reason.contains("the operand 3 became 2"), "{reason}");
         assert_eq!((named, held, now, left.code), (1, 1, "unchanged", 0), "{}", left.said);
         assert_eq!(left.patch, "");
     }

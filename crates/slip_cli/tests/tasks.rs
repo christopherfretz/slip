@@ -314,6 +314,7 @@ impl Tree {
             declared: decl,
             declared_id: declared,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -740,6 +741,7 @@ fn s5_3_o1_and_o2() {
         declared: decl.clone(),
         declared_id: declared,
         image,
+        symbols: false,
         limit: 64,
         locate: 16,
     };
@@ -930,6 +932,7 @@ fn s5_1_loading_an_overlay_file_by_identity() {
         declared: decl,
         declared_id: declared,
         image: image.with_loading_limit(1),
+        symbols: false,
         limit: 64,
         locate: 16,
     };

@@ -13,6 +13,8 @@ use super::names::word;
 /// Directives that say something about a symbol: compared as a multiset.
 const ATTRIBUTES: [&str; 11] = [
     ".globl",
+    // g++ writes it so on AArch64.
+    ".global",
     ".weak",
     ".local",
     ".hidden",
@@ -21,7 +23,6 @@ const ATTRIBUTES: [&str; 11] = [
     ".type",
     ".comm",
     ".lcomm",
-    ".set",
     ".addrsig_sym",
 ];
 /// Directives that are left out: they say where the source text is, or what
@@ -31,8 +32,13 @@ pub(super) const LEFT_OUT: [&str; 5] = [".file", ".ident", ".size", ".addrsig", 
 const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
 
 /// Marks around the text of a string constant, which no assembly text has.
-pub(super) const OPEN: char = '\u{1}';
-pub(super) const CLOSE: char = '\u{2}';
+const OPEN: char = '\u{1}';
+const CLOSE: char = '\u{2}';
+/// Stands behind [`OPEN`] where the compiler made the text of the name of a
+/// function.
+const MADE: char = '\u{3}';
+/// What no line for a report shows.
+pub(super) const MARKS: [char; 3] = [OPEN, CLOSE, MADE];
 
 fn label_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')
@@ -68,126 +74,73 @@ fn is_made(s: &str) -> bool {
     made(s) == Some(s.len())
 }
 
-/// The mangled names in `s`.
-fn symbols(s: &str) -> impl Iterator<Item = (usize, &str)> {
+/// The names in a line that is no string constant, each a whole word. `$` in
+/// front of one is of the instruction.
+fn names(s: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut from = 0;
     std::iter::from_fn(move || {
         loop {
-            let at = from + s[from..].find("_Z")?;
-            let rest = &s[at + 2..];
-            let n = rest.find(|c| !symbol_char(c)).unwrap_or(rest.len());
-            from = at + 2 + n;
-            if n > 0 {
+            let at = from + s[from..].find(|c| symbol_char(c) && c != '$')?;
+            let n = s[at..].find(|c| !symbol_char(c)).unwrap_or(s.len() - at);
+            from = at + n;
+            if s[at..from].contains("_Z") {
                 return Some((at, &s[at..from]));
             }
         }
     })
 }
 
-/// The symbols that `text` defines and does not show to other files. One
-/// without a value of its own has no label, only `.local` and `.comm`.
+/// The names in `text` that hold a symbol, apart from the labels of the
+/// compiler.
+pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
+    let lines = text.lines().map(|line| uncommented(line).trim());
+    let read = lines.filter(|line| {
+        !line.starts_with('#') && !is_string(line) && !LEFT_OUT.contains(&directive(line))
+    });
+    read.flat_map(names).map(|(_, name)| name).filter(|name| made(name).is_none())
+}
+
+/// Where in the made name `word` a symbol stands of which `known` says yes:
+/// `.text._Zf`, or `.rodata._Zf.str1.1`, with what the compiler puts behind
+/// it.
+pub(super) fn inside(word: &str, known: impl Fn(&str) -> bool) -> Option<(usize, usize)> {
+    let at = word.find("_Z")?;
+    let mut end = word.len();
+    loop {
+        if known(&word[at..end]) {
+            return Some((at, end));
+        }
+        end = at + word[at..end].rfind(['.', '$'])?;
+    }
+}
+
+/// The symbols that `text` defines and does not show to other files, by a label
+/// or as a second name of another. One without a value of its own has only
+/// `.local` and `.comm`. What a directive shows it shows wherever it stands.
 pub(super) fn locals(text: &str) -> BTreeSet<&str> {
+    const SHOWN: [&str; 5] = [".globl", ".global", ".weak", ".symver", ".weakref"];
     let (mut defined, mut shown) = (BTreeSet::new(), BTreeSet::new());
-    let mut local = BTreeSet::new();
+    let (mut local, mut common) = (BTreeSet::new(), BTreeSet::new());
     for line in text.lines() {
+        let line = line.trim_end();
         if let Some(label) = line.strip_suffix(':') {
             defined.insert(label);
-        } else if let Some((name, symbol)) = line.trim().split_once(char::is_whitespace)
-            && matches!(name, ".globl" | ".global" | ".weak" | ".comm" | ".local" | ".lcomm")
-        {
-            let symbol = symbol.split(',').next().map(str::trim);
-            if matches!(name, ".local" | ".lcomm") { &mut local } else { &mut shown }
-                .extend(symbol);
+            continue;
+        }
+        let name = directive(line);
+        // Inline assembly can put several statements into one line.
+        if SHOWN.contains(&name) || line.contains(';') && SHOWN.iter().any(|s| line.contains(s)) {
+            shown.extend(words(line));
+        } else if name == ".comm" {
+            common.extend(words(line));
+        } else if matches!(name, ".local" | ".lcomm") {
+            local.extend(words(line));
+        } else if let Some((name, _)) = second_name(line.trim()).filter(|(_, v)| is_symbol(v)) {
+            defined.insert(name);
         }
     }
-    defined.difference(&shown).copied().chain(local).collect()
-}
-
-/// Every mangled name of a text and what a demangler makes of it.
-#[derive(Debug, Default)]
-pub(super) struct Demangled(pub BTreeMap<String, String>);
-
-/// A name without its number among those a demangler gives one text.
-pub(super) fn unnumbered(name: &str) -> &str {
-    let number = name.strip_suffix('}').and_then(|n| n.rsplit_once('{'));
-    match number.and_then(|(name, n)| Some((name, n.split_once(" of ")?))) {
-        Some((name, (i, n))) if i.parse::<u32>().is_ok() && n.parse::<u32>().is_ok() => name,
-        _ => name,
-    }
-}
-
-/// Of symbols that are the same but for the kind of one inherited constructor
-/// (`CI1`, `CI2`): the kinds.
-fn inheriting(names: &[&str]) -> Option<Vec<char>> {
-    let (first, others) = names.split_first()?;
-    let same = |n: &&str| first.bytes().zip(n.bytes()).take_while(|(a, b)| a == b).count();
-    let at = others.iter().map(same).min()?;
-    let (before, after) = (first.get(..at)?, first.get(at + 1..)?);
-    let kind = |n: &&str| {
-        let kind = n.strip_prefix(before)?.strip_suffix(after)?;
-        kind.parse::<u8>().ok().filter(|k| *k <= 5)?;
-        kind.chars().next()
-    };
-    before.ends_with("CI").then(|| names.iter().map(kind).collect())?
-}
-
-impl Demangled {
-    /// `demangle` answers one line for each name. It is given the names
-    /// without clang's mark of a second label.
-    pub(super) fn of(
-        text: &str,
-        demangle: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
-    ) -> Result<Self, String> {
-        let names: BTreeSet<&str> = symbols(text).map(|(_, s)| s).collect();
-        let names: Vec<&str> = names.into_iter().collect();
-        let plain: Vec<&str> =
-            names.iter().map(|n| n.strip_suffix("$local").unwrap_or(n)).collect();
-        if names.is_empty() {
-            return Ok(Self::default());
-        }
-        let read = demangle(&plain)?;
-        if read.len() != names.len() {
-            return Err("the demangler left out a name".to_owned());
-        }
-        let mut same: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for ((name, plain), mut read) in names.iter().zip(&plain).zip(read) {
-            read.push_str(&name[plain.len()..]);
-            // Two constructors or destructors of one class print the same.
-            for pair in name.as_bytes().windows(3) {
-                if let [kind @ (b'C' | b'D'), number @ b'0'..=b'5', b'E' | b'I'] = pair {
-                    read.extend(['{', char::from(*kind), char::from(*number), '}']);
-                }
-            }
-            // Two thunks to one function too, which differ in their offsets.
-            if let Some(thunk) = plain.strip_prefix("_ZT")
-                && thunk.starts_with(['h', 'v', 'c'])
-                && let Some(end) = thunk.find(['N', 'Z'])
-            {
-                read.extend(["{", thunk[..end].trim_end_matches('_'), "}"]);
-            }
-            same.entry(read).or_default().push(name);
-        }
-        let mut out = BTreeMap::new();
-        for (read, mut names) in same {
-            if let [one] = names[..] {
-                out.insert(one.to_owned(), read);
-                continue;
-            }
-            if let Some(kinds) = inheriting(&names) {
-                for (name, kind) in names.iter().zip(kinds) {
-                    out.insert((*name).to_owned(), format!("{read}{{CI{kind}}}"));
-                }
-                continue;
-            }
-            // Two local variables of one name in one function, for example:
-            // told apart by the order of their symbols.
-            names.sort_by_key(|n| (n.len(), *n));
-            for (i, name) in names.iter().enumerate() {
-                out.insert((*name).to_owned(), format!("{read}{{{} of {}}}", i + 1, names.len()));
-            }
-        }
-        Ok(Self(out))
-    }
+    let own = defined.difference(&common).copied().chain(local);
+    own.filter(|name| !shown.contains(name)).collect()
 }
 
 /// A symbol of a text as the image writes it.
@@ -196,8 +149,8 @@ pub(super) enum Name {
     Kept(String),
     /// Another name than the source has.
     Changed(String),
-    /// A local symbol whose name does not say what it is: compared by what
-    /// it points to, like a label of the compiler.
+    /// A local symbol that has no place by its name: compared by what it
+    /// points to, like a label of the compiler.
     Local,
 }
 
@@ -219,14 +172,21 @@ fn directive(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or("")
 }
 
-/// `<name> , <value>` of `.set`, when the name is a label of the compiler.
+/// Whether the value of a `.set` is one symbol, and no sum or place.
+fn is_symbol(value: &str) -> bool {
+    value != "."
+        && value.chars().all(symbol_char)
+        && !value.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// `<name> , <value>` of `.set`.
 fn second_name(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix(".set")?;
     let name = rest.trim_start();
     if name.len() == rest.len() {
         return None;
     }
-    let n = made(name)?;
+    let n = name.find(|c| !symbol_char(c)).filter(|n| *n > 0)?;
     let value = name[n..].trim_start().strip_prefix(',')?.trim_start();
     (!value.is_empty()).then_some((&name[..n], value))
 }
@@ -240,6 +200,12 @@ fn string(line: &str) -> Option<(&str, bool)> {
         _ => return None,
     };
     Some((rest.trim_start().strip_prefix('"')?.strip_suffix('"')?, ends))
+}
+
+/// Whether the constant behind `label` holds the text of `__PRETTY_FUNCTION__`.
+/// A program cannot give an object of its own this name.
+fn names_function(label: Option<&str>) -> bool {
+    label.is_some_and(|l| l.contains("__PRETTY_FUNCTION__"))
 }
 
 fn is_string(line: &str) -> bool {
@@ -297,6 +263,36 @@ fn is_start_up(section: &str) -> bool {
     ["init_array", "fini_array", "preinit_array", ".ctors", ".dtors"]
         .iter()
         .any(|s| section.contains(s))
+}
+
+/// Whether a compiler puts what it likes into the section `name`, so that no
+/// program can rely on the order in it. The list is closed: any other name is
+/// one that the program gave, and it may read such a section from its start.
+fn is_of_compiler(name: &str) -> bool {
+    const ALONE: [&str; 17] = [
+        ".text",
+        ".text.hot",
+        ".text.unlikely",
+        ".text.startup",
+        ".text.exit",
+        ".data",
+        ".data.rel",
+        ".data.rel.local",
+        ".data.rel.ro",
+        ".data.rel.ro.local",
+        ".bss",
+        ".tdata",
+        ".tbss",
+        ".rodata",
+        ".gcc_except_table",
+        ".eh_frame",
+        ".comment",
+    ];
+    // `.rodata.str1.8` and `.rodata.cst16`, but not `.rodata.strings`.
+    let pool = [".rodata.str", ".rodata.cst"].iter().find_map(|p| name.strip_prefix(p));
+    ALONE.contains(&name.strip_suffix('.').unwrap_or(name))
+        || pool.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+        || name.starts_with(".debug_")
 }
 
 fn single_spaces(s: &str) -> String {
@@ -435,9 +431,13 @@ impl<'a> Reader<'a> {
             ".section" | ".text" | ".data" | ".bss" | ".pushsection" | ".popsection" | ".previous"
         ) {
             self.enter(text, directive);
-        } else if let Some((name, value)) = second_name(text) {
-            // A second name for a constant, or for a place in one or in
-            // this section (g++ on AArch64: `.set .LANCHOR0, . + 0`).
+        } else if let Some((name, value)) =
+            second_name(text).filter(|(name, value)| is_made(name) || is_symbol(value))
+        {
+            // A second name for a function or a constant, compared by what it
+            // names, or a label for a place in one or in this section (g++ on
+            // AArch64: `.set .LANCHOR0, . + 0`). Any other value is a line where
+            // it stands.
             self.blocks.push(Block {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
@@ -459,6 +459,8 @@ impl<'a> Reader<'a> {
 /// One definition of an entity: its section and its lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Part {
+    /// The symbol that the text gives it; `None` for what has no name.
+    pub symbol: Option<String>,
     pub section: String,
     pub lines: Vec<String>,
     /// What the lines show by its contents only and can be written to, or is
@@ -473,10 +475,29 @@ pub(super) struct Emitted {
     pub attributes: BTreeMap<String, u64>,
     /// In the order the entries run in.
     pub start_up: Vec<Part>,
+    /// What stands in each section with a name that the program gave, in the
+    /// order of the text. A linker puts sections of one name together, also
+    /// where each is of a group of its own.
+    pub order: BTreeMap<String, Part>,
     /// Entities whose name or body has a name that `Names` changed.
     pub moved: BTreeSet<String>,
+    /// The names of types that a program can read, by entity. Their contents
+    /// are not among the lines.
+    pub type_names: BTreeMap<String, String>,
     /// Labels of the compiler that nothing in the text defines.
     pub lost: BTreeSet<String>,
+}
+
+impl Emitted {
+    /// The entities whose lines hold one of `symbols`.
+    pub(super) fn users(&self, symbols: &BTreeSet<&str>) -> impl Iterator<Item = &str> {
+        let uses = |line: &String| names(line).any(|(_, name)| symbols.contains(name));
+        let entities = self.entities.iter();
+        let using = entities.filter(move |(_, parts)| {
+            !symbols.is_empty() && parts.iter().any(|part| part.lines.iter().any(uses))
+        });
+        using.map(|(name, _)| name.as_str())
+    }
 }
 
 struct Writer<'t> {
@@ -508,11 +529,18 @@ impl Writer<'_> {
     /// `s` with its symbols as `names` gives them. A local one is written
     /// as what it points to, inside an entity (`places`).
     fn named(&mut self, s: &str, mut places: Option<&mut Places>) -> String {
-        let names = self.names;
+        let known = self.names;
         let (mut out, mut done) = (String::with_capacity(s.len()), 0);
-        for (at, symbol) in symbols(s) {
+        for (from, word) in names(s) {
+            let whole = (from, from + word.len());
+            let (at, end) = if known.contains_key(word) || word.starts_with("_Z") {
+                whole
+            } else {
+                inside(word, |s| known.contains_key(s)).map_or(whole, |(a, b)| (from + a, from + b))
+            };
+            let symbol = &s[at..end];
             out.push_str(&s[done..at]);
-            match (names.get(symbol), &mut places) {
+            match (known.get(symbol), &mut places) {
                 (Some(Name::Kept(name)), _) => out.push_str(name),
                 (Some(Name::Changed(name)), _) => {
                     self.changed = true;
@@ -522,7 +550,7 @@ impl Writer<'_> {
                 (Some(Name::Local), None) => out.push_str(LOCAL),
                 (None, _) => out.push_str(symbol),
             }
-            done = at + symbol.len();
+            done = end;
         }
         out + &s[done..]
     }
@@ -603,12 +631,23 @@ impl Writer<'_> {
             if let Some(at) = places.open.iter().position(|&b| b == block) {
                 return format!("<the one {} up>", places.open.len() - at);
             }
+            // A local function is written once, so that functions that call
+            // each other do not grow with each call.
+            let mut text = "<".to_owned();
+            if self.names.get(label) == Some(&Name::Local) {
+                if let Some(n) = places.numbers.get(label) {
+                    return format!(".L{n}");
+                }
+                let n = places.numbers.len();
+                places.numbers.insert(label.to_owned(), n);
+                text = format!("<.L{n} ");
+            }
             places.open.push(block);
             self.used.insert(block);
-            let mut text = format!("<{}", self.section(self.blocks[block].section));
+            text.push_str(&self.section(self.blocks[block].section));
             for line in self.contents(block) {
                 text.push_str(" ; ");
-                text.push_str(&self.line(&line, places));
+                text.push_str(&self.constant(&line, block, places));
             }
             places.open.pop();
             text.push('>');
@@ -627,6 +666,14 @@ impl Writer<'_> {
         }
         let next = places.numbers.len();
         format!(".L{}", places.numbers.entry(label.to_owned()).or_insert(next))
+    }
+
+    /// A line of `block`, which can be the text of a function's name.
+    fn constant(&mut self, line: &str, block: usize, places: &mut Places) -> String {
+        if is_string(line) && names_function(self.blocks[block].label) {
+            return format!("{OPEN}{MADE}{line}{CLOSE}");
+        }
+        self.line(line, places)
     }
 
     fn line(&mut self, line: &str, places: &mut Places) -> String {
@@ -658,7 +705,7 @@ impl Writer<'_> {
         if label == Some(".init_array") {
             let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { section, lines, locals });
+            out.start_up.push(Part { symbol: None, section, lines, locals });
             return;
         }
         let key = match label {
@@ -667,16 +714,53 @@ impl Writer<'_> {
             Some(l) if is_made(l) => "(made by the compiler)".to_owned(),
             Some(l) => self.name(l),
         };
-        if key.starts_with("typeinfo name for ") {
-            // Says the same as its symbol.
-            lines = vec!["(the mangled name of the type in the symbol)".to_owned()];
+        if let Some((text, line)) = label.and_then(|l| type_name(l, &lines)) {
+            out.type_names.insert(key.clone(), text.to_owned());
+            lines = vec![line.to_owned()];
         }
-        let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+        let lines = lines.iter().map(|l| self.constant(l, i, &mut places)).collect();
         if self.changed {
             out.moved.insert(key.clone());
         }
         let locals = std::mem::take(&mut self.locals);
-        out.entities.entry(key).or_default().push(Part { section, lines, locals });
+        // A label of the compiler says nothing of what it stands for.
+        let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
+        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals });
+    }
+
+    /// See [`Emitted::order`]. An entity stands there by its name, and one
+    /// that is compared by what it points to by that.
+    fn order(&mut self) -> BTreeMap<String, Part> {
+        let mut out: BTreeMap<String, Part> = BTreeMap::new();
+        for i in 0..self.blocks.len() {
+            let block = &self.blocks[i];
+            let (name, _) = named_section(block.section);
+            if name.is_empty() || is_of_compiler(name) || is_start_up(name) || is_place(block) {
+                continue;
+            }
+            let (name, label) = (name.to_owned(), block.label);
+            let line = match label {
+                None => "(no label)".to_owned(),
+                // A constant of the code stands where the code uses it.
+                Some(l) if l.starts_with(".LC") => continue,
+                Some(l) if self.own.contains_key(l) => {
+                    self.label(l, &mut Places { numbers: HashMap::new(), open: Vec::new() })
+                }
+                Some(l) => self.name(l),
+            };
+            let section = self.name(&name);
+            let locals = std::mem::take(&mut self.locals);
+            let part = out.entry(section.clone()).or_insert_with(|| Part {
+                symbol: None,
+                section,
+                lines: Vec::new(),
+                locals: Vec::new(),
+            });
+            part.lines.push(line);
+            part.locals.extend(locals);
+        }
+        out.retain(|_, part| part.lines.len() > 1);
+        out
     }
 
     /// An attribute, where a label of the compiler is only that.
@@ -694,6 +778,23 @@ impl Writer<'_> {
         }
         out.push_str(&line[done..]);
         self.name(&out)
+    }
+}
+
+/// The text of the name of a type, which `label` and `lines` define, and what
+/// to compare for it: the text says the same as the symbol. A `*` before it,
+/// for a type of one file only, is no part of the name. Its alignment depends
+/// on its length.
+fn type_name<'a>(label: &str, lines: &'a [String]) -> Option<(&'a str, &'static str)> {
+    let name = label.strip_prefix("_ZTS")?;
+    let name = name.strip_suffix("$local").unwrap_or(name);
+    let mut lines = lines.iter().filter(|l| !ALIGNMENT.iter().any(|a| l.starts_with(a)));
+    let (Some(line), None) = (lines.next(), lines.next()) else { return None };
+    let (text, true) = string(line)? else { return None };
+    match text.strip_prefix('*') {
+        Some(own) if own == name => Some((text, "(`*` and the name of the type in the symbol)")),
+        None if text == name => Some((text, "(the name of the type in the symbol)")),
+        _ => None,
     }
 }
 
@@ -824,13 +925,24 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
             *out.attributes.entry(line).or_default() += count;
         }
     }
+    w.locals.clear();
+    out.order = w.order();
     out.lost = w.lost;
     out
 }
 
+/// A string constant of two lines that differs, without its directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Texts<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+    /// Both are the text of `__PRETTY_FUNCTION__`.
+    pub of_function: bool,
+}
+
 /// Whether two lines are equal apart from the text of string constants; if
-/// so the constants that differ, without the directives.
-pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+/// so the constants that differ.
+pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<Texts<'a>>> {
     let (mut a, mut b) = (a, b);
     let mut out = Vec::new();
     loop {
@@ -839,12 +951,14 @@ pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a 
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
+                let own = |x: &'a str| x.strip_prefix(MADE).map_or((x, false), |x| (x, true));
+                let ((x, made_x), (y, made_y)) = (own(x), own(y));
                 if x != y {
                     let ((x, ends_x), (y, ends_y)) = (string(x)?, string(y)?);
                     if ends_x != ends_y {
                         return None;
                     }
-                    out.push((x, y));
+                    out.push(Texts { before: x, after: y, of_function: made_x && made_y });
                 }
                 (a, b) = (rest_a, rest_b);
             }

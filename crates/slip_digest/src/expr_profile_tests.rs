@@ -132,6 +132,7 @@ fn causes_of(input: &Input<'_>, name: &str) -> Vec<Vec<crate::Cause>> {
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         },
     );
     o.names
@@ -527,6 +528,7 @@ fn digest_all_counted(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             },
         );
         let units = o
@@ -794,6 +796,7 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             },
         );
         let key = o.names.iter().find(|(_, n)| n == name).map(|(k, _)| *k).expect("the unit");

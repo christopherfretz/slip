@@ -152,7 +152,7 @@ pub struct Shard {
     /// migration basis (`spec/migrate.md` §6, work package WP-175); only
     /// for phase `Map` and status `Ok`.
     pub consulted: Option<Consulted>,
-    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 54: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,
@@ -170,6 +170,11 @@ pub struct Shard {
     /// Section 52 (critical): content id of all pending ownership opener
     /// evidence for this observer. Only for successful map or verify jobs.
     pub pending_sites: Option<Digest>,
+    /// Section 57 (critical): content id of the fact blob of the main file
+    /// with the front end's symbols of the image the job parsed
+    /// ([`crate::migrate::symbols`], WP-713). Only for successful map or
+    /// verify jobs.
+    pub symbols: Option<Digest>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),

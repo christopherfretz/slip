@@ -1615,6 +1615,7 @@ fn digest_units(
                         reach_net: false,
                         tokens,
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 let names: std::collections::BTreeMap<Digest, String> =
@@ -4936,6 +4937,7 @@ fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 out.causes

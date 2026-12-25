@@ -1292,6 +1292,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -2181,6 +2182,8 @@ fn rule_u_strict_strings_note_is_information_only() {
         pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
         changed: vec![],
         strings: 1,
+        texts: Vec::new(),
+        entity: None,
         file: b"/s/x.cpp".to_vec(),
         name: "n::g()".to_owned(),
     }]);

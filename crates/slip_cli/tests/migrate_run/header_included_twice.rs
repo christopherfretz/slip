@@ -2453,6 +2453,7 @@ fn digest_subst_summary(case: &TwoDeclCase, standard: &str) -> ((u64, usize), u3
                         rule_use: false,
                         reach_net: false,
                         owned_lists: false,
+                        symbols: None,
                         tokens: &[],
                     };
                     slip_digest::digest(&input, &opts)

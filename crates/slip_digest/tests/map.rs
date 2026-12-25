@@ -104,6 +104,7 @@ fn walk(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     let (shard, walked) =
         parse_observer_with(o, Phase::Map, 0, written(), |unit| map_unit(unit, &options, subject))
@@ -128,6 +129,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     let identity = |p: &[u8]| p.to_vec();
     let (mut shard, walked) = parse_observer_with(o, Phase::Map, 0, written(), |unit| {
@@ -311,6 +313,7 @@ fn s8_5_same_shard_bytes_from_two_runs() {
 fn s8_5_cause_counters() {
     let k = |n: u8| Digest([n; 32]);
     let output = Output {
+        symbols: Vec::new(),
         digests: Digests { scheme: SCHEME, tu: Digest([0; 32]), groups: Vec::new(), alt: None },
         counters: vec![
             Counter { name: "digest.bytes".into(), value: 9 },
@@ -766,6 +769,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         let off = Options { rule_use: false, ..on };
         (map_unit(unit, &on, &identity), map_unit(unit, &off, &identity))
@@ -841,6 +845,7 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     },
                     &identity,
                 );

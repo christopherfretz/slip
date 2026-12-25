@@ -91,6 +91,8 @@ pub struct Params {
     /// (`spec/verify.md` §9.1).
     pub declared_id: Digest,
     pub image: Image,
+    /// Whether the shard gets the front end's symbols (section 57).
+    pub symbols: bool,
     /// The findings a verdict keeps.
     pub limit: usize,
     /// The findings that are named (and, from WP-054, localised).
@@ -244,10 +246,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some(Judged { mut post, verdict, made, fixed }) = judged else {
+    let Some(Judged { mut post, verdict, made, fixed, symbols }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
+    if params.symbols {
+        let texts = post.relaxed.iter().filter_map(|a| a.entity).collect();
+        shard.symbols =
+            Some(crate::symbols::publish(store, &observer.main.path, &symbols, &texts)?);
+    }
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
@@ -278,6 +285,7 @@ struct Judged {
     verdict: Verdict,
     made: Vec<slip_digest::Made>,
     fixed: Vec<slip_digest::Fixed>,
+    symbols: Vec<slip_digest::symbols::Symbol>,
 }
 
 impl VerifyWalk<'_> {
@@ -291,12 +299,13 @@ impl VerifyWalk<'_> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
+        let symbols = std::mem::take(&mut output.symbols);
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
-        Ok(Judged { post, verdict, made, fixed })
+        Ok(Judged { post, verdict, made, fixed, symbols })
     }
 }
 
@@ -996,6 +1005,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: params.symbols.then_some(rules),
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1178,6 +1188,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: params.symbols.then_some(rules),
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1561,6 +1572,7 @@ fn pre_image(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
@@ -1793,7 +1805,7 @@ struct Post {
     attempts: Vec<AttemptFeed>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
@@ -3633,6 +3645,7 @@ mod tests {
                 declared: Declared::none(),
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
+                symbols: false,
                 limit: 64,
                 locate: 16,
             };
@@ -3710,6 +3723,7 @@ mod tests {
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,
             image: Image::overlay(id, overlay.into()),
+            symbols: false,
             limit: 1,
             locate: 1,
         };

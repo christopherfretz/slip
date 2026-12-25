@@ -279,6 +279,11 @@ impl Walk<'_> {
         (None, memo.is_some())
     }
 
+    /// The key of the entity `e` if the walk formed one. Forms none.
+    pub(crate) fn known_key(&self, e: DeclId) -> Option<KeyRes> {
+        self.keys.get(&e).map(|(key, _)| *key)
+    }
+
     fn store_key_memo(
         &mut self,
         target: (DeclId, Option<bool>),

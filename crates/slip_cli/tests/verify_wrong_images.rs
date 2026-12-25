@@ -1408,6 +1408,7 @@ fn check_tu_non_matching_rule(
             rule_use,
             reach_net: false,
             owned_lists: false,
+            symbols: None,
         };
         let base = slip_digest::map::digest_unit(
             unit,

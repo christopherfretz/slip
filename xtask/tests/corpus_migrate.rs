@@ -7650,6 +7650,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -9424,4 +9425,39 @@ fn wp713_a_run_with_an_exception_is_recorded_as_such() {
     let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
     assert_eq!(result.get("not_compiled"), Some(&lines));
     assert_eq!(result.get("not_confirmed"), Some(&named));
+}
+
+/// The same for a compiler that stood in for another, and for commands that do
+/// not say what they read.
+#[test]
+fn wp713_a_run_with_another_compiler_or_an_unknown_command_is_recorded_as_such() {
+    for (status, option, name, line) in [
+        (
+            "4",
+            "--compiler",
+            "compiled_by_another",
+            "COMPILED BY ANOTHER: 2 commands, c++ by g++ (1)",
+        ),
+        ("5", "--allow-not-asked", "not_confirmed", "NOT CONFIRMED: 2 commands, nasm, which"),
+    ] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut args = fixture_args(&fx, "1");
+        fs::write(fx.stage.join("migrate-exit"), status).unwrap();
+        let lines = Value::Array(vec![Value::Str(line.into())]);
+        let mut summary = read_json(&path);
+        let plain = summary.clone();
+        let Value::Object(fields) = &mut summary else { unreachable!() };
+        fields.push((name.into(), lines.clone()));
+        write_json(&path, &summary);
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "{option}");
+        args.extend(strs(&[option, "c++=/opt/c++"]));
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap(), "{option}");
+        let cmd = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        assert!(cmd.contains(&format!(" {option} c++=/opt/c++")), "{cmd}");
+        let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+        assert_eq!(result.get(name), Some(&lines), "{option}");
+        write_json(&path, &plain);
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "not named");
+    }
 }
