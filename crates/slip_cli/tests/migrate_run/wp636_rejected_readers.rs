@@ -3,7 +3,7 @@
 use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
-use super::wp584_operators::write_image;
+use super::wp584_operators::write_image_to;
 use super::wp636_stays::{answered, causes, control, rejection, same_value, stays};
 use super::*;
 use std::collections::BTreeSet;
@@ -127,7 +127,8 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             }
             // The image that the second refusal is for.
             let image = &rows(report(&run.summary), "blame")[1];
-            let image = write_image(&run.root, get_str(image, "overlay").unwrap());
+            let refused = run.root.join("refused");
+            let image = write_image_to(&run.root, get_str(image, "overlay").unwrap(), &refused);
             let mut compilers = vec![oracle::oracle().link()];
             compilers.extend(gcc.iter().map(with_linker));
             for compiler in &mut compilers {

@@ -610,7 +610,7 @@ int main() {{ return legacy::q(); }}\n"
         let [unit] = rows(refused, "units") else { panic!("{refused:?}") };
         assert_eq!(get_str(unit, "name"), Some("legacy::Info"));
         let [file] = rows(refused, "files") else { panic!("{refused:?}") };
-        assert_eq!(get_str(file, "reason"), Some("unverifiable"));
+        assert_eq!(get_str(file, "reason"), Some("inputs"));
         same_value(standard, &root, &summary, 40);
     }
 }
