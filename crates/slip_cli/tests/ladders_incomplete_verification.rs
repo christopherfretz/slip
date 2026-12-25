@@ -145,6 +145,9 @@ fn proxy_lose_job(args: &[std::ffi::OsString], spec: &str, slow: bool) -> ExitCo
                 "any" => true,
                 "plan" => job.round == 1,
                 "pre" => job.round == (1_u64 << 63),
+                hex if hex.starts_with("0x") => {
+                    u64::from_str_radix(&hex[2..], 16).ok() == Some(job.round)
+                }
                 _ => false,
             };
             let path_ok = job.observer.main.path.ends_with(suffix.as_bytes());
@@ -205,7 +208,7 @@ fn main() -> ExitCode {
         return slip_exec::signals::finish(code);
     }
 
-    let cases: [(&str, fn()); 5] = [
+    let cases: [(&str, fn()); 6] = [
         ("later_pass_and_final_gate_worker_loss", test_later_pass_and_final_gate_worker_loss),
         ("replay_recheck_worker_loss", test_replay_recheck_worker_loss),
         (
@@ -214,6 +217,10 @@ fn main() -> ExitCode {
         ),
         ("engine_verify_and_plan_map_worker_loss", test_engine_verify_and_plan_map_worker_loss),
         ("pre_image_map_worker_loss_both_modes", test_pre_image_map_worker_loss_both_modes),
+        (
+            "placement_probe_and_excluded_worker_loss_both_modes",
+            test_placement_probe_and_excluded_worker_loss_both_modes,
+        ),
     ];
 
     if args.iter().any(|a| a == "--list") {
@@ -760,5 +767,178 @@ fn test_pre_image_map_worker_loss_both_modes() {
                 2,
             );
         }
+    }
+}
+
+fn run_placement_fixture(
+    tag: &str,
+    files: &[(&str, String)],
+    db_entries: &[(&str, bool)],
+    extra_args: &[&str],
+    loss: Loss<'_>,
+    slow: bool,
+) -> Got {
+    let root = scratch::Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let cc = oracle::oracle().as_command_word().display();
+    let dir = src.display();
+    let db: Vec<String> = db_entries
+        .iter()
+        .map(|(f, is_asm)| {
+            if *is_asm {
+                format!(
+                    r#"{{"directory":"{dir}","file":"{dir}/{f}","arguments":["{cc}","-I{dir}","-c","{dir}/{f}"]}}"#
+                )
+            } else {
+                format!(
+                    r#"{{"directory":"{dir}","file":"{dir}/{f}","arguments":["{cc}","-std=c++20","-I{dir}","-c","{dir}/{f}"]}}"#
+                )
+            }
+        })
+        .collect();
+    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+
+    let mut cmd = proc::program(env::current_exe().unwrap());
+    cmd.env("SLIP_HARNESS", "1").env("LADDERS_LOSS_DRIVER", "1");
+    match loss {
+        Loss::None => {}
+        Loss::VerifyRound(n) => {
+            cmd.env("LADDERS_LOSE", n.to_string());
+        }
+        Loss::Spec(spec) => {
+            cmd.env("LADDERS_LOSE_SPEC", spec);
+        }
+    }
+    if slow {
+        cmd.env("LADDERS_SLOW", "1");
+    }
+    cmd.args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    if slow {
+        cmd.args(["--observer-timeout", "1"]);
+    }
+    cmd.args(extra_args);
+    for (flag, name) in [
+        ("--policy", "src/policy"),
+        ("--db", "src/compile_commands.json"),
+        ("--owned", "src"),
+        ("--store", "store"),
+        ("--summary", "summary"),
+        ("--relative-to", "src"),
+        ("--vfs", "vfs"),
+        ("--patch", "patch"),
+    ] {
+        cmd.arg(flag).arg(root.join(name));
+    }
+    let output = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{tag}: {stderr}");
+    parse_summary(&root.join("summary"), &root.join("patch"), stderr.into_owned())
+}
+
+fn test_placement_probe_and_excluded_worker_loss_both_modes() {
+    let placement_h = "#ifdef A6_SCOPE\n\
+#define WRAP namespace hidden {\n\
+WRAP\n\
+#undef WRAP\n\
+#define WRAP }\n\
+WRAP\n\
+#endif\n\
+namespace legacy {\n\
+inline int move() { return 1; }\n\
+namespace {\n\
+int stay() { return 2; }\n\
+int other() { return 3; }\n\
+}\n\
+}\n";
+    let files = [
+        ("placement.h", placement_h.to_owned()),
+        (
+            "first.cpp",
+            "#include \"placement.h\"\nint first() { return legacy::move() + legacy::stay() + legacy::other(); }\n"
+                .to_owned(),
+        ),
+        (
+            "second.cpp",
+            "#include \"placement.h\"\nint second() { return legacy::move() + legacy::stay() + legacy::other(); }\n"
+                .to_owned(),
+        ),
+        (
+            "own.cpp",
+            "namespace legacy { int own() { return 4; } }\nint third() { return legacy::own(); }\n"
+                .to_owned(),
+        ),
+        ("text.S", ".text\n".to_owned()),
+        ("policy", "stay legacy::(anonymous namespace)::stay()\n".to_owned()),
+    ];
+    let db = [("first.cpp", false), ("second.cpp", false), ("own.cpp", false), ("text.S", true)];
+    // 4 owned units: move, stay, other, own.
+    let total_owned = 4;
+
+    let probe_jobs = [
+        ("excluded-preprocess", "map:0x1000000000000000:/text.S", "text.S"),
+        ("fact-discover", "map:0x4000000000000000:/first.cpp", "first.cpp"),
+        ("plan-discover", "map:0x4000000000000004:/own.cpp", "own.cpp"),
+        ("plan-check", "map:0x4000000000000005:/first.cpp", "first.cpp"),
+        ("plan-map", "map:plan:/first.cpp", "first.cpp"),
+    ];
+
+    for (mode_name, mode_flag) in [("ladders", "--site-ladders"), ("engine", "--judged-control")] {
+        let args = [mode_flag, "--closed-world", "--placement-assumptions", "--judge-rounds", "10"];
+        let clean = run_placement_fixture(
+            &format!("placement-clean-{mode_name}"),
+            &files,
+            &db,
+            &args,
+            Loss::None,
+            false,
+        );
+        assert_eq!(clean.stop, "refusal_free", "{mode_name} clean: {clean:?}");
+        assert_eq!(clean.movers, 3, "{mode_name} clean: {clean:?}");
+        assert_eq!(clean.stayers, 1, "{mode_name} clean: {clean:?}");
+        assert!(!clean.patch.is_empty());
+
+        for (job_label, spec, expected_unit) in probe_jobs {
+            for slow in [false, true] {
+                let got = run_placement_fixture(
+                    &format!("placement-{job_label}-{mode_name}-{slow}"),
+                    &files,
+                    &db,
+                    &args,
+                    Loss::Spec(spec),
+                    slow,
+                );
+                assert_incomplete_for(
+                    &got,
+                    &format!("{mode_name} {job_label} slow={slow}"),
+                    expected_unit,
+                    total_owned,
+                );
+            }
+        }
+
+        // Control: an excluded entry whose finished worker refuses preprocessing
+        // (`#error` in an assembly file) is NOT a worker loss; assumptions disable
+        // cleanly and the run completes with its refusal_free 1-mover patch.
+        let mut refused_files = files.clone();
+        refused_files[4] = ("text.S", "#error cannot preprocess\n".to_owned());
+        let refused = run_placement_fixture(
+            &format!("placement-refused-excluded-{mode_name}"),
+            &refused_files,
+            &db,
+            &args,
+            Loss::None,
+            false,
+        );
+        assert_eq!(refused.stop, "refusal_free", "{mode_name} refused excluded: {refused:?}");
+        assert_eq!(refused.movers, 1, "{mode_name} refused excluded: {refused:?}");
+        assert!(refused.missing.is_empty(), "{mode_name} refused excluded: {refused:?}");
+        assert!(
+            refused.stderr.contains("placement assumptions requested but disabled"),
+            "{mode_name} refused excluded: {refused:?}"
+        );
     }
 }

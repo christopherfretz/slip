@@ -261,14 +261,14 @@ pub(crate) fn survey(
     definitions: Option<&Definitions>,
     args: &RunArgs,
     err: &mut dyn Write,
-) -> commands::Result<(Answers, WorkerPeaks)> {
+) -> commands::Result<(Answers, WorkerPeaks, BTreeMap<Digest, Vec<u8>>)> {
     let mut answers = Answers::new();
     if plan.excluded.is_empty() {
-        return Ok((answers, WorkerPeaks::default()));
+        return Ok((answers, WorkerPeaks::default(), BTreeMap::new()));
     }
     let readers = readers(plan, &mut answers);
     if readers.is_empty() {
-        return Ok((answers, WorkerPeaks::default()));
+        return Ok((answers, WorkerPeaks::default(), BTreeMap::new()));
     }
     let dir = store
         .scratch_dir()
@@ -277,6 +277,22 @@ pub(crate) fn survey(
         .join(format!("excluded-{}", std::process::id()));
     super::create(&dir, &super::Pass::Preprocess)?;
     let summary = run_survey_pool(store, key, &readers, ROUND, Some(&dir), args, err)?;
+    let missing_workers: BTreeMap<Digest, Vec<u8>> = summary
+        .lost_workers
+        .iter()
+        .map(|id| {
+            let main = readers
+                .iter()
+                .find(|r| r.id == *id)
+                .map(|r| r.main.path.clone())
+                .unwrap_or_default();
+            (*id, main)
+        })
+        .collect();
+    if !missing_workers.is_empty() {
+        let _ = fs::remove_dir_all(dir);
+        return Ok((answers, WorkerPeaks::from_run(&summary.run), missing_workers));
+    }
     let last = last_shards(&summary.run);
     for observer in readers {
         let evidence = last
@@ -292,5 +308,5 @@ pub(crate) fn survey(
         }
     }
     let _ = fs::remove_dir_all(dir);
-    Ok((answers, WorkerPeaks::from_run(&summary.run)))
+    Ok((answers, WorkerPeaks::from_run(&summary.run), BTreeMap::new()))
 }

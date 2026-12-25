@@ -711,6 +711,14 @@ pub(super) struct Prepared {
     inputs: BTreeMap<Digest, [u8; 32]>,
 }
 
+/// Result of [`Report::prepare`]: either all probe passes finished without
+/// losing a worker, or at least one probe pool lost a worker.
+#[must_use]
+pub(super) enum PrepareOutcome {
+    Ready(Prepared),
+    Lost(Vec<Digest>),
+}
+
 type MacroWaivers = BTreeMap<String, BTreeSet<(Arm, Digest)>>;
 
 fn closed_macro_waivers(
@@ -967,27 +975,30 @@ impl Report {
     }
 
     /// Discovers proposals and closes them over the same physical inputs.
+    /// Returns `PrepareOutcome::Lost` as soon as any probe pool loses a worker
+    /// so a missing evidence file is never read as "not proved".
     pub(super) fn prepare(
         &mut self,
         round: u64,
         sites: &Path,
         observers: &[Observer],
-        mut run: impl FnMut(u64, &Path, &[Observer]) -> Result<(), Failure>,
-    ) -> Result<Prepared, Failure> {
+        mut run: impl FnMut(u64, &Path, &[Observer]) -> Result<Vec<Digest>, Failure>,
+    ) -> Result<PrepareOutcome, Failure> {
         if !self.enabled {
-            return Ok(Prepared::default());
+            return Ok(PrepareOutcome::Ready(Prepared::default()));
         }
         let probe_round =
             round.checked_mul(4).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
                 || Failure::Input("migrate run: placement round limit exceeded".into()),
             )?;
-        let discover = sites.join("placement-discover");
-        let check = sites.join("placement-check");
+        let (discover, check) = (sites.join("placement-discover"), sites.join("placement-check"));
         create(&discover, &Pass::Discover)?;
-        run(probe_round, &discover, observers)?;
+        let lost = run(probe_round, &discover, observers)?;
+        if !lost.is_empty() {
+            return Ok(PrepareOutcome::Lost(lost));
+        }
         let mut discovered = read_evidence(&discover, observers)?;
-        let mut names = BTreeSet::new();
-        let mut arms = BTreeSet::new();
+        let (mut names, mut arms) = (BTreeSet::new(), BTreeSet::new());
         for proof in discovered.values() {
             names.extend(proof.names.iter().cloned());
             self.unknown_dependencies += proof.unknown;
@@ -1002,11 +1013,14 @@ impl Report {
             && cuts.is_empty()
             && discovered.values().all(|ev| ev.unknown == 0)
         {
-            return Ok(Prepared::default());
+            return Ok(PrepareOutcome::Ready(Prepared::default()));
         }
-        let cut_set = cuts.values().cloned().collect::<BTreeSet<_>>();
+        let cut_set: BTreeSet<_> = cuts.values().cloned().collect();
         create(&check, &Pass::Check(names.clone(), arms.clone(), cut_set.clone()))?;
-        run(probe_round + 1, &check, observers)?;
+        let lost = run(probe_round + 1, &check, observers)?;
+        if !lost.is_empty() {
+            return Ok(PrepareOutcome::Lost(lost));
+        }
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
@@ -1027,7 +1041,10 @@ impl Report {
         if !retry.is_empty() {
             let dir = sites.join("placement-rediscover");
             create(&dir, &Pass::Rediscover(names.clone()))?;
-            run(probe_round + 2, &dir, &retry)?;
+            let lost = run(probe_round + 2, &dir, &retry)?;
+            if !lost.is_empty() {
+                return Ok(PrepareOutcome::Lost(lost));
+            }
             for observer in &retry {
                 let proof = matched_evidence(&dir, observer, &checked)?;
                 for decision in proof.checks.values() {
@@ -1045,7 +1062,10 @@ impl Report {
         if !extra.is_empty() || !extra_cuts.is_empty() {
             let dir = sites.join("placement-recheck");
             create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
-            run(probe_round + 3, &dir, observers)?;
+            let lost = run(probe_round + 3, &dir, observers)?;
+            if !lost.is_empty() {
+                return Ok(PrepareOutcome::Lost(lost));
+            }
             for observer in observers {
                 let proof = matched_evidence(&dir, observer, &checked)?;
                 if let Some(original) = checked.get_mut(&observer.id) {
@@ -1054,22 +1074,34 @@ impl Report {
                 }
             }
         }
-        let arm_cuts = self.close_arms(&discovered, &checked, observers, &names);
-        let observed = self.close_observed(&discovered, &checked, observers, &cuts);
-        let groups = self.close_groups(&discovered, &checked, observers, &cuts, &observed);
+        self.finish_prepared(sites, observers, names, &discovered, checked, &cuts)
+    }
+
+    fn finish_prepared(
+        &mut self,
+        sites: &Path,
+        observers: &[Observer],
+        names: BTreeSet<String>,
+        discovered: &BTreeMap<Digest, Evidence>,
+        checked: BTreeMap<Digest, Evidence>,
+        cuts: &BTreeMap<Digest, Cut>,
+    ) -> Result<PrepareOutcome, Failure> {
+        let arms = self.close_arms(discovered, &checked, observers, &names);
+        let observed = self.close_observed(discovered, &checked, observers, cuts);
+        let groups = self.close_groups(discovered, &checked, observers, cuts, &observed);
         let closed = Closed {
-            arms: arm_cuts,
+            arms,
             observed,
             groups,
             withheld_files: self.population.withheld_files.clone(),
         };
         if names.is_empty() && closed.is_empty() {
-            return Ok(Prepared::default());
+            return Ok(PrepareOutcome::Ready(Prepared::default()));
         }
         Pass::Plan(names.clone(), closed.clone()).write(sites)?;
         let macro_waivers = closed_macro_waivers(&checked, &names);
         let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
-        Ok(Prepared { names, macro_waivers, closed, inputs })
+        Ok(PrepareOutcome::Ready(Prepared { names, macro_waivers, closed, inputs }))
     }
 
     pub(super) fn validate_plan(

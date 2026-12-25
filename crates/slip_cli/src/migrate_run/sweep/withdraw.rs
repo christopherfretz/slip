@@ -390,7 +390,7 @@ mod tests {
             pending_sites: None,
             observer: reader,
             main_path: file.clone(),
-            round0_status: Status::Ok,
+            round0_status: slip_model::Status::Ok,
             inputs: BTreeSet::from([file]),
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,

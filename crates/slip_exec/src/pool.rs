@@ -130,6 +130,7 @@ impl Options {
 }
 
 /// What a finished run did.
+#[must_use = "inspect Summary::lost_workers so a lost worker cannot change a result silently"]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     /// The run record as published.

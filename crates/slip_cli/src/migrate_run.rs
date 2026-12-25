@@ -508,7 +508,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
-    let (excluded, peaks) = placement::excluded::survey(
+    let (excluded, peaks, mut pre_loop_lost) = placement::excluded::survey(
         &store,
         &key,
         &plan,
@@ -524,41 +524,56 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
-    placement_report.write_disabled_notice(err);
+    if pre_loop_lost.is_empty() {
+        placement_report.write_disabled_notice(err);
+    }
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
-    if placement_report.enabled() {
+    if pre_loop_lost.is_empty() && placement_report.enabled() {
         let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
         let sites = scratch.join("migrate-fact-placements");
         fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
         let result = (|| {
             let mut survey = |round, sites: &Path, readers: &[Observer]| {
-                let (shards, peaks) =
+                let mapped =
                     run_survey_map(&store, &key, readers, round, Some(sites), &a.run, err)?;
-                survey_peaks.max = survey_peaks.max.max(peaks.max);
-                survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
-                Ok::<_, Failure>(shards)
+                survey_peaks.max = survey_peaks.max.max(mapped.peaks.max);
+                survey_peaks.sum = survey_peaks.sum.max(mapped.peaks.sum);
+                Ok::<_, Failure>(mapped)
             };
-            fact_placement =
+            let prepared =
                 placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
-                    survey(round, dir, readers).map(drop)
+                    Ok(survey(round, dir, readers)?.lost_workers)
                 })?;
+            match prepared {
+                placement::PrepareOutcome::Lost(lost) => {
+                    pre_loop_lost = lost_readers_map(&selected, &lost);
+                    return Ok(());
+                }
+                placement::PrepareOutcome::Ready(ready) => {
+                    fact_placement = ready;
+                }
+            }
             if fact_placement.uses_assumptions() {
                 // Preliminary passes use the reserved discovery lane.
                 survey_round = 1 << 61;
-                let expected = survey(survey_round, &sites, &selected)?;
+                let qualified = survey(survey_round, &sites, &selected)?;
+                if !qualified.lost_workers.is_empty() {
+                    pre_loop_lost = lost_readers_map(&selected, &qualified.lost_workers);
+                    return Ok(());
+                }
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
                     placement_report.write_plan_hazards(&sites, &selected, out)
                 })?;
-                if expected.iter().any(Option::is_none) {
+                if qualified.expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
                     ));
                 }
                 qualified_surveys = Some(
-                    KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected)
+                    KeyedShards::new(&store, plan_id, &plan, &sel_indices, qualified.expected)
                         .with_round(survey_round),
                 );
             }
@@ -654,11 +669,26 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
     let mut refolded = None;
-    while if a.passes > 1 {
-        round - sweep_replans < a.passes
-    } else {
-        round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds
-    } {
+    if !pre_loop_lost.is_empty() {
+        report_lost_readers(err, &pre_loop_lost);
+        let rs = incomplete_round_summary(
+            0,
+            pre_loop_lost,
+            elapsed_ns(survey_start),
+            survey_peaks,
+            a.judge_rounds > 0,
+        );
+        write_round_record(a.rounds_dir.as_deref(), &rs)?;
+        rounds.push(rs);
+        "incomplete_verification".clone_into(&mut final_stop_reason);
+    }
+    while final_stop_reason != "incomplete_verification"
+        && if a.passes > 1 {
+            round - sweep_replans < a.passes
+        } else {
+            round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds
+        }
+    {
         round += 1;
         let round_start = if a.site_ladders { plan_start } else { Instant::now() };
         let file_source =
@@ -841,32 +871,83 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )
         };
+        let mut probe_peaks = WorkerPeaks::default();
         let planned = (|| {
-            let allowed =
+            let prepared =
                 placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
-                    map(probe, dir, (false, false), readers).map(drop)
+                    let s = map(probe, dir, (false, false), readers)?;
+                    let p = WorkerPeaks::from_run(&s.run);
+                    probe_peaks.max = probe_peaks.max.max(p.max);
+                    probe_peaks.sum = probe_peaks.sum.max(p.sum);
+                    Ok(s.lost_workers)
                 })?;
+            let allowed = match prepared {
+                placement::PrepareOutcome::Lost(lost) => {
+                    return Ok(PlanStep::Lost {
+                        lost: lost_readers_map(&selected, &lost),
+                        peaks: probe_peaks,
+                    });
+                }
+                placement::PrepareOutcome::Ready(ready) => ready,
+            };
             if placement_report.enabled() {
                 fact_placement.write_for_map(&sites_dir)?;
             }
             let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
+            let round_peaks = WorkerPeaks::from_run(&summary.run);
+            if !summary.lost_workers.is_empty() {
+                // Stop before placement_report.validate_plan so a lost plan map
+                // ends as incomplete_verification rather than an input error.
+                let peaks = WorkerPeaks {
+                    max: probe_peaks.max.max(round_peaks.max),
+                    sum: probe_peaks.sum.max(round_peaks.sum),
+                };
+                return Ok(PlanStep::Lost {
+                    lost: lost_readers_map(&selected, &summary.lost_workers),
+                    peaks,
+                });
+            }
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
                     placement_report.write_plan_hazards(&sites_dir, &selected, out)
                 })?;
             }
-            Ok(summary)
+            Ok(PlanStep::Ready(Box::new(summary)))
         })();
         let map_summary = match planned {
-            Ok(s) => s,
+            Ok(PlanStep::Ready(s)) => *s,
+            Ok(PlanStep::Lost { lost, peaks }) => {
+                let _ = fs::remove_dir_all(&sites_dir);
+                plan_peaks.max = plan_peaks.max.max(peaks.max);
+                plan_peaks.sum = plan_peaks.sum.max(peaks.sum);
+                report_lost_readers(err, &lost);
+                bank = None;
+                final_edit_set = None;
+                final_judged = None;
+                final_fold = None;
+                let rs = incomplete_round_summary(
+                    round,
+                    lost,
+                    elapsed_ns(round_start),
+                    peaks,
+                    a.judge_rounds > 0,
+                );
+                write_round_record(a.rounds_dir.as_deref(), &rs)?;
+                rounds.push(rs);
+                "incomplete_verification".clone_into(&mut final_stop_reason);
+                break;
+            }
             Err(e) => {
                 let _ = fs::remove_dir_all(&sites_dir);
                 return Err(e);
             }
         };
 
-        let round_peaks = WorkerPeaks::from_run(&map_summary.run);
+        let round_peaks = {
+            let p = WorkerPeaks::from_run(&map_summary.run);
+            WorkerPeaks { max: probe_peaks.max.max(p.max), sum: probe_peaks.sum.max(p.sum) }
+        };
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);
         plan_peaks.sum = plan_peaks.sum.max(round_peaks.sum);
         let map_worker_lost: BTreeSet<Digest> = map_summary.lost_workers.iter().copied().collect();
@@ -1849,6 +1930,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             if !record.missing.is_empty() {
+                report_lost_readers(err, &record.missing);
                 gate_blocked = true;
                 "incomplete_verification".clone_into(&mut stop_reason);
             } else if a
@@ -2039,7 +2121,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         } else {
             Some((edit_set_id, edit_set))
         };
-        final_fold = Some(fold_out);
+        final_fold = (stop_reason != "incomplete_verification").then_some(fold_out);
         final_retained = retained;
         final_heads = heads;
         final_stop_reason = stop_reason;
@@ -2726,6 +2808,53 @@ fn next_step(
 /// Each observer's main file.
 fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
     tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect()
+}
+
+enum PlanStep {
+    Ready(Box<pool::Summary>),
+    Lost { lost: BTreeMap<Digest, Vec<u8>>, peaks: WorkerPeaks },
+}
+
+fn lost_readers_map(observers: &[Observer], lost: &[Digest]) -> BTreeMap<Digest, Vec<u8>> {
+    lost.iter()
+        .map(|id| {
+            let main = observers
+                .iter()
+                .find(|o| o.id == *id)
+                .map(|o| o.main.path.clone())
+                .unwrap_or_default();
+            (*id, main)
+        })
+        .collect()
+}
+
+fn report_lost_readers(err: &mut dyn Write, missing: &BTreeMap<Digest, Vec<u8>>) {
+    for (id, path) in missing {
+        let name = if path.is_empty() {
+            id.to_string()
+        } else {
+            String::from_utf8_lossy(path).into_owned()
+        };
+        let _ = writeln!(err, "slip: migrate run: incomplete verification: missing reader {name}");
+    }
+}
+
+fn incomplete_round_summary(
+    round: u64,
+    missing: BTreeMap<Digest, Vec<u8>>,
+    wall_ns: u64,
+    peaks: WorkerPeaks,
+    judge_enabled: bool,
+) -> RoundSummary {
+    RoundSummary {
+        round,
+        stop_reason: "incomplete_verification".to_owned(),
+        judge: judge_enabled.then(judge::Counts::default),
+        publication: Some(GateRecord { checked: false, missing, ..GateRecord::default() }),
+        wall_ns,
+        peaks,
+        ..RoundSummary::default()
+    }
 }
 
 /// The round's gate record of `verdict` (WP-250). Its rejected readers are

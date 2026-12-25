@@ -2016,6 +2016,10 @@ fn completed_executions_tracks_winning_attempt_across_eviction_and_retry() {
     let e1 = s.completed_executions[&obs[1].id];
     assert!(e0 >= 1 && e1 >= 1 && e0 != e1, "distinct winning executions: {e0}, {e1}");
     assert!(e0.max(e1) >= 3, "evicted observer got a fresh execution nonce >= 3: {e0}, {e1}");
+    assert!(
+        s.lost_workers.is_empty(),
+        "evicted observer that succeeded on retry must not be reported as lost"
+    );
 
     // 2. Crash retry on attempt 1, then completion on attempt 2: winning
     //    execution is 2; a double-crash observer has no entry in
@@ -2039,6 +2043,11 @@ fn completed_executions_tracks_winning_attempt_across_eviction_and_retry() {
     assert_eq!(records_of(&s.run, &obs[0])[1].end, End::Completed);
     assert_eq!(s.completed_executions.get(&obs[0].id), Some(&2));
     assert_eq!(s.completed_executions.get(&obs[1].id), None);
+    assert_eq!(
+        s.lost_workers,
+        vec![obs[1].id],
+        "lost_workers reports only observers whose final attempt was lost, not retried successes"
+    );
 }
 
 /// A worker that answers `Done` and exits 0 while its output pipe delivery is

@@ -175,9 +175,21 @@ impl WorkerPeaks {
     }
 }
 
+/// Outcome of a survey pool pass, carrying `lost_workers` so callers cannot
+/// drop a worker loss silently.
+#[must_use = "inspect SurveyMap::lost_workers so a lost worker cannot change a result silently"]
+pub(crate) struct SurveyMap {
+    pub(crate) expected: Vec<Option<Digest>>,
+    pub(crate) peaks: WorkerPeaks,
+    pub(crate) lost_workers: Vec<Digest>,
+}
+
 /// The content ids the read gate expects (design 254r2 §1.4): with every selected
 /// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
 /// the pool maps all selected observers and the ids are this run's own shards.
+///
+/// A lost worker here writes a failed round-0 shard, so downstream `fold`
+/// refuses the run as `fold_error` (exit 1) before any plan or patch.
 pub(crate) fn round0_shards(
     store: &Store,
     key: &Key,
@@ -207,7 +219,10 @@ pub(crate) fn round0_shards(
         let _ = err.write_all(&o.main.path);
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
-    run_survey_map(store, key, selected, 0, None, run, err)
+    let mapped = run_survey_map(store, key, selected, 0, None, run, err)?;
+    // Round-0 worker losses write failed shards that fold refuses as fold_error (exit 1).
+    let _ = mapped.lost_workers;
+    Ok((mapped.expected, mapped.peaks))
 }
 
 /// Reads back the exact shards produced by a survey pool. Placement closure uses
@@ -220,7 +235,7 @@ pub(crate) fn run_survey_map(
     sites: Option<&Path>,
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
+) -> Result<SurveyMap> {
     let summary = run_survey_pool(store, key, selected, round, sites, run_args, err)?;
     let peaks = WorkerPeaks::from_run(&summary.run);
     let expected = survey_key::expected_after_map(store, key, selected, &summary.run, round)
@@ -230,7 +245,7 @@ pub(crate) fn run_survey_map(
              was made by another image)"
             )),
         })?;
-    Ok((expected, peaks))
+    Ok(SurveyMap { expected, peaks, lost_workers: summary.lost_workers })
 }
 
 /// Runs the survey map pool over all selected observers.

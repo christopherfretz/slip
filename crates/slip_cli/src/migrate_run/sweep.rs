@@ -14,7 +14,7 @@ use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
-use slip_model::{Digest, Plan, Shard, Status};
+use slip_model::{Digest, Plan, Shard};
 use slip_reduce::fold::{FoldOutput, Physical};
 use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
@@ -1819,9 +1819,9 @@ fn lost_map_readers(basis: &Basis<'_>) -> BTreeSet<Digest> {
     basis.tracks.iter().filter(|t| t.final_map_worker_lost()).map(|t| t.observer).collect()
 }
 
-/// Readers missing a survey, a lost plan map, or an unruled pre-image map
-/// before any judgment runs. Non-empty means the run cannot judge safely and
-/// must end with `incomplete_verification` naming these readers.
+/// Readers missing a lost plan map or an unruled pre-image map before any
+/// judgment runs. Non-empty means the run cannot judge safely and must end
+/// with `incomplete_verification` naming these readers.
 fn pre_judgment_missing(
     basis: &Basis<'_>,
     driver: &mut Driver,
@@ -1829,8 +1829,6 @@ fn pre_judgment_missing(
 ) -> Result<BTreeSet<Digest>> {
     let mut missing = lost_map_readers(basis);
     let semantic_unplanned: BTreeSet<_> = unplanned(basis).difference(&missing).copied().collect();
-    missing
-        .extend(basis.tracks.iter().filter(|t| t.round0_status != Status::Ok).map(|t| t.observer));
     for id in basis.pre_image_gaps(driver, err)? {
         if !semantic_unplanned.contains(&id) {
             missing.insert(id);
@@ -1839,8 +1837,8 @@ fn pre_judgment_missing(
     Ok(missing)
 }
 
-/// Names each reader missing a survey, plan map, pre-image, or verify answer
-/// on stderr.
+/// Names each reader missing a placement probe, plan map, pre-image, or
+/// verify answer on stderr.
 pub(super) fn report_missing_readers(
     err: &mut dyn Write,
     basis: &Basis<'_>,
