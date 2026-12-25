@@ -1,0 +1,2 @@
+added template <class> void f(A<sizeof(T) + C(C{1}).x>)
+removed template <class> void f(A<sizeof(T) + C{C{1}}.x>)

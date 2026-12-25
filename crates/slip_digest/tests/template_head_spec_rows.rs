@@ -1533,9 +1533,10 @@ template <class T> long miss(...);
 int m = sizeof(miss<Agg>(0));
 ";
 
-/// `DISCARDED_SRC` until Kiln WP-5792: a destructor name reached through the
-/// builtin `->` on a pointer (`dv<int *>()->~X()`) has its row in the failed
-/// key now, and is no miss.
+/// `DISCARDED_SRC` until WP-802: the builtin `->` in front of a destructor name
+/// (`dv<int *>()->~X()`) has its row in the failed key now, and is no miss.
+/// Builds show that this comes between Kiln `3c6aabacdc` and `7692dd3a57`; that
+/// it is WP-5603 is by reading.
 const ARROW_DESTRUCTOR_SRC: &str = "\
 template <class...> using void_t = void;
 template <class T> T &&dv();
@@ -1545,7 +1546,7 @@ template <class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static const
 static_assert(P<int>::v == 0);
 ";
 
-/// Kiln WP-5792: no miss. The failed key has one count, for the bare `T` in
+/// Kiln WP-5603: no miss. The failed key has one count, for the bare `T` in
 /// front of the failure (Kiln WP-5745: an operand beside the failed one counts).
 #[test]
 fn wp350_a_destructor_name_behind_an_arrow_is_a_row_of_its_failed_key() {
