@@ -65,3 +65,21 @@
 - **Findings / binding / spelling:** **`0`** (`Changed=0`, `Removed=0`, `Added=0`, `binding=0`, `spelling=0`).
 - **First diagnostic per non-parsing reader (74):** `expected namespace name` (72, directive repair after re-plan), `use of undeclared identifier 'tok'` (2).
 - **Pins / openings / `TokenKinds.def`:** `pins=4` (`clang::TargetOptions`, `clang::isASCII(char)`, `clang::isDigit(unsigned char)`, `clang::isHexDigit(unsigned char)`), `unwritten_openings=0`, `TokenKinds.def_changed=0`.
+
+### jr=7 (`mr=3`, `vr=9223372036854775814`) — 101/104 ACCEPTED (101/101 PARSED, 0 FINDINGS)
+- **Readers:** **`101/104` accepted (`101/101` parsed readers accepted!)**, **`3/104` refused (`3/104` not parsed, `0` parsed readers refused).**
+- **Refutations:** `total=347`; all `diagnostic`: `unedited/diagnostic=346`, `edited/diagnostic=1`.
+- **Findings / binding / spelling:** **`0`** (`Changed=0`, `Removed=0`, `Added=0`, `binding=0`, `spelling=0`).
+- **All 3 refused readers (exclusive):**
+  1. `src/clang/lib/Basic/IdentifierTable.cpp` — not parsed: `use of undeclared identifier 'tok'` (330 `unedited/diagnostic`).
+  2. `src/clang/lib/Lex/PPMacroExpansion.cpp` — not parsed: `use of undeclared identifier 'tok'` (15 `unedited/diagnostic`).
+  3. `src/clang/unittests/Basic/DiagnosticTest.cpp` — not parsed: `no type named 'DiagnosticsTestHelper' in namespace 'llvm'` (1 `edited/diagnostic`, 1 `unedited/diagnostic`).
+- **Pins / openings / `TokenKinds.def`:** `pins=4`, `unwritten_openings=0`, `TokenKinds.def_changed=0`.
+- **`stay-explain.4` (for plan 4; 48 lines: `6 S6`, `27 S7`, `15 adl_reach_lost`):**
+  - 6 `S6` pins (2 new):
+    1. `clang::TargetOptions`
+    2. `clang::isASCII(char)`
+    3. `clang::isDigit(unsigned char)`
+    4. `clang::isHexDigit(unsigned char)`
+    5. **NEW:** `clang::DiagnosticsTestHelper(clang::DiagnosticsEngine &)` (pulls in 27 `S7` friend-chain classes via `DiagnosticsEngine` + 15 `adl_reach_lost`)
+    6. **NEW:** `clang::tok::TokenKind`
