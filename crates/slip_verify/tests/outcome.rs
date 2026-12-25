@@ -1273,6 +1273,19 @@ fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     assert_eq!(c.equal_undecided(&[pair.clone(), pair]), None, "one pair listed twice");
 }
 
+/// Makes the first row one of an own declaration. Its units are (key,
+/// digest); those with a digest from 50 on are closed.
+fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {
+    c.findings[0].kind = FindingKind::Indeterminate;
+    for (to, units) in [(&mut c.pre_group, pre), (&mut c.post_group, post)] {
+        *to = group(&[units, &[(2, 20), (3, 30)]].concat());
+        for unit in to.units.iter_mut().flatten().filter(|u| u.digest >= d(50)) {
+            unit.flags = 0;
+            to.indeterminate -= 1;
+        }
+    }
+}
+
 /// WP-799: a row that is not equal goes to the comparison and does not refuse
 /// the observer by itself, unless it is a declaration of its own. Each case
 /// changes one thing; what is expected is the equal rows and the other keys.
@@ -1305,17 +1318,6 @@ fn rows_of_what_a_template_could_find_may_differ() {
         assert_eq!(undecided(edit), Some((equal, keys)), "{what}");
     }
     // A declaration of its own is undecided in the same way, or it refuses.
-    // Its units are (key, digest); those with a digest from 50 on are closed.
-    fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {
-        c.findings[0].kind = FindingKind::Indeterminate;
-        for (to, units) in [(&mut c.pre_group, pre), (&mut c.post_group, post)] {
-            *to = group(&[units, &[(2, 20), (3, 30)]].concat());
-            for unit in to.units.iter_mut().flatten().filter(|u| u.digest >= d(50)) {
-                unit.flags = 0;
-                to.indeterminate -= 1;
-            }
-        }
-    }
     let equal: Edit = |c| own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 50)]);
     assert_eq!(undecided(equal), Some((2, vec![])), "equal in both images");
     let refused: [(&str, Edit); 14] = [
