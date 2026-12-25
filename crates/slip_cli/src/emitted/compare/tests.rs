@@ -225,14 +225,14 @@ fn wp713_a_number_that_follows_the_length_of_a_text_differs() {
         assert_eq!(said(&source, &same, &map).verdict, Verdict::Strings);
         let new = "acme::f() == 4";
         let image = printing("_ZN4acme1fEv", &size(new.len() + end), new, "");
-        let part = format!("${}, %esi", OLD.len() + end);
+        let part = format!("the operand {} became {}", OLD.len() + end, new.len() + end);
         differs(&said(&source, &image, &map), "acme::f()", &part);
     }
     // The assembler's escapes: four letters before and three now.
     for (old, new) in [("a\\\\nb", "a\\nb"), ("ab\\0011", "a\\0011"), ("\\x41bcd", "\\x41bc")] {
         let source = printing("_ZN6legacy1fEv", &size(4), old, "");
         let image = printing("_ZN4acme1fEv", &size(3), new, "");
-        differs(&said(&source, &image, &map), "acme::f()", "4, %esi` became `movl $3");
+        differs(&said(&source, &image, &map), "acme::f()", "the operand 4 became 3");
     }
 }
 

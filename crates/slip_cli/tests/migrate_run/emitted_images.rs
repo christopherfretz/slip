@@ -858,7 +858,7 @@ int main() { return n + legacy::spelled(); }
         let main = format!("#include \"dep/dep.h\"\n{SPELLED}{uses}");
         let left = judged(&root, &main, standard, &[("dep/dep.h", order)], &[], str::to_owned);
         let (reason, named, held, now) = price(&left);
-        assert!(reason.contains("the initialisers run in another order"), "{reason}");
+        assert!(reason.contains("the operand 3 became 2"), "{reason}");
         assert_eq!((named, held, now, left.code), (1, 1, "unchanged", 0), "{}", left.said);
         assert_eq!(left.patch, "");
     }
