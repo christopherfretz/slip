@@ -1,31 +1,19 @@
 //! WP-785: a store that an older binary wrote has no unit for what a
 //! block-scope using-directive or alias names (`spec/digest.md` §3.4 and §11).
-use std::collections::BTreeSet;
-
 use super::*;
-use slip_model::digests::{Digests, SCHEME, group_digest, tu_digest};
-use slip_model::keys::Key;
+use slip_model::digests::{Digests, GroupClass, SCHEME, group_digest, tu_digest};
 
 const PROGRAM: &str = "namespace x { inline int f() { return 7; } }\n\
                        int g() { using namespace x; namespace A = x; return f() + A::f(); }\n";
 
-/// `digests` without the units of the two declarations of `g()`, as an older
-/// scheme has them.
+/// `digests` as an older scheme has them: without the units of the two
+/// declarations of `g()`, the group of the file has another sum. A map shard
+/// has the sums alone.
 fn without_nominees(mut digests: Digests) -> Digests {
-    let mut left_out = 0;
-    for group in &mut digests.groups {
-        let units = group.units.as_mut().unwrap();
-        let of = |k: u64| units.iter().map(move |u| Key::nominee_of(u.key, k).id());
-        let nominees: BTreeSet<Digest> = of(0).chain(of(1)).collect();
-        let all = units.len();
-        units.retain(|u| !nominees.contains(&u.key));
-        if units.len() < all {
-            left_out += all - units.len();
-            group.count = units.len() as u64;
-            group.digest = group_digest(units);
-        }
-    }
-    assert_eq!(left_out, 2);
+    let group = digests.groups.iter_mut().find(|g| g.class == GroupClass::Declared).unwrap();
+    assert_eq!(group.count, 4, "f(), g() and what its declarations name: {group:?}");
+    group.count = 2;
+    group.digest = group_digest(&[]);
     digests.tu = tu_digest(&digests.groups);
     digests
 }
@@ -57,13 +45,18 @@ fn wp785_an_older_store_is_refused() {
     for standard in ["c++17", "c++20", "c++23"] {
         let own = over(standard, None);
         assert_eq!(own.last_line(), "verdict verified", "{standard}: {own:?}");
-        let older = over(standard, Some(8));
-        assert_ne!(older.code(), Some(0), "{standard}: {older:?}");
-        assert_eq!(older.last_line(), "verdict incomplete", "{standard}: {older:?}");
-        assert!(older.stderr.contains("unknown digest scheme"), "{standard}: {older:?}");
-        // Why the number is needed: read as one of this scheme, the older
-        // store makes an unchanged program a changed one.
+        // The scheme before, and the last that a landed binary wrote.
+        for scheme in [SCHEME - 1, 8] {
+            let older = over(standard, Some(scheme));
+            assert_ne!(older.code(), Some(0), "{standard}: {older:?}");
+            assert_eq!(older.last_line(), "verdict incomplete", "{standard}: {older:?}");
+            assert!(older.stderr.contains("unknown digest scheme"), "{standard}: {older:?}");
+        }
+        // Under this scheme's number the older sums are compared, and the
+        // refusal does not say that the store is older.
         let mixed = over(standard, Some(SCHEME));
-        assert_eq!(mixed.last_line(), "verdict not verified", "{standard}: {mixed:?}");
+        assert_eq!(mixed.last_line(), "verdict incomplete", "{standard}: {mixed:?}");
+        let why = "its digests are not those of the map shard";
+        assert!(mixed.stderr.contains(why), "{standard}: {mixed:?}");
     }
 }
