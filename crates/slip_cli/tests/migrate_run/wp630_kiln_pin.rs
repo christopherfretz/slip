@@ -2,7 +2,7 @@
 //! Kiln pin to `69eb598d4`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
 use super::wp463_ladders::{report, rows};
-use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp630_known_base::{both_gcc, migrated_with, only_this_stays};
 use super::wp636_stays::stays;
 use super::*;
 
@@ -215,11 +215,7 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             wp343_verified(&tag, &report, &patch);
         } else {
-            let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-            assert_eq!(first_rejected(&tag, &summary), [row], "{tag}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-            let kept = (vec!["legacy::In::Base"], "refused_name", vec!["a.cpp"]);
-            assert_eq!(stays(&summary), [kept], "{tag}");
+            only_this_stays(&tag, &summary, "legacy::In::Base", 1);
             assert!(patch.contains("+namespace acme { int k()"), "{tag}: {patch}");
             assert!(!patch.contains("acme::In"), "{tag}: {patch}");
         }

@@ -164,9 +164,7 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
         let tag = format!("limit-{tag}");
         let (patch, _, summary) = run(&tag, "c++23", ENGINE, &source, dependency);
         if space.is_empty() {
-            assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
-            let unit = format!("legacy::{}", &name[..2]);
-            only_this_stays(&tag, &summary, &unit);
+            only_this_stays(&tag, &summary, &format!("legacy::{}", &name[..2]), 3);
             assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
         } else {
             assert_eq!(rejected(&tag, &summary, &patch), [("diagnostic", message)], "{tag}");

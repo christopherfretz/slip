@@ -9,7 +9,7 @@ use super::wp571_split::{
 use super::wp584_compilers::code_at;
 use super::wp584_operators::judged_image;
 use super::wp636_stays::{
-    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays,
+    Then, answered, bounded, first_answer, first_answer_of, first_search, moved, parts, stays,
 };
 use super::*;
 
@@ -175,7 +175,10 @@ int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let run = |rounds, mark: &str| {
-        migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", JUDGED, None)
+        let run =
+            migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", JUDGED, None);
+        assert_eq!(moved(&run.summary), if mark == "stays" { 2 } else { 0 }, "{mark}");
+        run
     };
     let run = first_answer(
         "c++23",

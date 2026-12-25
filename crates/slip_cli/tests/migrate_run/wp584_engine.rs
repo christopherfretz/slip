@@ -8,7 +8,7 @@ use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_with
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
 use super::wp636_stays::{
-    Then, answered, bounded, causes, first_answer, first_answer_of, parts, same_value, stays,
+    Then, answered, bounded, causes, first_answer, first_answer_of, moved, parts, same_value, stays,
 };
 use super::*;
 
@@ -469,18 +469,19 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             answered(&root, &summary, &first, "refusal_free", &[&kept.join("; ")]);
             assert_eq!(one_stay(&tag, &summary), expected, "{tag}");
             assert_eq!(rows(&summary, "changed_files").len(), n, "{tag}");
+            // `other0` stays by the policy.
+            assert_eq!(moved(&summary), 2 * n as u64 - 1, "{tag}");
             // Each value is 1, and `result` is what this function returns.
-            let mut caller = "int Name0(double) { return 5; }\n".to_owned();
-            let mut sum = "0".to_owned();
-            for i in 0..n {
-                caller.push_str(&format!("extern int value{i};\n"));
-                sum.push_str(&format!(" + value{i}"));
-            }
+            let mut values: Vec<_> = (0..n).map(|i| format!("value{i}")).collect();
             if name == "harm" {
-                caller.push_str("extern int result;\n");
-                sum.push_str(" + result");
+                values.push("result".into());
             }
-            caller.push_str(&format!("int main() {{ return {sum}; }}\n"));
+            let caller = format!(
+                "int Name0(double) {{ return 5; }}\nextern int {};\n\
+                 int main() {{ return {}; }}\n",
+                values.join(", "),
+                values.join(" + ")
+            );
             fs::write(root.join("src/caller.cpp"), caller).unwrap();
             let value = i32::try_from(n).unwrap() + if name == "harm" { 5 } else { 0 };
             same_value("c++23", &root, &summary, value);

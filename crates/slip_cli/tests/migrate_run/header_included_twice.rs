@@ -21,7 +21,7 @@ use slip_model::keys::RuleTable;
 
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp636_stays::{answered, first_search};
+use super::wp636_stays::{answered, first_search, moved};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -273,6 +273,7 @@ fn engine_goes_on(program: &str, run: &Run) -> bool {
         let first = ["m.cpp: diagnostic: use of undeclared identifier 'legacy'"];
         let stays = ["refused_name: legacy::g(legacy::A)"];
         answered(&run.root, &run.summary, &first, "refusal_free", &stays);
+        assert_eq!(moved(&run.summary), 8);
     }
     let found = ENGINE_GOES_ON.iter().find(|(name, ..)| *name == program);
     if let Some((_, first, why, units)) = found {

@@ -2,7 +2,7 @@
 //! calling both. Replay the published image in a fresh verify store.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::{answered, same_value};
+use super::wp636_stays::{answered, moved, same_value};
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
 
@@ -27,7 +27,7 @@ fn published_without_the_overloads(root: &Path, summary: &Value, standard: &str,
         .iter()
         .map(|file| file.as_str().unwrap().rsplit_once('/').unwrap().1)
         .collect();
-    assert_eq!(files, ["def.h"], "{standard}");
+    assert_eq!((files, moved(summary)), (vec!["def.h"], 1), "{standard}");
     let caller = "int sum;\nvoid check(const char *, int v) { sum += v; }\n\
                   void first();\nvoid second();\nvoid both();\n\
                   int main() { first(); second(); both(); return sum; }\n";

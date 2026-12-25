@@ -4,7 +4,7 @@ use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
 use super::wp636_stays::{
-    Then, answered, causes, first_answer, parts, rejection, same_value, stays,
+    Then, answered, causes, first_answer, moved, parts, rejection, same_value, stays,
 };
 use super::*;
 
@@ -37,7 +37,12 @@ fn check(family: &str, cases: &[Case]) {
     for Case { name, main, extra, policy, first, then } in cases {
         let run = |rounds, mark: &str| {
             let tag = format!("wp584-{family}-{name}-{mark}");
-            migrate_within(rounds, &tag, main, extra, policy, &["--judged-control"], None)
+            let run =
+                migrate_within(rounds, &tag, main, extra, policy, &["--judged-control"], None);
+            if (*name, mark) == ("other-file-moves", "stays") {
+                assert_eq!(moved(&run.summary), 1, "{tag}");
+            }
+            run
         };
         let tag = format!("{family}-{name}");
         if !then.stays.is_empty() {

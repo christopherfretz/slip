@@ -2,6 +2,7 @@
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
 use super::wp584_compilers::code_at;
+use super::wp630_kiln_pin::first_rejected;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::wp636_stays::refused_an_image;
 use super::*;
@@ -278,7 +279,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
                     if base == "Hides" {
                         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                     } else {
-                        only_this_stays(&tag, &summary, "legacy::B");
+                        only_this_stays(&tag, &summary, "legacy::B", 2);
                     }
                     continue;
                 }
@@ -307,9 +308,12 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
 }
 
 /// The engine has rejected an image, and what the refused name finds is all that
-/// stays (WP-787). The rest is published.
-pub(super) fn only_this_stays(tag: &str, summary: &Value, unit: &str) {
+/// stays (WP-787). The other units, `moving` of them, move.
+pub(super) fn only_this_stays(tag: &str, summary: &Value, unit: &str, moving: u64) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    let undeclared = ("diagnostic", "use of undeclared identifier 'legacy'");
+    assert_eq!(first_rejected(tag, summary), [undeclared], "{tag}");
+    assert_eq!(wp636_stays::moved(summary), moving, "{tag}");
     let kept = (vec![unit], "refused_name", vec!["a.cpp"]);
     assert_eq!(wp636_stays::stays(summary), [kept], "{tag}");
 }
@@ -380,7 +384,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         continue;
                     }
                     if mode == "engine" {
-                        only_this_stays(&tag, &summary, "legacy::Base");
+                        only_this_stays(&tag, &summary, "legacy::Base", 2);
                         assert!(!patch.contains("acme::Base::m()"), "{tag}: {patch}");
                         assert_eq!(values[1], row(1), "{tag}");
                         continue;

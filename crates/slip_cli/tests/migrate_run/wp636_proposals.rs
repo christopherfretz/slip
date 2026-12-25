@@ -110,8 +110,9 @@ const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
         &["llvm::detail::Tr"],
         &["llvm::detail::Q"],
     ),
-    // `Q` cannot move with half of the inline namespace. The patch only adds a
-    // using-directive for the new root.
+    // A defect: `Q` cannot move with half of the inline namespace, so nothing
+    // moves, and the patch still adds a using-directive for the new root. A
+    // patch that moves nothing should write nothing.
     ("limits-body-leaves-out-an-inline-namespace", &["llvm::Q", "llvm::Take(long)"], &[]),
 ];
 

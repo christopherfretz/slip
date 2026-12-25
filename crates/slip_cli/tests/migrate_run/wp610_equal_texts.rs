@@ -3,8 +3,9 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::{answered, same_value};
+use super::wp636_stays::{answered, moved, same_value};
 use super::*;
+use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LIB: &str = "#include \"t.h\"
@@ -81,8 +82,10 @@ const BOX_AND_TAKE: &str = "legacy::Box; legacy::detail::Take(int); legacy::deta
 fn overloads_stay(first: &[&str], overloads: [&str; 2], standard: &str, run: &Run) {
     let stays = overloads.map(|name| format!("refused_name: legacy::detail::{name}")).join("; ");
     answered(&run.root, &run.summary, first, "refusal_free", &[&stays]);
-    let moved = "+namespace acme {\n+template <class T> struct Box { T v; };";
-    assert!(run.patch.contains(moved), "{}", run.patch);
+    let kept: BTreeSet<_> = pinned(run).into_iter().collect();
+    let expected = overloads.map(|name| format!("legacy::detail::{name}"));
+    assert_eq!(kept, expected.iter().map(String::as_str).collect(), "{}", run.patch);
+    assert_eq!(moved(&run.summary), 1, "{}", run.patch);
     assert!(!run.patch.contains("+#define"), "{}", run.patch);
     same_value(standard, &run.root, &run.summary, 0);
 }

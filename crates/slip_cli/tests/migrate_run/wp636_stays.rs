@@ -153,7 +153,15 @@ pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str,
     assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
     assert_eq!(kept, stays);
     assert_eq!(first_rejection(summary), first, "{kept:?}");
+    if stop == "base_verified" {
+        assert_eq!(moved(summary), 0, "{kept:?}");
+    }
     ended(root, summary);
+}
+
+/// How many units move.
+pub(super) fn moved(summary: &Value) -> u64 {
+    get_u64(summary.get("stayer_census").unwrap(), "movers").unwrap()
 }
 
 /// The process ends with 0, whatever is published: only `stop_reason` says it.
