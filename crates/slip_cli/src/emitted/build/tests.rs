@@ -36,7 +36,7 @@ fn wp713_a_side_is_kept_while_nothing_it_depends_on_changes() {
     command.env = vec![var("RUNS", runs.to_str().unwrap()), var("FLAVOUR", "x")];
     let mut told = 0;
     let mut now = |command: &Command, compiler: &Compiler, image: Option<&OfImage<'_>>| {
-        let side = builder.side(command, compiler, image).unwrap();
+        let side = builder.side(command, compiler, image, Vec::new()).unwrap();
         let before =
             std::mem::replace(&mut told, fs::read_to_string(&runs).unwrap().lines().count());
         (told - before, side.text)
@@ -90,7 +90,7 @@ fn wp713_a_failed_compile_has_a_reason() {
         );
         let compiler = Compiler::ask(program).unwrap();
         let builder = Builder::new(dir.to_path_buf(), Limits::default());
-        builder.side(&command(&dir, &["c++", "a.cpp"]), &compiler, image).unwrap_err()
+        builder.side(&command(&dir, &["c++", "a.cpp"]), &compiler, image, Vec::new()).unwrap_err()
     };
     let said = side("echo 'note: x' >&2; echo 'a.cpp:1: error: no' >&2; exit 1", None);
     assert_eq!(said, "does not compile: a.cpp:1: error: no");

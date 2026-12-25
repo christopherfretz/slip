@@ -57,6 +57,8 @@ pub(crate) struct Comparison {
     /// verify accepts may have it; one that verify cannot decide may not
     /// (`spec/landed/migrate/WP-794.md` §3).
     pub trusted: Option<String>,
+    /// The changed texts of each entity, and how often it uses them.
+    pub uses: Vec<(String, BTreeMap<Pair, u64>)>,
     /// TRIAL: the entities of the image.
     pub names: Vec<String>,
 }
@@ -403,6 +405,7 @@ pub(crate) fn compare(
         texts: BTreeMap::new(),
         unexplained: BTreeMap::new(),
         trusted: None,
+        uses: Vec::new(),
         names: q.entities.keys().cloned().collect(),
     };
     let first = |set: &BTreeSet<String>| set.first().cloned();
@@ -557,9 +560,13 @@ fn differs(
         let explained = moved.rename_text(&pair.0, &mut unknown) == pair.1 && unknown.is_empty();
         let list = if explained { &mut out.texts } else { &mut out.unexplained };
         list.entry(pair.clone()).or_default().uses += 1;
-        if out.trusted.is_none() && !moved.explains(&pair.0, &pair.1) {
-            out.trusted = Some(format!("the text \"{}\" became \"{}\"", pair.0, pair.1));
+    }
+    for (entity, rest) in rests.iter().filter(|(_, rest)| !rest.strings.is_empty()) {
+        let mut pairs: BTreeMap<Pair, u64> = BTreeMap::new();
+        for pair in &rest.strings {
+            *pairs.entry(pair.clone()).or_default() += 1;
         }
+        out.uses.push(((*entity).to_owned(), pairs));
     }
     if out.trusted.is_none()
         && let Some((a, b)) = rests.values().find_map(|rest| rest.alone.first())

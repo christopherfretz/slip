@@ -475,6 +475,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),
+        bystanders: BTreeSet::new(),
         refutations: vec![],
         evidence: Evidence::new(),
         publishes: false,

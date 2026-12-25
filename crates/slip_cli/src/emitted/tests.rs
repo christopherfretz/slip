@@ -91,7 +91,7 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
         .map(|(i, text)| {
             let own = dir.join(i.to_string());
             write(&own, "a.cpp", text);
-            let side = builder.side(&command(&own, &argv), &compiler, None);
+            let side = builder.side(&command(&own, &argv), &compiler, None, Vec::new());
             side.unwrap_or_else(|e| panic!("{name}: {e}\n{text}")).text
         })
         .collect()
@@ -245,10 +245,8 @@ fn wp713_a_text_made_inside_a_macro_body_is_counted() {
             assert_eq!(rooted.verdict, Verdict::Strings, "{compiler} {level}");
             let pair = ("legacy::f(1)".to_owned(), "::acme::f(1)".to_owned());
             assert_eq!(rooted.unexplained.keys().collect::<Vec<_>>(), [&pair]);
-            let Answer::Same(same) = settle(rooted.clone(), 1, Same::default()) else { panic!() };
+            let Answer::Same(same) = settle(rooted.clone(), &[], Same::default()) else { panic!() };
             assert!(same.unpaired.contains_key(&pair), "{same:?}");
-            let none = settle(rooted, 0, Same::default());
-            assert!(matches!(none, Answer::Refused { .. }), "{none:?}");
         }
     }
 }

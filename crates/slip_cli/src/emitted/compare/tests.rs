@@ -604,11 +604,6 @@ fn wp794_a_length_stands_beside_the_address_of_its_text() {
     let found = said(&source, &image, &map);
     assert_eq!(found.verdict, Verdict::Equal);
     assert!(found.trusted.unwrap().contains("the operand 18 became 16"));
-    // A text that is not the renamed one is on trust too, whatever verify says.
-    let source = printing("_ZN6legacy1fEv", "", OLD, "");
-    let trusted = |text: &str| said(&source, &printing("_ZN4acme1fEv", "", text, ""), &map).trusted;
-    assert_eq!(trusted(new), None);
-    assert!(trusted("::acme::f() == 5").unwrap().contains("== 5"));
 }
 
 /// WP-794: a demangler can give two symbols one text. A name that the move

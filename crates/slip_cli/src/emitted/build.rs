@@ -70,6 +70,14 @@ impl Compiler {
         Ok(Self { program, version: line.to_owned(), content: content_digest(&content) })
     }
 
+    /// The options that make it emit each function as it is written, with
+    /// nothing copied from one into another and everything else of the command
+    /// kept. Only clang has such.
+    pub fn as_written(&self) -> Option<[Vec<u8>; 2]> {
+        let clang = self.version.contains("clang version");
+        clang.then(|| [b"-Xclang".to_vec(), b"-disable-llvm-passes".to_vec()])
+    }
+
     /// The major version: the first number of the version line that a dot
     /// follows.
     pub fn major(&self) -> Option<&str> {
@@ -163,18 +171,20 @@ impl Builder {
     }
 
     /// The text of `command` on the source, or on the image `tree` with the
-    /// contents `changed`. An error is the reason why there is none.
+    /// contents `changed`; `added` are options after the command's. An error is the reason why there is none.
     pub fn side(
         &self,
         command: &Command,
         compiler: &Compiler,
         image: Option<&OfImage<'_>>,
+        added: Vec<Vec<u8>>,
     ) -> Result<Side, String> {
         let now = |path: &Path| match image.and_then(|i| i.changed.get(path)) {
             Some(digest) => Some(*digest),
             None => self.digest(path),
         };
-        let line = Line::of(command);
+        let mut line = Line::of(command);
+        line.add(added);
         let key = key(command, &line, compiler, image);
         let entry = self.dir.join(key.to_string());
         if let Some(side) = read_entry(&entry, &key)

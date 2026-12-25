@@ -4,6 +4,7 @@ use slip_model::keys::KeyKind;
 
 use super::super::names::Entity;
 use super::super::tests::{functions, observer, scratch, script, write};
+use super::super::texts::{Recorded, Text};
 use super::*;
 
 fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
@@ -15,6 +16,8 @@ fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
         texts: BTreeMap::new(),
         unexplained: pairs.map(|pair| (pair, Changed::default())).collect(),
         trusted: None,
+        uses: Vec::new(),
+        names: Vec::new(),
     }
 }
 
@@ -25,26 +28,35 @@ fn why(answer: &Answer) -> &str {
     }
 }
 
-/// WP-713 §4: changed texts that the entity map does not explain pass only
-/// with as many accepted changes of a stringised argument, and nothing else
-/// does.
+/// WP-799: a changed text passes only where verify accepted that change, at
+/// most as often, and whether the entity map explains it or not; nothing else
+/// passes with it.
 #[test]
-fn wp713_texts_need_as_many_changes_that_verify_accepted() {
+fn wp799_a_changed_text_needs_that_change_accepted_in_its_function() {
     let pairs = [("legacy::f(1)", "::acme::f(1)"), ("legacy::g(1)", "::acme::g(1)")];
-    let settle = |verdict, n| settle(found(verdict, &pairs), n, Same::default());
-    let Answer::Same(same) = settle(Verdict::Strings, 2) else { panic!() };
+    let text = |accepted, doubt| Text {
+        function: "t()".into(),
+        before: "legacy::f(1)".into(),
+        after: "::acme::f(1)".into(),
+        emitted: 2,
+        accepted,
+        doubt,
+    };
+    let settle = |verdict, text| settle(found(verdict, &pairs), &[text], Same::default());
+    let Answer::Same(same) = settle(Verdict::Strings, text(2, None)) else { panic!() };
     assert_eq!((same.entities, same.moved, same.unpaired.len(), same.texts.len()), (3, 2, 2, 0));
-    assert_eq!(settle(Verdict::Strings, 3), Answer::Same(same));
+    assert_eq!(settle(Verdict::Equal, text(3, None)), Answer::Same(same));
     assert_eq!(
-        why(&settle(Verdict::Strings, 1)),
-        "only string constants changed, 2 of them: \"legacy::f(1)\" -> \"::acme::f(1)\"; \
-         verify accepted 1 changes of a stringised argument"
+        why(&settle(Verdict::Strings, text(1, None))),
+        "the text \"legacy::f(1)\" became \"::acme::f(1)\" in `t()` 2 time(s), and verify \
+         accepted 1 such change(s) there"
     );
+    assert!(why(&settle(Verdict::Equal, text(2, Some("two")))).ends_with("there (two)"));
     for verdict in [
         Verdict::Differs { first: "acme::f()".into(), why: "one".into(), movers: BTreeSet::new() },
         Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into() },
     ] {
-        let Answer::Refused { why, first, .. } = settle(verdict, 9) else { panic!() };
+        let Answer::Refused { why, first, .. } = settle(verdict, text(2, None)) else { panic!() };
         assert_eq!(first.as_deref(), Some("acme::f()"));
         assert!(why.starts_with("the compiler emits") || why.starts_with("what the compiler"));
     }
@@ -169,7 +181,7 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
         let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &near, &map, &|_| 0).unwrap()
+        judge.compare(readers, &changed, &near, &map, &|_| Recorded::default()).unwrap()
     };
     let both = |value: u8| {
         format!(
@@ -241,7 +253,9 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &stay));
-                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                let said = judge
+                    .compare(&readers, &changed, &near, &map, &|_| Recorded::default())
+                    .unwrap();
                 said[&reader.id].clone()
             };
             let said = answer(&image);
@@ -327,7 +341,9 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
-                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                let said = judge
+                    .compare(&readers, &changed, &near, &map, &|_| Recorded::default())
+                    .unwrap();
                 said[&reader.id].clone()
             };
             let same = answer(&right);
@@ -405,7 +421,9 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
                 let changed = changed.into_iter();
                 let changed =
                     changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
-                judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap()[&reader.id].clone()
+                judge.compare(&readers, &changed, &near, &map, &|_| Recorded::default()).unwrap()
+                    [&reader.id]
+                    .clone()
             };
             let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
             for _ in 0..2 {
