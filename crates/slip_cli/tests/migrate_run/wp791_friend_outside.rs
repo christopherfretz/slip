@@ -120,14 +120,20 @@ fn main_of(p: &Program) -> String {
 const MODES: [(&str, &str, &str); 2] =
     [("engine", "--judged-control", "40"), ("ladders", "--site-ladders", "20")];
 
+const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+
 /// Runs the program in both modes at both standards. `ends` is how the engine
 /// and the ladders end, and `refusal_free` is the one end that publishes.
 fn ends(p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
+    ends_at(&STANDARDS, p, body, ends, value)
+}
+
+fn ends_at(standards: &[&str], p: &Program, body: &str, ends: [&str; 2], value: i32) -> Vec<Run> {
     let files = files(p, body);
     let files: Vec<_> = files.iter().map(|(path, text)| (*path, &**text)).collect();
     let held = if body.is_empty() { "moves" } else { "stays" };
     let mut runs = Vec::new();
-    for standard in ["c++17", "c++23"] {
+    for &standard in standards {
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
             let at = format!("wp791-{}-{held}-{mode}-{standard}", p.name);
             let options = ["--closed-world", option];
@@ -153,7 +159,7 @@ fn home(run: &Run, what: &str) -> String {
 #[test]
 fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
     for p in FORMS {
-        for run in ends(p, STAYS, PUBLISHED, 12) {
+        for run in ends_at(&["c++17", "c++20", "c++23"], p, STAYS, PUBLISHED, 12) {
             assert_eq!(home(&run, p.head), "legacy", "{}: {}", p.name, run.patch);
         }
     }
@@ -176,11 +182,12 @@ const DECOY: Program = Program {
     ..RESIDENT
 };
 
-/// WRONG TWINS: with the line as it was, the moved class befriends the other
-/// class, and the program returns 21. The engine writes the path of the friend
-/// in the line.
+/// WRONG TWINS, with the class held and moved: with the line as it was, the
+/// moved class befriends the other class, and the program returns 21. The engine
+/// writes the path of the friend in the line, and publishes.
 ///
-/// LIMIT: the ladders have no such form, and hold back what the reader has.
+/// LIMIT: the ladders have no such form and publish nothing beside a class of
+/// that name in the destination.
 #[test]
 fn wp791_the_friend_is_the_same_beside_one_of_that_name_in_the_destination() {
     let global = Program {
@@ -275,8 +282,9 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
     }
 }
 
-/// A friend that is a specialization of a function template. GCC finds
-/// `other::peek`, and Clang refuses the line, so the values are those of GCC.
+/// A friend that is a specialization of a function template. Clang 19 rejects
+/// the source ("no function template matches"), and GCC finds `other::peek`.
+/// So GCC alone builds and runs the source and the image here.
 ///
 /// A class that moves befriends the same specialization. LIMIT: if the class
 /// stays, the using-declaration moves away from it, the image has no template
@@ -300,7 +308,7 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
         let text =
             text.replace("namespace other {", &format!("namespace other {{ {}", peek("a.n")));
         let text = text.replace("namespace acme {", &format!("namespace acme {{ {there}"));
-        for standard in ["c++17", "c++23"] {
+        for standard in STANDARDS {
             for ((mode, option, rounds), end) in MODES.into_iter().zip(end) {
                 let root = test_root(&format!("wp791-peek-{tag}-{mode}-{standard}"));
                 let extra = [(dep, &*text), (own, &*header)];
