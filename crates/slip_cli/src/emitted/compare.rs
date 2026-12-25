@@ -262,7 +262,7 @@ fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest) -> Vec<(&'a st
         let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
         let (a, b) = (lines(p), lines(q));
         for at in 0..a.len().max(b.len()) {
-            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(&None, a, b)) {
+            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(None, a, b)) {
                 out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
             }
         }

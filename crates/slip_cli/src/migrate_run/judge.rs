@@ -158,7 +158,9 @@ impl Driver {
         state == SetState::Accepted
             && self.every_reader
             && !image.is_some_and(|id| {
-                self.accepted.contains(&id) && (!self.needs_second || self.images.compared(id))
+                self.accepted.contains(&id)
+                    && (!self.needs_second || self.images.compared(id))
+                    && self.images.outside_passes(id)
             })
     }
 
