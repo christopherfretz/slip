@@ -54,6 +54,13 @@ impl Exemptions {
         Exemptions::default()
     }
 
+    /// Whether a list has `key`.
+    fn names(&self, key: &Digest) -> bool {
+        [&self.sites, &self.changed, &self.created, &self.removed]
+            .iter()
+            .any(|list| list.binary_search(key).is_ok())
+    }
+
     /// Fails if a list is not strictly ascending (unsorted, or two equal).
     pub fn new(
         changed: Vec<Digest>,
@@ -321,6 +328,19 @@ pub struct RelaxedStats {
     /// attempts that differ and that step 3 keeps as a finding because
     /// their places prove nothing or a unit of them differs (WP-345).
     pub attempts_unproven: u64,
+}
+
+impl RelaxedStats {
+    /// Counts a pair that step 2r accepted.
+    fn count(&mut self, a: &Accepted) {
+        let (strings, sets): (Vec<_>, Vec<_>) = a.changed.iter().partition(|c| c.is_string());
+        self.accepted += 1;
+        self.patterns += u64::from(!sets.is_empty());
+        self.strings += u64::from(a.strings > 0);
+        self.deferred_strings += strings.len() as u64;
+        self.unwitnessed_strings +=
+            strings.iter().filter(|c: &&&ChangedSite| c.rows == 0).count() as u64;
+    }
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -1139,6 +1159,8 @@ fn site_passes(
         return Some(SitePass::Equal);
     }
     match pre_s.kind {
+        // Only with the members themselves (`listed_members`).
+        SiteKind::Member => None,
         SiteKind::Set => {
             if pre_s.keep || post_s.keep {
                 return None;
@@ -1231,20 +1253,45 @@ fn try_step_2r(
         return Ok(None);
     };
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
-    if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+    let file = differing_file(pk, qk);
+    let passed = |pre_s: &_, post_s: &_| site_passes(pre_s, post_s, cx, exemptions);
+    let Some(accepted) = relaxed_pair(pre_u, post_u, file, passed) else {
         stats.refused += 1;
         return Ok(None);
+    };
+    if accepted.changed.is_empty() && accepted.strings == 0 {
+        return Err(CompareError::RelaxedNoSiteDiff { class, key, file: accepted.file });
+    }
+    stats.count(&accepted);
+    Ok(Some(accepted))
+}
+
+/// The file of the group that differs, as a finding's.
+fn differing_file(pk: &[Occ<'_>], qk: &[Occ<'_>]) -> Vec<u8> {
+    first_file(pk, |o| o.differs)
+        .or_else(|| first_file(qk, |o| o.differs))
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// The conditions of step 2r on two relaxed units: equal relaxed digests, and
+/// `passed` of each pair of their sites. The pair has the key of `post_u`.
+fn relaxed_pair(
+    pre_u: &RelaxedUnit,
+    post_u: &RelaxedUnit,
+    file: Vec<u8>,
+    passed: impl Fn(&RelaxedSite, &RelaxedSite) -> Option<SitePass>,
+) -> Option<Accepted> {
+    if (pre_u.class, pre_u.relaxed) != (post_u.class, post_u.relaxed)
+        || pre_u.sites.len() != post_u.sites.len()
+    {
+        return None;
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
-    let mut deferred = 0;
-    let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
-        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions) else {
-            stats.refused += 1;
-            return Ok(None);
-        };
+        let differs = passed(pre_s, post_s)?;
         if pre_s.kind == SiteKind::Set {
             set_payloads.push((pre_s.payload, post_s.payload));
             if let SitePass::Changed(flags) = differs {
@@ -1257,43 +1304,111 @@ fn try_step_2r(
             // run shows a decay (§9.3).
             if flags & CHANGED_STRING != 0 {
                 let rows = u64::from(pre_s.kind == SiteKind::DeferredString);
-                deferred += 1;
-                unwitnessed += 1 - rows;
                 changed.push(ChangedSite { index: idx as u64, rows, flags });
             }
         }
     }
-    let file = first_file(pk, |o| o.differs)
-        .or_else(|| first_file(qk, |o| o.differs))
-        .unwrap_or_default()
-        .to_vec();
-    if changed.is_empty() && strings == 0 {
-        return Err(CompareError::RelaxedNoSiteDiff { class, key, file });
-    }
-    let pattern = pattern_digest(class, &key, &post_u.frame, &set_payloads);
+    let (class, key) = (post_u.class, post_u.key);
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
-    let name = clip_name(raw_name);
-    stats.accepted += 1;
-    if changed.iter().any(|c| !c.is_string()) {
-        stats.patterns += 1;
-    }
-    if strings > 0 {
-        // A later, refused site must not leave an acceptance note behind.
-        stats.strings += 1;
-        stats.deferred_strings += deferred;
-        stats.unwitnessed_strings += unwitnessed;
-    }
-    Ok(Some(Accepted {
+    Some(Accepted {
         class,
         key,
         relaxed: post_u.relaxed,
-        pattern,
+        pattern: pattern_digest(class, &key, &post_u.frame, &set_payloads),
         changed,
         strings,
         file,
-        name,
+        name: clip_name(raw_name),
         uninstantiated: Vec::new(),
-    }))
+    })
+}
+
+/// A class whose units differ in the keys of the `static_assert`s that it
+/// lists, and those assertions, accepted together (`spec/verify.md` §4 step
+/// 2r, WP-782).
+struct ListedMembers {
+    /// The class, and both keys of each assertion.
+    keys: Vec<Digest>,
+    /// The operand units of the assertions, under both keys. What they name
+    /// may differ: the effect of an assertion is what its evaluation
+    /// instantiates, and that has units of its own.
+    operands: Vec<Digest>,
+    /// The pair of each assertion, under the key of the post-image, and that
+    /// of the class if it differs in more than its list.
+    accepted: Vec<Accepted>,
+}
+
+/// The key of a `static_assert` has its content, so an operator that its
+/// condition finds in one image only gives it another key, and its class
+/// another list. No other member with such a key is paired: an assertion
+/// introduces no name, grants no access and changes no lookup, and its whole
+/// effect is its own evaluated condition. A friend grants access; a
+/// using-directive and a using-enum change lookup; a consteval block and
+/// file-scope asm have effects; a template parameter object is an entity.
+///
+/// `units` gives the units of a key in both images, declared and derived.
+/// `None`, and everything stays as it is, unless each assertion of the class
+/// that differs is one unit in one image and one in the other, and the pair
+/// passes step 2r.
+#[allow(clippy::too_many_arguments)]
+fn listed_members<'a>(
+    key: Digest,
+    pk: &[Occ<'a>],
+    qk: &[Occ<'a>],
+    units: impl Fn(Digest) -> [(&'a [Occ<'a>], &'a [Occ<'a>]); 2],
+    alt_keys: &[Digest],
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+) -> Option<ListedMembers> {
+    let ([p], [q]) = (pk, qk) else { return None };
+    if p.digest == q.digest {
+        return None;
+    }
+    let pre_u = find_relaxed(cx.pre, p.class, key, p.digest)?;
+    let post_u = find_relaxed(cx.post, q.class, key, q.digest)?;
+    let site = |pre_s: &_, post_s: &_| site_passes(pre_s, post_s, cx, exemptions);
+    let mut out = ListedMembers { keys: vec![key], operands: vec![], accepted: vec![] };
+    for (gone, new) in pre_u.sites.iter().zip(&post_u.sites) {
+        if gone.kind != SiteKind::Member || gone.payload == new.payload {
+            continue;
+        }
+        let (gone, new) = (gone.payload, new.payload);
+        let [(gone_p, gone_q), _] = units(gone);
+        let [(new_p, new_q), _] = units(new);
+        let ([from], [], [], [to]) = (gone_p, gone_q, new_p, new_q) else { return None };
+        let before = find_relaxed(cx.pre, from.class, gone, from.digest)?;
+        let after = find_relaxed(cx.post, to.class, new, to.digest)?;
+        let pair = relaxed_pair(before, after, differing_file(gone_p, new_q), site)?;
+        if pair.changed.is_empty() && pair.strings == 0 {
+            return None;
+        }
+        out.accepted.push(pair);
+        out.keys.extend([gone, new]);
+        out.operands.extend([gone, new].map(|k| Key::operands_of(k).id()));
+    }
+    if out.accepted.is_empty() {
+        return None;
+    }
+    // What steps 1a, 2 and 4 decide stays theirs. Step 1 has nothing here: an
+    // indeterminate unit has no relaxed one.
+    let undecided = |k: &Digest| {
+        let [_, (pre, post)] = units(*k);
+        pre.is_empty()
+            && post.is_empty()
+            && alt_keys.binary_search(k).is_err()
+            && !exemptions.names(k)
+    };
+    if !out.keys.iter().all(undecided) {
+        return None;
+    }
+    let class = relaxed_pair(pre_u, post_u, differing_file(pk, qk), |pre_s, post_s| {
+        let listed = pre_s.kind == SiteKind::Member && post_s.kind == SiteKind::Member;
+        if listed { Some(SitePass::Equal) } else { site(pre_s, post_s) }
+    })?;
+    if !class.changed.is_empty() || class.strings > 0 {
+        out.accepted.push(class);
+    }
+    Some(out)
 }
 
 /// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
@@ -1343,13 +1458,36 @@ pub fn compare_groups_full(
             Err(_) => (&[], &[]),
         }
     };
-    // The keys step 4 gave `changed` (or that `changed` prevented),
-    // ascending: step 3 does not count them.
+    // The keys step 4 gave `changed` (or that `changed` prevented), and the
+    // operand units of `listed`, ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
     let mut recorded_part_differs = 0u64;
 
     // The keys of step 1b's findings, ascending.
     let mut injected: Vec<Digest> = Vec::new();
+
+    // The keys that `listed_members` accepted, ascending: no step below
+    // reads their units.
+    let mut listed: Vec<Digest> = Vec::new();
+    let lists = |u: &RelaxedUnit| u.sites.iter().any(|s| s.kind == SiteKind::Member);
+    if let Some(cx) = relaxed.filter(|cx| cx.pre.iter().any(lists)) {
+        let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
+        let add = |key, pk, qk| declared.push((key, pk, qk));
+        runs(&before.declared, &after.declared, |o| o.key, add);
+        let units = |key: Digest| match declared.binary_search_by_key(&key, |&(k, _, _)| k) {
+            Ok(i) => [(declared[i].1, declared[i].2), derived_runs(key)],
+            Err(_) => [(&[][..], &[][..]), derived_runs(key)],
+        };
+        for &(key, pk, qk) in &declared {
+            if let Some(l) = listed_members(key, pk, qk, units, &alt_keys, cx, exemptions) {
+                l.accepted.iter().for_each(|a| relaxed_stats.count(a));
+                accepted.extend(l.accepted);
+                listed.extend(l.keys);
+                step4.extend(l.operands);
+            }
+        }
+        listed.sort_unstable();
+    }
 
     // §4 steps 1b, 1, 2, 2r and 4, over D.
     runs(
@@ -1357,7 +1495,7 @@ pub fn compare_groups_full(
         &after.declared,
         |o| o.key,
         |key, pk, qk| {
-            if step2r_err.is_some() {
+            if step2r_err.is_some() || listed.binary_search(&key).is_ok() {
                 return;
             }
             // Step 1b: an instantiation defines this friend, in either image.
@@ -1441,6 +1579,7 @@ pub fn compare_groups_full(
     if let Some(e) = step2r_err {
         return Err(e);
     }
+    step4.sort_unstable();
 
     // Step 1b: a friend that only one image has is one finding, step 1b's.
     if !injected.is_empty() {
@@ -1492,7 +1631,7 @@ pub fn compare_groups_full(
         // site passes only as the operand of an array-to-pointer decay in
         // a frame that is otherwise equal, so what reads the bound leaves
         // no string site and the pair is not accepted.
-        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).collect();
+        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).chain(listed).collect();
         settled.sort_unstable();
         let equal = |key: Digest| -> bool {
             if settled.binary_search(&key).is_ok() {

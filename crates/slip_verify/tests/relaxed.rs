@@ -12,16 +12,16 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
-    payload_digest, relaxed_digest, set_payload_digest,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_PREMISE,
+    CHANGED_STRING, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind,
+    frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{
-    CompareError, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats, compare_groups_full,
-    compare_groups_relaxed, verdict,
+    CompareError, Comparison, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats,
+    compare_groups_full, compare_groups_relaxed, verdict,
 };
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State};
 
@@ -1535,6 +1535,259 @@ fn step_2r_populates_and_clips_accepted_name() {
 // ---------------------------------------------------------------------------
 // Fold checks in `slip_verify::run::Report` (§1.3 & §5.1)
 
+/// Both images of a class (key 1) that lists an assertion, whose key was 10
+/// and is 11, as `listed` compares them. Each has one gained element of the
+/// source namespace, which passes in the closed world.
+struct Listed {
+    pre: Vec<Group>,
+    post: Vec<Group>,
+    relaxed: [Vec<RelaxedUnit>; 2],
+    alternates: Vec<Alternate>,
+    exemptions: [Vec<Digest>; 3],
+    closed_world: bool,
+    /// The failed attempts of the pre-image, each with what holds it.
+    attempts: Vec<AttemptFeed>,
+}
+
+impl Listed {
+    fn new() -> Listed {
+        let assertion = |key, dig, elems| {
+            let sites = vec![set_site(false, 1, false, elems)];
+            relaxed_unit(GroupClass::Declared, key, dig, b"assertion", sites)
+        };
+        let class = |dig, key| {
+            relaxed_unit(GroupClass::Declared, 1, dig, b"class", vec![RelaxedSite::member(d(key))])
+        };
+        let gained =
+            SetElem { ref_bytes: b"op".to_vec(), key: Some(d(0x50)), scoped: SCOPED_NON_MOVING };
+        Listed {
+            pre: vec![group(GroupClass::Declared, b"/a.h", vec![u(1, 0x21), u(10, 0x31)])],
+            post: vec![group(GroupClass::Declared, b"/a.h", vec![u(1, 0x22), u(11, 0x32)])],
+            relaxed: [
+                vec![class(0x21, 10), assertion(10, 0x31, vec![])],
+                vec![class(0x22, 11), assertion(11, 0x32, vec![gained])],
+            ],
+            alternates: vec![],
+            exemptions: Default::default(),
+            closed_world: true,
+            attempts: vec![],
+        }
+    }
+
+    /// Adds derived units: `(key, digest, flags)` before and after.
+    fn derived(&mut self, pre: &[(Digest, u8, u64)], post: &[(Digest, u8, u64)]) {
+        for (groups, units) in [(&mut self.pre, pre), (&mut self.post, post)] {
+            let unit = |&(key, dig, flags): &_| Unit { key, digest: d(dig), flags };
+            groups.push(group(GroupClass::Derived, b"/a.h", units.iter().map(unit).collect()));
+        }
+    }
+
+    /// The keys accepted, and the kind and key of each finding.
+    fn compare(self) -> Compared {
+        let found = self.found();
+        let findings = found.findings.iter().map(|f| (f.kind, f.key.unwrap())).collect();
+        (found.accepted.iter().map(|a| a.key).collect(), findings)
+    }
+
+    fn found(self) -> Comparison {
+        let [pre, post] = &self.relaxed;
+        let cx = RelaxedContext {
+            pre,
+            post,
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            closed_world: self.closed_world,
+            claim_holds: &|_| true,
+            pre_attempts: &self.attempts,
+            post_attempts: &[],
+        };
+        let [changed, created, removed] = self.exemptions;
+        let exemptions = Exemptions::new(changed, created, removed).unwrap();
+        let (before, after): (Vec<_>, Vec<_>) =
+            (self.pre.iter().collect(), self.post.iter().collect());
+        let found =
+            compare_groups_full(&before, &after, &self.alternates, &exemptions, Some(&cx)).unwrap();
+        assert_eq!(found.relaxed_stats.accepted, found.accepted.len() as u64);
+        found
+    }
+}
+
+/// The keys accepted, and the kind and key of each finding.
+type Compared = (Vec<Digest>, Vec<(FindingKind, Digest)>);
+
+/// What is changed, how, and the outcome then.
+type Change<'a> = (&'a str, &'a dyn Fn(&mut Listed), Compared);
+
+/// Each row has its outcome; the names of those with another are shown.
+fn compared(rows: &[Change<'_>]) {
+    let mut wrong = Vec::new();
+    for (name, change, expected) in rows {
+        let mut listed = Listed::new();
+        change(&mut listed);
+        let outcome = listed.compare();
+        if outcome != *expected {
+            wrong.push((name, outcome));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A class and the `static_assert` that it lists are accepted together, under
+/// the assertion's new key, or keep their three findings (WP-782). Each row
+/// is about one condition; the last three have a pair that is accepted.
+#[test]
+fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
+    use FindingKind::{Added, Changed, Removed};
+    let refused = || (vec![], vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))]);
+    let holds_attempt = |l: &mut Listed, holder: u8| {
+        l.derived(&[(d(0x60), 0x61, Unit::SUBSTITUTION_ATTEMPT)], &[]);
+        let holders = Ok(vec![d(holder)]);
+        l.attempts = vec![AttemptFeed { key: d(0x60), digest: d(0x61), holders, outers: vec![] }];
+    };
+    assert_eq!(Listed::new().compare(), (vec![d(11)], vec![]));
+
+    // The operand units go with their assertions, equal or not.
+    let [gone, new] = [10, 11].map(|k| slip_model::keys::Key::operands_of(d(k)).id());
+    for before in [&[(gone, 0x40, 4)][..], &[(gone, 0x41, 4)], &[]] {
+        let mut listed = Listed::new();
+        listed.derived(before, &[(new, 0x40, 4)]);
+        assert_eq!(listed.compare(), (vec![d(11)], vec![]), "{before:?}");
+    }
+
+    let units = |l: &mut Listed, after: bool, units: Vec<Unit>| {
+        let side = if after { &mut l.post } else { &mut l.pre };
+        side[0] = group(GroupClass::Declared, b"/a.h", units);
+    };
+    let rows: [Change<'_>; 14] = [
+        ("open world", &|l| l.closed_world = false, refused()),
+        (
+            "no site of the assertion differs",
+            &|l| l.relaxed[1][1].sites = l.relaxed[0][1].sites.clone(),
+            refused(),
+        ),
+        ("another relaxed digest", &|l| l.relaxed[1][1].relaxed = d(0x77), refused()),
+        ("the class has another", &|l| l.relaxed[1][0].relaxed = d(0x77), refused()),
+        (
+            "another site of the class fails",
+            &|l| {
+                l.relaxed[0][0].sites.push(string_site(b"a", vec![]));
+                l.relaxed[1][0].sites.push(string_site(b"b", vec![]));
+            },
+            refused(),
+        ),
+        (
+            "two units before",
+            &|l| units(l, false, vec![u(1, 0x21), u(10, 0x31), u(10, 0x33)]),
+            refused(),
+        ),
+        (
+            "two units after",
+            &|l| units(l, true, vec![u(1, 0x22), u(11, 0x32), u(11, 0x33)]),
+            refused(),
+        ),
+        (
+            "two units of the class before",
+            &|l| units(l, false, vec![u(1, 0x21), u(1, 0x23), u(10, 0x31)]),
+            refused(),
+        ),
+        (
+            "two units of the class after",
+            &|l| units(l, true, vec![u(1, 0x22), u(1, 0x23), u(11, 0x32)]),
+            refused(),
+        ),
+        (
+            "the old key stays",
+            &|l| units(l, true, vec![u(1, 0x22), u(10, 0x31), u(11, 0x32)]),
+            (vec![], vec![(Changed, d(1)), (Added, d(11))]),
+        ),
+        (
+            "the new key was there",
+            &|l| units(l, false, vec![u(1, 0x21), u(10, 0x31), u(11, 0x32)]),
+            (vec![], vec![(Changed, d(1)), (Removed, d(10))]),
+        ),
+        (
+            "another site of the class differs and passes",
+            &|l| {
+                let gained = l.relaxed[1][1].sites[0].clone();
+                l.relaxed[0][0].sites.push(set_site(false, 1, false, vec![]));
+                l.relaxed[1][0].sites.push(gained);
+            },
+            (vec![d(1), d(11)], vec![]),
+        ),
+        (
+            "the old assertion holds a failed attempt",
+            &|l| holds_attempt(l, 10),
+            (vec![d(11)], vec![]),
+        ),
+        ("the class holds a failed attempt", &|l| holds_attempt(l, 1), (vec![d(11)], vec![])),
+    ];
+    compared(&rows);
+}
+
+/// What other steps decide about a class or its assertions stays theirs: a
+/// derived unit (step 4), an alternate (step 1a) and what is declared (step 2).
+/// The other findings stay too (WP-782).
+#[test]
+fn wp782_a_class_and_its_assertions_keep_what_other_steps_decide() {
+    use FindingKind::{Added, Changed, Removed};
+    let rows: [Change<'_>; 6] = [
+        (
+            "derived in the other image",
+            &|l| l.derived(&[], &[(d(10), 0x34, 0)]),
+            (vec![], vec![(Changed, d(1)), (Changed, d(10)), (Added, d(11))]),
+        ),
+        (
+            "derived before under the new key",
+            &|l| l.derived(&[(d(11), 0x34, 0)], &[]),
+            (vec![], vec![(Changed, d(1)), (Changed, d(11)), (Removed, d(10))]),
+        ),
+        (
+            "an alternate",
+            &|l| {
+                l.alternates = vec![Alternate {
+                    class: GroupClass::Declared,
+                    file: b"/a.h".to_vec(),
+                    written_key: d(11),
+                    written_digest: d(0x32),
+                    alt_key: d(12),
+                    alt_digest: d(0x32),
+                }];
+            },
+            (vec![], vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))]),
+        ),
+        (
+            "a change that is declared",
+            &|l| l.exemptions[0] = vec![d(1)],
+            (vec![], vec![(Removed, d(10)), (Added, d(11))]),
+        ),
+        (
+            "a creation that is declared",
+            &|l| l.exemptions[1] = vec![d(11)],
+            (vec![], vec![(Changed, d(1)), (Removed, d(10))]),
+        ),
+        (
+            "a removal that is declared",
+            &|l| l.exemptions[2] = vec![d(10)],
+            (vec![], vec![(Changed, d(1)), (Added, d(11))]),
+        ),
+    ];
+    compared(&rows);
+}
+
+/// The operand units of a pair are not counted as derived units of one image,
+/// also when their keys sort the other way round than the comparison finds
+/// them (WP-782).
+#[test]
+fn wp782_the_operand_units_of_a_pair_are_not_counted() {
+    let [gone, new] = [10, 11].map(|k| slip_model::keys::Key::operands_of(d(k)).id());
+    assert!(gone > new, "the case needs two keys that do not ascend");
+    let mut listed = Listed::new();
+    listed.derived(&[(gone, 0x40, 4)], &[(new, 0x40, 4)]);
+    let found = listed.found();
+    assert_eq!((found.only_pre, found.only_post), (0, 0));
+}
+
 fn make_declared(rules: Vec<Rule>) -> Declared {
     let table = RuleTable::new(rules).expect("table");
     Declared::new(table.rules().to_vec(), vec![], vec![], vec![]).expect("declared")
@@ -2559,7 +2812,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
         )
         .expect("compare")
     };
-    let attempt_finding = |c: &slip_verify::compare::Comparison| {
+    let attempt_finding = |c: &Comparison| {
         c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
     };
     // Key 3 differs and has no relaxed unit: its own `changed` finding.

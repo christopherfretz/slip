@@ -590,12 +590,24 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         s.absorb_stream(&one);
         encoded.push(one.as_bytes().to_vec());
     }
+    let mut asserted: Vec<Vec<u8>> = others
+        .iter()
+        .zip(&encoded)
+        .filter(|(m, _)| w.ast.decls.get(**m).kind() == DeclKind::StaticAssert)
+        .map(|(_, e)| e.clone())
+        .collect();
+    asserted.sort();
     encoded.sort();
     encoded.dedup();
+    let start = s.as_bytes().len();
     s.count(encoded.len());
     for e in &encoded {
         s.raw(e);
     }
+    let key =
+        |e: &Vec<u8>| Some((e.as_slice().try_into().ok()?, asserted.binary_search(e).is_ok()));
+    let keys = encoded.iter().map(|e| key(e).map(|(k, a)| (Digest(k), a)));
+    w.relax_members(s, start, keys.collect::<Option<_>>().unwrap_or_default());
 }
 
 /// Whether member `e` of a class made by instantiation is a member

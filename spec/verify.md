@@ -2728,6 +2728,51 @@ as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
 one-sided derived rules, and §4.1 (`G` computed from strict sums) are
 untouched.
 
+**A class and the assertions it lists** (WP-782). The key of a
+`static_assert` has its content, so an operator that its condition finds in
+one image only gives it another key. It is then `removed` and `added`, and its
+class, which lists the keys of its members, is `changed`. Before the steps
+above, the class and those assertions are judged together. For each site of
+kind `Member` (`digest.md` §8.1) whose payloads differ, the payloads `k` and
+`k'` are an assertion of the pre-image and one of the post-image: the same
+class lists both, with the same relaxed digest, and no other assertion of the
+class has it. The class and all these pairs are accepted together when
+
+- `k` has exactly one unit, in the pre-image, and `k'` one, in the post-image;
+- each of these pairs, and the class without its `Member` sites, passes step
+  2r as above, with the selection rows of each instantiation in the relaxed
+  digest;
+- none of the keys has a derived unit (step 4) or an alternate (step 1a), or
+  is named by an exemption (step 2). An indeterminate unit has no
+  `RelaxedUnit`, so steps 1 and 1b keep theirs.
+
+If one condition fails, the class and all its assertions keep their findings.
+The operand units under `k` and `k'` (`digest.md` §2.4) go with the pair and
+may differ. The condition holds a constant or a type by what it is, so a name
+that is written only inside one is in the operand unit alone: in
+`static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok)` a `make` that
+arrives can be selected and have the same size. The assertion then still
+holds. If `make` has an effect, that is in what the call instantiates, which
+has units of its own: one that only the post-image has, or one that differs.
+The order of start-up is not covered: when the call names a variable that both
+images instantiate, its unit is equal and only its place in that order changes
+(§8, "The order of start-up").
+An accepted pair of assertions is recorded under `k'`; the class is recorded
+only if it differs in more than its list. Without an instantiation the site of
+the assertion has no row, and the closed world decides (§9.3).
+
+Only a `static_assert` is paired. It introduces no name, grants no access and
+changes no lookup, and its whole effect is its own evaluated condition. The
+other kinds of member and declaration with such a key have more: a friend
+grants access, a using-directive and a using-enum change lookup, a consteval
+block and file-scope asm have effects, and a template parameter object is an
+entity. They stay strict.
+
+*Limit*: two assertions with the same text in one class have one key, or one
+relaxed digest, and stay strict. Any pairing of them with equal rows would be
+sound, since the effect of each is its own; the units under one key do not
+say which is which.
+
 **Demands for derived units.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
 demands are written in the stream of the unit that made them, as a
@@ -5963,7 +6008,13 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   compiler of the compilation database.
 - **The order of start-up** (WP-631). An earlier instantiation can also change
   the order in which instantiated variables are initialized; §4 step 1b does
-  not look at that, and such an image can be accepted (WP-631).
+  not look at that, and such an image can be accepted (WP-631). The same holds
+  for a candidate that a template gains, in the closed world: its substitution,
+  or the call that selects it, can instantiate a variable earlier than the code
+  that did so before, and both images have equal units. So it is for a function
+  template (WP-730), for the condition of a `static_assert` and for an operand
+  that only its operand unit holds (WP-782). The order is unspecified
+  ([basic.start.dynamic]/1), so neither image is wrong.
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of

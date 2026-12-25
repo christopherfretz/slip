@@ -13,6 +13,8 @@ use super::*;
 use std::collections::BTreeSet;
 use std::process::Command;
 
+#[path = "template_lookups/assertions.rs"]
+mod assertions;
 #[path = "template_lookups/gains.rs"]
 mod gains;
 #[path = "template_lookups/images.rs"]
