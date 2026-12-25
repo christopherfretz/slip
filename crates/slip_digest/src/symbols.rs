@@ -52,7 +52,7 @@ pub(crate) fn rows(w: &Walk<'_>) -> (Vec<SymbolRow>, Vec<Counter>) {
     let mut rows = Vec::new();
     let mut missed = Missed::default();
     for d in ast.decls.ids() {
-        let roles = roles(ast.decls.get(d).kind());
+        let roles = roles(ast.decls.get(d).kind(), ast.lang_c);
         if roles.is_empty() || w.entity(d) != d {
             continue;
         }
@@ -121,8 +121,9 @@ fn counters(rows: u64, missed: &Missed) -> Vec<Counter> {
     .collect()
 }
 
-/// The symbols that a declaration of this kind can have.
-fn roles(kind: DeclKind) -> &'static [SymbolRole] {
+/// The symbols that a declaration of this kind can have. A structure of C
+/// has none.
+fn roles(kind: DeclKind, in_c: bool) -> &'static [SymbolRole] {
     use SymbolRole as R;
     match kind {
         DeclKind::Function
@@ -134,7 +135,7 @@ fn roles(kind: DeclKind) -> &'static [SymbolRole] {
         DeclKind::CXXDestructor => {
             &[R::CompleteStructor, R::BaseStructor, R::DeletingStructor, R::StructorComdat]
         }
-        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization if !in_c => {
             &[R::Vtable, R::Vtt, R::TypeInfo, R::TypeInfoName]
         }
         _ => &[],
