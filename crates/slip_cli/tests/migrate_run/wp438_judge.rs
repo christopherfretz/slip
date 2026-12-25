@@ -147,6 +147,7 @@ fn run_to_end(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     fs::write(root.join("stdout"), &out).unwrap();
+    fs::write(root.join("exit"), code.to_string()).unwrap();
     let said = format!("{out}\n{err}");
     let summary = fs::read(&summary).unwrap_or_else(|_| panic!("no summary: {said}"));
     (code, said, json::parse(&summary).unwrap())

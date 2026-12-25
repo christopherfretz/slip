@@ -5,6 +5,7 @@ use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_control::migrate;
+use super::wp636_stays::causes;
 use super::*;
 use std::process::Command;
 
@@ -22,13 +23,16 @@ int main() {{ return P<int>().run(); }}
     )
 }
 
-/// The engine publishes nothing. The ladder loop publishes with the string
-/// unchanged and an alias for the old name.
+/// With the engine the class stays for the changed string, and nothing is left
+/// to move (WP-636). The ladder loop publishes with the string unchanged and
+/// an alias for the old name.
 fn keeps_the_string(name: &str, prelude: &str, value: i32) {
     let source = program(prelude, "ONE(hw<T>(legacy::S(\"123\")))");
     let engine = migrate(&format!("wp526-engine-{name}-engine"), &source, &[], "", JUDGED, None);
-    assert_eq!(engine.stop(), "rejected", "{name}: {:?}", engine.summary);
     assert!(engine.patch.is_empty(), "{name}: {}", engine.patch);
+    assert_eq!(engine.stop(), "base_verified", "{name}: {:?}", engine.summary);
+    let stay = "finding: Changed: all of m.cpp: legacy::S";
+    assert_eq!(causes(&engine.root, &engine.summary), [stay], "{name}");
     assert_eq!(engine.code, value, "{name}");
     let ladders = migrate(&format!("wp526-engine-{name}-ladders"), &source, &[], "", LADDERS, None);
     assert_eq!(ladders.stop(), "refusal_free", "{name}: {:?}", ladders.summary);
@@ -109,15 +113,18 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
     let gcc = gcc("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, stop) in
-            [(JUDGED, "rejected"), (LADDERS, "base_verified"), (&[], "base_verified")]
-        {
+        for mode in [JUDGED, LADDERS, &[]] {
             let tag = format!("wp526-counted-{standard}{}", mode.concat());
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", COUNTED, "", &[], mode, standard);
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             assert!(patch.is_empty(), "{tag}: {patch}");
+            if mode == JUDGED {
+                let stay = "finding: DerivedChanged: all of m.cpp: legacy::S";
+                assert_eq!(causes(&root, &summary), [stay], "{tag}");
+            }
             if !mode.is_empty() {
                 continue;
             }

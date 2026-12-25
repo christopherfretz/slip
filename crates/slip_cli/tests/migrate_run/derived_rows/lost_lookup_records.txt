@@ -518,7 +518,7 @@ BOTH
 namespace llvm::sys { namespace constraint_klass_20 { template<C T> struct S { static int g() { return 7; } }; int f(int) { return S<int>::g(); } } }
 void llvm::sys::constraint_klass_20::keep() { }
 int main() { return llvm::sys::constraint_klass_20::f(1); }
-//== constraint_klass_23 c++23 7 - derived_changed llvm::msys::constraint_klass_23::S::<operands>
+//== constraint_klass_23 c++23 7 -/-/-+7 derived_changed llvm::msys::constraint_klass_23::S::<operands>
 //stay llvm::sys::constraint_klass_23::keep
 //-- fwd.h
 namespace llvm::sys { namespace constraint_klass_23 {
