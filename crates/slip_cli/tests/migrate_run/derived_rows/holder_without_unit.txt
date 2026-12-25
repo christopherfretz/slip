@@ -7,9 +7,9 @@ class (`right_member_`) the recorded holder has no unit of its own. The function
 around it writes the call in place, so verify asks the units of that function
 and accepts the pair (WP-800). In the `wrong_` twins the length of the string
 chooses the overload: 50 before the move, 7 after, and that function is not the
-same. The two `a_local_class` lose a template that argument-dependent lookup found, and
-`right_d_local` tries one more; its wrong twins are `w_d_local` and `wa_d_local` of
-`entity.txt`.
+same. The two `a_local_class` lose a template that argument-dependent lookup
+found; the ordinary run and the ladders keep the wrong one before verify is asked,
+and the engine refuses it by its row. `right_d_local` tries one more; its wrong twins find a function besides.
 //== control_holder c++17 7 7
 namespace llvm::sys { namespace control_holder { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_holder::f(); }
@@ -257,7 +257,8 @@ template<class T> int k(const T&, long) { return 7; }
 template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
 int g() { return h(llvm::msys::right_d_local::E{}); }
 int main() { return g(); }
-//== wrong_a_local_class c++17 0 -
+//== wrong_a_local_class c++17 0 - (no reader)
+//engine DerivedChanged ImplicitCastExpr 6
 //stay llvm::sys::wrong_a_local_class::operator<<
 //stay llvm::sys::wrong_a_local_class::raw
 #include <type_traits>
@@ -267,4 +268,36 @@ template<class O, class T> std::enable_if_t<!std::is_base_of_v<raw, O>, O&&> ope
 } } }
 template<class T> int h(const T& t) { struct L { static int run(const T& u) { ext::os o; o << u; return o.v; } }; return L::run(t); }
 int g() { return h(llvm::sys::wrong_a_local_class::X{}); }
+int main() { return g(); }
+//== wrong_d_alias_local c++17 7 - derived_changed bindings in alias tt::enable_if_t<false, RT>
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wrong_d_alias_local { struct raw { }; struct E { };
+} } namespace sys { namespace wrong_d_alias_local {
+template<class T> tt::enable_if_t<__is_base_of(msys::wrong_d_alias_local::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wrong_d_alias_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::wrong_d_alias_local::E{}); }
+int main() { return g(); }
+//== wrong_d_local c++17 7 - derived_changed bindings in deduction of template <class, class> int k(const type-parameter-0-0 &, int)<llvm::msys::wrong_d_local::E>
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wrong_d_local { struct raw { }; struct E { };
+} } namespace sys { namespace wrong_d_local {
+inline RT f(const msys::wrong_d_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::wrong_d_local::E{}); }
 int main() { return g(); }

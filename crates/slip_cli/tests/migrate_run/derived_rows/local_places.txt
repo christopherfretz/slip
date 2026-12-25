@@ -10,6 +10,8 @@ run, but verify decides nothing about that part of a concept, so the two modes t
 ask it hold it back. In `callee_stays` the owned `pick` stays and the call is
 written qualified, so the read-only template is never found. The site ladders do
 the same for the `wrong_` twins `bit_field` and `member_init_lambda`.
+The ordinary run and the ladders keep `wrong_binding` by a pin and give up no
+reader, so its row is the engine's.
 //== control_places c++17 7 7
 namespace llvm::sys { namespace control_places { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_places::f(); }
@@ -341,6 +343,7 @@ inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_17::f(); }
 //== wrong_binding_17 c++17 1 - (no reader)
+//engine Changed ImplicitCastExpr 6
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_17 {
 template <bool> struct when { };
@@ -1185,6 +1188,7 @@ inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_20::f(); }
 //== wrong_binding_20 c++20 1 - (no reader)
+//engine Changed ImplicitCastExpr 6
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_20 {
 template <bool> struct when { };
@@ -2093,6 +2097,7 @@ inline int f() { S s(char(0)); return s.v; }
 } }
 int main() { return llvm::sys::wrong_inherited_23::f(); }
 //== wrong_binding_23 c++23 1 - (no reader)
+//engine Changed ImplicitCastExpr 6
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_binding_23 {
 template <bool> struct when { };

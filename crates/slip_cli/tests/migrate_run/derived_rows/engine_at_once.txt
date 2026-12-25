@@ -18,7 +18,7 @@ failed 72
 failed-templates 96
 failed-unnamed 10
 found-sets 8 control_found.cpp
-holder 3 control_holder.cpp plain_23.cpp right_a_local_class.cpp right_d_local.cpp right_lambda_23.cpp right_member_23.cpp
+holder 5 control_holder.cpp plain_23.cpp right_a_local_class.cpp right_d_local.cpp right_lambda_23.cpp right_member_23.cpp
 indeterminate 19 control_indeterminate.cpp
 lambdas 6 control_lambda.cpp
 library 6

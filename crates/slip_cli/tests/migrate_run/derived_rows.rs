@@ -40,6 +40,7 @@
 //! program that is there at several standards the line of C++23 is compared,
 //! and the ends that its other lines have for these two modes are not.
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -85,6 +86,10 @@ struct Program<'a> {
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
+    /// The first finding of the engine's first judgment: the kind, the node and
+    /// its line. For a program that the other modes keep without giving up its
+    /// reader, so that `why` has no row.
+    engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
     /// `../<program>_<file>`.
     files: Vec<(String, String)>,
@@ -128,6 +133,7 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                     .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
                 causes: Vec::new(),
+                engine_row: None,
                 files: Vec::new(),
             });
             continue;
@@ -138,6 +144,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
             program.stay.push(&line[2..]);
         } else if let Some(cause) = line.strip_prefix("//cause ") {
             program.causes.push(cause);
+        } else if let Some(row) = line.strip_prefix("//engine ") {
+            program.engine_row = Some(row);
         } else if let Some(file) = line.strip_prefix("//-- ") {
             let (dir, file) = file.strip_prefix("../").map_or(("", file), |f| ("../", f));
             program.files.push((format!("{dir}{}_{file}", program.name), String::new()));
@@ -443,6 +451,15 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
+/// The first finding of a reader that the judged engine rejected.
+fn first_finding(reader: &Value) -> Option<String> {
+    let row = rows(reader, "rows").iter().find(|r| get_str(r, "reason") == Some("finding"))?;
+    let evidence = get_field(row, "evidence")?;
+    let at = get_field(evidence, "pre")?;
+    let [kind, node] = [get_str(evidence, "kind")?, get_str(at, "node")?];
+    Some(format!("{kind} {node} {}", get_u64(at, "line")?))
+}
+
 /// What the judged engine does with all programs of a database at once: how many
 /// readers its first judgment refuses, and the files that it publishes in the
 /// end. A refused program keeps what its readers read (WP-636) and is
@@ -563,6 +580,11 @@ fn check_with(
         if again == 0 {
             let first = (rejected.len(), run.published_files());
             assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
+            for p in left.iter().filter(|p| p.engine_row.is_some()) {
+                let reader = rejected.iter().find(|(reader, _)| p.has(reader, "main"));
+                let row = reader.and_then(|(reader, _)| first_finding(reader));
+                assert_eq!(row.as_deref(), p.engine_row, "{tag}: {}", p.name);
+            }
         }
         if rejected.is_empty() {
             compare(2, &run, left.iter().copied().zip(run.published(&left)).collect());
@@ -759,6 +781,11 @@ fn local_places(standard: &str) {
         name if name.starts_with("right_") => moved(p),
         _ => p.after[2] == After::Kept,
     });
+    if oracle::find_subject(&["g++-13"]).is_none() {
+        let said =
+            format!("\n*** SKIPPED: {tag}, the values with GCC 13. No g++-13 on PATH. ***\n");
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
     programs.retain(|p| p.after[2] == After::Published(p.before));
     let all: Vec<_> = programs.iter().collect();
     let root = test_root(&format!("{tag}-gcc"));
