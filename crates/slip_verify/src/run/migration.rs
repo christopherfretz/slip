@@ -507,6 +507,9 @@ impl Report {
                 matches!(
                     reason,
                     Reason::Finding { .. }
+                        // TRIAL: asked, and [`Report::pattern_barred`] says
+                        // which of them the closed world does not waive.
+                        | Reason::PatternResidue { .. }
                         | Reason::TierRule { .. }
                         | Reason::StringsChanged { .. }
                         | Reason::Stale { .. }
@@ -519,6 +522,15 @@ impl Report {
                 .then_some((o.observer, entry.equal_undecided))
         });
         rows.collect()
+    }
+
+    /// TRIAL: the readers with a site in a template that nothing instantiates
+    /// and that the closed world waives for no reader: it is in a file that is
+    /// not owned.
+    pub fn pattern_barred(&self) -> BTreeSet<Digest> {
+        let residue = self.pattern_residue().iter();
+        let barred = residue.filter(|(_, r)| r.cannot_waive);
+        barred.filter_map(|(at, _)| self.not_verified.get(at)).map(|e| e.observer).collect()
     }
 
     /// Definite rejections, outside the outcome tier (WP-250).

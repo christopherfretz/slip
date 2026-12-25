@@ -119,7 +119,12 @@ impl Driver {
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
         let refused = (checked, &refused, verdict);
-        second.compare(&mut self.images, basis, image, inputs, round, refused)
+        let barred = if std::env::var_os("SLIP_TRIAL_PATTERNS").is_some() {
+            BTreeSet::new()
+        } else {
+            report.pattern_barred()
+        };
+        second.compare(&mut self.images, basis, image, inputs, round, refused, &barred)
     }
 
     /// Whether the compiler of `reader` emits the same for `image` as for

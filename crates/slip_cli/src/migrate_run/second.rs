@@ -386,6 +386,7 @@ impl Second {
         inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
         round: u64,
         (checked, refused, verdict): (&MigrationReport, &BTreeSet<Digest>, &mut Verdict),
+        barred: &BTreeSet<Digest>,
     ) -> Result<()> {
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(());
@@ -448,6 +449,20 @@ impl Second {
             ("answers", json_u64(answers.len() as u64)),
             ("ms", json_u64(began.elapsed().as_millis() as u64)),
         ]));
+        for reader in &verdict.unaccepted {
+            if verdict.undecided.contains_key(reader) {
+                continue;
+            }
+            let main = basis.selected.iter().find(|o| o.id == *reader);
+            let main = main.map_or_else(String::new, |o| path(&o.main.path).display().to_string());
+            let reasons = verdict.why.get(reader).map(|why| format!("{:?}", why.reasons));
+            trial_line(&json_obj(vec![
+                ("image", Value::Str(id.to_string())),
+                ("round", json_u64(round)),
+                ("reader", Value::Str(main)),
+                ("not_asked", Value::Str(reasons.unwrap_or_default())),
+            ]));
+        }
         images.forget(id, basis.selected.iter().map(|o| o.id));
         let said = images.said.entry(id).or_default();
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
@@ -459,6 +474,11 @@ impl Second {
                 Some(Ok(_)) if !every_build_is_seen(basis) => Some(
                     "the plan is not of a closed world, and another build may use what no \
                      command here emits"
+                        .to_owned(),
+                ),
+                Some(Ok(_)) if barred.contains(&reader) => Some(
+                    "TRIAL: the compiler emits the same, but it has a site in a template of a \
+                     file that is not owned, which nothing instantiates"
                         .to_owned(),
                 ),
                 Some(Ok(covered)) => {
