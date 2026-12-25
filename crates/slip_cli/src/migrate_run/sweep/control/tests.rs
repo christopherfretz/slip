@@ -160,6 +160,7 @@ fn with_engine_over<R>(
         judges: 0,
         budget: 0,
         steps: BTreeMap::new(),
+        refused: BTreeSet::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),

@@ -58,6 +58,12 @@ impl Unit {
     pub fn one(delta: Delta) -> Self {
         Self::new([delta])
     }
+
+    /// Try `other` together with this one, never apart.
+    pub fn join(&mut self, other: Self) {
+        self.deltas.extend(other.deltas);
+        ledger::add_requests(&mut self.requesters, &other.requesters);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
