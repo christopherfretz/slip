@@ -713,7 +713,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
         move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
     };
     let fixture = include_str!("derived_rows/unevaluated_lambdas.txt");
-    check("lambdas", fixture, |p| if p.name.contains("_same_") { lost(p) } else { kept(p) });
+    check("lambdas", fixture, twins(|name| name.contains("_same_")));
     let fixture = include_str!("derived_rows/lookup_places.txt");
     check("places", fixture, twins(|name| name.starts_with("same_")));
     let fixture = include_str!("derived_rows/strings.txt");
@@ -841,19 +841,13 @@ fn is_same(p: &Program<'_>) -> bool {
     p.name.contains("_same_")
 }
 
-/// RIGHT PROGRAMS LOST. A dependency opens the destination already, so the
-/// directive names another namespace after the move (`changed
-/// <...>::<using_directive 0>`), though the program means the same. The loss
-/// is WP-602's, and WP-613 is to cure it. A using-declaration's twin moves.
+/// The same programs without the better match. A dependency opens the
+/// destination already, and what the directive names has a digest for each key
+/// of the merged namespace (WP-785).
 #[test]
-fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
-    let of_a_directive =
-        |p: &Program<'_>| kept(p) && p.why.iter().all(|why| why.ends_with("::<using_directive 0>"));
-    let declares = |p: &Program<'_>| p.name.starts_with("open_declaration_");
-    check_some("lost-directives", LAMBDA_DIRECTIVES, is_same, |p| {
-        if declares(p) { moved(p) } else { of_a_directive(p) }
-    });
-    check_some("lost-defaulted", DEFAULTED_IN_TYPES, is_same, of_a_directive);
+fn a_right_directive_into_an_opened_namespace_moves() {
+    check_some("same-directives", LAMBDA_DIRECTIVES, is_same, moved);
+    check_some("same-defaulted", DEFAULTED_IN_TYPES, is_same, moved);
 }
 
 /// The array bound beside the directive is a constant in one image only, so the

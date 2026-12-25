@@ -1310,24 +1310,17 @@ fn wp611_a_directive_in_a_lambda_in_a_type() {
     }
 }
 
-/// RIGHT PROGRAMS LOST: the dependency opens the destination already, so the
-/// directive names another namespace after the move, though the lambda calls
-/// the same function. The loss is WP-602's (`spec/verify.md` §8), and WP-613
-/// is to cure it.
+/// The dependency opens the destination already, and the lambda calls the same
+/// function after the move. What the directive names has a digest for each key
+/// of the merged namespace (WP-785).
 #[test]
-fn wp611_known_loss_a_directive_into_a_namespace_that_a_dependency_opens() {
+fn wp611_a_directive_into_a_namespace_that_a_dependency_opens_is_accepted() {
     for standard in NEWER {
         for (tag, head, programs) in
             [("own", OPENED, &ASKING[..1]), ("beside", BESIDE, &ASKING[..])]
         {
-            let (uses, mut rows) = together(programs);
-            for (kind, unit) in &mut rows {
-                if let Some(user) = unit.strip_suffix("::local(0)") {
-                    *unit = format!("{user}::<using_directive 0>");
-                    "changed".clone_into(kind);
-                }
-            }
-            refused(&opened(standard, tag, head, &uses, Theirs::Other), &rows);
+            let (uses, _) = together(programs);
+            accepted(tag, &opened(standard, tag, head, &uses, Theirs::Other));
         }
     }
 }

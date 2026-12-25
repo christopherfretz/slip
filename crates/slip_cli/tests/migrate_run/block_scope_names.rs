@@ -981,35 +981,33 @@ fn moves(tag: &str, files: &[(&str, &str)], (moved, stayed): (u64, u64), frozen:
     }
 }
 
-/// A LOST MOVE, not wanted behaviour (`spec/verify.md` §8 "A block-scope
-/// directive into a namespace that a dependency also opens", WP-602). The
-/// image that redirects the directive is right, and its function is `changed`
-/// because the directive writes the destination's own key.
+/// `mason` has two keys in the image. What the directive names is a unit of its
+/// own, which has a digest for each (`spec/digest-kinds.md` §11.12, WP-785).
 #[test]
-fn lost_move_of_a_directive_into_a_dependency_s_namespace() {
+fn a_directive_into_a_dependency_s_namespace_is_published() {
     for (tag, rest) in [
-        ("lost-one", DIRECTIVE),
-        ("lost-both", "int g() { using namespace llvm; using namespace mason; return f() + d(); }"),
+        ("opened-one", DIRECTIVE),
+        ("opened-both", "int g() { using namespace llvm; using namespace mason; return f() + d(); }"),
         (
-            "lost-two-functions",
+            "opened-two-functions",
             "int k() { using namespace mason; return d(); }\n\
              int g() { using namespace llvm; return f() + k(); }",
         ),
         (
-            "lost-pattern",
+            "opened-pattern",
             "template<class T> int p(T) { using namespace llvm; return f(); }\n\
              int g() { return p(1); }",
         ),
-        ("lost-unused", "int g() { using namespace llvm; return llvm::f(); }"),
+        ("opened-unused", "int g() { using namespace llvm; return llvm::f(); }"),
     ] {
         let source = beside_dependency(rest);
-        moves(tag, &[DEP, ("m.cpp", &source)], (0, 1), 1);
+        moves(tag, &[DEP, ("m.cpp", &source)], (1, 0), 0);
     }
 }
 
-/// An alias is lost beside the dependency too. It is lost without one as
-/// well, for another reason: a run does not retarget an alias of the
-/// namespace that moves
+/// An alias is lost, beside the dependency as without one: a run does not
+/// retarget an alias of the namespace that moves. When it does (WP-776), these
+/// move, for verify accepts the right image
 /// (`wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination`).
 #[test]
 fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
@@ -1026,18 +1024,17 @@ fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
     }
 }
 
-/// The same LOST MOVE takes with it what else its compile command would have
-/// moved. A command that does not see the function still moves.
+/// So is everything else in the function's compile command.
 #[test]
-fn lost_move_of_every_mover_in_the_command() {
+fn every_mover_beside_a_directive_into_a_dependency_s_namespace_is_published() {
     let one = beside_dependency(DIRECTIVE);
-    moves("lost-other-file", &[DEP, ("m.cpp", &one), OTHER], (1, 1), 1);
+    moves("opened-other-file", &[DEP, ("m.cpp", &one), OTHER], (2, 0), 0);
 
     let same = beside_dependency(&format!(
         "namespace llvm {{ inline int h() {{ return 3; }} }}\nint u() {{ return llvm::h(); }}\n\
          {DIRECTIVE}"
     ));
-    moves("lost-same-file", &[DEP, ("m.cpp", &same)], (0, 2), 1);
+    moves("opened-same-file", &[DEP, ("m.cpp", &same)], (2, 0), 0);
 
     let header = format!(
         "#pragma once\n#include \"dep.h\"\nnamespace llvm {{ inline int f() {{ return 7; }} }}\n\
@@ -1048,7 +1045,7 @@ fn lost_move_of_every_mover_in_the_command() {
     let second = "#include \"c.h\"\nnamespace llvm { int b() { return 3; } }\n\
                   int u() { return llvm::b(); }\n";
     let files = [DEP, ("c.h", header.as_str()), ("m.cpp", main), ("n.cpp", second), OTHER];
-    moves("lost-header", &files, (1, 3), 2);
+    moves("opened-header", &files, (4, 0), 0);
 }
 
 /// The controls: with a dependency elsewhere the directive moves, and beside
