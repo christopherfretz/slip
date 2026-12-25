@@ -3718,6 +3718,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
 
 #[path = "migrate_run/guide_constraint_rows.rs"]
 mod guide_constraint_rows;
+#[path = "migrate_run/qualified_operators.rs"]
+mod qualified_operators;
 #[path = "migrate_run/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
 #[path = "migrate_run/wp526.rs"]

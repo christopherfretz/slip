@@ -150,27 +150,18 @@ int main() {
     );
 }
 
-/// The complete route does not by itself allow the writer to drop trivia
-/// inside the multi-token anchor.
+/// Copying the recorded terminal bytes preserves trivia inside a multi-token
+/// operator anchor instead of dropping it (WP-766 supersedes WP-306's
+/// canonical-spelling refusal).
 #[test]
-fn wp306_namespace_operator_anchor_with_trivia_refuses() {
+fn wp306_namespace_operator_anchor_preserves_trivia() {
     let source = r"
 namespace legacy { struct S {}; int operator<<(S, int); }
 int legacy::operator /*anchor comment*/ <<(S, int i) { return i; }
 int main() { return (legacy::S{} << 2) - 2; }
 ";
-    let name = "legacy::operator /*anchor comment*/ <<";
-    let lo = source.find(name).unwrap();
-    let done = rq_case("wp306_operator_anchor_trivia", &[("m.cpp", source)], &["m.cpp"]);
-    let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    assert_eq!(e.refusals, [format!("spell_rejected m.cpp+{lo}..{}", lo + name.len())]);
-    assert_eq!(e.refusal_codes, ["operator_range_mismatch"], "WP-404 code");
-    let root = done.fx.tree.root();
-    assert_eq!(
-        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
-        Some(0)
-    );
+    let image = verified_image("wp306_operator_anchor_trivia", source);
+    assert!(image.contains("int acme::operator /*anchor comment*/ <<(S, int i)"), "{image}");
 }
 
 /// WP-450 certifies the ordinary uses in the concrete split while the

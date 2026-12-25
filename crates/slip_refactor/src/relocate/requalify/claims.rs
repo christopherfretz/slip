@@ -3560,6 +3560,10 @@ pub(super) fn head_member(
     Some((text, key))
 }
 
+fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
+    matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3664,7 +3668,7 @@ fn combine_landings(
         Combined::Replace { pieces, rooted: true } => {
             let written = if stage == "head" { "written" } else { "rung3" };
             *counters.entry(format!("m4.rq.{stage}.{written}")).or_default() += 1;
-            let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
+            let unkeyed = is_unkeyed_piece(pieces.last());
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
         // H3 (design macro-viability §3.1): the landings of a head site need
