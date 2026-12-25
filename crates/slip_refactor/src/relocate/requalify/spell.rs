@@ -719,9 +719,7 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
             // The reader still knows the set when no candidate depends on
             // what moves.
             Movement::Unplanned => unmoved_definition_set_key(ask.unit, ask.terminal, rename)?,
-            Movement::Selected(movement) => {
-                definition_set_key_after_move(movement, ask.terminal)?
-            }
+            Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
         }
     };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
