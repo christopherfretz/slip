@@ -274,7 +274,7 @@ fn wp713_names_come_from_the_compiler_only() {
 /// which are not read.
 #[cfg(target_arch = "x86_64")]
 mod with_gcc {
-    use super::super::super::tests::emitted_with;
+    use super::super::super::tests::{emitted_with, known_gccs};
     use super::*;
 
     /// Nine addresses, of which registers hold seven at once.
@@ -296,10 +296,11 @@ void f() {
     const STANDARDS: [&str; 2] = ["-std=c++17", "-std=c++23"];
 
     /// Each text of a program without and with the names.
-    fn compiled(name: &str, flags: &[&str], programs: &[String]) -> Vec<Pair> {
+    fn compiled(gcc: &str, name: &str, flags: &[&str], programs: &[String]) -> Vec<Pair> {
         let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
         let texts = |own: &[&str]| {
-            emitted_with(&format!("{name}{}", own.concat()), "g++", flags, own, &programs)
+            let name = format!("{gcc}-{name}{}", own.concat());
+            emitted_with(&name, gcc, flags, own, &programs)
         };
         let (plain, named) = (texts(&[]), texts(&["-fverbose-asm"]));
         plain.into_iter().zip(named).map(|(plain, named)| [plain, named]).collect()
@@ -326,15 +327,72 @@ void f() {
         (all, lines.get())
     }
 
+    /// What the rule takes from g++, for each version that is known: the
+    /// names change nothing but comments, and `%sfp` is on no place of a
+    /// variable, an array or a register saved for the caller. With this
+    /// `-mtune` g++ saves those by a `mov`, as it does a spilled one.
+    #[test]
+    fn wp713_gcc_names_the_slots_of_spilled_registers_alone() {
+        const PROGRAM: &str = "int g(int); void use(int *);
+int f(int a, int b, int c, int d, int e, int h) {
+  int array[6]; int variable = a;
+  array[2] = b; use(array); use(&variable);
+  int s = g(a), t = g(b), u = g(c), v = g(d), w = g(e), x = g(h), y = g(a + 1), z = g(b + 1);
+  use(array); use(&variable);
+  return s * t + u * v + w * x + y * z + array[1] + variable + a + b * c + d * e * h;
+}
+";
+        for gcc in known_gccs() {
+            for standard in STANDARDS {
+                for level in ["-O1", "-O2", "-O3"] {
+                    let at = format!("{gcc} {standard} {level}");
+                    let flags = [standard, level, "-fPIC", "-mtune=k8"];
+                    let texts = compiled(gcc, "names", &flags, &[PROGRAM.to_owned()]);
+                    let [plain, verbose] = &texts[0];
+                    // Without comments and the space before them, line by line.
+                    let bare = |text: &str| -> Vec<String> {
+                        let lines = text.lines().map(|l| l.split('#').next().unwrap().trim_end());
+                        lines.filter(|l| !l.is_empty()).map(str::to_owned).collect()
+                    };
+                    assert_eq!(bare(plain), bare(verbose), "{at}");
+
+                    // The frame is made behind the saves and gone before the
+                    // registers are back, so a number is one place between.
+                    let lines = verbose.lines().skip_while(|l| !l.contains("subq\t$"));
+                    let body: Vec<_> = lines.take_while(|l| !l.contains("addq\t$")).collect();
+                    let named = |of: &dyn Fn(&str) -> bool| -> BTreeSet<&str> {
+                        let lines = body.iter().filter(|l| of(l));
+                        let places = lines.filter_map(|l| l.split_once("(%rsp)"));
+                        places.map(|(l, _)| l.rsplit([' ', '\t', ',']).next().unwrap()).collect()
+                    };
+                    let spilled = named(&|l| l.contains(SPILLED));
+                    let own = named(&|l| l.contains("variable") || l.contains("array["));
+                    assert!(spilled.len() > 1 && own.len() > 1, "{at}: {spilled:?} {own:?}");
+                    assert!(spilled.is_disjoint(&own), "{at}: {spilled:?} {own:?}");
+                    let other = named(&|l| !l.contains(SPILLED));
+                    assert!(spilled.is_disjoint(&other), "{at}: {spilled:?} {other:?}");
+                    let saved = ["%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15"];
+                    let before = verbose.lines().take_while(|l| !l.contains("subq\t$"));
+                    let saves: Vec<_> = before
+                        .filter(|l| l.contains("(%rsp)") && saved.iter().any(|r| l.contains(r)))
+                        .collect();
+                    assert_eq!(saves.len(), saved.len(), "{at}: {saves:?}");
+                    assert!(saves.iter().all(|l| !l.contains(SPILLED)), "{at}: {saves:?}");
+                }
+            }
+        }
+    }
+
     /// A renamed namespace gives the addresses another order.
     #[test]
     fn wp713_slots_that_gcc_exchanged_are_equal() {
-        for standard in STANDARDS {
+        let gccs = known_gccs().into_iter();
+        for (gcc, standard) in gccs.flat_map(|gcc| STANDARDS.map(|standard| (gcc, standard))) {
             for level in ["-O2", "-O3"] {
                 let source = program("", "", SAME);
                 let programs = [source.replace("legacy", "acme"), source];
                 let name = format!("slots{standard}{level}");
-                let texts = compiled(&name, &[standard, level, "-fPIC"], &programs);
+                let texts = compiled(gcc, &name, &[standard, level, "-fPIC"], &programs);
                 let [image, source] = &texts[..] else { panic!() };
                 assert_eq!(verdict(source, image), Verdict::Equal, "{name}");
                 let (slots, uses) = slots(source);
@@ -380,9 +438,10 @@ void f() {
         ] {
             let programs =
                 [source.replace("legacy", "acme"), image.replace("legacy", "acme"), source];
-            for standard in STANDARDS {
+            let gccs = known_gccs().into_iter();
+            for (gcc, standard) in gccs.flat_map(|gcc| STANDARDS.map(|standard| (gcc, standard))) {
                 let name = format!("stack-{name}{standard}");
-                let texts = compiled(&name, &[standard, "-O2", "-fPIC"], &programs);
+                let texts = compiled(gcc, &name, &[standard, "-O2", "-fPIC"], &programs);
                 let [right, wrong, source] = &texts[..] else { panic!() };
                 assert!(marked(&source[0], &source[1]).is_some(), "{name}: no slot");
                 assert_eq!(verdict(source, right), Verdict::Equal, "{name}");

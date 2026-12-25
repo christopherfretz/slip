@@ -3,7 +3,7 @@ use std::path::Path;
 use slip_model::keys::KeyKind;
 
 use super::super::names::Entity;
-use super::super::tests::{functions, observer, scratch, script, write};
+use super::super::tests::{functions, known_gccs, observer, scratch, script, write};
 use super::*;
 
 fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
@@ -342,6 +342,95 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
             }
         }
     }
+}
+
+/// WP-713 §3: g++ keeps the addresses of `v7` and `v8` on the stack, ordered by
+/// their names. The judge has both sides compiled again for the names of the
+/// slots, and only a right image is confirmed by them. A g++ of a version that
+/// no test knows is not asked for the names.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
+    let both = "use(&legacy::v7); use(&legacy::v8);";
+    let program = |last: &str| {
+        let each: String = (0..7).map(|n| format!("use(&legacy::v{n}); ")).collect();
+        format!(
+            "#include \"v.h\"\nvoid use(int *);\nbool more();
+void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
+        )
+    };
+    let header = "namespace legacy { extern int v0, v1, v2, v3, v4, v5, v6, v7, v8; }\n";
+    let wrong = [
+        "use(&legacy::v8); use(&legacy::v7);",
+        "use(&legacy::v7); use(&legacy::v7);",
+        "use(&legacy::v7); use(&legacy::v8 + 1);",
+    ];
+    let names = || {
+        let names = (0..9).map(|n| &*format!("legacy::v{n}").leak());
+        let entity = |name: &'static str| Entity {
+            kind: KeyKind::Variable,
+            path: name,
+            display: name,
+            moved: true,
+        };
+        Moved::new("legacy", "acme", names.map(entity))
+    };
+    let mut exchanged = 0;
+    for compiler in known_gccs() {
+        for standard in ["-std=c++17", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("slots-{compiler}{standard}"));
+            let read = write(&dir, "v.h", header);
+            let main = write(&dir, "a.cpp", &program(both));
+            let reader = observer(1, &dir, &[compiler, standard, "-O2", "-fPIC", "a.cpp"]);
+            let judge = |options: &Compilers, run: &str| {
+                let own = std::slice::from_ref(&reader);
+                let (pool, limits) = (Pool::none(), Limits::default());
+                Judge::new(dir.join(run), own, options, pool, limits, 0, &mut |_| ()).unwrap()
+            };
+            let answer = |judge: &Judge, last: &str| {
+                let of = |text: &str| text.replace("legacy", "acme").into_bytes();
+                let changed =
+                    [(main.clone(), of(&program(last))), (read.clone(), of(header))].into();
+                let inputs = Some([main.clone(), read.clone()].into());
+                let readers = [Reader { observer: &reader, inputs }];
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
+                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                said[&reader.id].clone()
+            };
+            let known = judge(&Compilers::default(), "known");
+            let same = answer(&known, both);
+            assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+            let again = known.again();
+            // Some g++ may order the two alike.
+            let asked = again != Again::default();
+            if asked {
+                exchanged += 1;
+                assert_eq!((again.commands.len(), again.compiles), (1, 2), "{at}");
+                assert!(again.cpu > 0.0 && again.cpu < 60.0, "{at}: {again:?}");
+            }
+            for last in wrong {
+                let said = answer(&known, last);
+                assert!(why(&said).starts_with("the compiler emits something else"), "{at}");
+            }
+            // The source is of the cache now.
+            assert!(known.again().compiles <= 5, "{at}: {:?}", known.again());
+
+            let text = format!(
+                "case $1 in --version) echo 'g++ 12.1.0';; *) exec {compiler} \"$@\";; esac"
+            );
+            let other = script(&dir, "other", &text);
+            let given = || compiler.as_bytes().to_vec();
+            let options =
+                Compilers { named: [(given(), other)].into(), not_compiled: [given()].into() };
+            let unknown = judge(&options, "unknown");
+            let said = answer(&unknown, both);
+            assert_eq!(matches!(said, Answer::Same(_)), !asked, "{at}: {said:?}");
+            assert_eq!(unknown.again(), Again::default(), "{at}");
+        }
+    }
+    assert!(exchanged > 0, "no g++ here exchanges the slots");
 }
 
 /// WP-713 §1, §5 and §6: the compiler reads a second changed file that the

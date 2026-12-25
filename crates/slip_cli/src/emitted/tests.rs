@@ -82,6 +82,19 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
     emitted_with(name, compiler, flags, &[], texts)
 }
 
+/// Each g++ of this machine whose names of stack slots are read.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn known_gccs() -> Vec<&'static str> {
+    let known = |name: &&str| {
+        let program = find_program(name.as_ref(), Path::new("/"));
+        let compiler = program.and_then(|program| Compiler::ask(program).ok());
+        compiler.is_some_and(|c| c.major().is_some_and(super::slots::is_known))
+    };
+    let found: Vec<_> = ["g++-13", "g++-14", "g++"].into_iter().filter(known).collect();
+    assert!(!found.is_empty(), "this test needs g++ 13 or 14");
+    found
+}
+
 /// The same with flags of the comparison itself.
 pub(super) fn emitted_with(
     name: &str,
