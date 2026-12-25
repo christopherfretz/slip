@@ -146,7 +146,7 @@ impl Program {
             .files
             .iter()
             .map(|(path, _)| *path)
-            .filter(|path| path.ends_with(".cpp"))
+            .filter(|path| Path::new(path).extension().is_some_and(|end| end == "cpp"))
             .collect();
         let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
         let exits: BTreeSet<_> = [oracle::oracle().link(), gcc.command()]
@@ -310,9 +310,9 @@ impl Program {
         )
     }
 
-    /// The nodes that the refused images of the engine differ in.
-    fn rows(&self, std: &str) -> BTreeSet<String> {
-        let root = test_root(&format!("kept-callee-{}-rows-{}", self.name, &std[3..]));
+    /// The report of the engine.
+    fn engine(&self, std: &str) -> Value {
+        let root = test_root(&format!("kept-callee-{}-engine-only-{}", self.name, &std[3..]));
         let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
         let files: Vec<_> = self
             .files
@@ -320,9 +320,13 @@ impl Program {
             .filter(|(path, _)| *path != "m.cpp")
             .map(|(path, text)| (*path, text.as_str()))
             .collect();
-        let summary = run_fixture(&root, "20", main, "", &files, (MODES[0].1, std), |_| {});
+        run_fixture(&root, "20", main, "", &files, (MODES[0].1, std), |_| {})
+    }
+
+    /// The nodes that the refused images of the engine differ in.
+    fn rows(&self, std: &str) -> BTreeSet<String> {
         let mut nodes = BTreeSet::new();
-        collect(&summary, &mut nodes);
+        collect(&self.engine(std), &mut nodes);
         nodes
     }
 }
@@ -494,6 +498,22 @@ fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
         .ends(ALL, [REFUSED, Nothing("verify_rejected")]);
 }
 
+/// A set with a function of the old root is not in the destination: what
+/// `acme` names with a using-declaration moves. The readers with a selective
+/// move still state such a set, `c.cpp` does not, and the place counts as
+/// unobserved, where a set of `acme` alone counts for nothing.
+#[test]
+fn wp801_a_set_with_a_function_of_the_old_root_is_still_stated() {
+    let other = "template <class T> int take(const T *v) { return v->kind + 9; }\n";
+    let own = format!("{TOKEN}{other}}}\nnamespace acme {{ using legacy::take;\n");
+    let mixed = Program::new("mixed-set", TAKE, &own, GO);
+    mixed.ends(ALL, [REFUSED, Nothing("verify_rejected")]);
+    let unobserved =
+        |program: &Program| get_u64(&program.engine("c++23"), "m4.rq.judge.unobserved");
+    assert_eq!(unobserved(&mixed), Some(1));
+    assert_eq!(unobserved(&Program::new("own-set", TAKE, TOKEN, GO)), Some(0));
+}
+
 /// The kept text would find `acme::acme` once the caller is in `acme`. The
 /// caller stays, and no run had another spelling to write for it.
 #[test]
@@ -525,12 +545,10 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 
     let late =
         "#pragma once\nnamespace acme {\nstruct Q { int kind; static constexpr int K = 3; };\n}\n";
-    let header = format!(
-        "#pragma once\n#include \"t.h\"\n#include \"dep/late.h\"\nnamespace legacy {{\n\
-         template <class T> int go(const T &v) {{ return v.kind; }}\n}}\nnamespace acme {{\n\
-         template <class T> int use(const T &q) {{ return acme::isa<Q>(q) + isa<Q>(q) + f(q.kind); }}\n\
-         inline int use2() {{ return acme::f(1) + f(2); }}\n}}\n"
-    );
+    let header = "#pragma once\n#include \"t.h\"\n#include \"dep/late.h\"\nnamespace legacy {\n\
+         template <class T> int go(const T &v) { return v.kind; }\n}\nnamespace acme {\n\
+         template <class T> int use(const T &q) { return acme::isa<Q>(q) + isa<Q>(q) + f(q.kind); }\n\
+         inline int use2() { return acme::f(1) + f(2); }\n}\n";
     let main = "#include \"a.h\"\nint two();\nint main() {\n  legacy::Token t{3};\n  acme::Q q{3};\n  \
         return legacy::go(t) + acme::use(q) + acme::use2() + two();\n}\n";
     Program::new("own-text", ISA, &own, "")
@@ -601,6 +619,17 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
     // The ladders write a changed `c.cpp`, where `Opt` stays, and nothing else.
     let stays = In(&[("struct Token", "legacy"), ("int go(", "legacy")]);
     program.ends(CONCEPTS, [REFUSED, stays]);
+}
+
+/// A known limit: the call finds the function of `acme` through a
+/// using-declaration of the old root. Such a set is still stated, so the
+/// readers of the engine do not agree, as in the first program before this
+/// rule. The ladders publish.
+#[test]
+fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
+    let own = format!("{TOKEN}namespace ut {{ using acme::take; }}\n");
+    let through = Program::new("through-old-root", TAKE, &own, &GO.replace("acme::", "ut::"));
+    through.ends(ALL, [Nothing("gate_rejected"), MOVED]);
 }
 
 /// A known limit of the engine, not of this rule: `acme` and `legacy` name the

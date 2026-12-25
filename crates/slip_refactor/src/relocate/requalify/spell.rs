@@ -515,8 +515,10 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
 /// destination has a key only in a reader that has a selective move
 /// ([`Ask::partial_move`]). A reader with nothing to move has none, and neither
 /// has one whose own move collides. So no reader states that key, as none does
-/// when the whole namespace is renamed. The comparison of the two images still
-/// covers the call.
+/// when the whole namespace is renamed. The comparison of the two images covers
+/// the call: a lookup in the template that finds another set is a `Changed` row
+/// of the lookup, and an instance that calls another function is a
+/// `DerivedChanged` row of the reference.
 pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     judge_binding(ask, keys).filter(|expected| {
         expected.requirement != Requirement::DefinitionCandidates
