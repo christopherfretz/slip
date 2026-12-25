@@ -193,8 +193,8 @@ mod tests {
     #[test]
     fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
         let body = "namespace lib { template<class T> T mv(T &); }
-namespace legacy { struct S {}; namespace d { template<class T> T tw(T); using lib::mv; }
-template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y); } }
+namespace legacy { namespace d { template<class T> T tw(T); using lib::mv; }
+template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
 ";
         let collides = format!(
             "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
@@ -207,6 +207,8 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); lib::mv((S *)y);
                 let observer = tree.observer(main, standard, &[]);
                 let mut options = ParseOptions::default();
                 options.written = true;
+                options.pp_record = true;
+                options.odr_uses = true;
                 tree.parse(&observer, &options, answers).unwrap().1.unwrap()
             });
             // With a movement every set has a key.

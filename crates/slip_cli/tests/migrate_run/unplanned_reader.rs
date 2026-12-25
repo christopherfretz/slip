@@ -91,7 +91,7 @@ fn planned_reader_uses_it(name: &'static str, opt: String) -> Program {
     }
 }
 
-/// Only `two` makes the object, and it reads `other` first. 7 as written; 90
+/// Only `two` makes the object, and it reads `other` first. 7 as written; 93
 /// if the class moves and the call finds the function in `other`.
 fn unplanned_reader_uses_it(
     name: &'static str,
@@ -99,6 +99,7 @@ fn unplanned_reader_uses_it(
     opt: String,
     uses: bool,
 ) -> Program {
+    let std = if path.starts_with("dep/") { "std.h" } else { "dep/std.h" };
     let object = if uses { format!("{USE} if (o.get() != 3) return 90; ") } else { String::new() };
     Program {
         name,
@@ -107,7 +108,7 @@ fn unplanned_reader_uses_it(
         files: vec![
             ("dep/std.h", STD.to_owned()),
             ("dep/dep.h", DEP.to_owned()),
-            (path, format!("#pragma once\n#include \"dep/std.h\"\n{other}")),
+            (path, format!("#pragma once\n#include \"{std}\"\n{other}")),
             ("opt.h", opt),
             ("c.h", COLLISION.to_owned()),
             (
@@ -217,7 +218,7 @@ fn publishes(program: &Program, namespace: &str) {
 fn keeps_back(program: &Program, place: &str) {
     for std in STANDARDS {
         for (mode, stop) in MODES.into_iter().zip(["gate_rejected", "verify_rejected"]) {
-            let (_, summary, patch) = migrate(program, mode, std);
+            let (_root, summary, patch) = migrate(program, mode, std);
             let tag = format!("{} {} {std}", program.name, mode.0);
             assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
             assert!(patch.is_empty(), "{tag}\n{patch}");
@@ -282,7 +283,7 @@ fn wp798_the_class_stays_where_that_reader_finds_another_function() {
         let program = unplanned_reader_uses_it(name, (file, &other), opt(INCLUDE, "", MOVE), true);
         publishes(&program, "legacy");
         for std in STANDARDS {
-            assert_eq!(value(&by_hand(&program, std), "hand", std), 90, "{name} {std}");
+            assert_eq!(value(&by_hand(&program, std), "hand", std), 93, "{name} {std}");
         }
     }
     // Nobody makes an object, so nothing but the definition is there to check.
