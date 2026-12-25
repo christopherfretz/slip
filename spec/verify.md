@@ -2346,11 +2346,11 @@ The observer is **verified** when there is no finding.
      every subject file. Positions are report data only. A different
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
-     namespace alias or unpaired directive has no exception. Block-scope
-     directives are part of their function's digest: one whose namespace has
-     another key makes the function `changed`, or its nominee unit
-     (`digest-kinds.md` §11.12) where the function is indeterminate, and
-     neither tier accepts that. Some closures have no nominee unit, or one
+     namespace alias or unpaired directive has no exception. What a
+     block-scope directive names is in its nominee unit
+     (`digest-kinds.md` §11.12): one whose namespace has no key that the
+     other image has makes that unit `changed`, and neither tier accepts
+     that. Some closures have no nominee unit, or one
      that is indeterminate; a change there has no such finding (§8). The old
      namespace and the one it moves to have one key, so a directive at the
      other of the two is no finding (§8).
