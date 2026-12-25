@@ -1,0 +1,237 @@
+Programs for PR 2 of WP-713. No file outside this repository is needed.
+
+=== A. Rule 2, must be refused by the comparison: six guide calls. legacy -> acme for all of m.cpp; dep/d.h is read-only.
+Hand-made image (every legacy in m.cpp written acme): exit 7 -> 50 with g++ 13, g++ 14, clang 19, C++20 and C++23, -O0 and -O2; the comparison reads 'differs' on all six.
+
+## guide-call-start_bound stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+int main() { return n; }
+
+## guide-call-start_auto stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &St<T>::v; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+int main() { return n; }
+
+## guide-call-start_ctorattr stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+inline int n = 7;
+template <class T> __attribute__((constructor)) void reg() { n = sizeof(T) == 4 ? 50 : 7; }
+template <class T> auto touch() { return &reg<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+void (*pa)() = &reg<int>; void (*pb)() = &reg<long>; int zz = sizeof(K<int>);
+int main() { return n; }
+
+## guide-call-cache_partial stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+struct Later;
+template <class T, class = void> struct full { static constexpr int value = 50; };
+template <class T> struct full<T, decltype(void(sizeof(T)))> { static constexpr int value = 7; };
+template <class T, class U> struct id { using type = U; };
+template <class T> struct K { char c[full<typename id<T, Later>::type>::value]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+struct Later { };
+int zz = sizeof(K<int>);
+int main() { return full<Later>::value; }
+
+## guide-call-cache_concept stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+struct Later;
+template <class T> concept Full = sizeof(T) > 0;
+template <class T, class U> struct id { using type = U; };
+template <class T> struct K { char c[Full<typename id<T, Later>::type> ? 1 : 2]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+struct Later { };
+int zz = sizeof(K<int>) > 0;
+int main() { return Full<Later> ? 7 : 50; }
+
+## guide-call-cache_deduced_body stays: None
+--- dep/d.h (read-only)
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+struct Later;
+template <class T> int sz(char (*)[sizeof(T)]) { return 7; } template <class T> int sz(...) { return 50; }
+template <class T> auto au() { return sz<T>(0); }
+template <class T, class U> struct id { using type = U; };
+template <class T> struct K { char c[sizeof(au<typename id<T, Later>::type>())]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E : B { int v; }; }
+template <class T> struct G { G(T) requires (requires { hit(T{}); }) { } };
+using X = decltype(G(legacy::E{}));
+struct Later { };
+int zz = sizeof(K<int>) > 0;
+int main() { return au<Later>(); }
+
+=== B. Rule 2, must be published: the <string> program, a directive pair that the front end cleared. C++23. e3-string is the named test, the other two its neighbours. Wrong twins: none written yet.
+
+# the engine leaves `using namespace legacy;` alone (a follower written by a macro), beside undecided library rows
+D='#pragma once\nnamespace legacy { inline int dep_anchor() { return 1; } namespace yaml { inline int stays_yaml() { return 2; } } }\n'
+Y='#pragma once\n#include "dep/keep.h"\nnamespace legacy { int owned_fn(); namespace yaml { inline int moves_yaml() { return 3; } } }\n'
+def e(n,inc,use=''):
+ S[n]={'dep/keep.h':D,'own/own.h':Y,'own/a.cpp':inc+'#include "own/own.h"\n#define YAML_NS yaml\nusing namespace legacy;\nusing namespace YAML_NS;\nnamespace legacy { int owned_fn() { return 1; } }\nint user() { '+use+'return owned_fn() + dep_anchor() + stays_yaml(); }\nint main() { return user(); }\n'}
+e('e3-plain','')
+e('e3-string','#include <string>\n#include <vector>\n','std::vector<std::string> w{"a"}; ')
+e('e3-ios','#include <sstream>\n','std::ostringstream os; os << 1; ')
+
+=== C. Rule 6, must be refused by the comparison: runs/state/609-files/found-set/ (four directories, d.h and m.cpp each). 7 -> 50; 'differs' with g++ 13, g++ 14, clang 19, -O0 and -O2, on hand-made images.
+
+=== D. The four engine programs of PR 1 (verify accepts, the comparison refuses). They stay refused in PR 2.
+
+## ctor-var-found-sm-wrong
+--- dep/d.h
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct K0 { char c[1]; };
+template <class T> struct S1 { };
+template <class T> constexpr bool empty() { return __is_empty(T); }
+template <class T> struct Em { static constexpr bool value = empty<T>(); };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class U> constexpr int VI = sizeof(hit(dv<U>()));
+struct Mm { Mm(); template <class U> requires (VI<U> == 77) Mm(const U&); };
+template <class T> concept C = !requires (T t) { Mm(t); };
+namespace legacy { }
+namespace acme { int hit(const K<int>&); }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+
+## beside-plain--sm-wrong
+--- dep/d.h
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct K0 { char c[1]; };
+template <class T> struct S1 { };
+template <class T> constexpr bool empty() { return __is_empty(T); }
+template <class T> struct Em { static constexpr bool value = empty<T>(); };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+namespace legacy { }
+namespace acme { int hit(const K<int>&); }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E { int v; }; }
+inline int q = sizeof(hit(legacy::E{}));
+template <class T> concept C = sizeof(T) == 4;
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+
+## ret-foundreq-sm-wrong
+--- dep/d.h
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class T> auto q(T) -> bt<(requires (T t) { hit(t); })>;
+template <class T> concept C = requires (T t) { q(t); };
+namespace legacy { }
+namespace acme { inline constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+
+## ret-foundreq-vt-wrong
+--- dep/d.h
+template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> int vt = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &vt<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class T> auto q(T) -> bt<(requires (T t) { hit(t); })>;
+template <class T> concept C = requires (T t) { q(t); };
+namespace legacy { }
+namespace acme { inline constexpr int hit(const K<int>&) { return 1; } }
+--- m.cpp, #include "d.h" first
+namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &vt<int>; int *pb = &vt<long>; int z = sizeof(K<int>);
+int main() { return n; }
+

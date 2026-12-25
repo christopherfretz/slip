@@ -1,0 +1,2 @@
+big: moved all but nine; program same; emitted code {'equal': 11, 'undecided': 4, 'differs': 1}
+big-noalias: moved all but nine; program same; emitted code {'equal': 11, 'undecided': 4, 'differs': 1}

@@ -1,0 +1,233 @@
+moves with the comparison equal on the own patch: 106 of 106
+emits something that names a moved entity: 0 of 106
+== C3 22-16-26 eng moves: 106: algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat charconv chrono cinttypes climits clocale cmath codecvt compare complex concepts condition_variable coroutine csetjmp csignal cstdarg cstddef cstdint cstdio cstdlib cstring ctime cuchar cwchar cwctype deque exception execution expected filesystem format forward_list fstream functional future initializer_list iomanip ios iosfwd iostream istream iterator latch limits list locale map memory memory_resource mutex new numbers numeric optional ostream print random ratio scoped_allocator semaphore set shared_mutex source_location span spanstream sstream stacktrace stdexcept stdfloat stop_token streambuf string string_view strstream syncstream system_error thread tuple type_traits typeindex typeinfo unordered_map unordered_set utility valarray variant vector version flat_set mdspan debugging inplace_vector text_encoding contracts meta
+== C3 22-16-26 eng rejected: 6: generator queue ranges regex stack flat_map
+== C3 22-16-26 eng does not compile: 3: hazard_pointer rcu linalg
+== C3 22-16-26 eng fold_error: 1: simd
+   generator | r1 undeclared_local [indeterminate] keys 9 :: 
+   generator | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   generator | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 13516 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 undeclared_local [operands] keys 4 :: 
+   generator | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 966 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 31 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 17 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 7 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 14 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 80 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 1815 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 295 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 2959 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 4268 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 2017 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 47 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 32 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 37 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 66 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   generator | r3 unaccounted substitution/row-unresolved [satisfaction] keys 5 :: 
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 571 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 322 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 5 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 72 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 279 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 452 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 816 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 178 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   generator | r5 digest.operands.names.unclaimed [post] keys 28979 :: 
+   generator | r5 digest.operands.names.unclaimed [pre] keys 28979 :: 
+   queue | r1 undeclared_local [indeterminate] keys 9 :: 
+   queue | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   queue | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 14085 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 undeclared_local [operands] keys 4 :: 
+   queue | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 1098 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 34 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 17 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 9 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 14 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 85 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 49 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 1861 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 307 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 3183 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [partial_specialisation] keys 2 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 4613 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 2321 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 51 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 32 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 37 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 66 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r2 unsupported kiln/var-template-ctad-undeduced [variable_template] keys 2 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   queue | r3 unaccounted substitution/row-unresolved [satisfaction] keys 16 :: 
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 706 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 386 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 5 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 70 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 312 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 581 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 1020 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 214 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   queue | r5 digest.operands.names.unclaimed [post] keys 31234 :: 
+   queue | r5 digest.operands.names.unclaimed [pre] keys 31234 :: 
+   ranges | r1 undeclared_local [indeterminate] keys 9 :: 
+   ranges | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   ranges | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 13192 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 undeclared_local [operands] keys 4 :: 
+   ranges | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 954 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 31 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 17 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 7 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 14 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 80 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 1808 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 295 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 2898 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 4198 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 1957 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 32 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 37 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 66 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   ranges | r3 unaccounted substitution/row-unresolved [satisfaction] keys 4 :: 
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 551 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 306 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 5 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 70 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 276 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 445 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 795 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 172 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   ranges | r5 digest.operands.names.unclaimed [post] keys 28366 :: 
+   ranges | r5 digest.operands.names.unclaimed [pre] keys 28366 :: 
+   regex | r1 undeclared_local [indeterminate] keys 9 :: 
+   regex | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   regex | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 18253 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 undeclared_local [operands] keys 4 :: 
+   regex | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 1571 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 60 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 33 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 19 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 16 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 31 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 32 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 237 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 101 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 2916 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 650 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 4196 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [partial_specialisation] keys 4 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 5588 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 2770 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 73 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 82 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 96 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 70 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r2 unsupported kiln/var-template-ctad-undeduced [variable_template] keys 3 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   regex | r3 unaccounted substitution/row-unresolved [satisfaction] keys 17 :: 
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 802 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 466 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 5 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 100 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 379 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 620 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 1157 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 264 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   regex | r5 digest.operands.names.unclaimed [post] keys 40616 :: 
+   regex | r5 digest.operands.names.unclaimed [pre] keys 40616 :: 
+   stack | r1 undeclared_local [indeterminate] keys 9 :: 
+   stack | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   stack | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 13593 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 undeclared_local [operands] keys 4 :: 
+   stack | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 954 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 31 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 17 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 7 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 14 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 81 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 1809 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 297 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 2965 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 4212 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 1960 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 32 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 37 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 66 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   stack | r3 unaccounted substitution/row-unresolved [satisfaction] keys 4 :: 
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 551 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 306 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 5 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 70 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 282 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 445 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 795 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 172 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:41 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   stack | r5 digest.operands.names.unclaimed [post] keys 28861 :: 
+   stack | r5 digest.operands.names.unclaimed [pre] keys 28861 :: 
+   flat_map | r1 unaccounted spelling/profile [indeterminate] keys 1 :: 
+   flat_map | r1 undeclared_local [indeterminate] keys 9 :: 
+   flat_map | r1 unsupported TypeView/VariableArray [indeterminate] keys 4 :: 
+   flat_map | r1 unsupported kiln/var-template-ctad-undeduced [indeterminate] keys 16175 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unaccounted spelling/profile [operands] keys 1 :: 
+   flat_map | r2 undeclared_local [operands] keys 4 :: 
+   flat_map | r2 unsupported TypeView/VariableArray [operands] keys 4 :: 
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [alias] keys 1343 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [alias_template] keys 39 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [class] keys 23 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [class_template] keys 11 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [default_argument] keys 14 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [enumeration] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [enumerator] keys 26 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [field] keys 108 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [friend] keys 60 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [function] keys 2344 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [function_template] keys 491 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [operands] keys 3742 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [partial_specialisation] keys 7 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [resolved] keys 5094 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [specialisation] keys 2577 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [static_assert] keys 77 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [using_declaration] keys 37 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [using_shadow] keys 43 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [variable] keys 67 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r2 unsupported kiln/var-template-ctad-undeduced [variable_template] keys 4 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unaccounted spelling/decltype [alias] keys 1 :: 
+   flat_map | r3 unaccounted substitution/no-account [satisfaction] keys 4 :: 
+   flat_map | r3 unaccounted substitution/row-unresolved [satisfaction] keys 18 :: 
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [alias] keys 744 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [base_clause] keys 447 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [constexpr_body] keys 6 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [deduction] keys 73 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [default_arg] keys 341 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [partial_match] keys 609 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [satisfaction] keys 1046 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [sentinel] keys 1 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r3 unsupported kiln/var-template-ctad-undeduced [var_init] keys 235 ::  @?:None ;;  @array:None ;; __cxxabiv1 @?:57 ;; __gnu_cxx::__ops @?:42 ;; __gnu_debug @?:39 ;; legacy @?:2
+   flat_map | r5 digest.operands.names.unclaimed [post] keys 35833 :: 
+   flat_map | r5 digest.operands.names.unclaimed [pre] keys 35833 :: 
+   simd | verify: slip: work/C3/22-16-26-eng-simd/r.out: No such file or directory (os error 2)
+

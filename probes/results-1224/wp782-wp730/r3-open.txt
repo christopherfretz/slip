@@ -1,0 +1,550 @@
+r3 open right-eq 17 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [17, 17] -> None
+r3 open right-eq 20 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [17, 17] -> None
+r3 open right-eq 23 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [17, 17] -> None
+r3 open right-none-eq 17 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [7, 7] -> None
+r3 open right-none-eq 20 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [7, 7] -> None
+r3 open right-none-eq 23 rejected move 0 stay 4 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::V', 'legacy::K', 'legacy::operator=='] rounds 1 [7, 7] -> None
+r3 open right-conv-eq 17 rejected move 0 stay 2 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::K'] rounds 1 [11, 11] -> None
+r3 open right-conv-eq 20 rejected move 0 stay 2 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::K'] rounds 1 [11, 11] -> None
+r3 open right-conv-eq 23 rejected move 0 stay 2 ['legacy::operator==(legacy::K, legacy::K)', 'legacy::K'] rounds 1 [11, 11] -> None
+r3 open right-lt 17 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [14, 14] -> None
+r3 open right-lt 20 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [14, 14] -> None
+r3 open right-lt 23 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [14, 14] -> None
+r3 open right-none-lt 17 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [7, 7] -> None
+r3 open right-none-lt 20 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [7, 7] -> None
+r3 open right-none-lt 23 rejected move 0 stay 4 ['legacy::V', 'legacy::K', 'legacy::operator<(legacy::K, legacy::K)', 'legacy::operator<'] rounds 1 [7, 7] -> None
+r3 open right-conv-lt 17 rejected move 0 stay 2 ['legacy::K', 'legacy::operator<(legacy::K, legacy::K)'] rounds 1 [12, 12] -> None
+r3 open right-conv-lt 20 rejected move 0 stay 2 ['legacy::K', 'legacy::operator<(legacy::K, legacy::K)'] rounds 1 [12, 12] -> None
+r3 open right-conv-lt 23 rejected move 0 stay 2 ['legacy::K', 'legacy::operator<(legacy::K, legacy::K)'] rounds 1 [12, 12] -> None
+r3 open right-gt 17 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [15, 15] -> None
+r3 open right-gt 20 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [15, 15] -> None
+r3 open right-gt 23 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [15, 15] -> None
+r3 open right-none-gt 17 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [7, 7] -> None
+r3 open right-none-gt 20 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [7, 7] -> None
+r3 open right-none-gt 23 rejected move 0 stay 4 ['legacy::operator>', 'legacy::V', 'legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [7, 7] -> None
+r3 open right-conv-gt 17 rejected move 0 stay 2 ['legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [10, 10] -> None
+r3 open right-conv-gt 20 rejected move 0 stay 2 ['legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [10, 10] -> None
+r3 open right-conv-gt 23 rejected move 0 stay 2 ['legacy::K', 'legacy::operator>(legacy::K, legacy::K)'] rounds 1 [10, 10] -> None
+r3 open wrong-plain 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-plain 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-plain 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-plain 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-plain 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-plain 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-member 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-member 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-member 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-member 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-member 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-member 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-init 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-init 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-init 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-init 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-init 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-init 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-static 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-static 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-static 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-static 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-static 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-static 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-var 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-var 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-var 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-var 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-var 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-var 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-deflt 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-deflt 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-deflt 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-deflt 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-deflt 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-deflt 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-lambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-lambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-lambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-lambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-lambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-lambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-glambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-glambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-glambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-glambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-glambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-glambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-nested 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-nested 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-nested 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-nested 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-nested 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open inert-nested 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-overload 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-overload 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-overload 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-overload 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-overload 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-overload 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-spec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-spec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-spec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-spec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-spec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-spec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-deftarg 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-deftarg 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-deftarg 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-deftarg 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-deftarg 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-deftarg 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-concept 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-concept 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-concept 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-concept 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-constr 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-constr 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-constr 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-constr 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-requires 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-requires 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-requires 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-requires 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-noexc 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-noexc 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-noexc 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-noexc 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-noexc 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-noexc 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-noexspec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-noexspec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-noexspec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-noexspec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-noexspec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-noexspec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-expl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-expl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-expl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-expl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-sizeof 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-sizeof 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-sizeof 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-sizeof 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-sizeof 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-sizeof 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-decl 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-decl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-decl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-decl 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-decl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-decl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-auto 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-auto 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-auto 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-auto 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-auto 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-auto 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-trail 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-trail 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-trail 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-trail 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-trail 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-trail 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-nttp 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-nttp 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-nttp 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open inert-nttp 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-nttp 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-nttp 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-array 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-array 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-array 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open inert-array 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-array 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-array 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-enumv 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-enumv 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-enumv 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open inert-enumv 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-enumv 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-enumv 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-alias 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-alias 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open wrong-alias 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [1, 1] -> None
+r3 open inert-alias 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-alias 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open inert-alias 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-bitf 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-bitf 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-bitf 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-bitf 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-bitf 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-bitf 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-if 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-if 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-if 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open inert-if 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-if 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open inert-if 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-conv 17 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-conv 20 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-conv 23 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-convop 17 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-convop 20 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-convop 23 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open inert-convop 17 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open inert-convop 20 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open inert-convop 23 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open wrong-convsfinae 17 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-convsfinae 20 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-convsfinae 23 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [5, 5] -> None
+r3 open wrong-func 17 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-func 20 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-func 23 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-addr 17 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-addr 20 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-addr 23 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [5, 5] -> None
+r3 open wrong-range 17 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [11, 11] -> None
+r3 open wrong-range 20 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [11, 11] -> None
+r3 open wrong-range 23 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [11, 11] -> None
+r3 open wrong-second 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-second 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-second 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-explicit 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-explicit 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-explicit 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-extern 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-extern 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-extern 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-ownedcaller 17 rejected move 0 stay 2 ['legacy::operator%(other::W, int)', 'legacy::go()'] rounds 1 [5, 5] -> None
+r3 open wrong-ownedcaller 20 rejected move 0 stay 2 ['legacy::operator%(other::W, int)', 'legacy::go()'] rounds 1 [5, 5] -> None
+r3 open wrong-ownedcaller 23 rejected move 0 stay 2 ['legacy::operator%(other::W, int)', 'legacy::go()'] rounds 1 [5, 5] -> None
+r3 open wrong-exist-dir 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open wrong-exist-dir 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open wrong-exist-dir 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open right-exist-dir 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open right-exist-dir 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open right-exist-dir 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open right-exist-none 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-exist-none 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-exist-none 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open wrong-exist-dir2 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open wrong-exist-dir2 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open wrong-exist-dir2 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [12, 12] -> None
+r3 open wrong-mover-dir 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-mover-dir 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-mover-dir 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [5, 5] -> None
+r3 open wrong-hid 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-hid 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-hid 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-hid-sfinae 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-hid-sfinae 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-hid-sfinae 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open right-hid 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [7, 7] -> None
+r3 open right-hid 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [7, 7] -> None
+r3 open right-hid 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [7, 7] -> None
+r3 open right-hid-int 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [8, 8] -> None
+r3 open right-hid-int 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [8, 8] -> None
+r3 open right-hid-int 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::Z, int)', 'legacy::sub::Z'] rounds 1 [8, 8] -> None
+r3 open right-hid-none 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-hid-none 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-hid-none 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open wrong-h3-plain 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-plain 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-plain 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-member 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-member 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-member 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-init 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-init 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-init 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-static 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-static 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-static 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-var 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-var 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-var 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-deflt 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-deflt 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-deflt 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-lambda 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-lambda 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-lambda 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-glambda 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-glambda 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-glambda 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-nested 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-nested 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-nested 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-overload 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-overload 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-overload 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-spec 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-spec 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-spec 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-deftarg 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-deftarg 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-deftarg 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-concept 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-concept 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-constr 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-constr 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-requires 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-requires 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [5, 5] -> None
+r3 open wrong-h3-noexc 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-noexc 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-noexc 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-noexspec 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-noexspec 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-noexspec 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-expl 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-expl 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-sizeof 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-sizeof 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-sizeof 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-decl 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-decl 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-decl 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-auto 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-auto 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-auto 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-trail 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-trail 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-trail 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-nttp 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-nttp 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-nttp 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-array 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-array 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-array 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-enumv 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-enumv 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-enumv 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-alias 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-alias 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-alias 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [4, 4] -> None
+r3 open wrong-h3-bitf 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-bitf 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-bitf 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-if 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-if 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-h3-if 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-f12 17 rejected move 0 stay 2 ['legacy::pick', 'legacy::run()'] rounds 1 [5, 5] -> None
+r3 open wrong-f12 20 rejected move 0 stay 2 ['legacy::pick', 'legacy::run()'] rounds 1 [5, 5] -> None
+r3 open wrong-f12 23 rejected move 0 stay 2 ['legacy::pick', 'legacy::run()'] rounds 1 [5, 5] -> None
+r3 open wrong-f4-begin 17 rejected move 0 stay 3 ['legacy::run()', 'legacy::pick', 'legacy::Tag2'] rounds 1 [6, 6] -> None
+r3 open wrong-f4-begin 20 rejected move 0 stay 3 ['legacy::run()', 'legacy::pick', 'legacy::Tag2'] rounds 1 [6, 6] -> None
+r3 open wrong-f4-begin 23 rejected move 0 stay 3 ['legacy::run()', 'legacy::pick', 'legacy::Tag2'] rounds 1 [6, 6] -> None
+r3 open right-defonly-plain 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-plain 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-plain 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-member 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-member 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-member 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-init 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-init 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-init 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-static 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-static 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-static 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-var 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-var 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-var 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deflt 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deflt 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deflt 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-lambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-lambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-lambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-glambda 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-glambda 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-glambda 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nested 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nested 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nested 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-overload 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-overload 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-overload 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-spec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-spec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-spec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deftarg 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deftarg 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-deftarg 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-concept 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-concept 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-constr 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-constr 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-requires 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-requires 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexc 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexc 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexc 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexspec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexspec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-noexspec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-expl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-expl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-sizeof 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-sizeof 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-sizeof 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-decl 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-decl 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-decl 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-auto 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-auto 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-auto 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-trail 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-trail 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-trail 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nttp 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nttp 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-nttp 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-array 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-array 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-array 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-enumv 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-enumv 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-enumv 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-alias 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-alias 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-alias 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-bitf 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-bitf 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-bitf 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-if 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-if 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-if 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-conv 17 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-conv 20 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-conv 23 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convop 17 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convop 20 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convop 23 rejected move 0 stay 2 ['legacy::operator%(legacy::M, int)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convsfinae 17 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convsfinae 20 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-convsfinae 23 rejected move 0 stay 2 ['legacy::size(legacy::M)', 'legacy::M'] rounds 1 [7, 7] -> None
+r3 open right-defonly-func 17 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-func 20 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-func 23 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-addr 17 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-addr 20 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-addr 23 rejected move 0 stay 1 ['legacy::size(int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-range 17 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-range 20 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-range 23 rejected move 0 stay 1 ['legacy::operator!=(other::It, other::It)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-second 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-second 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-second 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-explicit 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-explicit 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-explicit 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-extern 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-extern 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-extern 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir2 17 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir2 20 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-exist-dir2 23 rejected move 0 stay 1 ['legacy::K'] rounds 1 [7, 7] -> None
+r3 open right-defonly-mover-dir 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-mover-dir 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-mover-dir 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid-sfinae 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid-sfinae 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-hid-sfinae 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-plain 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-plain 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-plain 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-member 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-member 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-member 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-init 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-init 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-init 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-static 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-static 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-static 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-var 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-var 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-var 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deflt 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deflt 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deflt 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-lambda 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-lambda 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-lambda 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-glambda 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-glambda 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-glambda 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nested 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nested 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nested 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-overload 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-overload 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-overload 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-spec 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-spec 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-spec 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deftarg 17 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deftarg 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-deftarg 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-concept 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-concept 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-constr 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-constr 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-requires 20 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-requires 23 rejected move 0 stay 2 ['legacy::sub::operator%(legacy::sub::No, int)', 'legacy::sub::No'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexc 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexc 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexc 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexspec 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexspec 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-noexspec 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-expl 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-expl 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-sizeof 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-sizeof 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-sizeof 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-decl 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-decl 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-decl 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-auto 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-auto 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-auto 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-trail 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-trail 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-trail 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nttp 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nttp 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-nttp 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-array 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-array 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-array 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-enumv 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-enumv 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-enumv 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-alias 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-alias 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-alias 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-bitf 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-bitf 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-bitf 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-if 17 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-if 20 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-h3-if 23 rejected move 0 stay 1 ['legacy::sub::operator%(other::W, int)'] rounds 1 [7, 7] -> None
+r3 open right-defonly-f12 17 rejected move 0 stay 1 ['legacy::pick'] rounds 1 [7, 7] -> None
+r3 open right-defonly-f12 20 rejected move 0 stay 1 ['legacy::pick'] rounds 1 [7, 7] -> None
+r3 open right-defonly-f12 23 rejected move 0 stay 1 ['legacy::pick'] rounds 1 [7, 7] -> None
+r3 open right-defonly-f4-begin 17 refusal_free move 2 stay 0 [] rounds 1 [7, 7] -> [7, 7]
+r3 open right-defonly-f4-begin 20 refusal_free move 2 stay 0 [] rounds 1 [7, 7] -> [7, 7]
+r3 open right-defonly-f4-begin 23 refusal_free move 2 stay 0 [] rounds 1 [7, 7] -> [7, 7]
+r3 open wrong-loss-spec 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-loss-spec 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-loss-spec 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-loss-plain 17 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-loss-plain 20 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
+r3 open wrong-loss-plain 23 rejected move 0 stay 1 ['legacy::operator%(other::W, int)'] rounds 1 [11, 11] -> None
