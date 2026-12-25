@@ -735,7 +735,8 @@ fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
 fn known_loss_a_reader_of_a_reflected_c_function_holds_back_its_file() {
     let dep = "extern \"C\" void cv();\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M { int v = 3; };\n\
-        int free() { return M{}.v; }\nint h() { return ^^::cv == ^^::cv ? 7 : 50; } }\n\
+        int free() { return M{}.v; }\n\
+        int h() { constexpr bool one = ^^::cv == ^^::cv; return one ? 7 : 50; } }\n\
         int main() { return legacy::h(); }\n";
     let run = |mode| migrated_at("c++26", "c-linkage-file", mode, dep, (main, Some(UNRELATED)), 7);
     run(ENGINE).publishes(&UNRELATED.replace("legacy", "acme"));
