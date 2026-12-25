@@ -4,7 +4,8 @@
 //! on naming it. A name that would name another entity after the move is
 //! refused. The site ladders and the ordinary mode find a right image for more
 //! programs than the engine. No mode publishes a wrong one, except for functions
-//! and variables with C language linkage (the last tests but one).
+//! and variables with C language linkage (`known_limit_g_plus_plus_…` and the
+//! ordinary mode in `a_reflection_of_an_entity_with_c_linkage_is_undecided`).
 //!
 //! Everything is C++26. The values are g++ 16.1's, with `-std=c++26
 //! -freflection`: 7 before the move, and 7 after it for each published image.
@@ -47,16 +48,17 @@ fn migrated(tag: &str, mode: (&str, &[&str]), dep: &str, main: &str) -> Ran {
 
 /// The same; the image, if there is one, returns `after`.
 fn migrated_to(tag: &str, mode: (&str, &[&str]), dep: &str, main: &str, after: i32) -> Ran {
-    migrated_at("c++26", tag, mode, dep, main, after)
+    migrated_at("c++26", tag, mode, dep, (main, None), after)
 }
 
-/// The same at `standard`.
+/// The same at `standard`; `other`, if given, is a second translation unit,
+/// `b.cpp`.
 fn migrated_at(
     standard: &str,
     tag: &str,
     (mode, options): (&str, &[&str]),
     dep: &str,
-    main: &str,
+    (main, other): (&str, Option<&str>),
     after: i32,
 ) -> Ran {
     let root = test_root(&format!("reflected-{tag}-{mode}"));
@@ -64,7 +66,12 @@ fn migrated_at(
     fs::create_dir_all(src.join("dep")).unwrap();
     fs::write(src.join("dep/d.h"), dep).unwrap();
     fs::write(src.join("m.cpp"), main).unwrap();
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["m.cpp"], standard);
+    let mut units = vec!["m.cpp"];
+    if let Some(other) = other {
+        fs::write(src.join("b.cpp"), other).unwrap();
+        units.push("b.cpp");
+    }
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(options));
     for (flag, path) in [
@@ -612,88 +619,108 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
 /// read-only file, the program without its `main`, and what the image returns
 /// with g++ 16.1, 7 or 50 for the program's 7. In the first four both images
 /// have a declaration in each of two namespaces, in the next two only the image
-/// after the move or only the program before it. In the last four one namespace
-/// declares the entity, and an image would be right. The last one has the
-/// specialisation in the moved namespace: its key is undecided too, so no mode
-/// moves it.
-const C_LINKAGE: [(&str, &str, &str, Option<i32>); 10] = [
+/// after the move or only the program before it. In the others one namespace
+/// declares the entity, and an image would be right. The last two have the
+/// reflection in the name of a declaration of the moved namespace, whose key is
+/// undecided too, and no mode has an image. The ordinary mode ends as written
+/// there: a specialisation stays, and a function ends the run.
+const C_LINKAGE: [(&str, &str, &str, Result<i32, &str>); 11] = [
     (
         "function",
         "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
         SELECTS,
-        Some(50),
+        Ok(50),
     ),
     (
         "variable",
         "extern \"C\" int cv;\nnamespace acme { extern \"C\" int cv; }\n",
         SELECTS,
-        Some(50),
+        Ok(50),
     ),
     (
         "unnamed",
         "extern \"C\" int cv();\nnamespace acme { namespace { extern \"C\" int cv(); } }\n",
         SELECTS,
-        Some(50),
+        Ok(50),
     ),
     (
         "compared",
         "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
         "namespace legacy { struct M {};\n\
          int h() { constexpr bool one = ^^cv == ^^::cv; return one ? 7 : 50; } }\n",
-        Some(50),
+        Ok(50),
     ),
     (
         "after",
         "namespace legacy { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        Some(50),
+        Ok(50),
     ),
     (
         "before",
         "namespace acme { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ::acme::ref; return one ? 50 : 7; } }\n",
-        Some(50),
+        Ok(50),
     ),
-    ("one-stays", "extern \"C\" int cv(const char *, ...);\n", SELECTS, Some(7)),
-    ("one-variable-stays", "extern \"C\" int cv;\n", SELECTS, Some(7)),
+    ("one-stays", "extern \"C\" int cv(const char *, ...);\n", SELECTS, Ok(7)),
+    ("one-variable-stays", "extern \"C\" int cv;\n", SELECTS, Ok(7)),
     (
         "one-moves",
         "",
         "namespace legacy { extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ^^cv; return one ? 7 : 50; } }\n",
-        Some(7),
+        Ok(7),
     ),
     (
         "one-specialised",
         "",
         "namespace legacy { extern \"C\" void cv(); template <auto R> constexpr int Q = 50;\n\
          template <> constexpr int Q<^^cv> = 7; int h() { return Q<^^cv>; } }\n",
-        None,
+        Err("refusal_free"),
+    ),
+    (
+        "one-parameter",
+        "extern \"C\" void cv();\ntemplate <auto R> struct Key {};\n",
+        "namespace legacy { inline int g(Key<^^::cv> *) { return 7; }\n\
+         int h() { return g(nullptr); } }\n",
+        Err("fold_error"),
     ),
 ];
 const SELECTS: &str = "template <auto R> constexpr int Q = 50;\n\
     template <> constexpr int Q<^^::cv> = 7;\n\
     namespace legacy { struct M {}; int h() { return Q<^^cv>; } }\n";
 
+/// A translation unit and a program of its own that reads nothing of `m.cpp`.
+const UNRELATED: &str =
+    "namespace legacy { int other() { return 7; } }\nint main() { return legacy::other(); }\n";
+
 /// The front end has one reflection for all declarations of the entity, so none
 /// is decided, with one namespace or with two. The engine and the ladders
 /// publish nothing. The ordinary mode publishes the image, if it has one, and
 /// names the file as not verified, as for every reader that is only undecided.
+/// A function with such a reflection in its parameters has no key, and the run
+/// ends in every mode, for `b.cpp` too.
 #[test]
 fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
     for (name, dep, program, after) in C_LINKAGE {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         let tag = format!("c-linkage-{name}");
+        let ends = after == Err("fold_error");
+        let other = ends.then_some(UNRELATED);
+        let run = |mode| migrated_at("c++26", &tag, mode, dep, (&main, other), after.unwrap_or(7));
         for mode in [ENGINE, LADDERS] {
-            let ran = migrated_to(&tag, mode, dep, &main, after.unwrap_or(7));
+            let ran = run(mode);
             assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
+            assert_eq!(ran.err.contains("ownership_unkeyed"), ends, "{}", ran.at);
         }
-        let ran = migrated_to(&tag, ORDINARY, dep, &main, after.unwrap_or(7));
-        assert_eq!((&ran.stop[..], ran.image.is_some()), ("refusal_free", after.is_some()));
-        if after.is_none() {
-            assert!(ran.at.contains("moved 0/3"), "{}", ran.at);
+        let ran = run(ORDINARY);
+        assert_eq!(ran.stop, after.err().unwrap_or("refusal_free"), "{}", ran.at);
+        assert_eq!(ran.image.is_some(), after.is_ok(), "{}", ran.at);
+        assert_eq!(ran.err.contains("ownership_unkeyed"), ends, "{}", ran.at);
+        if after.is_err() {
+            assert!(ran.at.contains("moved 0/"), "{}", ran.at);
             continue;
         }
         let [(cause, _)] = &ran.not_verified[..] else { panic!("{}", ran.at) };
@@ -701,9 +728,24 @@ fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
     }
 }
 
+/// The function `free` and the class `M` have nothing to do with the reflection
+/// in `h`. The engine holds back their whole file and moves the other one. The
+/// ladders publish nothing.
+#[test]
+fn known_loss_a_reader_of_a_reflected_c_function_holds_back_its_file() {
+    let dep = "extern \"C\" void cv();\n";
+    let main = "#include \"dep/d.h\"\nnamespace legacy { struct M { int v = 3; };\n\
+        int free() { return M{}.v; }\nint h() { return ^^::cv == ^^::cv ? 7 : 50; } }\n\
+        int main() { return legacy::h(); }\n";
+    let run = |mode| migrated_at("c++26", "c-linkage-file", mode, dep, (main, Some(UNRELATED)), 7);
+    run(ENGINE).publishes(&UNRELATED.replace("legacy", "acme"));
+    let ran = run(LADDERS);
+    assert_eq!((&ran.stop[..], ran.image), ("reader_not_accepted", None), "{}", ran.at);
+}
+
 /// Programs that tell two declarations of a function with C language linkage
 /// apart, and at which standards each is one.
-const ONE_ENTITY: [(&str, &str, &[&str]); 3] = [
+const ONE_ENTITY: [(&str, &str, &[&str]); 4] = [
     (
         "array-bound",
         "namespace legacy { struct M {}; extern int a[^^cv == ^^::cv ? 7 : 50];\n\
@@ -718,6 +760,14 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 3] = [
         &["c++26"],
     ),
     (
+        "address-in-a-reflected-member",
+        "template <auto P> struct X { static int s; };\n\
+         template <auto R> constexpr int Q = 50;\n\
+         template <> constexpr int Q<^^X<&::cv>::s> = 7;\n\
+         namespace legacy { struct M {}; int h() { return Q<^^X<&cv>::s>; } }\n",
+        &["c++26"],
+    ),
+    (
         "address",
         "template <auto P> constexpr int Q = 50;\ntemplate <> constexpr int Q<&::cv> = 7;\n\
          namespace legacy { struct M {}; int h() { return Q<&cv>; } }\n",
@@ -727,14 +777,18 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 3] = [
 
 /// A STATED LIMIT, not wanted behaviour. Declarations of a function with C
 /// language linkage in two namespaces declare one function ([dcl.link]). Clang
-/// has one entity, and so has the front end: the array bound is 7, the type and
-/// the specialisation are the same before the move and after it, and every mode
-/// publishes the image. g++ 16.1 tells `::cv` and `acme::cv` apart, and the
-/// image returns 50 for 7 with it. The second program is published since the
-/// digest says what a reflected type is (WP-772): before that the engine and the
-/// ladders refused it. The other two were always published. Clang 19 has no `^^`; it returns 7 for the
-/// last program and its image. g++ 13.3 also returns 50 for that image, with
+/// has one entity, and so has the front end: the array bound is 7, the type, its
+/// member and the specialisation are the same before the move and after it, and
+/// every mode publishes the image. g++ 16.1 tells `::cv` and `acme::cv` apart,
+/// and the image returns 50 for 7 with it. The programs that reflect a type with
+/// the address or a member of one are published since the digest says what they
+/// are (WP-772): before that the engine and the ladders refused them. The other
+/// two were always published. Clang 19 has no `^^`; it returns 7 for the last
+/// program and its image. g++ 13.3 also returns 50 for that image, with
 /// optimisation: without it, the two functions of one symbol do not assemble.
+///
+/// No digest shows the difference. A judge that compiles both images with g++
+/// and compares the code must hold these programs back.
 #[test]
 fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
     let dep = "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n";
@@ -744,7 +798,7 @@ fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
         for standard in standards {
             for mode in EVERY_MODE {
                 let tag = format!("one-entity-{name}-{standard}");
-                migrated_at(standard, &tag, mode, dep, &main, 50).publishes(&image);
+                migrated_at(standard, &tag, mode, dep, (&main, None), 50).publishes(&image);
             }
             if name != "address" {
                 continue;

@@ -3044,13 +3044,17 @@ pinned in `wp609_gate`:
   recorded in neither image, and two namespaces declare the entity. The image
   can use the other one of g++ 16.1's two reflections (WP-772, below).
 
+The programs of the last limit below come on top of these three. They concern
+every mode.
+
 A reflection of a type or of another entity as a template argument is recorded
 (`digest-kinds.md` §10.8, WP-772). So no mode publishes an image in which it
 makes another specialisation
 (`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`), except
-where the reflected type has a function or a variable with C language linkage as
-an argument, by address or by reference (the last limit below). The engine leaves
-the reader in the old namespace and publishes the rest, if anything is left.
+for a reflection of a type, a member or a specialisation that has the address of,
+or a reference to, an entity with C language linkage as a template argument (the
+last limit below). The engine leaves the reader in the old namespace and
+publishes the rest, if anything is left.
 
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
@@ -3073,11 +3077,15 @@ the reader in the old namespace and publishes the rest, if anything is left.
   whether the image is right or wrong and in however many namespaces the entity
   is declared: the front end has one reflection for all declarations, g++ 16.1
   one for each namespace. The engine and the ladders publish no image that moves
-  the declaration that has it. So a declaration that reflects a system function
-  does not move with them. The ordinary mode publishes the image, also when it
-  is wrong, and names the file as not verified. A specialisation in the moved
-  namespace that has such a reflection as an argument has an undecided key, and
-  no mode moves it;
+  the declaration that has it. One reader that reflects a system function holds
+  back its whole file in the engine, and the whole run with the ladders. The
+  ordinary mode publishes the image, also when it is wrong, and names the file as
+  not verified;
+- a declaration of the moved namespace that has such a reflection in its name has
+  an undecided key. No mode moves a specialisation with it as an argument. A
+  function with it in a parameter's type (`int g(Key<^^::cv> *)`) ends the whole
+  run in every mode with `fold_error` (`ownership_unkeyed`): nothing is
+  published, not in unrelated files either;
 - a reflection of a name that a using-declaration introduces is rejected by the
   front end, and the run ends. That is right where the using-declarator is not
   reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
@@ -3096,10 +3104,15 @@ the reader in the old namespace and publishes the rest, if anything is left.
   16.1, and without any reflection for `Q<&cv>` with a specialisation for
   `&::cv`, with g++ 13.3, 14.2 and 16.1 (what g++ 13.3 or 14.2 builds without
   optimisation does not assemble). Both were published before WP-772 too. Since
-  WP-772 it is also so for a reflected type whose argument is the address of
-  `cv` or a reference to it, as `Q<^^X<&cv>>` with a specialisation for
-  `^^X<&::cv>`, with g++ 16.1: the engine and the ladders refused this image
-  while a reflected type had no digest
+  WP-772 it is also so for a reflection of a type, a member or a specialisation
+  that has the address of `cv`, or a reference to it, as a template argument,
+  with g++ 16.1: `^^X<&cv>`, `^^X<&cv>::s`, `^^vt<&cv>` of a variable template
+  and `^^ft<&cv>` of a function template, as in `Q<^^X<&cv>>` with a
+  specialisation for `^^X<&::cv>`. (For `Q<^^ft<&cv>>` g++ 16.1 does not compile
+  the image.) The engine and the ladders refused these images while such a
+  reflection had no digest. No recorded part shows the difference, so the judge
+  that compiles both images with g++ and compares the code must hold these
+  programs back
   (`known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart`).
 
 The summary never leaves such a reader out. `publication.unverified` counts
