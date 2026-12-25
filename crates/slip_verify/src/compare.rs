@@ -1674,6 +1674,23 @@ pub fn compare_groups_full(
         &mut recorded_part_differs,
     )?;
     if let Some(cx) = relaxed
+        && std::env::var_os("SLIP_PROBE_HOLDERS").is_some()
+    {
+        for f in findings.iter().filter(|f| f.pre != f.post) {
+            let Some(key) = f.key else { continue };
+            for (side, feeds) in [("source", cx.pre_attempts), ("image", cx.post_attempts)] {
+                for f in feeds.iter().filter(|f| f.key == key) {
+                    eprintln!("PROBE {key} {side} {:?} outers {:?}", f.holders, f.outers);
+                }
+            }
+            eprintln!(
+                "PROBE {key} {:?} accepted {:?}",
+                f.kind,
+                accepted.iter().filter(|a| a.strings > 0).map(|a| a.key).collect::<Vec<_>>()
+            );
+        }
+    }
+    if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
     {
         let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();

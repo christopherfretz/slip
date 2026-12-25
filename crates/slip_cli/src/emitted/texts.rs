@@ -63,24 +63,54 @@ fn value(text: &str) -> Vec<u8> {
     out
 }
 
-/// The end of the bracket that `s` begins with.
+/// The length of the operator with an angle bracket that an expression in `s`
+/// has at `at`, written between two spaces; else 0.
+fn infix(s: &str, at: usize) -> usize {
+    let spaced = [" << ", " >> ", " <= ", " >= ", " < ", " <=> ", " -> "];
+    let before = at.checked_sub(1).filter(|at| s.is_char_boundary(*at));
+    let op = before.and_then(|at| spaced.iter().find(|op| s[at..].starts_with(**op)));
+    op.map_or(0, |op| op.len() - 2)
+}
+
+/// The end of the bracket that `s` begins with. In an expression, as in
+/// `decltype(...)`, `<` and `>` are operators too: one written between two
+/// spaces, and a `>` that no `<` of the same bracket opened.
 fn group(s: &str) -> Option<usize> {
-    let mut depth = 0u32;
-    for (at, c) in s.char_indices() {
+    let mut open = Vec::new();
+    let mut at = 0;
+    while let Some(c) = s[at..].chars().next() {
+        let infix = infix(s, at);
+        if infix > 0 {
+            at += infix;
+            continue;
+        }
         match c {
-            '(' | '<' | '[' | '{' => depth += 1,
-            '>' if s[..at].ends_with('-') => {}
-            ')' | '>' | ']' | '}' => depth = depth.checked_sub(1)?,
+            '(' | '<' | '[' | '{' => open.push(c),
+            '>' if s[..at].ends_with('-') || (at > 0 && open.last() != Some(&'<')) => {}
+            ')' | '>' | ']' | '}' => {
+                let begun = match c {
+                    ')' => '(',
+                    '>' => '<',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if open.pop() != Some(begun) {
+                    return None;
+                }
+            }
             _ => {}
         }
-        if depth == 0 {
-            return Some(at + c.len_utf8());
+        at += c.len_utf8();
+        if open.is_empty() {
+            return Some(at);
         }
     }
     None
 }
 
 const UNNAMED: &str = "(anonymous namespace)";
+/// The same in [`spelled`]'s spelling.
+const BARE_UNNAMED: &str = "(anonymousnamespace)";
 
 /// One spelling of a list of types and values: `const T &` and `T const&`
 /// are the same, at any depth.
@@ -91,6 +121,10 @@ fn spelled(list: &str) -> Option<String> {
         if rest.starts_with(UNNAMED) {
             one.push_str(UNNAMED);
             at += UNNAMED.len();
+        } else if infix(list, at) > 0 {
+            let end = at + infix(list, at);
+            one.push_str(&list[at..end]);
+            at = end;
         } else if matches!(c, '(' | '<' | '[' | '{') {
             let n = group(rest)?;
             one.push(c);
@@ -142,25 +176,9 @@ fn spelled_path(path: &str) -> Option<String> {
     Some(format!("{}{}{}", spelled(before)?, &path[before.len()..end], spelled(&path[end..])?))
 }
 
-/// The outermost function that a name of the compiler or of verify is in, in
-/// one spelling, and whether the name is that function's own.
-fn function(name: &str) -> Option<(String, bool)> {
-    const NOT_CODE: [&str; 8] = [
-        "template <",
-        "guard variable for ",
-        "vtable for ",
-        "typeinfo ",
-        "VTT for ",
-        "construction vtable for ",
-        "reference temporary ",
-        "TLS ",
-    ];
-    if NOT_CODE.iter().any(|start| name.starts_with(start)) || name.starts_with("_Z") {
-        return None;
-    }
-    let name = name.replace("{anonymous}", UNNAMED).replace("std::nullptr_t", "decltype(nullptr)");
-    let name = name.strip_prefix("non-virtual thunk to ").unwrap_or(&name);
-    let name = name.strip_prefix("virtual thunk to ").unwrap_or(name);
+/// Where the path of an entity begins in its name, and where its parameters
+/// do.
+fn path_of(name: &str) -> Option<(usize, Option<usize>)> {
     let (mut start, mut at, mut operator, mut open) = (0, 0, false, None);
     while let Some(c) = name[at..].chars().next() {
         let rest = &name[at..];
@@ -183,6 +201,29 @@ fn function(name: &str) -> Option<(String, bool)> {
             at += c.len_utf8();
         }
     }
+    Some((start, open))
+}
+
+/// The outermost function that a name of the compiler or of verify is in, in
+/// one spelling, and whether the name is that function's own.
+fn function(name: &str) -> Option<(String, bool)> {
+    const NOT_CODE: [&str; 8] = [
+        "template <",
+        "guard variable for ",
+        "vtable for ",
+        "typeinfo ",
+        "VTT for ",
+        "construction vtable for ",
+        "reference temporary ",
+        "TLS ",
+    ];
+    if NOT_CODE.iter().any(|start| name.starts_with(start)) || name.starts_with("_Z") {
+        return None;
+    }
+    let name = name.replace("{anonymous}", UNNAMED).replace("std::nullptr_t", "decltype(nullptr)");
+    let name = name.strip_prefix("non-virtual thunk to ").unwrap_or(&name);
+    let name = name.strip_prefix("virtual thunk to ").unwrap_or(name);
+    let (start, open) = path_of(name)?;
     let path = &name[start..open.unwrap_or(name.len())];
     let path = path.trim_start_matches(['*', '&']);
     let path = path.split_once("[abi:").map_or(path, |(path, _)| path);
@@ -201,6 +242,66 @@ fn function(name: &str) -> Option<(String, bool)> {
         end += q.len();
     }
     Some((format!("{}({list}){after}", spelled_path(path)?), end == name.len()))
+}
+
+/// The template that a substitution's row names, without parameters and
+/// arguments. The row is `bindings in the match of D for <...>`, for example.
+/// `None` for the name of any other row, `Some(None)` if it cannot be read.
+fn substituted(name: &str) -> Option<Option<String>> {
+    let of = name.strip_prefix("bindings in ")?;
+    let name = match of.strip_prefix("alias ") {
+        Some(name) => name,
+        None => of.split_once(" of ").map_or(of, |(_, name)| name),
+    };
+    let head = name.strip_prefix("template ").filter(|rest| rest.starts_with('<'));
+    let name = head.map_or(Some(name), |rest| Some(rest[group(rest)?..].trim_start()));
+    let path = name.and_then(|name| {
+        let mut at = 0;
+        while let Some(c) = name[at..].chars().next() {
+            let rest = &name[at..];
+            if rest.starts_with(" for ") {
+                break;
+            }
+            let of_operator = OPERATORS.iter().find(|op| rest.starts_with(**op));
+            at += match of_operator.filter(|_| name[..at].ends_with("operator")) {
+                Some(op) => op.len(),
+                None if matches!(c, '(' | '<' | '[' | '{') => group(rest)?,
+                None => c.len_utf8(),
+            };
+        }
+        let (start, open) = path_of(&name[..at])?;
+        bare(name[start..open.unwrap_or(at)].trim_start_matches(['*', '&']))
+    });
+    Some(path)
+}
+
+/// The path of a function without parameters and without the arguments of any
+/// template.
+fn bare(name: &str) -> Option<String> {
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(c) = name[at..].chars().next() {
+        let rest = &name[at..];
+        if out.ends_with("operator")
+            && let Some(op) = OPERATORS.iter().find(|op| rest.starts_with(**op))
+        {
+            out.push_str(op);
+            at += op.len();
+        } else if let Some(unnamed) = [UNNAMED, BARE_UNNAMED, "{anonymous}"]
+            .iter()
+            .find(|unnamed| rest.starts_with(**unnamed))
+        {
+            out.push_str(BARE_UNNAMED);
+            at += unnamed.len();
+        } else if c == '<' {
+            at += group(rest)?;
+        } else if c == '(' {
+            break;
+        } else {
+            out.push(c);
+            at += c.len_utf8();
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The name of an entity without what [`super::asm::Demangled`] adds to it:
@@ -289,9 +390,18 @@ pub(super) fn held_against(
         }
     }
     let mut doubts: BTreeMap<String, &'static str> = BTreeMap::new();
-    let mut more = recorded.more;
+    let (mut more, mut templates) = (recorded.more, Vec::new());
     for name in &recorded.open {
         let mut unknown = BTreeSet::new();
+        let row = moved.rename(name, &mut unknown);
+        if let Some(template) = substituted(&row) {
+            match template.filter(|_| unknown.is_empty()) {
+                Some(template) => templates.push(template),
+                None => more = true,
+            }
+            continue;
+        }
+        unknown.clear();
         let name = moved.rename(name.split("::<").next().unwrap_or(name), &mut unknown);
         match function(&name).filter(|_| unknown.is_empty()) {
             Some((of, _)) => {
@@ -335,6 +445,17 @@ pub(super) fn held_against(
     }
     let mut out = Vec::new();
     for (function, entities) in emitted {
+        let named = bare(&function).is_none_or(|name| {
+            let of = |t: &String| {
+                name.strip_prefix(&**t).is_some_and(|m| m.is_empty() || m.starts_with("::"))
+            };
+            templates.iter().any(of)
+        });
+        if named && !templates.is_empty() {
+            doubts
+                .entry(function.clone())
+                .or_insert("verify has a substitution of it that differs undecided");
+        }
         let mut sums: BTreeMap<&Pair, u64> = BTreeMap::new();
         for (pair, n) in entities.values().flatten() {
             *sums.entry(pair).or_default() += n;
@@ -411,6 +532,45 @@ mod tests {
         assert_eq!(of("n::f(int)::x"), ("n::f(int)".into(), false));
         assert_eq!(one_of("n::f(int){1 of 2}"), ("n::f(int)", true));
         assert_eq!(function("guard variable for n::f()::x"), None);
+    }
+
+    #[test]
+    fn a_substitution_s_row_names_its_template() {
+        let of = |name: &str| substituted(name).unwrap();
+        let switch =
+            "g::S<type-parameter-0-0, decltype((void)(std::declval<n::O &>() << C<const T &>()))>";
+        let row =
+            format!("bindings in the match of {switch} for <n::(anonymous enum for E), void>");
+        assert_eq!(of(&row).as_deref(), Some("g::S"));
+        let print = "template <class, class> decltype((void)(*os << ::g::printable(value))) g::P::Print(const type-parameter-0-0 &, std::basic_ostream<char> *)";
+        let row = format!("bindings in deduction of {print}<n::L, void>");
+        assert_eq!(of(&row).as_deref(), Some("g::P::Print"));
+        let shift = "template <class, class> typename enable_if<!std::is_reference_v<O> && std::is_base_of_v<n::O, O>, type-parameter-0-0 &&>::type n::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)";
+        let row = format!("bindings in deduction of {shift}<const n::D &, char[6]>");
+        assert_eq!(of(&row).as_deref(), Some("n::operator<<"));
+        assert_eq!(
+            of("bindings in alias std::enable_if_t<false, n::D &&>").as_deref(),
+            Some("std::enable_if_t")
+        );
+        assert_eq!(of("bindings in deduction of g::f<(a << b>(int)"), None);
+        assert_eq!(
+            of("bindings in deduction of template <class> int (anonymous namespace)::f(int)<int>")
+                .as_deref(),
+            Some("(anonymousnamespace)::f")
+        );
+        assert_eq!(substituted("n::f(int)"), None);
+        assert_eq!(
+            bare(&super::tests::of("n::operator<< <int*>(int*)").0).as_deref(),
+            Some("n::operator<<")
+        );
+        assert_eq!(
+            bare(&super::tests::of("(anonymous namespace)::A<int>::f<3>(int)").0).as_deref(),
+            Some("(anonymousnamespace)::A::f")
+        );
+        assert_eq!(group("((N > 3) && a->b, x >= 2)"), Some(25));
+        assert_eq!(group("<a<b>>"), Some(6));
+        assert_eq!(group("<(a]>"), None);
+        assert_eq!(group("(a << b"), None);
     }
 
     #[test]
