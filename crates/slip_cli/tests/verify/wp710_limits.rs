@@ -1,8 +1,8 @@
 //! WP-710, KNOWN LIMIT (`spec/verify.md` §2.1 rule (2), "Limits"): wrong
-//! images that `slip verify` accepts in both worlds. Each program gives 94 in
-//! one image and 9 in the other, `__builtin_LINE()` behind another `#line`.
+//! images that `slip verify` accepts in both worlds. Each program gives another
+//! value in each image, `__builtin_LINE()` behind another `#line`.
 //!
-//! All but one add, remove or reorder an `#include` line, so that a header is
+//! All but two add, remove or reorder an `#include` line, so that a header is
 //! read earlier than before, or another number of times.
 
 use super::built::{gcc, with_linker};
@@ -41,6 +41,19 @@ const LIMITS: &[Limit] = &[
         then: &["dep/group.h"],
         files: &[],
         group: ("dep/group.h", IFDEF),
+    },
+    // The edit wrote the `#`, so the condition has no place in the image
+    // before, and no `#else` turns with it. `wp710_removed` has the conditions
+    // that keep their `#`.
+    Limit {
+        name: "a condition is written anew with its #",
+        values: [11, 92],
+        hook: "#line 7\n{-#if 0-}{+ #if 1+}\n#line 90\n#endif\n\
+               inline int l(int v = __builtin_LINE()) { return v; }\n\
+               inline int z() { return l(); }\n",
+        then: &[],
+        files: &[],
+        group: ("dep/unread.h", IFDEF),
     },
     // Read-only text defines the name that read-only text asks for.
     Limit {
@@ -241,7 +254,7 @@ fn wp710_an_image_with_another_order_of_includes_is_accepted_known_limit() {
             args.extend(["--declared", "d.decl"]);
             let (out, _) = f.verify_report(&plan, &args);
             assert_eq!(out.value("verdict"), Some("verified"), "{std} {tag}: {out:?}");
-            assert_eq!(out.value("selected"), Some("17 of 17"));
+            assert_eq!(out.value("selected"), Some("18 of 18"));
             // The values are those of the images, not of the world.
             if !world.is_empty() {
                 continue;

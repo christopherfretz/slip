@@ -681,7 +681,10 @@ is a **dependency entity** if
     compared only as far as the directive lists and the readers' records show;
     a header read earlier than before can change a value unseen. A removed use
     of a macro whose replacement holds `_Pragma("pop_macro(...)")` is not seen
-    as a directive. Both are pinned with their values:
+    as a directive. A condition whose `#` the edit itself wrote has no place in
+    the before image, so nothing compares it; one that keeps its `#` is
+    compared, and so is an `#else` behind it. No edit of `slip migrate` writes a
+    condition (`edits.md` §2.3, `directive`). All are pinned with their values:
     `wp710_an_image_with_another_order_of_includes_is_accepted_known_limit`.
   - *How it is matched.* A directive is the same one in both images by its
     file, its place in the unedited text and the number of times the

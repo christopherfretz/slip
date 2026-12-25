@@ -143,6 +143,13 @@ listed (`spec/verify.md` §2.1 rule (2)). With the build in the database, or wit
 `--open-world`, the definition is kept
 (`wp710_the_build_that_enters_a_skipped_group_is_read_or_outside_the_answer`).
 
+The same holds for a skipped group with an include of an owned file. A build
+that the database does not show enters it, and a library function then finds
+another overload than before: 12 becomes 45. The include is listed. With the
+build in the database the overload stays where it is, and with `--open-world`
+the include refuses the run
+(`wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part`).
+
 One answer is stricter in the closed world than it need be. A changed template
 that no unit of the run instantiates has no comparison behind it, so
 `slip verify` accepts the unit by its outcome only and exits 1
