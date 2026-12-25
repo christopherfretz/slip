@@ -390,8 +390,9 @@ return kit::use(legacy::Arg{1}) * 10 + kit::use(legacy::Other{1}) + legacy::besi
 }
 
 /// One token of a library's template finds 40 functions for 40 classes. All
-/// 40 stay in one plan, so the budget is that of one stay. The report has the
-/// place of the lookup for each of them.
+/// 40 stay in one plan, so the run has two judgments. The report has the place
+/// of the lookup for each of them. The third judgment of the budget is spare:
+/// the last one is never for a stay of this kind.
 #[test]
 fn wp702_every_lookup_of_one_place_stays_in_one_plan() {
     let all = |text: &dyn Fn(usize) -> String| (0..40).map(text).collect::<String>();
@@ -410,9 +411,9 @@ fn wp702_every_lookup_of_one_place_stays_in_one_plan() {
     let files = [("dep/kit.h", SCORE_H), ("t.h", &*header)];
     for standard in STANDARDS {
         let root = test_root(&format!("wp702-forty-{standard}"));
-        // One judgment for the first image, and one for the stay.
-        let summary = run_with_standard(&root, "2", main, &policy, &files, &JUDGED, standard);
+        let summary = run_with_standard(&root, "3", main, &policy, &files, &JUDGED, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+        assert_eq!(rows(&summary, "judge_passes").len(), 2);
         let [stay] = rows(control(&summary), "stays") else { panic!("{summary:?}") };
         let units = rows(stay, "units");
         assert_eq!(units.len(), 40);
@@ -501,7 +502,10 @@ int main() {
 /// The destination has a printer already that is better for the class. If the
 /// class moves away from the printer that stays, or the printer from the
 /// class, then the call selects another one: that of the destination, or that
-/// of the library. Neither image is published.
+/// of the library. Neither image is published. In the last program the printer
+/// is found through the base, which has to stay for it. The class still moves
+/// to the better printer then, so that image is refused too, and nothing is
+/// published.
 #[test]
 fn wp702_a_held_printer_does_not_give_way_to_a_better_one_of_the_destination() {
     let library =
@@ -529,8 +533,19 @@ int main() {
     let policy = "stay legacy::detail::Holder\nstay legacy::detail::Base\n";
     check(&Program { name: "full-class", policy, main, files }, &[printer], 1, 13);
     let policy = "stay legacy::detail::PrintTo(const legacy::detail::Base &)\n";
+    let stays = [
+        "lookup_apart: legacy::detail::Base",
+        "finding: DerivedChanged: all that m.cpp reads: \
+         legacy::detail::Holder; legacy::detail::other(int)",
+    ];
+    check(&Program { name: "full-function", policy, main, files }, &stays, 0, 13);
+
+    let library = format!("{library}namespace lib {{ struct Base {{ int n; }}; }}\n");
+    let header = header.replace("struct Base { int n; };\n", "").replace("Base", "lib::Base");
+    let files = &[("dep/c.h", &*library), ("j.h", &*header)];
+    let policy = "stay legacy::detail::PrintTo\n";
     let stays = ["lookup_apart: legacy::detail::Holder"];
-    check(&Program { name: "full-function", policy, main, files }, &stays, 1, 13);
+    check(&Program { name: "full-base", policy, main, files }, &stays, 1, 13);
 }
 
 /// Each stay takes the next one away from its lookup: `A` stays by the policy,
@@ -589,7 +604,7 @@ int main() {{ return legacy::q(); }}\n"
         let root = test_root(&format!("wp702-no-plan-{standard}"));
         let summary = run_with_standard(&root, "", main, "", &files, &JUDGED, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{summary:?}");
-        let own = "unverified: DerivedChanged: all of m.cpp: legacy::q()";
+        let own = "finding: DerivedChanged: all of m.cpp: legacy::q()";
         assert_eq!(causes(&root, &summary), [own]);
         let refused = control(&summary).get("refused_stay").unwrap();
         let [unit] = rows(refused, "units") else { panic!("{refused:?}") };

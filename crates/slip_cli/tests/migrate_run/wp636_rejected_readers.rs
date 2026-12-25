@@ -75,8 +75,8 @@ int main() { return CALL() + n(); }\n";
 /// function that both files declare. No edit reaches `a.cpp` then, and its rows
 /// say nothing of the move (WP-623). That does not excuse `m.cpp`. There the
 /// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
-/// and the image that has them apart is refused too. In the twin nothing is
-/// apart. An `asm` in `a.cpp` can say what no digest has, so that file is judged
+/// and the image that has them apart is refused too. Then `A` stays with
+/// `h(int)`, and `h(...)` moves (WP-702). In the twin nothing is apart. An `asm` in `a.cpp` can say what no digest has, so that file is judged
 /// although no edit reaches it, and the run ends there.
 #[test]
 fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
@@ -101,11 +101,10 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
     let twin = m("", "legacy::h");
     let first = ["a.cpp: unverified: Indeterminate"];
     let kept = "unsupported local/closure-owner: all that a.cpp reads: legacy::h(int)";
-    let rest = "finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h(...)";
     let gcc = gcc("the image that has the overloads apart");
     for standard in ["c++20", "c++23"] {
         for (name, main, a, stop, stays) in [
-            ("apart", &apart, a(""), "base_verified", &[kept, rest][..]),
+            ("apart", &apart, a(""), "refusal_free", &[kept, "lookup_apart: legacy::A"][..]),
             ("twin", &twin, a(""), "refusal_free", &[kept]),
             ("asm", &twin, a("asm(\".globl unused_label\");\n"), "rejected", &[kept]),
         ] {
@@ -122,8 +121,8 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             }
             answered(&run.root, &run.summary, &first, stop, stays);
             assert!(matches!(overruled[..], [main] if main.ends_with("/a.cpp")), "{overruled:?}");
+            assert_eq!(run.side("movers").len(), 1);
             if name == "twin" {
-                assert_eq!(run.side("movers").len(), 1);
                 continue;
             }
             // The image that the second refusal is for.
@@ -177,8 +176,8 @@ namespace legacy { constexpr int only() { return 1; } struct Only { int v = 1; i
 const UNRELATED: &str = "inline int unrelated() { return 2; }";
 
 /// `count` functions that each use a macro whose name is lost, and one more.
-fn functions(count: usize) -> String {
-    let each: Vec<_> = (0..count).map(|i| format!("int f{i}() {{ return K(); }}\n")).collect();
+fn functions(count: usize, uses: &str) -> String {
+    let each: Vec<_> = (0..count).map(|i| format!("int f{i}() {{ return {uses}; }}\n")).collect();
     let sum: Vec<_> = (0..count).map(|i| format!("legacy::f{i}() + ")).collect();
     let (each, sum) = (each.concat(), sum.concat());
     format!(
@@ -189,23 +188,30 @@ fn functions(count: usize) -> String {
 
 /// The first error of a reader is tried alone. If it is rejected again, then
 /// what is around all its errors stays: three searches, however many it has.
+/// If the name of a function is lost and not that of a type, then the survey
+/// has all the lookups, and the first plan keeps every user (WP-702).
 #[test]
 fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
     for standard in ["c++20", "c++23"] {
-        for count in [3, 45] {
-            let main = functions(count);
-            let tag = format!("many-{count}");
+        for (count, uses) in [(3, "TYPE(){}.v"), (45, "TYPE(){}.v"), (3, "K()"), (45, "K()")] {
+            let main = functions(count, uses);
+            let tag = format!("many-{count}-{}", &uses[..1]);
             let run = run(&tag, standard, &main, &[("dep/dep.h", ONLY)], count as i32 + 2);
             assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
             let stays = stays(&run.summary);
-            let [(first, "diagnostic", _), (rest, "diagnostic", _)] = &stays[..] else {
-                panic!("{stays:?}")
+            let first = match &stays[..] {
+                [(first, "diagnostic", _), (_, "diagnostic", _)] if uses != "K()" => {
+                    assert_eq!(*first, ["legacy::f0()"]);
+                    1
+                }
+                [(_, "lookup_apart", _)] if uses == "K()" => 0,
+                _ => panic!("{stays:?}"),
             };
-            assert_eq!(*first, ["legacy::f0()"]);
+            let rest = &stays.last().unwrap().0;
             let rest: BTreeSet<_> = rest.iter().map(|name| (*name).to_owned()).collect();
-            assert_eq!(rest, (1..count).map(|i| format!("legacy::f{i}()")).collect());
+            assert_eq!(rest, (first..count).map(|i| format!("legacy::f{i}()")).collect());
             assert_eq!(run.side("movers").len(), 1);
-            assert_eq!(passes(&run), 3);
+            assert_eq!(passes(&run), 2 + first);
         }
     }
 }
@@ -249,7 +255,7 @@ fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
         assert_eq!(passes(&run), searches, "{tag} {budget}");
         let causes = causes(&run.root, &run.summary);
         for (i, cause) in causes[..alone].iter().enumerate() {
-            assert_eq!(*cause, format!("diagnostic: legacy::f{i}()"));
+            assert_eq!(*cause, format!("lookup_apart: legacy::f{i}()"));
         }
         let whole = causes[alone..].iter().map(|cause| cause.contains("all that m.cpp reads: "));
         let whole: Vec<_> = whole.collect();
@@ -278,7 +284,7 @@ int n() { return legacy::k(); }
         let took: Vec<_> = stays.map(|stay| get_u64(stay, "judgments").unwrap()).collect();
         assert_eq!((took, passes(&run)), (vec![2, 2, 2], 8));
         let causes = causes(&run.root, &run.summary);
-        assert_eq!(causes[..2], ["diagnostic: legacy::f0()", "diagnostic: legacy::f1()"]);
+        assert_eq!(causes[..2], ["lookup_apart: legacy::f0()", "lookup_apart: legacy::f1()"]);
         assert!(causes[2].contains("all that m.cpp reads: "), "{causes:?}");
         assert!(run.patch.contains("+int n() { return ::acme::k(); }"), "{}", run.patch);
         assert_eq!(run.side("movers").len(), 1);
@@ -289,31 +295,30 @@ int n() { return legacy::k(); }
 }
 
 /// `b.cpp` has its first error after the first stay, which is for `m.cpp`. It
-/// goes alone all the same: the errors in `g` and `h` follow from it.
+/// goes alone all the same: the errors in `g` and `h` follow from it. What is
+/// lost is the name of a type, of which the survey has no lookup.
 #[test]
 fn wp636_the_first_error_goes_alone_for_each_reader() {
-    let own = "#pragma once\nnamespace legacy { int f0(); }\n";
-    let dep = format!("{ONLY}#define C0() f0()\n");
-    let main = "#include \"dep/dep.h\"
-#include \"f0.h\"
-namespace legacy { int f0() { return K(); } }
+    let own = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { struct F; int f0(); }\n";
+    let dep = format!("{ONLY}#define C0() F\n");
+    let main = "#include \"f0.h\"
+namespace legacy { struct F : TYPE() {}; int f0() { return F{}.v; } }
 int b();
 int main() { return legacy::f0() + b(); }
 ";
-    let b = "#include \"dep/dep.h\"
-#include \"f0.h\"
-namespace legacy { struct W { using type = decltype(C0()); };
-int g() { return W::type{} + 1; }
-int h() { W::type t = 2; return t; } }
+    let b = "#include \"f0.h\"
+namespace legacy { struct W { using type = C0() *; };
+int g() { return W::type{} == nullptr; }
+int h() { W::type t = nullptr; return t ? 0 : 2; } }
 int b() { return legacy::g() + legacy::h(); }
 ";
     let extra = [("dep/dep.h", &*dep), ("f0.h", own), ("b.cpp", b)];
     for standard in ["c++17", "c++20", "c++23"] {
         let run = run("each", standard, main, &extra, 4);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        let stays = ["diagnostic: legacy::f0()", "diagnostic: legacy::W"];
+        let stays = ["diagnostic: legacy::F", "diagnostic: legacy::W"];
         assert_eq!(causes(&run.root, &run.summary), stays);
-        assert_eq!(run.side("movers").len(), 2);
+        assert_eq!(run.side("movers").len(), 3);
     }
 }
 
@@ -414,25 +419,43 @@ fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
     }
 }
 
+/// `first` has the first error of the file, and then `W` has one that causes
+/// those of its users.
+fn two_causes(tag: &str, first: &str, stays: [&str; 2], movers: usize) {
+    let main = format!(
+        "#include \"dep/dep.h\"
+namespace legacy {{ {first}
+struct W {{ using type = TYPE(); }};
+int g() {{ return W::type{{}}.v; }}
+int h() {{ W::type t; return t.get(); }}
+int unrelated() {{ return 2; }} }}
+int main() {{ return legacy::first() + legacy::g() + legacy::h() + legacy::unrelated(); }}
+"
+    );
+    for standard in ["c++20", "c++23"] {
+        let run = run(tag, standard, &main, &[("dep/dep.h", ONLY)], 5);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(causes(&run.root, &run.summary), stays);
+        assert_eq!(run.side("movers").len(), movers);
+    }
+}
+
 /// STATED LIMIT, not wanted behaviour. With a second cause in the file, the
 /// users of the alias stay with it, although the alias would be enough.
 #[test]
 fn wp636_limit_after_the_first_error_the_errors_that_others_cause_count_too() {
-    let main = "#include \"dep/dep.h\"
-namespace legacy { int first() { return K(); }
-struct W { using type = TYPE(); };
-int g() { return W::type{}.v; }
-int h() { W::type t; return t.get(); }
-int unrelated() { return 2; } }
-int main() { return legacy::first() + legacy::g() + legacy::h() + legacy::unrelated(); }
-";
-    for standard in ["c++20", "c++23"] {
-        let run = run("two-causes", standard, main, &[("dep/dep.h", ONLY)], 5);
-        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        let all = "diagnostic: legacy::W; diagnostic: legacy::g(); diagnostic: legacy::h()";
-        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::first()", all]);
-        assert_eq!(run.side("movers").len(), 1);
-    }
+    let first = "struct V { using type = TYPE(); };\nint first() { return V::type{}.v; }";
+    let all = "diagnostic: legacy::W; diagnostic: legacy::g(); diagnostic: legacy::h()";
+    two_causes("two-types", first, ["diagnostic: legacy::V", all], 2);
+}
+
+/// If the first cause is the lost name of a function, then the function stays
+/// for its lookup (WP-702). The error of the alias is the first one after that,
+/// so the alias goes alone.
+#[test]
+fn wp636_after_a_stay_for_a_lookup_the_first_error_goes_alone() {
+    let stays = ["lookup_apart: legacy::first()", "diagnostic: legacy::W"];
+    two_causes("two-causes", "int first() { return K(); }", stays, 3);
 }
 
 /// `--judge-rounds` is the budget of the run: the second search has what the
@@ -441,7 +464,7 @@ int main() { return legacy::first() + legacy::g() + legacy::h() + legacy::unrela
 #[test]
 fn wp636_two_searches_share_one_budget_and_one_count() {
     for standard in ["c++20", "c++23"] {
-        let main = functions(3);
+        let main = functions(3, "K()");
         let run = within("2", "budget", standard, &main, &[("dep/dep.h", ONLY)], 5);
         assert_eq!(run.stop(), "base_verified", "{:?}", run.summary);
         assert!(run.patch.is_empty(), "{}", run.patch);
