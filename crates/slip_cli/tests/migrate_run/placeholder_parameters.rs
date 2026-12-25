@@ -14,7 +14,10 @@ use super::wp584_compilers::published;
 use super::wp636_stays::control;
 use super::*;
 
-const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+/// `template <F X>` is C++20.
+const STANDARDS: &[&str] = &["c++20", "c++23"];
+/// A variable or a `new` whose type is a template with no arguments is C++17.
+const FROM_17: &[&str] = &["c++17", "c++20", "c++23"];
 /// The modes, the judged engine first, so that its own row fails if it
 /// publishes.
 const ENGINE: &[&str] = &["--judged-control"];
@@ -144,7 +147,11 @@ I *q; static constexpr int n = TT<X>::n * 0 + decltype(X)::id; }; };";
 /// Runs the three modes. No patch may be there, and the program must change
 /// its value when everything moves. `ordinary` is the end of the last mode.
 fn is_not_published(name: &str, header: &str, owned: &str, ordinary: &str) {
-    for standard in STANDARDS {
+    is_not_published_at(STANDARDS, name, header, owned, ordinary);
+}
+
+fn is_not_published_at(standards: &[&str], name: &str, header: &str, owned: &str, ordinary: &str) {
+    for &standard in standards {
         for (mode, options, stop) in [
             ("engine", ENGINE, "base_verified"),
             ("ladders", LADDERS, "base_verified"),
@@ -223,7 +230,7 @@ fn a_parameter_in_a_read_only_macro_is_not_published() {
 #[test]
 fn a_parameter_named_through_a_declaration_of_the_old_place_keeps_its_template() {
     let used = owned(W, "legacy::W<1>::n");
-    for standard in STANDARDS {
+    for &standard in STANDARDS {
         for (name, header) in other_names().into_iter().skip(2) {
             for (mode, options) in
                 [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", ORDINARY)]
@@ -244,7 +251,7 @@ fn a_template_template_parameter_as_a_placeholder_keeps_its_template() {
     let named = "using U = Q<F>; struct K { static constexpr int n = U::V<1>::n; };";
     // `Q` moves too.
     let inside = format!("{TTP} struct K {{ static constexpr int n = Q<F>::V<1>::n; }};");
-    for standard in STANDARDS {
+    for &standard in STANDARDS {
         for (name, header, body, publishers) in [
             ("outside", outside.as_str(), named, ["ordinary"].as_slice()),
             ("inside", hidden().as_str(), inside.as_str(), &["engine", "ladders"]),
@@ -411,20 +418,18 @@ const PLACES: &[(&str, &str, &str, i32)] = &[
 fn a_parameter_moves_with_its_template_at_every_place() {
     for (at, (name, body, value, exit)) in PLACES.iter().enumerate() {
         let source = owned(&format!("{}{body}", class(7)), value);
-        moves(name, &source, *exit, at == 0);
+        moves(STANDARDS, name, &source, *exit, at == 0);
     }
 }
 
-/// `source` moves whole, with the same value: in the engine at both standards,
+/// `source` moves whole, with the same value: in the engine at every standard,
 /// with `every_mode` in the other modes at C++23.
-fn moves(name: &str, source: &str, exit: i32, every_mode: bool) {
-    let runs = [
-        ("engine", ENGINE, "c++20"),
-        ("engine", ENGINE, "c++23"),
-        ("ladders", LADDERS, "c++23"),
-        ("ordinary", ORDINARY, "c++23"),
-    ];
-    for &(mode, options, standard) in &runs[..if every_mode { 4 } else { 2 }] {
+fn moves(standards: &[&str], name: &str, source: &str, exit: i32, every_mode: bool) {
+    let mut runs: Vec<_> = standards.iter().map(|standard| ("engine", ENGINE, *standard)).collect();
+    if every_mode {
+        runs.extend([("ladders", LADDERS, "c++23"), ("ordinary", ORDINARY, "c++23")]);
+    }
+    for (mode, options, standard) in runs {
         let tag = format!("placeholder-moves-{name}-{mode}-{standard}");
         let root = test_root(&tag);
         let (code, said, summary) =
@@ -476,7 +481,34 @@ fn an_undeduced_variable_or_new_expression_moves() {
             3,
         ),
     ] {
-        moves(name, source, exit, true);
+        moves(FROM_17, name, source, exit, true);
+    }
+}
+
+/// The same two shapes, and `acme` has an `H2` of its own. In the second pair
+/// the name comes from a read-only macro.
+#[test]
+fn a_variable_or_new_expression_that_would_take_another_template_is_not_published() {
+    let class = |id: u8| {
+        format!(
+            "template <class T> struct H2 {{ T v; H2(T t) : v(t) {{}} \
+             static constexpr int id = {id}; }};\n"
+        )
+    };
+    let header = format!(
+        "{}#define TYPE H2\nnamespace legacy {{ }}\nnamespace acme {{ {} }}\n",
+        class(7),
+        class(50)
+    );
+    for (name, body, value) in [
+        ("variable", "template <class T> inline @ var = T{};", "legacy::var<int>.id"),
+        ("new", "template <class T> int f(T t) { return (new @(t))->id; }", "legacy::f(1)"),
+    ] {
+        for written in ["H2", "TYPE"] {
+            let owned = owned(&body.replace('@', written), value);
+            let name = format!("{name}-{written}");
+            is_not_published_at(FROM_17, &name, &header, &owned, "base_verified");
+        }
     }
 }
 
@@ -492,6 +524,6 @@ fn a_struct_beside_a_placeholder_parameter_that_stays_moves() {
             "{library}namespace legacy {{ struct S {{ int n = 3; }}; }}\n\
              int main() {{ [[maybe_unused]] legacy::S s; return {value}; }}\n"
         );
-        moves(&format!("beside-{name}"), &source, exit, true);
+        moves(STANDARDS, &format!("beside-{name}"), &source, exit, true);
     }
 }
