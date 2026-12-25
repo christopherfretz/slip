@@ -9,6 +9,8 @@ use super::*;
 
 const ENGINE: &str = "--judged-control";
 const LADDERS: &str = "--site-ladders";
+/// No option: the records alone decide, as before WP-713.
+const ORDINARY: &str = "";
 const TRUST: &str = "what is emitted is the same only on trust";
 const NOTHING: &str = "the compiler emits nothing that is written with a moved name";
 const OTHER: &str = "the compiler emits something else";
@@ -115,10 +117,8 @@ fn decided(ran: &Ran) {
 /// Nothing is published, and the report says why the comparison does not
 /// decide `m.cpp`, and that no option does.
 fn left_open(ran: &Ran, why: &str) {
-    assert_eq!(ran.patch, "", "{}", ran.at);
-    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
-    let reason = get_str(reader, "reason").unwrap();
-    assert!(reason.contains(why), "{}: {reason}", ran.at);
+    left_out(ran, why);
+    let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
     assert_eq!(get_field(reader, "release"), Some(&Value::Null), "{}", ran.at);
     assert_eq!(get_str(reader, "verify"), Some("unverified"), "{}", ran.at);
 }
@@ -217,6 +217,75 @@ fn wp794_without_the_comparison_the_reader_stays_refused() {
             left_open(&array("other").run(compiler, "c++23", &options), why);
         }
     }
+}
+
+/// The counts of the readers in the summary.
+fn counted(ran: &Ran, names: [&str; 4]) -> [Option<u64>; 4] {
+    let counts = get_field(&ran.summary, "emitted_readers").unwrap();
+    names.map(|name| get_u64(counts, name))
+}
+
+/// Whose word an accepted reader is accepted on.
+const WHOSE: [&str; 4] =
+    ["undecided", "decided_by_records", "accepted_undecided", "decided_by_compiler"];
+
+/// §8: with `--records-only` no compiler is looked up or started, and none is
+/// needed: the one of the database does not exist.
+#[test]
+fn wp794_records_only_needs_no_compiler() {
+    let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
+    let main = "namespace legacy { int g() { return 5; } }\nint main() { return legacy::g(); }\n";
+    let case = Case::new("records-plain", &[("dep/dep.h", ""), ("m.cpp", main)]);
+    for mode in [ENGINE, LADDERS] {
+        let options = [mode, "--closed-world", "--records-only"];
+        let ran = case.run(&absent, "c++23", &options);
+        moved(&ran, &absent, "c++23", [5, 5]);
+        assert_eq!(get_field(&ran.summary, "records_only"), Some(&Value::Bool(true)));
+        assert_eq!(counted(&ran, WHOSE), [Some(0), Some(1), Some(0), Some(0)], "{}", ran.at);
+        assert_eq!(rows(&ran.summary, "unconfirmed").len(), 0, "{}", ran.said);
+        // The same image as with the comparison.
+        let compared = case.run(&clang(), "c++23", &options[..2]);
+        assert_eq!(compared.patch, ran.patch, "{}", ran.at);
+        assert_eq!(get_field(&compared.summary, "records_only"), Some(&Value::Bool(false)));
+        assert_eq!(counted(&compared, WHOSE), [Some(0), Some(1), Some(0), Some(0)]);
+    }
+}
+
+/// §8: a reader that verify cannot decide stays refused with
+/// `--records-only`, the right image as well as the wrong one.
+#[test]
+fn wp794_records_only_leaves_undecided_rows_refused() {
+    for name in ["other", "k"] {
+        for mode in [ENGINE, LADDERS] {
+            let case = array(name);
+            let ran = case.run(&clang(), "c++23", &[mode, "--closed-world", "--records-only"]);
+            assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
+            assert_eq!(counted(&ran, WHOSE), [Some(1), Some(0), Some(0), Some(0)], "{}", ran.at);
+        }
+    }
+    let ran = array("other").run(&clang(), "c++23", &[ENGINE, "--closed-world"]);
+    assert_eq!(counted(&ran, WHOSE), [Some(1), Some(0), Some(1), Some(1)], "{}", ran.at);
+}
+
+/// §8: what verify accepts gets no second opinion with `--records-only`: GCC
+/// emits another constant here, and the records do not show it.
+#[test]
+fn wp794_records_only_gives_no_second_opinion() {
+    let rest = "constexpr int never = ASK;\nint main() { return 7 + legacy::g(); }\n";
+    let case = asking("opinion", "k", G, VALUES, rest);
+    for compiler in gccs("a constant that differs") {
+        let options = [ENGINE, "--closed-world", "--records-only"];
+        left_out(&case.run(&compiler, "c++23", &options[..2]), OTHER);
+        moved(&case.run(&compiler, "c++23", &options), &compiler, "c++23", [7, 7]);
+    }
+}
+
+/// Nothing is published, as the comparison refused `m.cpp`.
+fn left_out(ran: &Ran, why: &str) {
+    assert_eq!(ran.patch, "", "{}", ran.at);
+    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
+    let reason = get_str(reader, "reason").unwrap();
+    assert!(reason.contains(why), "{}: {reason}", ran.at);
 }
 
 /// §3: a comparison of code in which no moved name stands says nothing of
@@ -445,11 +514,7 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
                 if undecided {
                     decided(&ran);
                 } else if compiler.name != "clang" {
-                    assert_eq!(ran.patch, "", "{}", ran.at);
-                    let [reader] = rows(&ran.summary, "unconfirmed") else {
-                        panic!("{}", ran.said)
-                    };
-                    assert!(get_str(reader, "reason").unwrap().contains(OTHER), "{reader:?}");
+                    left_out(&ran, OTHER);
                     continue;
                 }
                 let trees = moved(&ran, &compiler, standard, [7, 7]);
@@ -560,17 +625,20 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
     let compilers = compilers();
     for (tag, more) in [("plain", ""), ("rows", UNDECIDED), ("library", STD)] {
         let case = kept(tag, &dep, more, "old()");
-        for (standard, mode) in [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)] {
+        for (standard, mode) in
+            [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS), ("c++23", ORDINARY)]
+        {
             for compiler in &compilers {
                 // The front end reads the library of GCC 14.
                 if tag == "library" && (standard == "c++17" || compiler.name != "gcc-14") {
                     continue;
                 }
-                let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
+                let options: Vec<_> = mode.split_whitespace().chain(["--closed-world"]).collect();
+                let ran = case.run(compiler, standard, &options);
                 let both = "+using namespace legacy; using namespace ::acme;";
                 assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
                 moved(&ran, compiler, standard, [5, 5]);
-                if tag != "plain" {
+                if tag != "plain" && mode != ORDINARY {
                     decided(&ran);
                 }
             }

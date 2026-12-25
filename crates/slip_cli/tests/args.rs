@@ -1228,3 +1228,28 @@ fn wp584_the_judged_control_has_its_own_judge_budget() {
     assert_eq!(args("--site-ladders"), (false, true, 3));
     assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
 }
+
+/// `--records-only` is of a run with the second judge, and no option that
+/// speaks of its compiler or of its answer goes with it.
+#[test]
+fn wp794_records_only_is_for_a_run_that_would_compare() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for (options, records_only) in [
+        ("--judged-control", false),
+        ("--judged-control --records-only", true),
+        ("--site-ladders --records-only", true),
+    ] {
+        let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
+        assert_eq!(args.records_only, records_only, "{options}");
+    }
+    let alone = run("--records-only").unwrap_err().to_string();
+    assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");
+    for more in ["--compiler /a=/b", "--allow-not-compiled /a", "--publish-unconfirmed /s/a.cpp"] {
+        let error = run(&format!("--judged-control --records-only {more}")).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("`--records-only` compares nothing"), "{more}: {error}");
+    }
+}

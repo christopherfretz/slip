@@ -39,6 +39,30 @@ struct Said {
     released: BTreeSet<Digest>,
     /// Those of `asked` that verify cannot decide.
     undecided: BTreeMap<Digest, Undecided>,
+    /// Those in which verify leaves a row undecided, accepted or not.
+    with_undecided_rows: BTreeSet<Digest>,
+}
+
+impl Said {
+    /// The accepted readers: those of which every row is decided, those of
+    /// which a row is not, and of the latter those that only this comparison
+    /// decides.
+    fn accepted(&self) -> [usize; 3] {
+        let refused = |reader: &&Digest| {
+            let differs = matches!(self.answers.get(reader), Some(Answer::Refused { .. }));
+            let open = self.undecided.get(reader).is_some_and(|u| u.open.is_some());
+            open || differs && !self.released.contains(reader)
+        };
+        let accepted = self.asked.iter().filter(|reader| !refused(reader));
+        let by_compiler = |reader: &&Digest| self.undecided.contains_key(reader);
+        let open =
+            |reader: &&Digest| by_compiler(reader) || self.with_undecided_rows.contains(reader);
+        [
+            accepted.clone().filter(|reader| !open(reader)).count(),
+            accepted.clone().filter(open).count(),
+            accepted.filter(by_compiler).count(),
+        ]
+    }
 }
 
 /// A reader that only equal undecided rows speak against (WP-794).
@@ -204,8 +228,8 @@ pub(super) struct Refusal {
     verify: &'static str,
     /// Verify cannot decide the reader, so no option releases it (WP-794).
     undecided: bool,
-    /// It found no difference, but not enough to decide the reader either:
-    /// the rows of verify stand.
+    /// Verify cannot decide the reader, and the comparison found no
+    /// difference: the rows of verify stand.
     pub open: bool,
 }
 
@@ -295,6 +319,17 @@ pub(super) fn judge(
     let dir = scratch.join("emitted");
     Judge::new(dir, observers, &args.compilers, pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
+}
+
+/// Notes that `reader` is refused. The first reason counts. If verify could not
+/// decide the reader at first and accepts it now, then this reason does: an
+/// option releases the reader from here on.
+fn doubt(doubts: &mut BTreeMap<Digest, Doubt>, reader: Digest, refusal: &Refusal) {
+    let doubt = doubts.entry(reader);
+    let doubt = doubt.or_insert_with(|| Doubt { refusal: refusal.clone(), ..Doubt::default() });
+    if doubt.refusal.undecided && !refusal.undecided {
+        doubt.refusal = refusal.clone();
+    }
 }
 
 /// Accepts in `verdict` those of the readers `marked`, which verify cannot
@@ -432,7 +467,7 @@ impl Second {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
             let (why, first, names) = match (answer, open) {
-                (Answer::Refused { why, first, movers }, _) => (why, first, movers),
+                (Answer::Refused { why, first, movers, .. }, _) => (why, first, movers),
                 (_, Some(why)) => (why, &None, &none),
                 _ => continue,
             };
@@ -446,12 +481,9 @@ impl Second {
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
-            let open = !matches!(answer, Answer::Refused { .. });
+            let open = undecided && !matches!(answer, Answer::Refused { differs: true, .. });
             let refusal = Refusal { why, first, movers, unlisted, verify, undecided, open };
-            images
-                .doubts
-                .entry(*observer)
-                .or_insert_with(|| Doubt { refusal: refusal.clone(), ..Doubt::default() });
+            doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
             if !undecided {
@@ -520,6 +552,32 @@ impl Images {
         said.readers = readers;
         said.asked.extend(asked);
         said.answers.extend(answers);
+    }
+
+    /// The image of a run with `--records-only`: nothing is compared, and
+    /// what verify accepts is accepted. `verdict` stays as verify left it.
+    pub fn by_records(&mut self, image: Digest, readers: &[Observer], verdict: &Verdict) {
+        self.last = Some(image);
+        let accepted = readers.iter().filter(|o| !verdict.unaccepted.contains(&o.id));
+        let undecided = verdict.undecided.iter().map(|(&reader, &rows)| {
+            let open = Some("the comparison of what is emitted is off".to_owned());
+            (reader, Undecided { rows, causes: BTreeMap::new(), open })
+        });
+        let said = Said {
+            readers: readers.len(),
+            asked: accepted.map(|o| o.id).collect(),
+            undecided: undecided.collect(),
+            ..Said::default()
+        };
+        self.said.insert(image, said);
+    }
+
+    /// Notes the readers of `image` in which `report` leaves a row undecided.
+    /// Verify can accept such a reader too (`verify.md` §7.4). One that no edit
+    /// reaches is not of them.
+    pub fn note_undecided_rows(&mut self, image: Digest, report: &slip_verify::run::Report) {
+        let Some(said) = self.said.get_mut(&image) else { return };
+        said.with_undecided_rows = report.migration_with_undecided_rows();
     }
 
     /// Drops what was said of `readers`, which are judged anew: an answer that
@@ -591,6 +649,9 @@ impl Images {
                         }
                         Some(Answer::Same(_)) => "equal",
                         Some(Answer::NotCompiled { .. }) => "not compiled",
+                        Some(Answer::Refused { .. }) if said.released.contains(&observer.id) => {
+                            "not confirmed"
+                        }
                         Some(Answer::Refused { .. }) => "refused",
                     },
                 };
@@ -697,8 +758,11 @@ impl Images {
     /// The counts for the summary, and as a line of the output: those of
     /// `image`, or of the last one if the run ends with none. An image that
     /// changes no file of any reader gets no line.
-    pub fn readers(&self, image: Option<Digest>) -> (Value, Option<String>) {
+    pub fn readers(&self, image: Option<Digest>, records_only: bool) -> (Value, Option<String>) {
         let image = image.or(self.last);
+        if records_only {
+            return self.records(image);
+        }
         let Some(counts) = image.and_then(|image| self.counts(image)) else {
             return (Value::Null, None);
         };
@@ -706,10 +770,15 @@ impl Images {
         let line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
         );
-        let undecided = || image.into_iter().flat_map(|image| self.undecided(image));
-        let accepted = undecided().filter(|(_, covered)| *covered).count();
-        // These are parts of `compared`, or were not compiled.
-        let more = [("undecided", undecided().count()), ("accepted_undecided", accepted)];
+        let undecided = image.into_iter().flat_map(|image| self.undecided(image)).count();
+        let said = image.and_then(|image| self.said.get(&image));
+        let [decided, accepted_undecided, accepted] = said.map_or([0; 3], Said::accepted);
+        let more = [
+            ("undecided", undecided),
+            ("decided_by_records", decided),
+            ("accepted_undecided", accepted_undecided),
+            ("decided_by_compiler", accepted),
+        ];
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
         let line = if accepted == 0 {
             line
@@ -717,6 +786,28 @@ impl Images {
             format!("{line}; it decides {accepted} that verify cannot decide")
         };
         (json_obj(fields.collect()), (unread < readers).then_some(line))
+    }
+
+    /// The same for a run with `--records-only`.
+    fn records(&self, image: Option<Digest>) -> (Value, Option<String>) {
+        let off = "compared nothing that is emitted (--records-only)";
+        let Some(said) = image.and_then(|image| self.said.get(&image)) else {
+            return (Value::Null, Some(off.to_owned()));
+        };
+        let (readers, undecided) = (said.readers, said.undecided.len());
+        let [decided, accepted_undecided, _] = said.accepted();
+        let counts = [
+            ("readers", readers),
+            ("not_accepted_by_verify", readers - said.asked.len()),
+            ("undecided", undecided),
+            ("decided_by_records", decided),
+            ("accepted_undecided", accepted_undecided),
+            ("decided_by_compiler", 0),
+        ];
+        let line = format!(
+            "{off}; the records decide {decided} of {readers} reader(s) and leave {undecided} open"
+        );
+        (json_obj(counts.map(|(name, n)| (name, json_u64(n as u64))).into()), Some(line))
     }
 
     /// What the comparison said of `image`, for the summary.
@@ -806,7 +897,10 @@ pub(super) mod tests {
         match what {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
-            why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+            why => {
+                let (first, movers) = (None, BTreeSet::new());
+                Answer::Refused { why: why.into(), first, movers, differs: true }
+            }
         }
     }
 
@@ -874,9 +968,35 @@ pub(super) mod tests {
             let (_, lines) = images.unconfirmed(Some(image), true, &readers);
             assert_eq!(lines.is_empty(), held == 0, "{lines:?}");
             assert!(lines.iter().all(|line| line.contains("so no option releases them")));
-            let (counts, line) = images.readers(Some(image));
+            let (counts, line) = images.readers(Some(image), false);
             assert_eq!(counts.get("accepted_undecided"), Some(&json_u64(1)));
             assert!(line.unwrap().ends_with("; it decides 1 that verify cannot decide"));
+        }
+    }
+
+    /// The first reason against a reader stands. Only a reader that verify
+    /// could not decide, and accepts now, gets the reason of now: with it an
+    /// option releases the reader.
+    #[test]
+    fn wp794_a_reader_that_verify_accepts_later_gets_the_later_reason() {
+        let reader = Digest([1; 32]);
+        let no =
+            |why: &str, undecided| Refusal { why: why.into(), undecided, ..Refusal::default() };
+        for (first, then, stands) in [
+            (no("a", true), no("b", false), "b"),
+            (no("a", true), no("b", true), "a"),
+            (no("a", false), no("b", true), "a"),
+            (no("a", false), no("b", false), "a"),
+        ] {
+            let mut doubts = BTreeMap::new();
+            doubt(&mut doubts, reader, &first);
+            doubts.get_mut(&reader).unwrap().held.insert(Digest([7; 32]));
+            doubt(&mut doubts, reader, &then);
+            let doubt = &doubts[&reader];
+            assert_eq!(doubt.refusal.why, stands);
+            assert_eq!(doubt.refusal.undecided, first.undecided && then.undecided);
+            // What it holds back is not forgotten with the reason.
+            assert_eq!(doubt.held.len(), 1);
         }
     }
 
@@ -906,13 +1026,13 @@ pub(super) mod tests {
         let counts = images.counts(image).unwrap();
         assert_eq!(counts.map(|(_, n)| n), [5, 1, 2, 1, 1]);
         assert!(images.counts(id(8)).is_none());
-        assert!(images.readers(Some(image)).1.is_some());
+        assert!(images.readers(Some(image), false).1.is_some());
         // Everything stayed: the counts are in the summary, and no line.
         images.add(id(7), 2, [1, 2].map(id), BTreeMap::new());
-        let (counts, line) = images.readers(Some(id(7)));
+        let (counts, line) = images.readers(Some(id(7)), false);
         assert_eq!(counts.get("no_changed_file"), Some(&json_u64(2)));
         assert_eq!(line, None);
         // The same for a run that ends without an image: the last one counts.
-        assert_eq!(images.readers(None), (counts, None));
+        assert_eq!(images.readers(None, false), (counts, None));
     }
 }

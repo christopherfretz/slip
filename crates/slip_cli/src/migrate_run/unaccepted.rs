@@ -185,7 +185,7 @@ mod tests {
         let readers = |main: &[&str]| {
             list(main.iter().map(|main| reader(0, main, 1, Tier::NotAccepted)).collect())
         };
-        let mut driver = Driver::new(true);
+        let mut driver = Driver::new(true, false);
         let [one, two, accepted, unseen] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
         driver.record(one, false, &readers(&["/a.cpp"]));
         driver.record(two, false, &readers(&["/b.cpp", "/c.cpp"]));

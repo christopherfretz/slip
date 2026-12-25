@@ -59,6 +59,8 @@ pub(super) struct Driver {
     /// Whether the run publishes only an image of which what every reader's
     /// compiler emits was compared (WP-713): with ladders always.
     needs_second: bool,
+    /// Nothing that is emitted is compared: verify alone decides (WP-794).
+    records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
 }
@@ -89,6 +91,7 @@ impl Default for Driver {
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
             needs_second: false,
+            records_only: false,
             second: None,
             images: Images::default(),
         }
@@ -96,8 +99,9 @@ impl Default for Driver {
 }
 
 impl Driver {
-    pub fn new(site_ladders: bool) -> Self {
-        Self { every_reader: site_ladders, needs_second: site_ladders, ..Self::default() }
+    pub fn new(site_ladders: bool, records_only: bool) -> Self {
+        let needs_second = site_ladders && !records_only;
+        Self { every_reader: site_ladders, needs_second, records_only, ..Self::default() }
     }
 
     /// Asks the second judge, if the run has one, about the readers of an
@@ -111,12 +115,18 @@ impl Driver {
         (report, checked): (&slip_verify::run::Report, &MigrationReport),
         verdict: &mut publication::Verdict,
     ) -> Result<()> {
+        if self.records_only {
+            self.images.by_records(image.0, basis.selected, verdict);
+            self.images.note_undecided_rows(image.0, report);
+        }
         let Some(second) = &self.second else { return Ok(()) };
         let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
         let refused = (checked, &refused, verdict);
-        second.compare(&mut self.images, basis, image, inputs, round, refused)
+        second.compare(&mut self.images, basis, image, inputs, round, refused)?;
+        self.images.note_undecided_rows(image.0, report);
+        Ok(())
     }
 
     /// Whether the compiler of `reader` emits the same for `image` as for
@@ -994,7 +1004,7 @@ pub(super) mod tests {
         // A refused set publishes nothing already, for a reason of its own.
         assert!(!driver.withholds(SetState::Refused, None));
         // With ladders no split is needed.
-        let mut ladders = Driver::new(true);
+        let mut ladders = Driver::new(true, false);
         assert!(withholds(&ladders, None));
         ladders.record(refused, false, &verdict.held_back_by);
         ladders.record(accepted, true, &verdict.held_back_by);
@@ -1002,7 +1012,7 @@ pub(super) mod tests {
         assert!(withholds(&ladders, Some(refused)) && withholds(&ladders, Some(accepted)));
         ladders.images.add(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
-        assert!(!withholds(&Driver::new(false), None));
+        assert!(!withholds(&Driver::new(false, false), None));
     }
 
     /// WP-713 §1: both callers of [`Driver::compare`] leave out a reader with
@@ -1032,7 +1042,7 @@ pub(super) mod tests {
         use crate::migrate_run::second::tests::said;
         let [image, other] = [1, 2].map(|n| Digest([n; 32]));
         let [same, missing, refused, unread, late] = [3, 4, 5, 6, 7].map(|n| Digest([n; 32]));
-        let mut driver = Driver::new(true);
+        let mut driver = Driver::new(true, false);
         let withheld = |driver: &Driver| driver.withholds(SetState::Accepted, Some(image));
         let first = [(same, said("equal")), (missing, said("no compiler")), (refused, said("no"))];
         driver.record(image, true, &publication::Verdict::default().held_back_by);
@@ -1052,7 +1062,7 @@ pub(super) mod tests {
     fn wp794_an_image_needs_the_answer_for_each_undecided_reader() {
         use crate::migrate_run::second::tests::{decide, said, same};
         let [image, reader] = [1, 2].map(|n| Digest([n; 32]));
-        let mut driver = Driver::new(true);
+        let mut driver = Driver::new(true, false);
         driver.record(image, true, &publication::Verdict::default().held_back_by);
         for (answer, withheld) in [
             (same(1, None), false),

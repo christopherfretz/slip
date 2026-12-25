@@ -394,7 +394,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
     let released = second::released(a, &selected)?;
-    let second = a.site_ladders.then(|| second::judge(a, &store, &selected, err)).transpose()?;
+    let with_second = a.site_ladders && !a.records_only;
+    let second = with_second.then(|| second::judge(a, &store, &selected, err)).transpose()?;
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -442,7 +443,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             track.round0_status = shard.outcome.status;
             if a.site_ladders && shard.outcome.status == Status::Ok {
-                entities.observe(&store, &shard)?;
+                if with_second {
+                    entities.observe(&store, &shard)?;
+                }
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
@@ -628,7 +631,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut judge_driver = judge::Driver::new(a.site_ladders);
+    let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second =
         second.map(|judge| second::Second::new(judge, &rule, &ownership, entities, released));
 
@@ -2191,7 +2194,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let not_confirmed =
         published.map_or_else(Vec::new, |image| images.not_confirmed(image, &selected));
     let exceptions = [&*not_confirmed, &*not_compiled].concat();
-    let (emitted_readers, compared) = images.readers(judged);
+    let (emitted_readers, compared) = images.readers(judged, a.records_only);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2401,6 +2404,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
             let emitted = judged.map_or(Value::Null, |id| judge_driver.images.json(id, &selected));
+            fields.push(("records_only".into(), Value::Bool(a.records_only)));
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
             fields.push(("unconfirmed".into(), unconfirmed));

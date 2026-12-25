@@ -516,6 +516,17 @@ impl Report {
         rows.collect()
     }
 
+    /// The readers that an edit reaches and in which a row is undecided,
+    /// accepted by outcome or not.
+    pub fn migration_with_undecided_rows(&self) -> BTreeSet<Digest> {
+        let base = self.migration_base_readers();
+        let kinds = [super::FindingKind::Indeterminate, super::FindingKind::DerivedIndeterminate];
+        let open = self.not_verified.values().filter(|entry| {
+            entry.state == State::Mismatch && kinds.iter().any(|&k| entry.kinds[kind_index(k)] > 0)
+        });
+        open.map(|entry| entry.observer).filter(|reader| !base.contains(reader)).collect()
+    }
+
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();

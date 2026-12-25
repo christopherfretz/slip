@@ -30,7 +30,7 @@ struct Then<'a> {
 
 /// `cause` is in the library's header. The test file uses the library and its
 /// own function and, if `shared`, a function that the other files have too.
-fn check(name: &str, cause: &str, shared: bool, then: &Then) {
+fn check(name: &str, cause: &str, shared: bool, world: &[&str], then: &Then) {
     let lib =
         format!("#pragma once\n{cause}namespace legacy {{ inline int lib() {{ return 5; }} }}\n");
     let (include, value) = if shared { ("#include \"a.h\"\n", "f() - 1") } else { ("", "2") };
@@ -47,9 +47,10 @@ return lib() + {value}; }} }}\nint t() {{ return legacy::q(); }}\n"
         ("t.cpp", &test),
     ];
     for standard in ["c++20", "c++23"] {
-        let tag = format!("wp636-library-{name}-{shared}-{standard}");
+        let closed = if world.is_empty() { "" } else { "-closed" };
+        let tag = format!("wp636-library-{name}-{shared}-{standard}{closed}");
         let root = test_root(&tag);
-        let options = ["--judged-control"];
+        let options = [&["--judged-control"], world].concat();
         let summary = run_configured(&root, "", MAIN, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_RTTI=0\"");
@@ -79,37 +80,31 @@ fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
         stays: &[],
         moves: &["legacy::f()", "legacy::g()", "legacy::q()"],
     };
-    check("skipped", SKIPPED, false, &then);
-    check("skipped", SKIPPED, true, &then);
+    check("skipped", SKIPPED, false, &[], &then);
+    check("skipped", SKIPPED, true, &[], &then);
 }
 
 /// The header has something without a digest, before the edits as after them.
-/// All that the file reads stays, so its input does not change, and it is
-/// `unchanged` (WP-623). What the file does not read is published.
+/// Without the closed world all that the file reads stays, so its input does
+/// not change, and it is `unchanged` (WP-623). What the file does not read is
+/// published. In the closed world the compiler decides the file, and all of it
+/// moves (WP-794).
 #[test]
 fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
-    for (name, cause, [own, shared]) in [
-        (
-            "array",
-            ARRAY,
-            [
-                "unsupported TypeView/VariableArray: all that t.cpp reads: legacy::q()",
-                "unsupported TypeView/VariableArray: all that t.cpp reads: legacy::f(); legacy::q()",
-            ],
-        ),
-        (
-            "closure",
-            CLOSURE,
-            [
-                "unsupported local/closure-owner: all that t.cpp reads: legacy::q()",
-                "unsupported local/closure-owner: all that t.cpp reads: legacy::f(); legacy::q()",
-            ],
-        ),
+    let open = "the plan is not of a closed world, and another build may use what no command here \
+                emits: all that t.cpp reads";
+    for (name, cause, what) in [
+        ("array", ARRAY, "unsupported TypeView/VariableArray"),
+        ("closure", CLOSURE, "unsupported local/closure-owner"),
     ] {
+        let own = [&*format!("{what}; {open}: legacy::q()")];
+        let shared = [&*format!("{what}; {open}: legacy::f(); legacy::q()")];
         let then = |stays, moves| Then { stop: "refusal_free", stays, moves };
-        let (own, shared) = ([own], [shared]);
-        check(name, cause, false, &then(&own, &["legacy::f()", "legacy::g()"]));
-        check(name, cause, true, &then(&shared, &["legacy::g()"]));
+        check(name, cause, false, &[], &then(&own, &["legacy::f()", "legacy::g()"]));
+        check(name, cause, true, &[], &then(&shared, &["legacy::g()"]));
+        let all = then(&[], &["legacy::f()", "legacy::g()", "legacy::q()"]);
+        check(name, cause, false, &["--closed-world"], &all);
+        check(name, cause, true, &["--closed-world"], &all);
     }
 }
 
