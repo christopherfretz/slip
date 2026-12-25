@@ -167,6 +167,7 @@ fn walk_opts(
             reach_net: false,
             tokens: &[],
             owned_lists,
+            symbols: None,
         },
     )
 }

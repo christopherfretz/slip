@@ -3,7 +3,9 @@ A program that reads the text a macro makes of its argument sees the new name:
 the limit `spec/verify.md` §7.4 states ("Why a changed string is never
 strict"), and verify accepts the reader by outcome. In `documented_pointer_`
 and `documented_const_pointer_` the text initializes a pointer; as a
-`constexpr` one it is refused (`strings.txt`). In `documented_declared_class_`
+`constexpr` one it is refused (`strings.txt`). The constant pointers are held
+where the compiled code is compared: nothing names such a pointer, so no record
+says that the text belongs to it (WP-713). In `documented_declared_class_`
 a class has a declaration of its own, so that the function is recorded
 completely. The `string_` programs of `recorded_part_differs.txt` are the same
 without that declaration. They are refused only until the class is recorded:
@@ -74,7 +76,7 @@ namespace llvm::sys { namespace documented_declared_class_23 { namespace detail 
 #define EX(e) check((e), #e)
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { struct Q; return EX(detail::f(S{})) - 1 + ((struct Q *)0 != 0); }
-//== documented_const_pointer_20 c++20 0 1
+//== documented_const_pointer_20 c++20 0 1/held
 #define CHECK(y) const char* const label = #y; static_assert(((void)(y), true), "")
 namespace llvm::sys { namespace documented_const_pointer_20 { constexpr int g(int x) { return x; } } }
 CHECK(llvm::sys::documented_const_pointer_20::g(1));
@@ -84,7 +86,7 @@ int main() { int n = 0; while (label[n]) ++n; return n - 44; }
 namespace llvm::sys { namespace documented_pointer_20 { constexpr int g(int x) { return x; } } }
 CHECK(llvm::sys::documented_pointer_20::g(1));
 int main() { int n = 0; while (label[n]) ++n; return n - 38; }
-//== documented_const_pointer_23 c++23 0 1
+//== documented_const_pointer_23 c++23 0 1/held
 #define CHECK(y) const char* const label = #y; static_assert(((void)(y), true), "")
 namespace llvm::sys { namespace documented_const_pointer_23 { constexpr int g(int x) { return x; } } }
 CHECK(llvm::sys::documented_const_pointer_23::g(1));

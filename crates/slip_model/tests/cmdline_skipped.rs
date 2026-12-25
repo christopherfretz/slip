@@ -38,6 +38,7 @@ fn verify_shard(cmdline_skipped: Option<Vec<CmdlineSkipped>>) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         pins: None,
         facts: None,
         consulted: None,

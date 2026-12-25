@@ -382,6 +382,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -409,6 +410,7 @@ impl Fx {
             declared,
             declared_id: decl_id,
             image,
+            symbols: false,
             limit: 64,
             locate: 16,
         };
@@ -509,7 +511,7 @@ void check() {
     let decl = ns_declared("acme", "legacy", vec![]);
     let (shard, decl_id) = fx.verify_overlay(&o, ov_id, &ov, decl.clone());
     assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
-    let relaxed = shard.relaxed.as_ref().expect("section 45 present");
+    let relaxed = shard.relaxed.as_ref().expect("section 54 present");
     assert_eq!(relaxed.len(), 1);
     assert_eq!(relaxed[0].strings, 1);
 
@@ -552,6 +554,7 @@ void check() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let plain = digest(input, &opts);
             let rel = digest_relaxed(
@@ -1500,6 +1503,7 @@ void check() { ASSERT( acme::f() == 0); }
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,
@@ -1581,6 +1585,7 @@ void check() { ASSERT(lacme::f() == 0); }
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,
@@ -1704,6 +1709,7 @@ SPLIT(one, acme::g)
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let out_f = digest_relaxed(
                 input,
@@ -1973,6 +1979,7 @@ void corpus_probe() {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let out = digest_relaxed(
                 input,
@@ -3173,6 +3180,7 @@ void check() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let out = digest_relaxed(
                     input,

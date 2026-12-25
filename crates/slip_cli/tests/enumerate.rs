@@ -551,6 +551,8 @@ fn wp172_item10_null_move_and_adversarial_cpp_variants() {
         let sh =
             Shard::from_bytes(&st.read_shard(&plan_id, Phase::Map, 0, &obs.id).unwrap().unwrap())
                 .unwrap();
+        // Only a migration that compares emitted code keeps symbols (WP-713).
+        assert_eq!(sh.symbols, None);
         for id in sh.owned_lists.unwrap().lists {
             blob_ids.insert(id);
         }
@@ -604,6 +606,7 @@ fn wp172_item10_null_move_and_adversarial_cpp_variants() {
                 &st.read_shard(&plan_id, Phase::Verify, 0, &obs.id).unwrap().unwrap(),
             )
             .unwrap();
+            assert_eq!(vsh.symbols, None);
             if let Some(eu) = vsh.existing_use {
                 used_ex.extend(eu.existing);
                 used_loc.extend(eu.local);

@@ -146,6 +146,7 @@ impl Tree {
             declared,
             declared_id,
             image: self.image(),
+            symbols: false,
             limit: 64,
             locate: 16,
         }
@@ -5243,7 +5244,7 @@ fn wp187_step4_parse_options_and_production_invariance() {
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
     // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
-    // step 4): production Relax admits no sites, writes no section 45, emits
+    // step 4): production Relax admits no sites, writes no section 54, emits
     // no relax/relaxed counters, and keeps the verdict.
     let pre = "namespace old { void f(int); }\n\
                void sink(const char*);\n\
@@ -5262,7 +5263,7 @@ fn wp187_step4_parse_options_and_production_invariance() {
     let v = tree.verify_with(&o, &params).unwrap();
     v.validate().unwrap();
     assert_eq!(kind(&v), VerdictKind::Mismatch);
-    assert!(v.relaxed.is_none(), "production Relax must not write section 45");
+    assert!(v.relaxed.is_none(), "production Relax must not write section 54");
     assert!(
         v.counters
             .iter()
@@ -5273,9 +5274,9 @@ fn wp187_step4_parse_options_and_production_invariance() {
 }
 
 // WP-189 end-to-end `slip_cli::verify_job::verify` test:
-// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 45
+// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 54
 //   `relaxed` carrying `rows == 0`, so `Report` alone reports 1 unwitnessed site!
-// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 45
+// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 54
 //   carrying `rows >= 1`, and folding BOTH observers covers the header pattern!
 #[test]
 #[allow(
@@ -5333,8 +5334,8 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
 
     assert_eq!(kind(&v1), VerdictKind::Verified, "uninstantiated observer verifies via step 2r");
     assert_eq!(kind(&v2), VerdictKind::Verified, "instantiated observer verifies via step 2r");
-    let r1 = v1.relaxed.as_ref().expect("v1 has section 45 relaxed");
-    let r2 = v2.relaxed.as_ref().expect("v2 has section 45 relaxed");
+    let r1 = v1.relaxed.as_ref().expect("v1 has section 54 relaxed");
+    let r2 = v2.relaxed.as_ref().expect("v2 has section 54 relaxed");
     assert_eq!(r1.len(), 1);
     assert_eq!(r2.len(), 1);
     assert_eq!(r1[0].changed[0].rows, 0, "observer 1 did not instantiate pat");

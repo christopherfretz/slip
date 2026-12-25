@@ -2,7 +2,7 @@
 //! the unit stays, and the image of the new plan is judged like any other.
 //! `migrate_at` runs the program before the run and from the published image,
 //! and both must return the same value.
-use super::built::{gcc, with_linker};
+use super::built::{gcc, gcc_13, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
@@ -283,8 +283,8 @@ pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
 
 /// GCC 14, and GCC 13 where it is installed.
 pub(super) fn gccs() -> impl Iterator<Item = Command> {
-    let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
-    gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
+    let what = "the value of a run in which a unit stays";
+    [gcc(what), gcc_13(what)].into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
 
 /// What the search before the first stay spent. A run with this budget ends

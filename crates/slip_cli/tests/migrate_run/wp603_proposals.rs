@@ -1,6 +1,7 @@
 //! WP-603. Names no lookup can answer for before the image exists: a macro
 //! body's, a dependent argument's, and a directive's original text. The
 //! judged search tries them, and only its judgment of the image decides.
+use super::emitted_ends::refused;
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
@@ -2278,7 +2279,7 @@ const OLD_ROOTED_LADDERS: &[&str] = &[
     "+namespace mason { template <class T> int pick(T x) { return x; } }  namespace llvm { using ::mason::pick; } ",
 ];
 
-/// A changed value the run cannot see as a wrong image: each program with
+/// A changed value that verify cannot see as a wrong image: each program with
 /// what its sources and its image return and write.
 struct Changed {
     name: &'static str,
@@ -2290,16 +2291,11 @@ struct Changed {
     strings: u64,
 }
 
-fn changed_values(family: &str, cases: &[Changed]) {
-    changed_values_at("c++20", family, cases);
-}
-
-fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
+fn changed_values(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}-{standard}", case.name);
         let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
-        let hint = if family.starts_with(KNOWN_WRONG) { FRONT_END_FIXED } else { "" };
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {hint}: {:?}", run.summary);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
@@ -2307,66 +2303,73 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
     }
 }
 
+/// Verify accepts the image of each program, which would return `after`
+/// (measured with Clang 19 before there was a comparison). The compiler emits
+/// another number for it, so nothing is published. GCC has no
+/// `__builtin_COLUMN`. Of the programs that it compiles one changes, with GCC 13
+/// and 14: `source-location-without-a-macro`, 83 before and 84 after.
+fn moved_positions(standard: &str, family: &str, cases: &[Changed]) {
+    for case in cases {
+        let tag = format!("wp603-{family}-{}-{standard}", case.name);
+        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
+        assert_ne!(case.before, case.after, "{tag}");
+        // Both are of the sources.
+        assert_eq!(values, [(); 2].map(|()| (case.before.0, case.before.1.to_owned())), "{tag}");
+        let reader = if case.main.contains("int f(") { "`_Z1fIiEiT_`" } else { "`main`" };
+        refused(&tag, &run.summary, &run.patch, JUDGED, &[&format!("first at {reader}")]);
+    }
+}
+
 /// The program prints the text of a macro argument. Verify notes the literal.
 #[test]
 fn wp603_a_stringized_name_changes_what_the_program_prints() {
-    changed_values("strings", STRINGS);
+    changed_values("c++20", "strings", STRINGS);
 }
 
-/// A column or line value that reaches run time is neither verified nor
-/// noted, whether it is passed on or tested there. No macro is needed, and a
-/// macro changes nothing. A right position in the front end does not turn these.
+/// A column or line value that reaches run time, whether it is passed on or
+/// tested there. No macro is needed, and a macro changes nothing. Verify
+/// neither rejects nor notes it, also with a right position in the front end.
+/// The comparison of the emitted code refuses the image (WP-713), and all of
+/// the file stays. [`RUN_TIME_POSITION`] has both values.
 #[test]
-fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
-    changed_values("position", RUN_TIME_POSITION);
+fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
+    moved_positions("c++20", "position", RUN_TIME_POSITION);
 }
 
-/// The family of the pins that Kiln WP-5556 and WP-656 turn around.
-const KNOWN_WRONG: &str = "known-wrong";
-const FRONT_END_FIXED: &str = "nothing is published any more. If the pinned front end has \
-     Kiln WP-5556, WP-656 turns this pin: the right end is a rejected reader";
-
-/// KNOWN WRONG RESULT, cause in the front end: for a column read inside a macro
-/// expansion it takes the position of the expansion's start instead of its end,
-/// which is what clang takes. Both readings agree, so verify cannot see
-/// that the value moved, and the image runs the other branch.
+/// For a column read inside a macro expansion the front end takes the position
+/// of the expansion's start instead of its end, which is what clang takes. Both
+/// readings agree, so verify cannot see that the value moved, and the image
+/// would run the other branch: 2 for 1. The comparison of the emitted code
+/// refuses it (WP-713).
 ///
-/// The right end: the value depends on a source position the edit moved, so it
-/// is a changed value. Verify reports it, the reader is rejected, and since no
-/// rung can cure it nothing is published, as in
-/// `wp603_a_position_read_at_compile_time_rejects_the_reader`. Kiln WP-5556
-/// corrects the position. WP-656 then turns this pin and the two below.
+/// Kiln WP-5556 corrects the position. Then verify itself reports the changed
+/// value, as in `wp603_a_position_read_at_compile_time_rejects_the_reader`, and
+/// WP-656 turns the reason here and in the two tests below. The end stays.
 #[test]
-fn wp603_known_wrong_result_position_of_the_expansions_start_instead_of_its_end() {
-    changed_values(KNOWN_WRONG, KNOWN_WRONG_POSITION);
+fn wp603_a_position_of_the_expansions_start_instead_of_its_end_is_refused() {
+    moved_positions("c++20", "expansion", WRONG_POSITION);
 }
 
-/// KNOWN WRONG RESULT, the same cause, in a dependent call. Only the judged
-/// search tries this call, because Kiln cannot tell who owns its name
-/// (`argument_writable`). Without that exception every reader here is rejected
-/// and nothing is published, which is the right end.
+/// The same cause in a dependent call. Only the judged search tries this call,
+/// because Kiln cannot tell who owns its name (`argument_writable`).
 #[test]
-fn wp603_known_wrong_result_position_in_a_dependent_call_of_an_argument() {
+fn wp603_a_position_in_a_dependent_call_of_an_argument_is_refused() {
     for standard in ["c++20", "c++23"] {
-        let family = format!("{KNOWN_WRONG}-dependent");
-        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_CALL);
-        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_LOCATION);
+        moved_positions(standard, "expansion-dependent", WRONG_IN_A_DEPENDENT_CALL);
+        moved_positions(standard, "expansion-dependent", WRONG_LOCATION_IN_A_DEPENDENT_CALL);
     }
     // `std::source_location` starts with C++20.
-    changed_values_at("c++17", &format!("{KNOWN_WRONG}-dependent"), KNOWN_WRONG_DEPENDENT_CALL);
+    moved_positions("c++17", "expansion-dependent", WRONG_IN_A_DEPENDENT_CALL);
 }
 
-/// KNOWN WRONG RESULT, the same cause, in a call which does not depend on the
-/// template's parameter. It needs no exception: the search published these
-/// before it had one.
+/// The same cause in a call which does not depend on the template's parameter.
 #[test]
-fn wp603_known_wrong_result_position_in_a_plain_call_of_an_argument() {
+fn wp603_a_position_in_a_plain_call_of_an_argument_is_refused() {
     for standard in ["c++20", "c++23"] {
-        let family = format!("{KNOWN_WRONG}-plain");
-        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_CALL);
-        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_LOCATION);
+        moved_positions(standard, "expansion-plain", WRONG_IN_A_PLAIN_CALL);
+        moved_positions(standard, "expansion-plain", WRONG_LOCATION_IN_A_PLAIN_CALL);
     }
-    changed_values_at("c++17", &format!("{KNOWN_WRONG}-plain"), KNOWN_WRONG_PLAIN_CALL);
+    moved_positions("c++17", "expansion-plain", WRONG_IN_A_PLAIN_CALL);
 }
 
 /// The same reads without a macro: verify compares the value and rejects it.
@@ -2380,7 +2383,7 @@ fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
 #[test]
 fn wp603_a_default_location_without_a_macro_keeps_its_column() {
     for standard in ["c++20", "c++23"] {
-        changed_values_at(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
+        changed_values(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
     }
 }
 
@@ -2520,7 +2523,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_POSITION: &[Changed] = &[Changed {
+const WRONG_POSITION: &[Changed] = &[Changed {
     name: "call",
     main: "namespace llvm { inline constexpr int pick(int c) { return c; } }
 #define ID(c) c
@@ -2532,7 +2535,7 @@ int main() { if constexpr (ID(llvm::pick(__builtin_COLUMN())) == 61) return 1; e
     strings: 0,
 }];
 
-const KNOWN_WRONG_DEPENDENT_CALL: &[Changed] = &[
+const WRONG_IN_A_DEPENDENT_CALL: &[Changed] = &[
     Changed {
         name: "read-at-compile-time",
         main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
@@ -2603,7 +2606,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_DEPENDENT_LOCATION: &[Changed] = &[
+const WRONG_LOCATION_IN_A_DEPENDENT_CALL: &[Changed] = &[
     Changed {
         name: "location-branch",
         main: "#include <source_location>
@@ -2654,7 +2657,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_PLAIN_CALL: &[Changed] = &[
+const WRONG_IN_A_PLAIN_CALL: &[Changed] = &[
     Changed {
         name: "builtin",
         main: "namespace llvm { constexpr int nd(int c) { return c; } }
@@ -2683,7 +2686,7 @@ int main() { return f(1); }
     },
 ];
 
-const KNOWN_WRONG_PLAIN_LOCATION: &[Changed] = &[Changed {
+const WRONG_LOCATION_IN_A_PLAIN_CALL: &[Changed] = &[Changed {
     name: "location",
     main: "#include <source_location>
 namespace llvm { constexpr int nd(int c) { return c; } }

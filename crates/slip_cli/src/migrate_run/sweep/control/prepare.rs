@@ -11,6 +11,8 @@ pub(super) struct Prepared {
     pub sites: Vec<slip_verify::run::migration::CandidateSite>,
     pub choices: Vec<judge_sites::Site>,
     pub declared: Declared,
+    /// The units that the image moves.
+    pub movers: BTreeSet<Digest>,
     pub frame: Frame,
     pub holds: BTreeMap<Digest, Hold>,
     pub unchanged: bool,
@@ -97,6 +99,7 @@ impl Engine<'_, '_> {
             sites,
             choices,
             declared,
+            movers: self.movers.difference(&applied).copied().collect(),
             frame,
             holds,
             unchanged,

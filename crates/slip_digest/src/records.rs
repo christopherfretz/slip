@@ -117,6 +117,7 @@ fn record_options<'a>(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     }
 }
 
@@ -306,6 +307,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     walk::run_with(input, &options, |w, written, _| {
         w.owned_state.query = true;
@@ -388,6 +390,7 @@ pub fn key_agreement(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
         let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
@@ -951,6 +954,7 @@ mod tests {
         let mut names = crate::names::names(w, written);
         names.sort();
         Output {
+            symbols: Vec::new(),
             digests: Digests {
                 scheme: 0,
                 tu: slip_model::Digest([0; 32]),
@@ -1060,6 +1064,7 @@ mod tests {
                 let mut names = crate::names::names(&w, &written);
                 names.sort();
                 let output = Output {
+                    symbols: Vec::new(),
                     digests: Digests {
                         scheme: 0,
                         tu: slip_model::Digest([0; 32]),
@@ -1243,6 +1248,7 @@ mod tests {
     // the two counterfactual resolutions (aborted entity forced existing vs
     // not existing), without calling `ns_own_view_res`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one program and its two resolutions")]
     fn counterfactual_oracle_catches_missing_cause() {
         use slip_model::keys::Rule;
         let files = [(
@@ -1305,6 +1311,7 @@ mod tests {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
@@ -1488,6 +1495,7 @@ mod tests {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
@@ -1644,6 +1652,7 @@ mod tests {
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {
             let mut memo: Vec<_> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();

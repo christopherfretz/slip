@@ -300,7 +300,11 @@ impl Program<'_> {
         for std in standards {
             for mode in MODES {
                 let what = format!("{name} {std} {mode:?} {options:?}");
-                check(&what, &self.migrate(name, std, &[mode, options].concat()));
+                // A run that compares needs every compiler, or the word that
+                // it goes on without one (WP-713).
+                let without = self.unread_command && !mode.is_empty();
+                let without: &[&str] = if without { &["--allow-not-compiled=cl"] } else { &[] };
+                check(&what, &self.migrate(name, std, &[mode, options, without].concat()));
             }
         }
     }

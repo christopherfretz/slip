@@ -1172,6 +1172,7 @@ mod tests {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));
             let base = here();
@@ -1301,6 +1302,7 @@ mod tests {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     };
                     RESCAN_STACK.with(|c| c.set(rescan));
                     let _guard = Reset;

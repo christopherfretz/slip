@@ -141,6 +141,7 @@ impl Tree {
             declared,
             declared_id,
             image: self.image(),
+            symbols: false,
             limit: 64,
             locate: 16,
         }

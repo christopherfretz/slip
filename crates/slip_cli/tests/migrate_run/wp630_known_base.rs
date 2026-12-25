@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
+use super::emitted_ends::refused as refused_after_a_compile;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::wp636_stays::refused_an_image;
@@ -444,17 +445,21 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
     }
 }
 
-/// Known wrong (WP-698). The class of the object has no dependent base as the template
-/// writes it, and an explicit specialization of the member class adds one that hides
-/// the qualifier. Clang finds the member of `Hides` at instantiation, which leads to
-/// 50, and the published image returns 4. `slip verify` says `verified`: it does not see
-/// that lookup. GCC finds the namespace before the edit too, and its value stays.
+/// The class of the object has no dependent base as the template writes it, and an
+/// explicit specialization of the member class adds one that hides the qualifier. Clang
+/// finds the member of `Hides` at instantiation, which leads to 50, and an image in which
+/// `B` moves returns 4. `slip verify` says `verified`: it does not see that lookup
+/// (WP-698). GCC finds the namespace before the edit too, and its value stays 4.
 ///
-/// Kiln `93c1f65b6` ends the same way; `301d44dbb` publishes nothing.
-/// A record of what each specialization finds is the evidence that is missing (Kiln
-/// WP-5770). Right twin: a specialization whose base hides nothing.
+/// The comparison of the emitted code refuses that image (WP-713), and nothing is
+/// published. A known loss: it names two member functions, and the entity map lists no
+/// members, so it does not tell that only their classes `B` and `OB` have to stay. In the
+/// engine all that the file reads stays. A record of what each specialization finds is
+/// the evidence that is missing (Kiln WP-5770). Right twin: `Plain`, whose base hides
+/// nothing. All of it moves.
 #[test]
-fn wp630_known_wrong_a_specialization_adds_a_base_that_hides_the_qualifier() {
+fn wp630_a_qualifier_that_the_base_of_a_specialization_hides_is_refused() {
+    let gcc = both_gcc();
     for (base, before) in [("Hides", 50), ("Plain", 4)] {
         for standard in ["c++20", "c++23"] {
             let source = format!(
@@ -467,26 +472,35 @@ fn wp630_known_wrong_a_specialization_adds_a_base_that_hides_the_qualifier() {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("specialized-{base}-{standard}-{mode}");
                 let (patch, report, summary, values) =
-                    migrated(&tag, standard, options, &source, "");
+                    migrated_with(&gcc, &tag, standard, options, &source, "");
+                let value = [vec![4; gcc.len()], vec![before]].concat();
+                let calls = &["1B1mEv", "2OB1mEv", "first at `_ZN1AIiE1gEv`"];
+                if base == "Hides" {
+                    refused_after_a_compile(&tag, &summary, &patch, options, calls);
+                    assert_eq!(values, [value.clone(), value], "{tag}");
+                    continue;
+                }
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
                 wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
+                assert_eq!(values, [value.clone(), value], "{tag}");
                 assert!(patch.contains("p.acme::B::m()"), "{tag}: {patch}");
-                assert_eq!(values, [before, 4], "{tag}");
             }
         }
     }
 }
 
-/// Known wrong (WP-698) in all three modes, and at Kiln `93c1f65b6` as well. `k->AL::m()` names
-/// an alias of a class, and an explicit specialization of the member class `K` has a
-/// base with an `AL` of its own. Clang finds that one at instantiation, which leads to
-/// 2. Slip writes the name in full for all specializations, `k->::legacy::AL::m()`,
-/// and the image returns 1. `slip verify` says `verified`. GCC returns 1 before the edit
-/// too. The front end does not record the lookup at instantiation (Kiln WP-5595).
+/// Known wrong in the ordinary mode (WP-698). `k->AL::m()` names an alias of a class, and
+/// an explicit specialization of the member class `K` has a base with an `AL` of its own.
+/// Clang finds that one at instantiation, which leads to 2. Slip writes the name in full
+/// for all specializations, `k->::legacy::AL::m()`, and the image returns 1. `slip verify`
+/// says `verified`. GCC returns 1 before the edit too. The front end does not record the
+/// lookup at instantiation (Kiln WP-5595). The other two modes refuse the image by the
+/// comparison of the emitted code (WP-713).
 ///
-/// Right twin: `Q<char>`, whose `K` is not specialized.
+/// Right twin: `Q<char>`, whose `K` is not specialized. Every mode publishes it.
 #[test]
-fn wp630_known_wrong_a_specialization_rebinds_an_alias_before_a_member() {
+fn wp630_known_wrong_a_specialization_rebinds_an_alias_in_the_ordinary_mode() {
     let dependency = "namespace legacy {\nstruct Base { int m() { return 1; } };\n\
                       using AL = Base;\nstruct OB { int m() { return 2; } };\n\
                       struct Rd { using AL = OB; };\n}\n";
@@ -504,6 +518,12 @@ fn wp630_known_wrong_a_specialization_rebinds_an_alias_before_a_member() {
                 let tag = format!("rebound-{argument}-{standard}-{mode}");
                 let (patch, report, summary, values) =
                     migrated(&tag, standard, options, &source, dependency);
+                if argument == "int" && mode != "ordinary" {
+                    let calls = &["first at `_ZN6legacy2OB1mEv`"];
+                    refused_after_a_compile(&tag, &summary, &patch, options, calls);
+                    assert_eq!(values, [before, before], "{tag}");
+                    continue;
+                }
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
                 wp343_verified(&tag, &report, &patch);
                 assert!(patch.contains("k->::legacy::AL::m()"), "{tag}: {patch}");
@@ -555,7 +575,7 @@ fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
     }
 }
 
-/// Known wrong (WP-698), in every mode and at Kiln `93c1f65b6` and `301d44dbb` as well.
+/// Known wrong in the ordinary mode (WP-698), at Kiln `93c1f65b6` and `301d44dbb` as well.
 /// `l.AL::m()` names an alias of a class, without a namespace in front, and the class of
 /// `l` has a dependent base. The compilers differ on the source itself: Clang finds the
 /// `AL` of `H` at instantiation, which leads to 50, and GCC 13 and 14 stay with the
@@ -565,9 +585,11 @@ fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
 /// No proposal is involved. Kiln has neither a route nor a definition-only record for a
 /// type or a template in this place, and Slip reads what the definition found.
 ///
-/// Right twin: an `H` without an `AL` of its own.
+/// The databases here name Clang, so the comparison of the emitted code refuses the image
+/// in the other two modes (WP-713). Right twin: an `H` without an `AL` of its own. Every
+/// mode publishes it.
 #[test]
-fn wp630_known_wrong_a_dependent_base_hides_an_alias_before_a_member() {
+fn wp630_known_wrong_a_dependent_base_hides_an_alias_in_the_ordinary_mode() {
     let dependency = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
                       struct OB { int m() { return 50; } };\ntypedef B AL;\n}\n";
     let gcc = both_gcc();
@@ -586,10 +608,16 @@ fn wp630_known_wrong_a_dependent_base_hides_an_alias_before_a_member() {
                     let tag = format!("hidden-alias-{mode}-{class}-{before}-{standard}");
                     let (patch, report, summary, values) =
                         migrated_with(&gcc, &tag, standard, options, &source, dependency);
+                    let row = |clang| [vec![4; gcc.len()], vec![clang]].concat();
+                    if before == 50 && mode != "ordinary" {
+                        let calls = &["first at `_ZN6legacy2OB1mEv`"];
+                        refused_after_a_compile(&tag, &summary, &patch, options, calls);
+                        assert_eq!(values, [row(before), row(before)], "{tag}");
+                        continue;
+                    }
                     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
                     wp343_verified(&tag, &report, &patch);
                     assert!(patch.contains("l.::legacy::AL::m()"), "{tag}: {patch}");
-                    let row = |clang| [vec![4; gcc.len()], vec![clang]].concat();
                     assert_eq!(values, [row(before), row(4)], "{tag}");
                 }
             }

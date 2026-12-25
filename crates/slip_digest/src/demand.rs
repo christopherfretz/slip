@@ -1460,6 +1460,7 @@ mod tests {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let o = crate::digest(&input, &options);
                 let names: BTreeMap<Digest, String> = o.names.iter().cloned().collect();

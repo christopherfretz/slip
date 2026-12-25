@@ -8,7 +8,7 @@ mod app;
 // The library modules address their siblings via crate:: paths.
 use app::{
     args, case_scratch, census, commands, declare, enumerate, image, locate, migrate_run,
-    migrate_survey, negatives, ownership_fold, run, skipped_includes, status, survey_key,
+    migrate_survey, negatives, ownership_fold, run, skipped_includes, status, survey_key, symbols,
     transform, units, verify_cmd, verify_diagnostics, verify_job, verify_sites, version_line,
     worker,
 };
@@ -228,6 +228,11 @@ fn check_split(mode: &str) {
         let actions: Vec<_> =
             rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
         assert_eq!(actions, ["step_back", "step_back"]);
+        // The comparison of what is emitted refuses no reader here (WP-713).
+        // This is no proof that it leaves out a reader with a split mover:
+        // on this path verify's own answer already refuses that reader. The
+        // proof is `wp713_a_split_reader_is_not_asked_about`.
+        assert!(rows(&summary, "unconfirmed").is_empty(), "{summary:?}");
         // Without the placement records the report has no row for f. The
         // separate verify below still checks the declaration.
         if mode == "last" {

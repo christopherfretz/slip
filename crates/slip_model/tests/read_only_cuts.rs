@@ -40,6 +40,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         facts: None,
         consulted: None,
         cmdline_skipped: None,

@@ -51,6 +51,7 @@ fn unit_of(
                             reach_net: false,
                             tokens: &[],
                             owned_lists: false,
+                            symbols: None,
                         };
                         let o = slip_digest::digest(&input, &options);
                         let key = o

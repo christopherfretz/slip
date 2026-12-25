@@ -18,6 +18,7 @@ pub mod args;
 pub(crate) mod census;
 pub mod commands;
 pub mod declare;
+pub(crate) mod emitted;
 pub(crate) mod enumerate;
 pub mod image;
 pub mod locate;
@@ -27,6 +28,7 @@ pub mod negatives;
 pub mod ownership_fold;
 pub mod skipped_includes;
 pub(crate) mod survey_key;
+pub(crate) mod symbols;
 pub mod transform;
 pub mod units;
 pub mod verify_cmd;
@@ -51,6 +53,7 @@ pub mod status {
     pub const USAGE: u8 = 2;
     pub const INPUT: u8 = 3;
     pub const INCOMPLETE: u8 = 4;
+    pub const UNCONFIRMED: u8 = 5;
     pub const INTERNAL: u8 = 70;
 }
 

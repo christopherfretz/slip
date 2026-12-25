@@ -161,6 +161,7 @@ pub fn take(
         // the same only with them.
         tokens,
         owned_lists: false,
+        symbols: None,
     };
     let run = trace(input, &options, keys);
     let wanted = |k: &Digest| keys.binary_search(k).is_ok();

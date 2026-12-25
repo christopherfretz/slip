@@ -1,5 +1,6 @@
 //! WP-630 (`docs/wp/WP-630.md`): which qualifiers after `.` or `->` get a proposal from what
 //! the template's definition finds, what the proposal is good for, and where it is wrong.
+use super::emitted_ends::refused as refused_after_a_compile;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::refused_an_image;
@@ -19,26 +20,30 @@ fn clang22() -> Option<oracle::Subject> {
     found
 }
 
-/// The published image of a program whose object is reached through a data member of a
-/// member or a local class of the template (`h.p->`), once for each of the two programs.
+/// A program whose object is reached through a data member of a member or a local class
+/// of the template (`h.p->`), once for each of the two programs.
 ///
 /// | the dependent base has a member | before: Clang 19 and 22, GCC 13 and 14 | after |
 /// |---|---|---|
 /// | `legacy`, the old name | 50, 50, 4, 4 | 4, 4, 4, 4 |
 /// | `acme`, the new name | 1, 1, 1, 1 | 2, 2, 1, 1 |
+///
+/// Verify accepts each image. The comparison of the emitted code refuses the wrong one
+/// (WP-713), and nothing is published. Where nothing hides the name, or the object is
+/// `this`, the image is right with each compiler and is published.
 fn through(tag: &str, standard: &str, options: &[&str], member: &str, form: [&str; 3], base: &str) {
     let [class, local, object] = form;
-    let (declared, bases, name, before, after) = if member == "legacy" {
+    let (declared, bases, name, before) = if member == "legacy" {
         let declared = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
                         struct OB { int m() { return 50; } };\n}\n\
                         struct Hides : legacy::OB {\n\
                         struct legacy { typedef ::legacy::OB B; };\n};\n";
-        (declared, "::legacy::B", "B", [50, 4], [4, 4])
+        (declared, "::legacy::B", "B", [50, 4])
     } else {
         let declared = "namespace legacy {\nstruct B { int m() { return 1; } };\n\
                         struct OB { int m() { return 2; } };\ntypedef B Base;\n}\n\
                         struct Hides { struct acme { typedef ::legacy::OB Base; }; };\n";
-        (declared, "legacy::B, legacy::OB", "Base", [1, 1], [2, 1])
+        (declared, "legacy::B, legacy::OB", "Base", [1, 1])
     };
     let source = format!(
         "{declared}struct Plain {{}};\n\
@@ -51,9 +56,6 @@ fn through(tag: &str, standard: &str, options: &[&str], member: &str, form: [&st
     compilers.extend(clang22());
     let (patch, report, summary, values) =
         migrated_with(&compilers, tag, standard, options, &source, "");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
-    wp343_verified(tag, &report, &patch);
-    assert!(patch.contains(&format!("{object}acme::{name}::m()")), "{tag}: {patch}");
     // GCC first. The others are Clang, and Clang 19 is the last.
     let row = |[clang, value]: [i32; 2]| {
         (0..=compilers.len()).map(|i| if i < gcc { value } else { clang }).collect::<Vec<_>>()
@@ -61,25 +63,32 @@ fn through(tag: &str, standard: &str, options: &[&str], member: &str, form: [&st
     // Where nothing hides the name, or the object is `this`, each compiler reads what
     // GCC reads.
     let same = base == "Plain" || matches!(object, "this->" | "c.");
-    let [before, after] = [before, after].map(|value| if same { [value[1]; 2] } else { value });
-    assert_eq!(values, [row(before), row(after)], "{tag}");
+    if !same {
+        let calls = &["1B1mEv", "2OB1mEv", "first at `_ZN1CI5HidesE1gEv`"];
+        refused_after_a_compile(tag, &summary, &patch, options, calls);
+        assert_eq!(values, [(); 2].map(|()| row(before)), "{tag}");
+        return;
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    wp343_verified(tag, &report, &patch);
+    assert!(patch.contains(&format!("{object}acme::{name}::m()")), "{tag}: {patch}");
+    // Both programs have the value of GCC with each compiler, before and after.
+    assert_eq!(values, [row([before[1]; 2]), row([before[1]; 2])], "{tag}");
 }
 
 const POINTER: [&str; 3] = ["struct H { C *p; };", "H h{this};", "h.p->"];
 
-/// KNOWN WRONG under a Clang judge, in both modes that use the proposal. The dependent
-/// base has a member with the name of a namespace. Behind `h.p->` Clang looks the
-/// qualifier up in that base again at instantiation, so the published image has another
-/// value ([`through`] has the table), and `slip verify` says `verified`. GCC 13 and 14
-/// keep the namespace, before and after, so for them the image means the same.
+/// Both modes that use the proposal refuse it. The dependent base has a member with the
+/// name of a namespace. Behind `h.p->` Clang looks the qualifier up in that base again at
+/// instantiation, so the image has another value ([`through`] has the table), and
+/// `slip verify` says `verified`. GCC 13 and 14 keep the namespace, before and after, so
+/// for them the image means the same. The databases here name Clang.
 ///
 /// The front end binds the name as GCC does, and it calls the object the current
 /// instantiation, as it does with `this`. The proposal is right where its binding is
-/// that of the compiler which judges. Kiln `93c1f65b6` ends the same way in both
-/// modes. This test turns at the pin move that brings Clang's binding of these objects;
-/// no rule here reads how the object is spelled.
+/// that of the compiler of the database. No rule here reads how the object is spelled.
 #[test]
-fn wp630_known_wrong_clang_looks_again_behind_a_data_member_of_a_member_class() {
+fn wp630_a_name_that_clang_looks_up_again_behind_a_data_member_is_refused() {
     for member in ["legacy", "acme"] {
         for standard in ["c++20", "c++23"] {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
@@ -90,11 +99,12 @@ fn wp630_known_wrong_clang_looks_again_behind_a_data_member_of_a_member_class() 
     }
 }
 
-/// The same limit for each spelling of the object that Clang treats in this way: a data
-/// member of a member or a local class of the template. Right twins: `this`, a
-/// reference to the object, and a dependent base that hides nothing.
+/// The same for each spelling of the object that Clang treats in this way: a data member
+/// of a member or a local class of the template. Three twins are right and are published:
+/// `this`, a reference to the object (`to-this`), and a dependent base that hides nothing
+/// (`harmless`).
 #[test]
-fn wp630_known_wrong_each_object_that_is_a_data_member_of_a_member_class() {
+fn wp630_each_object_that_is_a_data_member_of_a_member_class_is_refused() {
     let [class, local, _] = POINTER;
     let forms = [
         ("parentheses", [class, local, "(h.p)->"], "Hides"),
