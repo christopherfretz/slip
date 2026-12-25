@@ -68,8 +68,7 @@ fn class(members: &str) -> String {
 
 /// The two forms of a large code base, with one instantiation, with two and
 /// with none, and an operand that takes another plain function. 7 before and
-/// after. The ordinary mode has no closed world to rest a definition on: its
-/// end is pinned here, an empty patch at `base_verified`.
+/// after.
 #[test]
 fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     let plain = "constexpr char make(int, int) { return 1; }\n";
@@ -91,10 +90,9 @@ fn wp782_an_assertion_that_gains_operators_stays_right_when_its_instantiations_k
     ] {
         let program = arrives(&own, "", template, body);
         for standard in ENDS {
-            for mode in [ENGINE, LADDERS] {
+            for mode in MODES {
                 program.ran_in(name, standard, mode).publishes(7);
             }
-            refuses(&program, name, standard, &[], 7);
         }
     }
 }
@@ -106,8 +104,9 @@ fn wp782_an_assertion_that_gains_operators_changes_nothing_in_the_open_world() {
     for (name, body) in [("open-used", "return acme::len(\"abcdef\") + K().k;"), ("open", UNUSED)] {
         let program = arrives(&own, "", SMALL_SIZE, body);
         for standard in ENDS {
-            for mode in [ENGINE, LADDERS] {
-                refuses(&program, name, standard, &[mode, &["--open-world"]].concat(), 7);
+            for mode in MODES {
+                let mode = [mode, &["--open-world"]].concat();
+                refuses(&program, name, standard, &mode, 7, &AS_BEFORE);
             }
         }
     }
@@ -130,24 +129,61 @@ template <class T> struct S {
     }
 }
 
-fn refuses(program: &Program, name: &str, standard: &str, options: &[&str], value: i32) {
-    let stop = if options.starts_with(ENGINE) { "rejected" } else { "base_verified" };
-    refuses_at(program, name, standard, options, value, stop);
-}
+/// Why an image is refused: the unit that the engine names for a finding, if it
+/// can name one, and the findings of the reader, the same in every mode.
+struct Refusal(Option<&'static str>, &'static [&'static str]);
 
-fn refuses_at(
+/// The class and its assertion are compared as if there were no WP-782.
+const AS_BEFORE: Refusal = Refusal(None, &["added", "changed", "removed"]);
+
+/// Every program returns `value`, no unit moves, and `why` is what the first
+/// image was refused for.
+fn refuses(
     program: &Program,
     name: &str,
     standard: &str,
     options: &[&str],
     value: i32,
-    stop: &str,
+    why: &Refusal,
 ) {
     let ran = program.ran_in(name, standard, options);
     let at = format!("{name} {standard} {options:?}");
-    assert!(ran.patch.is_empty(), "{at}: {}", ran.patch);
-    assert_eq!(ran.stop(), stop, "{at}");
+    ran.has_no_patch("base_verified");
     assert_eq!(ran.before, vec![value; ran.before.len()], "{at}");
+    let census = ran.summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(0), "{at}");
+    if options.starts_with(ENGINE) {
+        let units = rows(ran.control(), "stays").iter().flat_map(|stay| rows(stay, "units"));
+        let found = units.filter(|u| get_str(u, "reason") == Some("finding"));
+        let found: Vec<_> = found.map(|u| get_str(u, "name").unwrap()).collect();
+        assert_eq!(found, Vec::from_iter(why.0), "{at}");
+    }
+    assert_eq!(findings(&ran, options), BTreeSet::from_iter(why.1.iter().copied()), "{at}");
+}
+
+/// The findings of `m.cpp` in the first rejected image, by the names of the
+/// ordinary mode's counts.
+fn findings<'a>(ran: &'a Ran, options: &[&str]) -> BTreeSet<&'a str> {
+    if !options.starts_with(ENGINE) && !options.starts_with(LADDERS) {
+        let publication = rows(&ran.summary, "rounds")[0].get("publication").unwrap();
+        let [reader] = rows(publication, "rejected") else { panic!("{publication:?}") };
+        let Some(Value::Object(counts)) = reader.get("findings") else { panic!("{reader:?}") };
+        return counts.iter().map(|(kind, _)| kind.as_str()).collect();
+    }
+    let refuted = &rows(report(&ran.summary), "blame")[0];
+    let kinds =
+        rows(refuted, "refutations").iter().filter_map(|r| get_str(r.get("evidence")?, "kind"));
+    kinds
+        .map(|kind| match kind {
+            "Added" => "added",
+            "Removed" => "removed",
+            "Changed" => "changed",
+            "DerivedChanged" => "derived_changed",
+            "DerivedOnlyPost" => "derived_only_post",
+            "SideEffectUnplaced" => "side_effect_unplaced",
+            other => panic!("{other}"),
+        })
+        .collect()
 }
 
 /// The operator of `acme` for a `W`. The one that arrives is better.
@@ -165,6 +201,10 @@ inline int get() { return count; }
 
 /// Programs whose assertion holds before and after, and selects something else
 /// that has an effect.
+const SELECTED: Refusal = Refusal(
+    Some("legacy::Reg"),
+    &["added", "changed", "derived_changed", "derived_only_post", "removed"],
+);
 fn wrong() -> Vec<(&'static str, Program)> {
     let less = |result: &str| {
         format!(
@@ -201,7 +241,7 @@ fn wp782_an_assertion_that_selects_a_gained_function_is_refused() {
             let moved = program.moved(name, standard);
             assert_eq!(moved, vec![11; moved.len()], "{name} {standard}");
             for mode in MODES {
-                refuses(&program, name, standard, mode, 5);
+                refuses(&program, name, standard, mode, 5, &SELECTED);
             }
         }
     }
@@ -263,13 +303,13 @@ fn wp782_an_operand_that_selects_a_gained_function_with_an_effect_is_refused() {
         for standard in ENDS {
             let moved = program.moved(name, standard);
             assert_eq!(moved, vec![11; moved.len()], "{name} {standard}");
+            // The pair is accepted. What the call instantiates is not.
+            let why = match name {
+                "operand-too-early" => Refusal(Some("legacy::Done"), &["derived_changed"]),
+                _ => Refusal(Some("legacy::Reg"), &["derived_only_post"]),
+            };
             for mode in MODES {
-                // The pair is accepted. What the call instantiates is not.
-                if mode == LADDERS {
-                    refuses_at(&program, name, standard, mode, 5, "reader_not_accepted");
-                } else {
-                    refuses(&program, name, standard, mode, 5);
-                }
+                refuses(&program, name, standard, mode, 5, &why);
             }
         }
     }
@@ -283,7 +323,7 @@ fn wp782_an_unused_assertion_changes_in_the_closed_world() {
         let program = program.with("m.cpp", main("return get();").1);
         for standard in ENDS {
             let name = format!("{name}-unused");
-            for mode in [ENGINE, LADDERS] {
+            for mode in MODES {
                 program.ran_in(&name, standard, mode).publishes(5);
             }
         }
@@ -311,11 +351,15 @@ template <class T> constexpr int seen(...) { return 5; }
     let body = "constexpr int zero = acme::S<other::W>::v;
 return zero + other::seen<other::Tag>(0) + none();";
     let program = arrives(own, other, template, body);
+    let why = Refusal(
+        Some("legacy::run()"),
+        &["changed", "derived_changed", "derived_only_post", "side_effect_unplaced"],
+    );
     for standard in ENDS {
         let moved = program.moved("defines-a-friend", standard);
         assert_eq!(moved, [11, 5][..moved.len()], "{standard}");
         for mode in MODES {
-            refuses(&program, "defines-a-friend", standard, mode, 5);
+            refuses(&program, "defines-a-friend", standard, mode, 5, &why);
         }
     }
 }
@@ -341,7 +385,7 @@ template <class T> struct S { friend struct Flag<(sizeof(T{} < 1) > 0)>; static 
         let program = arrives(&own, "", template, "return acme::S<int>::v + K().k;");
         for standard in ENDS {
             for mode in MODES {
-                refuses(&program, name, standard, mode, 7);
+                refuses(&program, name, standard, mode, 7, &AS_BEFORE);
             }
         }
     }
