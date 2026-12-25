@@ -65,18 +65,21 @@ impl Rest {
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines.iter().zip(&b.lines).all(|(x, y)| self.line(&a.symbol, x, y))
+                    && a.lines
+                        .iter()
+                        .zip(&b.lines)
+                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
             })
     }
 
-    fn line(&mut self, symbol: &Option<String>, a: &str, b: &str) -> bool {
+    fn line(&mut self, symbol: Option<&str>, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
         let Some(texts) = asm::string_differences(a, b) else { return false };
         self.0.extend(texts.iter().map(|t| {
             let (before, after) = (t.before.to_owned(), t.after.to_owned());
-            (symbol.clone(), Text { before, after, of_function: t.of_function })
+            (symbol.map(str::to_owned), Text { before, after, of_function: t.of_function })
         }));
         true
     }

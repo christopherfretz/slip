@@ -144,7 +144,7 @@ fn printing(function_name: &str, size: &str, text: &str, more: &str) -> String {
 const OLD: &str = "legacy::f() == 4";
 
 /// The changed texts by the symbol of what uses them.
-fn texts<'a>(found: &'a Comparison) -> Vec<(Option<&'a str>, &'a str, &'a str, u64)> {
+fn texts(found: &Comparison) -> Vec<(Option<&str>, &str, &str, u64)> {
     let all = found.texts.iter().flat_map(|(at, texts)| texts.iter().map(move |t| (at, t)));
     all.map(|(at, (t, n))| (at.as_deref(), &*t.before, &*t.after, *n)).collect()
 }

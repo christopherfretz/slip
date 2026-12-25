@@ -13,6 +13,12 @@ use super::compare::{Text, Uses};
 /// The digests of a text before and now.
 type Pair = (Digest, Digest);
 
+/// The texts that verify accepted, before and now.
+type Proven<'a> = BTreeSet<(&'a str, &'a str)>;
+
+/// Why a text is not proven, and the symbol of what has it.
+type Unproven = (String, Option<String>);
+
 /// What verify's record of one command says of its changed texts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Recorded {
@@ -51,10 +57,7 @@ impl Recorded {
     /// The texts of `uses`, those of a command that is compiled as it is
     /// written, if verify accepted each of them in the entity that has it.
     /// Else why not, and the symbol of that entity.
-    pub fn proven<'a>(
-        &self,
-        uses: &'a Uses,
-    ) -> Result<BTreeSet<(&'a str, &'a str)>, (String, Option<String>)> {
+    pub fn proven<'a>(&self, uses: &'a Uses) -> Result<Proven<'a>, Unproven> {
         let mut out = BTreeSet::new();
         for (symbol, texts) in uses {
             let mut of_source = texts.iter().filter(|(text, _)| !text.of_function).peekable();
