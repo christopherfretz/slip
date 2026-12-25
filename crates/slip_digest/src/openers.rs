@@ -219,22 +219,11 @@ pub(crate) fn asked(
     let edited =
         |d: &PpDef| d.file.is_some() && !d.cmdline && touched(d.directive.0, d.directive.1);
     let edited: Vec<bool> = stream.defs.iter().map(edited).collect();
-    let mut edited_of: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (def, _) in edited.iter().enumerate().filter(|&(_, &edited)| edited) {
-        edited_of.entry(stream.defs[def].name).or_default().push(def as u32);
-    }
-    // `pop_macro` gives a definition back without a place: then any edited one
-    // of the name may be the one.
+    // What `pop_macro` gives back is the definition that was pushed, with its
+    // place.
     let edited_reads = |reads: &mut dyn Iterator<Item = u32>| -> Vec<u32> {
-        let mut out = Vec::new();
-        for id in reads {
-            let Some(def) = stream.defs.get(id as usize) else { continue };
-            if edited[id as usize] {
-                out.push(id);
-            } else if def.file.is_none() && !def.cmdline {
-                out.extend(edited_of.get(&def.name).into_iter().flatten());
-            }
-        }
+        let mut out: Vec<u32> =
+            reads.filter(|&id| edited.get(id as usize) == Some(&true)).collect();
         out.sort_unstable();
         out.dedup();
         out

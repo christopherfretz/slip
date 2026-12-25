@@ -671,9 +671,8 @@ is a **dependency entity** if
     edited. Where the edit leaves the directives of its files as they were, any
     other directive turns only after one of these did, so the reader is
     already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
-    `__INCLUDE_LEVEL__` where a file of the reader was edited, and a
-    definition that `pop_macro` gives back when an edit wrote one of that
-    name.
+    `__INCLUDE_LEVEL__` where a file of the reader was edited. `pop_macro`
+    gives back the definition that was pushed, so an edit of that one counts.
   - *What an edit takes away.* A `#define` that an edit removes, comments out
     or undefines leaves nothing to read in the after image. So the directives
     of each edited file are listed for its text before and after, by the front
@@ -712,6 +711,11 @@ is a **dependency entity** if
   - *Not comparable is refused.* So is every directive asked about where that
     parse fails, reads other inputs than the map shard, or has no such
     directive.
+  - *A reader that is not compared.* Where no rule matched and verify then ends
+    `unverifiable`, its verdict does not show the cause, so its shard keeps it
+    in section 44. A reader without an `ok` map shard has no before image: no
+    directive of it counts as turned, and its causes are the pending ones above
+    (`a_reader_that_is_not_compared_keeps_the_cause_in_section_44`).
   - The refutation names the edit of the macro, so the ladders can withdraw
     that one edit and publish the rest.
   - The cause holds for such a reader whether or not a rule matched one of its
@@ -2165,9 +2169,9 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
    `--judged-control` nothing is held back file by file. The search can try
    another spelling at a site, which can remove a friend that only the
-   image after the move has. If a reader is still refused at the end, the
-   run publishes nothing (`wp631_the_engine_and_a_reader_with_a_friend`).
-   A rename
+   image after the move has. If a reader is still refused, what moves in
+   its own file stays (WP-636), and the other edits can still be published
+   (`wp631_the_engine_and_a_reader_with_a_friend`). A rename
    moves nothing, but a new name can make another function a candidate of a
    call, and looking at that candidate can instantiate the class earlier
    (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
@@ -6893,7 +6897,10 @@ shard passes the checks of "This run's shard". Section 44 is critical
 (`spec/model.md` §5): a reader that predates it refuses the shard
 ("unknown critical section"), so no older reader takes it as a shard
 without the finding; a shard without the finding is byte for byte what
-it was before the section existed. A consumer that turns the
+it was before the section existed. The section also holds the causes that
+were applied to `<order>` for a directive that the change turned (§2.1
+rule (2), WP-710), where no rule matched and the verdict is
+`unverifiable`. A consumer that turns the
 observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.

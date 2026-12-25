@@ -315,6 +315,12 @@ namespace legacy { template<class T> int f(T*, Arg*); }\n";
 /// tried alone. Each name has two proposals with the text `acme::`, for two
 /// entities. Equal texts are one candidate (WP-610), so no judgment is of a
 /// text that was judged before.
+///
+/// No step is left for a.cpp and b.cpp then, so all that they read stays, and
+/// a second search starts with a new plan. In the first program nothing is
+/// left to move, and both the summary and the console say so and why. In the
+/// second one n.cpp has a unit of its own, which moves
+/// and needs a step in each of the two searches.
 fn check_audit() {
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
@@ -329,7 +335,12 @@ using namespace other;
     let reader = format!("{ambiguous}{define}");
     let main = format!("{ambiguous}int main() {{ return legacy::f(); }}\n");
     let third = define.replace("TYPE int", "TYPE C");
-    let files = [
+    let apart = "namespace legacy { int g() { return 2; } }
+namespace other { namespace acme { int k(); } }
+using namespace other;
+int h() { return legacy::g(); }
+";
+    let files = vec![
         ("m.cpp", &*main),
         ("a.cpp", &*reader),
         ("b.cpp", &*reader),
@@ -337,20 +348,89 @@ using namespace other;
         ("s.h", types),
         ("u.h", shared),
     ];
-    let options = ["--judged-control", "--judge-rounds", "40"];
-    let (root, stderr) = run_files("audit", &[("WP584_AUDIT", "1")], &files, "", "c++20", &options);
-    let summary = summary(&root);
-    let control = judged(&summary);
-    assert_eq!(field(control, "stop"), "rejected");
-    let mut states: Vec<_> = rows(control, "units").iter().map(|u| field(u, "state")).collect();
-    states.sort_unstable();
-    assert_eq!(states, ["accepted", "refuted"], "{control:?}");
-    let audits: Vec<_> = stderr.lines().filter(|l| l.starts_with("audited")).collect();
-    let after = |steps, judged| format!("audited {steps} step(s) after {judged} judgment(s)");
-    assert_eq!(audits, [after(0, 1), after(1, 3), after(1, 3)], "{stderr}");
-    let sites = [("m.cpp", "return ", "f()"), ("u.h", "TYPE ", "S::*")];
-    let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
-    assert_eq!(built::judged_texts(&root, control, sites), texts, "{control:?}");
+    // The report has the steps of the last search only. With three judgments
+    // the first search is the last.
+    let run = |files: &[(&str, &str)], judgments, standard| {
+        let options = ["--judged-control", "--judge-rounds", judgments];
+        let audit = [("WP584_AUDIT", "1")];
+        let (root, stderr) = run_files("audit", &audit, files, "", standard, &options);
+        let summary = summary(&root);
+        let mut states: Vec<_> =
+            rows(judged(&summary), "units").iter().map(|u| field(u, "state").to_owned()).collect();
+        states.sort_unstable();
+        let audits: Vec<_> =
+            stderr.lines().filter_map(|l| l.strip_prefix("audited ")).map(str::to_owned).collect();
+        (root, summary, states, audits)
+    };
+    let after = |all: &[(u64, u64)]| -> Vec<_> {
+        let line = |(steps, judged)| format!("{steps} step(s) after {judged} judgment(s)");
+        all.iter().copied().map(line).collect()
+    };
+    let mut with_apart = files.clone();
+    with_apart.push(("n.cpp", apart));
+    for standard in ["c++17", "c++20", "c++23"] {
+        let (root, summary, states, audits) = run(&files, "3", standard);
+        assert_eq!(field(&summary, "stop_reason"), "budget_exhausted");
+        assert_eq!(states, ["accepted", "refuted"], "{summary:?}");
+        assert_eq!(audits, after(&[(0, 1), (1, 3)]));
+        let sites = [("m.cpp", "return ", "f()"), ("u.h", "TYPE ", "S::*")];
+        let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
+        assert_eq!(built::judged_texts(&root, judged(&summary), sites), texts, "{summary:?}");
+
+        // `n.cpp` has no part in the rejection, and its step is made again.
+        let first = [(0, 1), (1, 3), (1, 3), (0, 4), (0, 4)];
+        let more = [(0, 1), (2, 3), (2, 3), (0, 4), (1, 5), (1, 5)];
+        let ends = [
+            (&files, "base_verified", &[][..], &first[..]),
+            (&with_apart, "refusal_free", &["accepted"], &more),
+        ];
+        for (files, end, steps, searches) in ends {
+            let (root, summary, states, audits) = run(files, "40", standard);
+            assert_eq!(field(&summary, "stop_reason"), end, "{summary:?}");
+            assert_eq!(states, steps, "{summary:?}");
+            assert_eq!(audits, after(searches));
+            let [stay] = rows(judged(&summary), "stays") else { panic!("{summary:?}") };
+            // The first search's: those of the second one are in the control.
+            assert_eq!(stay.get("judgments").unwrap().as_u64(), Some(3));
+            let units = rows(stay, "units").iter();
+            let mut held: Vec<_> = units.map(|u| [field(u, "name"), field(u, "reason")]).collect();
+            held.sort_unstable();
+            assert_eq!(held, [["legacy::S", "inputs"], ["legacy::f()", "inputs"]]);
+            let why = rows(stay.get("unpublished").unwrap(), "readers").iter();
+            let mut why: Vec<_> =
+                why.map(|r| field(r, "main").rsplit_once('/').unwrap().1).collect();
+            why.sort_unstable();
+            assert_eq!(why, ["a.cpp", "b.cpp"]);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert_eq!(patch.is_empty(), end == "base_verified", "{patch}");
+            let movers = rows(summary.get("sides").unwrap(), "movers");
+            assert_eq!(movers.len(), steps.len(), "{summary:?}");
+            if patch.is_empty() {
+                check_console(&root);
+            } else {
+                let units = ["m.cpp", "a.cpp", "b.cpp", "c.cpp", "n.cpp"];
+                built::same_value(&root, field(&summary, "overlay"), &units, "h()", 12);
+            }
+        }
+    }
+}
+
+/// Nothing moved, and the console names the readers that hold everything back.
+fn check_console(root: &Path) {
+    let text = fs::read_to_string(root.join("console")).unwrap();
+    let (first, more) = text.split_once('\n').unwrap();
+    assert!(first.starts_with("migrate run: 1 round(s) (base_verified), "), "{first}");
+    assert!(first.contains(", 0 changed file(s), "), "{first}");
+    assert!(first.contains(", 0 movers, 2 stayers, "), "{first}");
+    let [a, b] = ["a.cpp", "b.cpp"].map(|file| root.join("src").join(file).display().to_string());
+    let why = "diagnostic: reference to 'acme' is ambiguous";
+    let expected = [
+        "judged control: nothing to publish, 1 judgment(s)".to_owned(),
+        format!("first rejected {a}: {why}"),
+        format!("stays all that {a} reads: 2 mover(s) held back, {why}"),
+        format!("stays all that {b} reads: 2 mover(s) held back, {why}"),
+    ];
+    assert_eq!(more.lines().collect::<Vec<_>>(), expected);
 }
 
 fn judged(summary: &Value) -> &Value {
@@ -477,6 +557,7 @@ fn run_files(
         .arg(root.join("declared"))
         .output()
         .unwrap();
+    fs::write(root.join("console"), &output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
     if case == "rebuild" {

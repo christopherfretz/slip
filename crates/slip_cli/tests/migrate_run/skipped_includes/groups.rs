@@ -111,7 +111,7 @@ fn a_group_that_an_owned_macro_skips_stops_a_judged_reader_open_world() {
             assert_eq!(get_u64(row.get("place").unwrap(), "line"), Some(line), "{what}");
             assert!(format!("{row:?}").contains(CAUSE), "{what}: {row:?}");
             if judged(what) {
-                did.is_withheld(what, None);
+                did.is_withheld(what, "base_verified", None);
             } else {
                 // The ordinary mode carries a group the change leaves alone.
                 did.has_value(what, (5, 5));

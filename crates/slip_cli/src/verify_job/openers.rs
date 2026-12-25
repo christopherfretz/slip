@@ -23,7 +23,8 @@ pub(crate) struct Before<'a> {
     image: &'a Image,
     observer: &'a Observer,
     round: u64,
-    /// The inputs of the map shard; `None` without a usable one.
+    /// The inputs of the map shard, none where it does not record them: then
+    /// no opener is the same. `None` without an `ok` map shard.
     inputs: Option<&'a [FileRef]>,
     /// The files that an earlier pass changed.
     buffers: Option<&'a BTreeMap<Vec<u8>, Arc<[u8]>>>,
@@ -48,6 +49,12 @@ impl<'a> Before<'a> {
     ) -> Self {
         let (known, said, runs) = (Mutex::default(), Mutex::default(), AtomicU64::new(0));
         Before { image, observer, round, inputs, buffers, ownership, known, said, runs }
+    }
+
+    /// The before image to compare openers with; `None` without an `ok` map
+    /// shard, where verify compares nothing.
+    pub(crate) fn usable(&self) -> Option<&dyn BeforeImage> {
+        self.inputs.is_some().then_some(self as &dyn BeforeImage)
     }
 
     /// The front-end runs made for the answers.
@@ -151,9 +158,9 @@ impl BeforeImage for Before<'_> {
         known.entry(file.to_vec()).or_insert_with(edits).clone()
     }
 
-    /// `false` where the two cannot be compared: there is no map shard, the
-    /// before image no longer parses or reads other inputs than the shard, or
-    /// an edit wrote the opener.
+    /// `false` where the two cannot be compared: the before image no longer
+    /// parses or reads other inputs than the shard, or an edit wrote the
+    /// opener.
     fn same(&self, asked: &[Opener]) -> Vec<bool> {
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((before, same)) = &*said

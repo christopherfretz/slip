@@ -211,7 +211,7 @@ mod tests {
             |written: &str| (written == "missing.h").then(|| b"/t/api/missing.h".to_vec());
         let policy = crate::SkippedIncludePolicy {
             closed_world: false,
-            before: &crate::Untouched,
+            before: Some(&crate::Untouched),
             owned_named: &owned_named,
         };
         fixture_with(&files, &["SWITCH"], |input, ro| {
@@ -286,7 +286,7 @@ mod tests {
         for closed_world in [false, true] {
             let policy = crate::SkippedIncludePolicy {
                 closed_world,
-                before: &crate::Untouched,
+                before: Some(&crate::Untouched),
                 owned_named: &owned_named,
             };
             fixture_with(&files, &[], |input, ro| {

@@ -86,7 +86,8 @@ pub struct OwnershipList {
 /// `spec/verify.md` §2.1 rule (2) and §9.3; work package WP-180 fix round 4,
 /// MF-D1): the skipped-group causes of `<order>` the post-image walk dropped
 /// because no rule matched a key of the translation unit (`spec/digest.md`
-/// §3.4), with the opener of the first skipped group. Outside the digests,
+/// §3.4), or applied for a turned directive alone (WP-710) in an
+/// `unverifiable` reader, with the opener of the first skipped group. Outside the digests,
 /// which stay those of the empty table; the run reads it and is not verified
 /// while an observer carries one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

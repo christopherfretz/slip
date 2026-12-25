@@ -38,6 +38,19 @@ const ROWS: &[Row] = &[
         "#if OWN_K || 1",
     ),
     ("body-call", "#define OWN_K{- -}{+()+} 1\n", "#if OWN_K", "#if OWN_K || 1"),
+    (
+        "body-popped",
+        "#define OWN_K {-0-}{+1+}\n#pragma push_macro(\"OWN_K\")\n#undef OWN_K\n\
+         #define OWN_K 2\n#pragma pop_macro(\"OWN_K\")\n",
+        "#if OWN_K",
+        "#if OWN_K || 1",
+    ),
+    (
+        "body-names-file",
+        "#define OWN_H \"own/CASE/{-on-}{+off+}.h\"\n",
+        "#include OWN_H\n#ifdef OWN_K",
+        "#ifdef OWN_H",
+    ),
     ("line", "{-#define OWN_K\n-}", IFDEF, STAYS),
     ("comment", "{+/*+}\n#define OWN_K\n{+*/+}\n", IFDEF, STAYS),
     ("line-comment", "{+//+}#define OWN_K\n", IFDEF, STAYS),
@@ -119,7 +132,7 @@ fn refused(rows: &[Row], std: &str, overlay: bool, world: &[&str]) -> BTreeSet<S
             let pushed = if name.starts_with('p') { PUSHED } else { "" };
             let text = format!(
                 "#pragma once\n{pushed}{}namespace {{-old-}}{{+fresh+}} {{ struct T; }}\n",
-                hook.replace("GROUP", &format!("../{group}"))
+                hook.replace("GROUP", &format!("../{group}")).replace("CASE", &case)
             );
             let (pre, post, spans) = marked(&text);
             f.write(&format!("s/own/{case}/hook.h"), &pre);

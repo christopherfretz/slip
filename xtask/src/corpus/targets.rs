@@ -1371,6 +1371,9 @@ fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String
                 point.get("alias_count").and_then(Value::as_u64).map(|n| n.to_string()),
             );
         }
+        if let Some(searches) = point.get("judged_control").and_then(Value::as_array) {
+            put("stay_after_reject", Some(migrate::stay_after_reject(searches)));
+        }
     }
 }
 
@@ -3333,5 +3336,40 @@ state = \"planned\"
             found.iter().any(|p| p.contains("`root.b.c`") && p.contains("and `readonly` lists")),
             "{found:?}"
         );
+    }
+
+    /// The units that stay and the readers that they stay for. A reader that
+    /// two searches reject counts once, as does a unit that is named twice.
+    #[test]
+    fn wp636_the_line_counts_what_stays_after_a_rejection() {
+        let point = |searches: &str| {
+            let of = format!(r#"{{"site_ladders":true,"judge_rounds":4{searches}}}"#);
+            line(&json::parse(of.as_bytes()).unwrap(), None)
+        };
+        let of = |searches: &str| {
+            let line = point(&format!(r#","judged_control":[{searches}]"#));
+            let field = line.split(' ').find(|f| f.starts_with("stay_after_reject="));
+            field.unwrap_or_else(|| panic!("{line}")).to_owned()
+        };
+        let stay = |units: &str, readers: &str| {
+            let each = |names: &str, key| {
+                let named = names.split(' ').map(|n| format!(r#"{{"{key}":"{n}"}}"#));
+                named.collect::<Vec<_>>().join(",")
+            };
+            let [units, readers] = [each(units, "key"), each(readers, "observer")];
+            format!(r#"{{"units":[{units}],"unpublished":{{"readers":[{readers}]}}}}"#)
+        };
+        let [first, second] = [stay("a", "m n"), stay("b c", "m")];
+        let search = |stays: &str| format!(r#"{{"stop":"published","stays":[{stays}]}}"#);
+        assert_eq!(of(&search(&first)), "stay_after_reject=1/2");
+        assert_eq!(of(&search(&format!("{first},{second}"))), "stay_after_reject=3/2");
+        let two = format!("{},{}", search(&first), search(&stay("a d", "n o")));
+        assert_eq!(of(&two), "stay_after_reject=2/3");
+        assert_eq!(of(&search("")), "stay_after_reject=0/0");
+        // A run without a rejection has no `stays`.
+        assert_eq!(of(r#"{"stop":"published"}"#), "stay_after_reject=0/0");
+        // A run without the judged control, and every line from before.
+        let old = point("");
+        assert!(old.contains("judge_rounds=4") && !old.contains("stay_after_reject"), "{old}");
     }
 }
