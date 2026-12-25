@@ -19,8 +19,9 @@ use slip_model::{Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, find_program, library};
-use super::compare::{Changed, Comparison, Verdict, compare};
+use super::compare::{Changed, Comparison, Verdict};
 use super::names::Moved;
+use super::slots;
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -151,6 +152,16 @@ pub(crate) struct Judge {
     /// The memory all compiles together may use, 0 for no limit.
     budget: u64,
     filter: PathBuf,
+    again: Mutex<Again>,
+}
+
+/// What was compiled again for the names of slots (§3), in the whole run.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Again {
+    pub commands: BTreeSet<Digest>,
+    pub compiles: u64,
+    /// The processor time in seconds; of a compile that fails it is unknown.
+    pub cpu: f64,
 }
 
 /// The program that reads mangled names.
@@ -278,7 +289,12 @@ impl Judge {
         }
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
-        Ok(Self { dir, builder, compilers, pool, budget, filter, lists: Mutex::default() })
+        let (lists, again) = (Mutex::default(), Mutex::default());
+        Ok(Self { dir, builder, compilers, lists, pool, budget, filter, again })
+    }
+
+    pub fn again(&self) -> Again {
+        self.again.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The files that the compiler of `observer` reads of the source; `None`
@@ -410,9 +426,11 @@ impl Judge {
             return Err(format!("`{written}` is not known to be a compiler"));
         }
         let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+            self.builder.side(command, compiler, None, &[]).map_err(|e| format!("source: {e}"))?;
+        let after = self
+            .builder
+            .side(command, compiler, Some(image), &[])
+            .map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
@@ -426,8 +444,20 @@ impl Judge {
         let read_too = source.read.keys().chain(after.read.keys());
         let more = read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let moved = moved(observer, &more)?;
-        let found =
-            compare(&source.text, &after.text, &moved, |names| demangle(&self.filter, names))?;
+        let filter = |names: &[&str]| demangle(&self.filter, names);
+        let verbose = |of_image: bool| {
+            slots::known(compiler)?;
+            let image = of_image.then_some(image);
+            let side = self.builder.side(command, compiler, image, &["-fverbose-asm", "-time"]);
+            let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+            again.commands.insert(observer.id);
+            // One of the cache took no time.
+            again.compiles += u64::from(side.as_ref().map_or(true, |side| side.seconds > 0.0));
+            again.cpu += side.as_ref().map_or(0.0, |side| side.cpu);
+            let failed = |why| format!("the stack slots are not read: the second compile: {why}");
+            Ok(side.map_err(failed)?.text)
+        };
+        let found = slots::compare(&source.text, &after.text, &moved, filter, verbose)?;
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),

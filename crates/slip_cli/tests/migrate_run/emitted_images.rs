@@ -295,12 +295,11 @@ fn depends_on_the_name(compiler: &Compiler, standard: &str, main: &str) -> bool 
     text("legacy") != text("acme")
 }
 
-/// §3, a limit: with `-fPIC` g++ orders the stack slots in which it keeps the
-/// addresses of `v0` to `v8` by their names. The image is right, and refused.
-/// The difference names no unit, so the judged control keeps all of the file
-/// back; the option publishes it.
+/// §3: with `-fPIC` g++ orders the stack slots in which it keeps the addresses
+/// of `v0` to `v8` by their names. The slots are compared by their use, so the
+/// image is published. They are not read on another machine than x86-64.
 #[test]
-fn wp713_known_loss_stack_slots_in_the_order_of_names() {
+fn wp713_stack_slots_in_the_order_of_names_are_the_same() {
     let main = "namespace legacy { int v0 = 7, v1, v2, v3, v4, v5, v6, v7, v8; }
 int sum = 0;
 __attribute__((noipa)) void use(int *at) { sum += *at; }
@@ -325,26 +324,83 @@ int main() { f(); return sum; }
             }
             for mode in LADDERS {
                 let ran = program.run_with(&compiler, standard, mode, &flags);
-                ran.refused_holding(mode, "verified", 9);
-                let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+                if cfg!(not(target_arch = "x86_64")) {
+                    ran.refused_holding(mode, "verified", 9);
+                    continue;
+                }
+                ran.published(&compiler, standard, [7, 7]);
+                let again = ran.summary.get("emitted_again").unwrap();
+                assert_eq!(get_u64(again, "commands"), Some(1), "{}", ran.at);
+                let output = fs::read_to_string(ran.root.join("stdout")).unwrap();
+                assert!(output.contains("names of stack slots: 1 command(s)"), "{output}");
+                let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+                assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
+            }
+        }
+    }
+}
+
+/// §3: the program above with a wrong twin. With the `typedef` of the header
+/// g++ reads the class as an `int` in the image and takes the other `which`
+/// without a message, so `f` uses `v8` before `v7` at one of two places. The two
+/// texts differ in slots alone, and their names show that they are not the same
+/// ones at every use. Without the `typedef` the image is right.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn wp713_a_wrong_image_with_other_stack_slots_is_refused() {
+    let main = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+int v0 = 7, v1x, v2, v3, v4, v5, v6, v7 = 1, v8 = 2;
+}
+char (&which(legacy::v1::S *))[7];
+char (&which(void *))[50];
+int sum = 0;
+__attribute__((noipa)) void use(int *at) { sum = (sum * 3 + *at) % 101; }
+__attribute__((noipa)) bool more() { return sum != 0; }
+void f() {
+  if (more()) {
+    use(&legacy::v0); use(&legacy::v1x); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+    use(&legacy::v5); use(&legacy::v6); use(&legacy::v7); use(&legacy::v8);
+  }
+  use(&legacy::v0); use(&legacy::v1x); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+  use(&legacy::v5); use(&legacy::v6);
+  struct legacy::S *p = nullptr;
+  if constexpr (sizeof(which(p)) == 7) {
+    use(&legacy::v7); use(&legacy::v8);
+  } else {
+    use(&legacy::v8); use(&legacy::v7);
+  }
+}
+int main() { f(); return sum; }
+";
+    let flags = ["-O2", "-fPIC"];
+    let wrong = "namespace acme { namespace { typedef int S; } }\n";
+    let [right, wrong] =
+        [("slots-right", ""), ("slots-wrong", wrong)].map(|(tag, dep)| Program { tag, dep, main });
+    for compiler in gccs("a wrong image with other stack slots") {
+        for standard in ["c++17", "c++20", "c++23"] {
+            if !depends_on_the_name(&compiler, standard, main) {
+                eprintln!("skipped: {} orders the slots alike in {standard}", compiler.name);
+                continue;
+            }
+            for mode in LADDERS {
+                let ran = [&right, &wrong]
+                    .map(|program| program.run_with(&compiler, standard, mode, &flags));
+                for ran in &ran {
+                    let again = ran.summary.get("emitted_again").unwrap();
+                    assert_eq!(get_u64(again, "compiles"), Some(2), "{}", ran.at);
+                }
+                let [right, wrong] = ran;
+                right.published(&compiler, standard, [78, 78]);
+                wrong.refused_holding(mode, "verified", 10);
+                let [reader] = rows(&wrong.summary, "unconfirmed") else { unreachable!() };
                 let why = get_str(reader, "reason").unwrap();
-                assert!(why.contains("(%rsp)"), "{}: {why}", ran.at);
+                assert!(why.contains("it uses another place on the stack"), "{}: {why}", wrong.at);
             }
-            let root = test_root(&format!("wp713-slots-released-{}-{standard}", compiler.name));
-            let file = root.join("src/m.cpp");
-            let release = format!("--publish-unconfirmed={}", file.display());
-            let options = ["--judged-control", &release];
-            let (code, said) = run_text(&root, "20", main, "", &[], (&options, standard), |db| {
-                compiled_by(db, compiler.path.to_str().unwrap());
-                let raw = fs::read_to_string(db).unwrap();
-                fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-fPIC\", \"-c\"")).unwrap();
-            });
-            assert_eq!(code, 5, "{said}");
-            for file in [file, published(&root)] {
-                let mut build = (compiler.build)();
-                build.args(flags);
-                assert_eq!(code_at(standard, &root, build, &file), Some(7), "{said}");
-            }
+            // KNOWN WRONG: a run without ladders has no comparison.
+            let ran = wrong.run_with(&compiler, standard, "", &flags);
+            ran.published(&compiler, standard, [78, 80]);
         }
     }
 }

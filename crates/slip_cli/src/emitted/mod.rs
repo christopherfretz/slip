@@ -6,10 +6,11 @@ mod build;
 mod compare;
 mod judge;
 mod names;
+mod slots;
 mod tree;
 
 pub(crate) use compare::Changed;
-pub(crate) use judge::{Answer, Compilers, Judge, Reader, Same};
+pub(crate) use judge::{Again, Answer, Compilers, Judge, Reader, Same};
 pub(crate) use names::{Entity, Moved};
 
 #[cfg(test)]

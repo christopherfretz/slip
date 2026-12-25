@@ -346,6 +346,114 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
     }
 }
 
+/// WP-713 §3: g++ keeps the addresses of `v7` and `v8` on the stack, ordered by
+/// their names. The judge has both sides compiled again for the names of the
+/// slots, and only a right image is confirmed by them. Where there are no names
+/// the right image is refused too, and the reason says why there are none: a
+/// g++ of a version that no test knows, which is not asked for them, one that
+/// does not compile with the names, and one that writes another program then.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn wp713_a_place_on_the_stack_is_judged_by_a_second_compile() {
+    use super::super::tests::known_gccs;
+
+    let both = "use(&legacy::v7); use(&legacy::v8);";
+    let program = |last: &str| {
+        let each: String =
+            (0..7).fold(String::new(), |all, n| all + &format!("use(&legacy::v{n}); "));
+        format!(
+            "#include \"v.h\"\nvoid use(int *);\nbool more();
+void f() {{ if (more()) {{ {each}{both} }} {each}{last} }}\n"
+        )
+    };
+    let header = "namespace legacy { extern int v0, v1, v2, v3, v4, v5, v6, v7, v8; }\n";
+    let wrong = [
+        "use(&legacy::v8); use(&legacy::v7);",
+        "use(&legacy::v7); use(&legacy::v7);",
+        "use(&legacy::v7); use(&legacy::v8 + 1);",
+    ];
+    let names = || {
+        let names = (0..9).map(|n| &*format!("legacy::v{n}").leak());
+        let entity = |name: &'static str| Entity {
+            kind: KeyKind::Variable,
+            path: name,
+            display: name,
+            moved: true,
+        };
+        Moved::new("legacy", "acme", names.map(entity))
+    };
+    let mut exchanged = 0;
+    for compiler in known_gccs() {
+        for standard in ["-std=c++17", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("slots-{compiler}{standard}"));
+            let read = write(&dir, "v.h", header);
+            let main = write(&dir, "a.cpp", &program(both));
+            let reader = observer(1, &dir, &[compiler, standard, "-O2", "-fPIC", "a.cpp"]);
+            let judge = |options: &Compilers, run: &str| {
+                let own = std::slice::from_ref(&reader);
+                let (pool, limits) = (Pool::none(), Limits::default());
+                Judge::new(dir.join(run), own, options, pool, limits, 0, &mut |_| ()).unwrap()
+            };
+            let answer = |judge: &Judge, last: &str| {
+                let of = |text: &str| text.replace("legacy", "acme").into_bytes();
+                let changed =
+                    [(main.clone(), of(&program(last))), (read.clone(), of(header))].into();
+                let inputs = Some([main.clone(), read.clone()].into());
+                let readers = [Reader { observer: &reader, inputs }];
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
+                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                said[&reader.id].clone()
+            };
+            let known = judge(&Compilers::default(), "known");
+            let same = answer(&known, both);
+            assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+            let again = known.again();
+            // Some g++ may order the two alike.
+            let asked = again != Again::default();
+            if asked {
+                exchanged += 1;
+                assert_eq!((again.commands.len(), again.compiles), (1, 2), "{at}");
+                assert!(again.cpu > 0.0 && again.cpu < 60.0, "{at}: {again:?}");
+            }
+            for last in wrong {
+                let said = answer(&known, last);
+                assert!(why(&said).starts_with("the compiler emits something else"), "{at}");
+            }
+            // The source is of the cache now.
+            assert!(known.again().compiles <= 5, "{at}: {:?}", known.again());
+
+            for (run, version, named, unread, compiles) in [
+                ("version", "16.1.0", "", "the stack slots of g++ 16 are not read", 0),
+                ("fails", "13.3.0", "exit 1", "are not read: the second compile: ", 1),
+                ("other", "13.3.0", "set -- \"$@\" -O1", "with their names the text is another", 1),
+            ] {
+                let text = format!(
+                    "case \"$*\" in --version) echo 'g++ (GCC) {version}'; exit;; \
+                     *-fverbose-asm*) {named};; esac\nexec {compiler} \"$@\""
+                );
+                let program = script(&dir, &format!("{run}.sh"), &text);
+                let given = || compiler.as_bytes().to_vec();
+                let options = Compilers {
+                    named: [(given(), program)].into(),
+                    not_compiled: [given()].into(),
+                };
+                let judge = judge(&options, run);
+                let said = answer(&judge, both);
+                assert_eq!(matches!(said, Answer::Same(_)), !asked, "{at} {run}: {said:?}");
+                assert_eq!(judge.again().compiles, if asked { compiles } else { 0 }, "{at} {run}");
+                if asked {
+                    let why = why(&said);
+                    assert!(why.starts_with("the compiler emits something else: `"), "{at}: {why}");
+                    assert!(why.contains(unread), "{at} {run}: {why}");
+                }
+            }
+        }
+    }
+    assert!(exchanged > 0, "no g++ here exchanges the slots");
+}
+
 /// WP-713 §1, §5 and §6: the compiler reads a second changed file that the
 /// front end's list does not have, and through it files of other directories
 /// by relative paths. Each round sees that file as its image has it, also

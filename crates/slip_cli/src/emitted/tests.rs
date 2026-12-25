@@ -79,6 +79,30 @@ pub(super) fn filter() -> PathBuf {
 /// What `compiler` with `flags` emits for each of the texts, one after the
 /// other in a file of one name.
 fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<String> {
+    emitted_with(name, compiler, flags, &[], texts)
+}
+
+/// Each g++ of this machine whose names of stack slots are read.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn known_gccs() -> Vec<&'static str> {
+    let known = |name: &&str| {
+        let program = find_program(name.as_ref(), Path::new("/"));
+        let compiler = program.and_then(|program| Compiler::ask(program).ok());
+        compiler.is_some_and(|c| super::slots::known(&c).is_ok())
+    };
+    let found: Vec<_> = ["g++-13", "g++-14", "g++"].into_iter().filter(known).collect();
+    assert!(!found.is_empty(), "this test needs g++ 13 or 14");
+    found
+}
+
+/// The same with flags of the comparison itself.
+pub(super) fn emitted_with(
+    name: &str,
+    compiler: &str,
+    flags: &[&str],
+    own_flags: &[&str],
+    texts: &[&str],
+) -> Vec<String> {
     let dir = scratch(name);
     let program = find_program(compiler.as_ref(), Path::new("/"));
     let program = program.unwrap_or_else(|| panic!("this test needs {compiler}"));
@@ -91,7 +115,7 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
         .map(|(i, text)| {
             let own = dir.join(i.to_string());
             write(&own, "a.cpp", text);
-            let side = builder.side(&command(&own, &argv), &compiler, None);
+            let side = builder.side(&command(&own, &argv), &compiler, None, own_flags);
             side.unwrap_or_else(|e| panic!("{name}: {e}\n{text}")).text
         })
         .collect()

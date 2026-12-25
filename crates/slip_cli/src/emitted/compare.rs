@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::asm::{self, Demangled, Emitted, Name, Names, Part, unnumbered};
 use super::names::{Moved, word};
+use super::slots::{self, Exchanged};
 
 /// A string constant that differs, without its directive.
 type Pair = (String, String);
@@ -80,7 +81,7 @@ fn length(text: &str) -> u64 {
 }
 
 /// The operands of an instruction, or `None` for a directive or a label.
-fn operands(line: &str) -> Option<(&str, Vec<&str>)> {
+pub(super) fn operands(line: &str) -> Option<(&str, Vec<&str>)> {
     if line.starts_with('.') || line.ends_with(':') {
         return None;
     }
@@ -128,6 +129,7 @@ fn number_differences(a: &str, b: &str) -> Option<Vec<(u64, u64)>> {
 struct Rest {
     strings: Vec<Pair>,
     numbers: Vec<Numbers>,
+    slots: Exchanged,
 }
 
 impl Rest {
@@ -142,6 +144,13 @@ impl Rest {
     }
 
     fn line(&mut self, a: &str, b: &str) -> bool {
+        match self.slots.lines(a, b) {
+            Some((a, b)) => self.unmarked(&a, &b),
+            None => self.unmarked(a, b),
+        }
+    }
+
+    fn unmarked(&mut self, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
@@ -163,6 +172,7 @@ fn refers(line: &str, name: &str) -> bool {
 
 const START_UP: &str = "(start-up order)";
 const ATTRIBUTES: &str = "(attributes)";
+const SLOT: &str = "it uses another place on the stack";
 
 /// How two definitions of `entity` differ, for the reader.
 fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> String {
@@ -171,7 +181,8 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
             .to_owned();
     };
     let lines = |parts: &[Part]| {
-        parts.iter().flat_map(|p| std::iter::once(&p.section).chain(&p.lines)).cloned().collect()
+        let lines = parts.iter().flat_map(|p| std::iter::once(&p.section).chain(&p.lines));
+        lines.map(|line| slots::plain(line)).collect()
     };
     let (a, b): (Vec<String>, Vec<String>) = (lines(a), lines(b));
     let missing = |a: &[String], b: &[String]| -> Vec<String> {
@@ -381,9 +392,12 @@ fn lengths(
 /// lengths.
 fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
     let (mut names, mut rests) = (BTreeSet::new(), BTreeMap::new());
+    let mut slots = Vec::new();
     for (entity, a, b) in entities(p, q) {
         let mut rest = Rest::default();
-        if a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
+        let same = a.zip(b).is_some_and(|(a, b)| rest.add(a, b));
+        slots.push((entity, std::mem::take(&mut rest.slots)));
+        if same {
             rests.insert(entity, rest);
         } else {
             names.insert(entity);
@@ -391,6 +405,7 @@ fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
     }
     let other = rests.iter().filter(|(entity, rest)| lengths(p, entity, rest, &rests).is_err());
     names.extend(other.map(|(entity, _)| *entity));
+    names.extend(slots::mixed(&slots));
     names
 }
 
@@ -402,11 +417,13 @@ fn differs(
     out: &mut Comparison,
 ) -> Option<(String, String)> {
     let mut rests: BTreeMap<&str, Rest> = BTreeMap::new();
+    let mut slots = Vec::new();
     for (entity, a, b) in entities(p, q) {
         let mut rest = Rest::default();
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }
+        slots.push((entity, std::mem::take(&mut rest.slots)));
         if !rest.strings.is_empty() || !rest.numbers.is_empty() {
             rests.insert(entity, rest);
         }
@@ -415,6 +432,9 @@ fn differs(
     if !start_up.add(&p.start_up, &q.start_up) || !start_up.numbers.is_empty() {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));
+    }
+    if let Some(entity) = slots::mixed(&slots).first() {
+        return Some(((*entity).to_owned(), SLOT.to_owned()));
     }
     if !start_up.strings.is_empty() {
         rests.insert(START_UP, start_up);
