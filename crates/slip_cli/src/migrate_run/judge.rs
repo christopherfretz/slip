@@ -63,6 +63,19 @@ pub(super) struct Driver {
     pub(super) images: Images,
 }
 
+/// The readers that verify does not accept, which the second judge is not
+/// asked about. A stale row of a split mover counts: such an image has the
+/// mover in both places, and no map of names fits it.
+fn refused_by_verify(
+    report: &slip_verify::run::Report,
+    (fold, tracks): (&super::FoldOutput, &[UnitTrack]),
+    verdict: &publication::Verdict,
+) -> BTreeSet<Digest> {
+    let splits = super::issues::split_movers(report, fold, tracks);
+    let rejected = verdict.rejected.keys().chain(splits.keys());
+    rejected.chain(&verdict.unaccepted).copied().collect()
+}
+
 impl Default for Driver {
     fn default() -> Self {
         Self {
@@ -93,12 +106,15 @@ impl Driver {
         image: (Digest, &Overlay, &BTreeSet<Digest>),
         evidence: &Evidence,
         round: u64,
-        verdict: (&MigrationReport, &mut publication::Verdict),
+        (report, checked): (&slip_verify::run::Report, &MigrationReport),
+        verdict: &mut publication::Verdict,
     ) -> Result<()> {
         let Some(second) = &self.second else { return Ok(()) };
+        let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
-        second.compare(&mut self.images, basis, image, inputs, round, verdict)
+        let refused = (checked, &refused, verdict);
+        second.compare(&mut self.images, basis, image, inputs, round, refused)
     }
 
     /// Whether the compiler of `reader` emits the same for `image` as for
@@ -679,8 +695,15 @@ impl Basis<'_> {
         )?;
         driver.observe(&verdict);
         if let Some(evidence) = evidence {
-            let verdict = (&checked, &mut verdict);
-            driver.compare(self, (overlay_id, overlay, movers), evidence, round, verdict)?;
+            let reports = (&report, &checked);
+            driver.compare(
+                self,
+                (overlay_id, overlay, movers),
+                evidence,
+                round,
+                reports,
+                &mut verdict,
+            )?;
         }
         Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
@@ -974,6 +997,26 @@ pub(super) mod tests {
         ladders.images.add(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
         assert!(!withholds(&Driver::new(false), None));
+    }
+
+    /// WP-713 §1: both callers of [`Driver::compare`] leave out a reader with
+    /// a stale row of a split mover, also if nothing else refuses it.
+    #[test]
+    fn wp713_a_split_reader_is_not_asked_about() {
+        use super::super::issues::tests::fold_with_movers;
+        let [reader, left, other, late] = [1, 4, 8, 9].map(|n| Digest([n; 32]));
+        let (report, ..) = judge_sites::tests::stale_reader(reader, left);
+        let mut verdict = publication::Verdict::default();
+        for (mover, refused) in [(left, vec![reader]), (other, vec![])] {
+            let fold = fold_with_movers(&[mover]);
+            let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+            assert_eq!(found, refused.into_iter().collect());
+        }
+        verdict.unaccepted.insert(late);
+        verdict.rejected.insert(other, publication::Rejection::default());
+        let fold = fold_with_movers(&[left]);
+        let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+        assert_eq!(found, BTreeSet::from([reader, other, late]));
     }
 
     /// WP-713 §1: an image is compared once every reader was asked about,

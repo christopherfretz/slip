@@ -728,6 +728,47 @@ int main() { return n + legacy::spelled(); }
     assert_eq!((named, held, now, left.code), (0, 2, "unchanged", 0), "{}", left.said);
 }
 
+/// §1 and §9: no edit reaches `r.cpp` by the front end's list, and its own
+/// compiler does not take the command, so it does not say what it reads. That
+/// refuses the reader. Nothing can stay for it, and the run names it, the
+/// reason and the option.
+#[test]
+fn wp713_a_command_that_its_compiler_does_not_take_is_named() {
+    let other = [("r.cpp", "int r() { return 1; }\n")];
+    let unknown = |db: &Path| {
+        let raw = fs::read_to_string(db).unwrap();
+        let (head, own) = raw.split_at(raw.find("r.cpp").unwrap());
+        // The front end knows this option, and Clang 19 does not.
+        let own = own.replacen("\"-c\"", "\"-std=c++26\", \"-freflection\", \"-c\"", 1);
+        fs::write(db, format!("{head}{own}")).unwrap();
+    };
+    for standard in STANDARDS {
+        for mode in LADDERS {
+            let run = |tag: &str, release: bool| {
+                let root = test_root(&format!("wp713-command-{tag}-{standard}{mode}"));
+                let file = root.join("src/r.cpp").display().to_string();
+                let option = format!("--publish-unconfirmed={file}");
+                let options = if release { vec![mode, &option] } else { vec![mode] };
+                let (code, said) =
+                    run_text(&root, "20", RIGHT, "", &other, (&options, standard), unknown);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                (code, said, patch, file, option)
+            };
+            let (_, said, patch, file, option) = run("alone", false);
+            assert_eq!(patch, "", "{said}");
+            let line = said.lines().find(|l| l.starts_with(&format!("not confirmed {file}: ")));
+            let line = line.unwrap_or_else(|| panic!("{said}"));
+            assert!(line.contains("the files the compiler reads: does not compile: "), "{line}");
+            let end = format!("; nothing is published, {option} publishes it as it is");
+            assert!(line.contains("-freflection") && line.ends_with(&end), "{line}");
+            let (code, said, patch, file, _) = run("released", true);
+            assert_eq!(code, 5, "{said}");
+            assert!(patch.starts_with(&format!("NOT CONFIRMED: 1 commands, {file}\n")), "{patch}");
+            assert!(patch.contains("+namespace acme { struct E"), "{patch}");
+        }
+    }
+}
+
 /// §8: the option publishes one reader that is not confirmed, and the output,
 /// the summary and the patch say so. KNOWN WRONG by that option: 7 -> 6. The
 /// exit status is its own, also if commands were not compiled.

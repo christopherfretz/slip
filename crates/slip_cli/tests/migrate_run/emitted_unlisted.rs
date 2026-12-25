@@ -39,17 +39,35 @@ struct Program<'a> {
 struct Ran {
     at: String,
     root: case_scratch::Scratch,
+    code: i32,
+    said: String,
     summary: Value,
     patch: String,
 }
 
 impl Program<'_> {
     fn run(&self, compiler: &Compiler, standard: &str, mode: &str) -> Ran {
+        let ran = self.run_edited(compiler, standard, mode, |_| {}, |_| None);
+        assert_eq!(ran.code, 0, "{}: {}", ran.at, ran.said);
+        ran
+    }
+
+    /// `edit` changes the database, and `more` gives an option for the root of
+    /// the run.
+    fn run_edited(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        mode: &str,
+        edit: impl Fn(&Path),
+        more: impl Fn(&Path) -> Option<String>,
+    ) -> Ran {
         let at = format!("wp713-unlisted-{}-{}-{standard}{mode}", self.tag, compiler.name);
         let root = test_root(&at);
         let closed = self.file.starts_with("dep/").then_some("--closed-world");
-        let options: Vec<_> =
-            Some(mode).filter(|m| !m.is_empty()).into_iter().chain(closed).collect();
+        let more = more(&root);
+        let mode = Some(mode).filter(|m| !m.is_empty());
+        let options: Vec<_> = mode.into_iter().chain(closed).chain(more.as_deref()).collect();
         let files = [
             ("lib.h", LIBRARY),
             ("other.h", "#pragma once\n#define CALL 7\n"),
@@ -58,11 +76,11 @@ impl Program<'_> {
         ];
         let (code, said) = run_text(&root, "20", MAIN, "", &files, (&options, standard), |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
+            edit(db);
         });
-        assert_eq!(code, 0, "{at}: {said}");
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-        Ran { at, root, summary, patch }
+        Ran { at, root, code, said, summary, patch }
     }
 
     /// The value of the source, and that of the published image.
@@ -157,6 +175,54 @@ fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
                 assert_eq!((stop, &*ran.patch), (Some("reader_not_accepted"), ""), "{at}");
             }
         });
+    }
+}
+
+/// §1, a limit: the command of that reader has an option that its compiler does
+/// not know, so nobody says what it reads. By the front end's list no edit
+/// reaches it, and that list lacks `lib.h`. Nothing is published, and the run
+/// names the reader, the compiler's error and the option. KNOWN WRONG by that
+/// option: 7 -> 50, in a build without the compiler's unknown one.
+#[test]
+fn wp713_a_reader_whose_compiler_gives_no_list_publishes_nothing() {
+    let text = calls("", "dep/any.h", FORMS[0].1);
+    let program = Program { tag: "no-list", file: "x.cpp", text: &text };
+    let unknown = |db: &Path| {
+        let raw = fs::read_to_string(db).unwrap();
+        let (head, own) = raw.split_at(raw.find("x.cpp").unwrap());
+        let own = own.replacen("\"-c\"", "\"-freflection\", \"-c\"", 1);
+        fs::write(db, format!("{head}{own}")).unwrap();
+    };
+    let option =
+        |root: &Path| Some(format!("--publish-unconfirmed={}", root.join("src/x.cpp").display()));
+    for compiler in gccs("a branch on a macro of g++") {
+        for standard in STANDARDS {
+            for mode in LADDERS {
+                let ran = program.run_edited(&compiler, standard, mode, unknown, |_| None);
+                let (at, said) = (&ran.at, &ran.said);
+                assert_eq!((ran.code, &*ran.patch), (0, ""), "{at}: {said}");
+                let file = ran.root.join("src/x.cpp").display().to_string();
+                let named = |l: &&str| l.starts_with(&format!("not confirmed {file}: "));
+                let line = said.lines().find(named).unwrap_or_else(|| panic!("{at}: {said}"));
+                assert!(
+                    line.contains("the files the compiler reads: does not compile: "),
+                    "{line}"
+                );
+                let option = option(&ran.root).unwrap();
+                let end = format!("; nothing is published, {option} publishes it as it is");
+                assert!(line.contains("-freflection") && line.ends_with(&end), "{at}: {line}");
+            }
+            let ran = program.run_edited(&compiler, standard, LADDERS[1], unknown, option);
+            assert_eq!(ran.code, 5, "{}: {}", ran.at, ran.said);
+            let head = format!("NOT CONFIRMED: 1 commands, {}/src/x.cpp\n", ran.root.display());
+            assert!(ran.patch.starts_with(&head), "{}: {}", ran.at, ran.patch);
+            assert_eq!(
+                program.values(&ran, &compiler, standard),
+                [Some(7), Some(50)],
+                "{}",
+                ran.at
+            );
+        }
     }
 }
 

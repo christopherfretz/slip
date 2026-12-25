@@ -270,12 +270,13 @@ impl Second {
         }
     }
 
-    /// Asks about the readers that verify accepts of an image that moves
-    /// the units `movers`, and refuses in `verdict` those whose comparison
-    /// does not say `equal`. The level at which verify accepts a reader is
-    /// not asked: a strict answer is compared too. A pass that edits the image of an earlier one
-    /// is not asked about: the last gate compares the flat image with the
-    /// original source.
+    /// Asks about the readers of an image that moves the units `movers`,
+    /// apart from `refused`, those that verify does not accept, and refuses
+    /// in `verdict` those whose comparison does not say `equal`. The level at
+    /// which verify accepts a reader is not asked: a strict answer is
+    /// compared too. A pass that edits the image of an earlier one is not
+    /// asked about: the last gate compares the flat image with the original
+    /// source.
     pub fn compare(
         &self,
         images: &mut Images,
@@ -283,7 +284,7 @@ impl Second {
         (id, overlay, movers): (Digest, &Overlay, &BTreeSet<Digest>),
         inputs: &BTreeMap<Digest, BTreeSet<Vec<u8>>>,
         round: u64,
-        (checked, verdict): (&MigrationReport, &mut Verdict),
+        (checked, refused, verdict): (&MigrationReport, &BTreeSet<Digest>, &mut Verdict),
     ) -> Result<()> {
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(());
@@ -297,12 +298,10 @@ impl Second {
             })?;
             changed.insert(path(&file.path), bytes);
         }
-        let refused =
-            |id: &Digest| verdict.unaccepted.contains(id) || verdict.rejected.contains_key(id);
         let readers: Vec<Reader<'_>> = basis
             .selected
             .iter()
-            .filter(|o| !refused(&o.id))
+            .filter(|o| !refused.contains(&o.id))
             .map(|observer| Reader {
                 observer,
                 inputs: inputs
@@ -438,14 +437,15 @@ impl Images {
 
     /// The readers that were refused in the image the run ends with, or for
     /// which something stays, in the order of their main files. `published`:
-    /// the run publishes that image.
+    /// the run publishes that image. A run that ends without one ends with the
+    /// last image that was judged.
     fn doubtful<'a>(
         &'a self,
         image: Option<Digest>,
         published: bool,
         observers: &'a [Observer],
     ) -> impl Iterator<Item = (&'a Observer, &'a Doubt, &'static str)> {
-        let said = image.and_then(|image| self.said.get(&image));
+        let said = image.or(self.last).and_then(|image| self.said.get(&image));
         let mut readers: Vec<_> = observers
             .iter()
             .filter_map(|observer| {

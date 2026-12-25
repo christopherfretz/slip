@@ -290,8 +290,8 @@ impl Basis<'_> {
         driver.observe(&verdict);
         if let Some(evidence) = &evidence {
             let movers = self.fold.mover_units.iter().copied().collect();
-            let verdict = (&checked, &mut verdict);
-            driver.compare(self, (overlay_id, &image.1, &movers), evidence, round, verdict)?;
+            let image = (overlay_id, &*image.1, &movers);
+            driver.compare(self, image, evidence, round, (&report, &checked), &mut verdict)?;
         }
         driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })

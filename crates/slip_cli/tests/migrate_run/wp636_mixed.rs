@@ -6,7 +6,11 @@
 //! the unit with the cause and the number of its movers. No edit reaches the
 //! unit then, so it is `unchanged` (WP-623), and the rest of the C++23 units is
 //! published. If the unit reads the header that they all have, nothing is left.
-use super::wp438_judge::run_configured;
+//!
+//! The comparison of what is emitted (WP-713) needs the unit's own compiler. One
+//! that does not take the command says for no image what the unit reads, so
+//! nothing is published without `--publish-unconfirmed`. That is a limit.
+use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::write_image;
 use super::*;
@@ -36,12 +40,19 @@ const ALL: &[&str] = &["a.cpp", "a.h", "b.cpp", "m.cpp"];
 
 struct Mixed {
     root: case_scratch::Scratch,
+    code: i32,
     summary: Value,
 }
 
 /// `before` and `inside` are what the C++26 unit has before its declarations
-/// and in its function. `arguments` are those of its compiler.
-fn mixed(tag: &str, variant: usize, before: &str, inside: &str, arguments: &[String]) -> Mixed {
+/// and in its function. `arguments` are those of its compiler. `release`: the
+/// run has the option that publishes the unit unconfirmed.
+fn mixed(
+    (tag, release): (&str, bool),
+    variant: usize,
+    (before, inside): (&str, &str),
+    arguments: &[String],
+) -> Mixed {
     let (name, include, value, ..) = VARIANTS[variant];
     let root = test_root(&format!("wp636-mixed-{tag}-{name}"));
     let r = format!(
@@ -54,7 +65,10 @@ int r() {{ return legacy::q(); }}\n"
         "#include \"a.h\"\nnamespace legacy { int g() { return f() + 1; } }\n"
     };
     let files = [("a.h", A_H), ("s.h", SHARED), ("a.cpp", A), ("b.cpp", b), ("r.cpp", &r)];
-    let summary = run_configured(&root, "", MAIN, "", &files, &["--judged-control"], |db| {
+    let option = format!("--publish-unconfirmed={}", root.join("src/r.cpp").display());
+    let options = ["--judged-control", &option];
+    let options = (if release { &options[..] } else { &options[..1] }, "c++20");
+    let (code, _, summary) = run_to_end(&root, "", MAIN, "", &files, options, |db| {
         let raw = fs::read_to_string(db).unwrap();
         let lines = raw.lines().map(|line| {
             if !line.contains("/r.cpp\"") {
@@ -66,7 +80,7 @@ int r() {{ return legacy::q(); }}\n"
         });
         fs::write(db, lines.collect::<Vec<_>>().join("\n")).unwrap();
     });
-    Mixed { root, summary }
+    Mixed { root, code, summary }
 }
 
 impl Mixed {
@@ -107,6 +121,21 @@ impl Mixed {
         [first, rows(last, "rows")]
     }
 
+    /// Nothing is published, and the run names the C++26 unit, the error of its
+    /// compiler and the option.
+    fn names_what_its_compiler_says(&self) {
+        let main = self.root.join("src/r.cpp").display().to_string();
+        let text = fs::read_to_string(self.root.join("stdout")).unwrap();
+        let line = text.lines().find(|l| l.starts_with(&format!("not confirmed {main}: ")));
+        let line = line.unwrap_or_else(|| panic!("{text}"));
+        assert!(line.contains("the files the compiler reads: does not compile: "), "{line}");
+        let end =
+            format!("; nothing is published, --publish-unconfirmed={main} publishes it as it is");
+        assert!(line.contains("-freflection") && line.ends_with(&end), "{line}");
+        let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
+        assert_eq!(patch, "", "{text}");
+    }
+
     /// The program returns 14 from the sources and, if something is published,
     /// from the image. `compile` gives the command for a unit.
     fn has_its_value(&self, compile: impl Fn(&str) -> Command, link: impl Fn() -> Command) {
@@ -138,13 +167,27 @@ impl Mixed {
     }
 }
 
-/// The reflection is in the unit's own function.
+/// The reflection is in the unit's own function. Clang 19 does not take the
+/// command. The movers that the unit reads stay, and by the front end's list no
+/// edit reaches it then, but its compiler gives no list. A LIMIT: the rest is
+/// published only with the option. Without it the run says so. Where the unit
+/// reads all that moves, no edit is left and there is nothing to ask.
 #[test]
 fn wp636_a_reflecting_unit_holds_back_only_what_it_reads() {
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for variant in 0..VARIANTS.len() {
-        let run = mixed("own-reflection", variant, "", REFLECT, &arguments);
+        let run = |tag, release| mixed((tag, release), variant, ("", REFLECT), &arguments);
+        let nothing_left = VARIANTS[variant].4.is_empty();
+        let alone = run("own-reflection-alone", false);
+        assert_eq!(alone.code, 0, "{:?}", alone.summary);
+        if nothing_left {
+            alone.publishes(variant);
+        } else {
+            alone.names_what_its_compiler_says();
+        }
+        let run = run("own-reflection", true);
+        assert_eq!(run.code, if nothing_left { 0 } else { 5 }, "{:?}", run.summary);
         let [[first], [last]] = run.publishes(variant) else { panic!("{:?}", run.summary) };
         for evidence in [first.get("evidence").unwrap(), last] {
             assert_eq!(get_str(evidence, "kind"), Some("Indeterminate"));
@@ -182,7 +225,8 @@ fn wp636_a_unit_with_meta_holds_back_only_what_it_reads() {
         arguments.extend(["-isystem".into(), dir.display().to_string()]);
     }
     for variant in 0..VARIANTS.len() {
-        let run = mixed("meta", variant, "#include <meta>\n", "", &arguments);
+        let run = mixed(("meta", false), variant, ("#include <meta>\n", ""), &arguments);
+        assert_eq!(run.code, 0, "{:?}", run.summary);
         let [first, _] = run.publishes(variant);
         for row in first {
             let evidence = row.get("evidence").unwrap();
