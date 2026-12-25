@@ -381,7 +381,7 @@ fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
                 let names = |a: &str, b: &str| {
                     format!("#ifdef A\n#define NS {a}\n#else\n#define NS {b}\n#endif\n")
                 };
-                let named = write(&dir, "n.h", &names("legacy", "legacy"));
+                let shared = write(&dir, "n.h", &names("legacy", "legacy"));
                 let judge = Judge::new(
                     dir.join("run"),
                     &observers,
@@ -399,7 +399,7 @@ fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
                             [
                                 dir.join(&*String::from_utf8_lossy(&observer.main.path)),
                                 file.clone(),
-                                named.clone(),
+                                shared.clone(),
                             ]
                             .into(),
                         );
@@ -408,7 +408,7 @@ fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
                     .collect();
                 let changed = [
                     (file.clone(), header(a, b).into_bytes()),
-                    (named.clone(), names(a, b).into_bytes()),
+                    (shared.clone(), names(a, b).into_bytes()),
                 ];
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &[]));
@@ -784,8 +784,8 @@ int main() { return legacy::k(); }
                 let first = first.as_deref().unwrap();
                 // Without inlining the wrong image also lacks the `g` of the source.
                 if image == &wrong && first == "_Z1gi" {
-                    let other = "the front end's name is not the compiler's";
-                    assert!(why.ends_with(other), "{at}: {why}");
+                    let other = "the symbol is in one text only";
+                    assert!(why.contains(other), "{at}: {why}");
                     continue;
                 }
                 assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");

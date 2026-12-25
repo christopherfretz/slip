@@ -214,10 +214,10 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved)
         out.verdict = Verdict::Differs { first, why, movers };
     } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
         // What has no entity is of those that use it.
-        let (alone, named): (BTreeSet<&str>, BTreeSet<&str>) =
+        let (alone, known): (BTreeSet<&str>, BTreeSet<&str>) =
             names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
         let users = [&p, &q].into_iter().flat_map(|e| e.users(&alone));
-        let movers = named.iter().copied().chain(users).flat_map(keys).collect();
+        let movers = known.iter().copied().chain(users).flat_map(keys).collect();
         let (first, why) = (first.clone(), why.why().to_owned());
         out.verdict = Verdict::NoAnswer { first, why, movers };
     } else if !out.texts.is_empty() {

@@ -9,7 +9,9 @@ use super::*;
 
 const LEVELS: [&str; 2] = ["-O0", "-O2"];
 
-/// What makes the image take the other overload.
+/// What makes the image take the other overload. In each program `any` calls
+/// that one too, so that the source has its symbol. No rule touches it, and a
+/// symbol that only the image had would be without a name.
 const SECOND: &str = "namespace acme { namespace { typedef int S; } }\n";
 const SPACE: &str = "namespace legacy {
 namespace v1 { struct S { int v; }; }
@@ -54,6 +56,7 @@ fn refused_for(ran: &Ran, parts: &[&str]) {
     let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
     let why = get_str(reader, "reason").unwrap();
     assert!(parts.iter().any(|part| why.contains(part)), "{}: {why}", ran.at);
+    ran.not_any(reader);
 }
 
 /// Refuses the wrong image of a program with [`SECOND`]. Clang does not
@@ -112,6 +115,7 @@ inline constexpr auto sum = [](const auto &q) {{ int s = 0; for (int v : q) s +=
 inline int one() {{ return 1; }}
 int run() {{ return sum(other::R()); }}
 }}
+bool any(other::It a) {{ return a != other::Any(a); }}
 int main() {{ {main} }}
 "
     );
@@ -155,6 +159,7 @@ fn wp713_a_text_that_no_record_explains_is_refused() {
     let main = format!(
         "{SAID}{SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"seven\"; }}
 inline const char *which(void *) {{ return \"fifty\"; }}
+const char *any(void *p) {{ return which(p); }}
 int main() {{
   struct legacy::S *p = nullptr;
   int n = SAID(legacy::one());
@@ -175,6 +180,7 @@ fn wp713_a_text_that_only_looks_renamed_is_refused() {
         "const char *volatile last;
 {SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"legacy::one() was asked\"; }}
 inline const char *which(void *) {{ return \"acme::one() was asked\"; }}
+const char *any(void *p) {{ return which(p); }}
 int main() {{
   struct legacy::S *p = nullptr;
   last = which(p);
@@ -193,6 +199,7 @@ fn wp713_a_number_that_is_the_length_of_a_text_is_refused() {
     let main = format!(
         "{SAID}{SPACE}{SECOND}inline int which(legacy::v1::S *) {{ return 13; }}
 inline int which(void *) {{ return 11; }}
+int any(void *p) {{ return which(p); }}
 int main() {{ struct legacy::S *p = nullptr; SAID(legacy::one()); return which(p); }}
 "
     );

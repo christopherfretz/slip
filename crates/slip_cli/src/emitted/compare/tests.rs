@@ -627,7 +627,7 @@ fn wp713_a_function_that_the_image_lacks_differs() {
     differs(&found, "_ZN4acme1fEv", "`call _ZN6legacy1gEv` became `call puts`");
     let found = said(&source, &program("4acme", "_ZN4acme1gEi"), &map);
     let Verdict::NoAnswer { why, movers, .. } = &found.verdict else { panic!("{found:?}") };
-    assert_eq!(why, "the front end's name is not the compiler's");
+    assert!(why.starts_with("the symbol is in one text only"), "{why}");
     assert_eq!(movers, &keys(&["legacy::f()", "legacy::g()"]));
 }
 

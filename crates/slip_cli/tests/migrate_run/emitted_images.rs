@@ -104,15 +104,21 @@ impl Ran {
         }
     }
 
-    /// The image is refused, since it has `made`, for which there is no name.
-    /// With the judged control only what `made` names stays, if the judge finds
+    /// The difference is not in `any`, which only gives the source a symbol.
+    pub fn not_any(&self, reader: &Value) {
+        let first = get_str(reader, "first").unwrap_or_default();
+        assert!(!first.starts_with("_Z3any"), "{}: {reader:?}", self.at);
+    }
+
+    /// The image is refused, since it has `name`, for which there is no name.
+    /// With the judged control only what `name` names stays, if the judge finds
     /// a unit in it, and otherwise all `units` that the reader reads.
     fn no_name(
         &self,
         compiler: &Compiler,
         standard: &str,
         mode: &str,
-        made: &str,
+        name: &str,
         units: [u64; 2],
     ) {
         let at = &self.at;
@@ -120,11 +126,8 @@ impl Ran {
         let why = get_str(reader, "reason").unwrap();
         assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
         let first = get_str(reader, "first").unwrap();
-        assert!(first.starts_with(made), "{at}: {first}");
-        if mode != "--judged-control" {
-            assert_eq!(self.patch, "", "{at}");
-            assert_eq!(get_str(reader, "now"), Some("refused"), "{at}: {reader:?}");
-        } else {
+        assert!(first.starts_with(name), "{at}: {first}");
+        if mode == "--judged-control" {
             let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
             assert_eq!(held, units.map(Some), "{at}: {reader:?}");
             if units[1] == 0 {
@@ -134,6 +137,9 @@ impl Ran {
                 assert_eq!(get_str(reader, "now"), Some("unchanged"), "{at}: {reader:?}");
                 assert_eq!(self.patch, "", "{at}");
             }
+        } else {
+            assert_eq!(self.patch, "", "{at}");
+            assert_eq!(get_str(reader, "now"), Some("refused"), "{at}: {reader:?}");
         }
     }
 
@@ -156,6 +162,7 @@ impl Ran {
             assert_eq!(get_str(reader, key), Some(value), "{}: {reader:?}", self.at);
         }
         assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", self.at);
+        self.not_any(reader);
         let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
         assert_eq!(
             held,
@@ -558,11 +565,56 @@ struct R {
 }
 namespace legacy { inline bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
 ";
+/// `any` calls the function that the wrong image finds: see
+/// [`wp713_limit_a_function_that_only_the_image_calls_has_no_name`].
 const SUMMED: &str = "namespace legacy {
 inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
 int run() { return sum(other::R()); }
 }
+bool any(other::It a) { return a != other::Any(a); }
 ";
+
+/// §2, a limit: the wrong image calls a function that the source calls nowhere
+/// and that no rule touches. The front end's names leave such a one out, so the
+/// image is refused for a missing name and not for what it does. A right image
+/// would be held too. None is known: in 300 generated programs with g++ 13 and 14
+/// and Clang, `-O1` to `-O3` and `-Os`, the rename changed nothing in which of the
+/// functions that stay have a symbol.
+#[test]
+fn wp713_limit_a_function_that_only_the_image_calls_has_no_name() {
+    let which = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+inline int which(legacy::v1::S *) { return 13; }
+inline int which(void *) { return 11; }
+int main() { struct legacy::S *p = nullptr; return which(p); }
+";
+    let dep = "namespace acme { namespace { typedef int S; } }\n";
+    let sum = SUMMED.replace("bool any(other::It a) { return a != other::Any(a); }\n", "");
+    assert_ne!(sum, SUMMED);
+    let sum = format!("{sum}int main() {{ return legacy::run(); }}\n");
+    let gccs = gccs("a function that only the image calls");
+    let clang = [clang()];
+    // Clang does not compile the first and reads the second otherwise, g++ the
+    // other way round.
+    let programs = [
+        (Program { tag: "only-image", dep, main: which }, &gccs[..]),
+        (Program { tag: "only-image-for", dep: RANGE, main: &sum }, &clang[..]),
+    ];
+    for (program, compilers) in programs {
+        for compiler in compilers {
+            for standard in STANDARDS {
+                let ran = program.run_with(compiler, standard, LADDERS[0], &["-O0"]);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                let one = "cannot be compared: the symbol is in one text only";
+                assert!(why.contains(one), "{}: {why}", ran.at);
+                assert_eq!(ran.patch, "", "{}", ran.at);
+            }
+        }
+    }
+}
 
 /// §1: a hole of verify that the comparison closes. The generic lambda stays
 /// and its caller moves. Clang then finds the other `operator!=` for the
@@ -620,6 +672,7 @@ namespace dep { struct Ref { const char *p = nullptr; unsigned long n = 0; }; }
             let ran = wrong.run_with(&clang(), standard, mode, &["-O0"]);
             let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
             assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", ran.at);
+            ran.not_any(reader);
         }
     }
 }
@@ -647,7 +700,7 @@ int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
                 let right = Program { tag: "calls-itself", dep: "", main: walk };
                 let ran = right.run_with(&gcc, standard, mode, &flags);
                 ran.published(&gcc, standard, [7, 7]);
-                let mut compile = std::process::Command::new(&gcc.path);
+                let mut compile = (gcc.build)();
                 compile.args(flags).arg(format!("-std={standard}")).args(["-S", "-o", "-"]);
                 let text = compile.arg(ran.root.join("src/m.cpp")).output().unwrap().stdout;
                 let text = String::from_utf8(text).unwrap();

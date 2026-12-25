@@ -19,12 +19,10 @@ fn symbols<'a>(all: &[&'a str]) -> Symbols<'a> {
     }
 }
 
-fn placed(
-    source: &[&str],
-    image: &[&str],
-    before: &[SymbolRow],
-    after: &[SymbolRow],
-) -> (Vec<(String, String)>, Vec<(String, Unplaced)>) {
+/// The pairs, and what has no place.
+type Placed = (Vec<(String, String)>, Vec<(String, Unplaced)>);
+
+fn placed(source: &[&str], image: &[&str], before: &[SymbolRow], after: &[SymbolRow]) -> Placed {
     let found = identity(&symbols(source), &symbols(image), (before, after));
     assert_eq!(found.source.len(), source.len());
     assert_eq!(found.image.len(), image.len());

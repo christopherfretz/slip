@@ -164,10 +164,10 @@ fn wp713_a_compile_has_the_environment_of_its_command() {
     let dir = scratch("environment");
     write(&dir, "a.cpp", "one\n");
     // `env` lists what it was given; a shell would add to it.
-    let writes = r##"[ "$1" = --version ] && { echo "a compiler 1.2.3"; exit; }
+    let writes = r#"[ "$1" = --version ] && { echo "a compiler 1.2.3"; exit; }
 while [ "$1" != -MF ]; do shift; done
 env | grep -v -e '^PWD=' -e '^SHLVL=' -e '^_=' -e '^OLDPWD=' | sort > "$4"
-echo "a.o: a.cpp" > "$2""##;
+echo "a.o: a.cpp" > "$2""#;
     let compiler = Compiler::ask(script(&dir, "c++", writes)).unwrap();
     let builder = Builder::new(dir.to_path_buf(), Limits::default());
     let mut command = command(&dir, &["c++", "a.cpp"]);

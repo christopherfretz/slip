@@ -78,7 +78,10 @@ impl Unplaced {
                 "the symbol is one entity in the source and another in the image"
             }
             Unplaced::NoName => "the front end has no name for the symbol",
-            Unplaced::OtherName => "the front end's name is not the compiler's",
+            Unplaced::OtherName => {
+                "the symbol is in one text only: the entity is gone or new, or the front end has \
+                 another name for it"
+            }
         }
     }
 }

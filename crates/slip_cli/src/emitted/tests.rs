@@ -186,7 +186,7 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                                 let seen = match found.verdict {
                                     Verdict::Differs { .. } | Verdict::NoAnswer { .. } => true,
                                     Verdict::Strings => !found.texts.is_empty(),
-                                    _ => false,
+                                    Verdict::Equal => false,
                                 };
                                 if !seen {
                                     wrong.lock().unwrap().push(format!("{at}: {found:?}"));
