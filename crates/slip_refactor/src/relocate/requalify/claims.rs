@@ -483,6 +483,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let partial_move = partial_paths
         .as_ref()
         .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let movement = match &partial_move {
+        Some(selected) => spell::Movement::Selected(selected),
+        None if partial_paths.is_some() => spell::Movement::Unplanned,
+        None => spell::Movement::Unasked,
+    };
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
@@ -885,7 +890,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: partial_move.as_ref(),
+                                    partial_move: movement,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     keep_verdict: None,
@@ -964,7 +969,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 rule,
                                 sites: &sites,
                                 world: &world,
-                                partial_move: partial_move.as_ref(),
+                                partial_move: movement,
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
                                 keep_verdict: None,
@@ -1234,7 +1239,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: partial_move.as_ref(),
+                                    partial_move: movement,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     keep_verdict: None,
@@ -1306,7 +1311,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
-                                    partial_move: None,
+                                    partial_move: spell::Movement::Unasked,
                                     requal: requal.as_ref(),
                                     retained,
                                     keep_verdict: None,
@@ -1635,7 +1640,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: partial_move.as_ref(),
+                        partial_move: movement,
                         requal: requal.as_ref(),
                         retained: Some(Ok(session)),
                         keep_verdict: None,

@@ -108,14 +108,12 @@ pub fn recheck_definitions(
             }
             let at = ((input.subject_path)(range.file), range.lo, range.hi);
             if sites.contains(&at) {
-                let moved = match &movement {
+                let key = match &movement {
                     Ok(movement) => {
                         definition_set_key_after_move(movement, id).ok_or(Failure::Unavailable)
                     }
-                    Err(failure) => Err(*failure),
-                };
-                let key = moved
-                    .or_else(|why| unmoved_definition_set_key(unit, id, rename).ok_or(why))?;
+                    Err(failure) => unmoved_definition_set_key(unit, id, rename).ok_or(*failure),
+                }?;
                 if result.insert(at, key).is_some() {
                     return Err(Failure::Unavailable);
                 }
