@@ -793,14 +793,21 @@ int main() { return XX(legacy::A<char>) + use(); }
 #[test]
 fn wp502_split_declaration_matches_the_pre_pinned_entity() {
     let root = test_root("wp502-pre-pinned");
-    pair(
-        &root,
-        "5",
-        "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n",
-        &[],
-        "stay legacy::x\n",
-        "stay legacy::y\n",
-    );
+    let source =
+        "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
+    // `y` stays before a judgment, since one of its openings is not written
+    // (WP-726).
+    let run = |policy: &str| {
+        let options = ["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"];
+        capture(&root, run_with_options(&root, "5", source, policy, &[], &options), &[])
+    };
+    let after = run("stay legacy::x\n");
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    let before = run("stay legacy::x\nstay legacy::y\n");
+    compare(&after, &before);
+    let steps = |run: &Image| rows(report(&run.summary), "unwritten_openings").len();
+    assert_eq!((steps(&after), steps(&before)), (1, 0));
+    assert_eq!((after.edits.round, before.edits.round), (2, 1));
 }
 
 #[test]

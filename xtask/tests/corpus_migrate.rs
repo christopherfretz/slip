@@ -9280,9 +9280,12 @@ fn wp584_harness_forwards_the_judged_control_and_its_budget() {
 
 /// Both corpus commands print how many units stay for how many rejected
 /// readers, and the history point has the searches that the numbers are from.
+/// What stays before the first judgment (WP-726) is not in the counts.
 #[test]
 fn wp636_harness_prints_what_stays_after_a_rejection() {
-    let trace = br#"{"judge_rounds":4,"judged_control":{"stop":"published","stays":[
+    let trace = br#"{"judge_rounds":4,
+        "unwritten_openings":[{"units":[{"key":"d"}],"followers":[{"key":"e"}]}],
+        "judged_control":{"stop":"published","stays":[
         {"units":[{"key":"a"}],"unpublished":{"readers":[{"observer":"m"},{"observer":"n"}]}},
         {"units":[{"key":"b"},{"key":"c"}],"unpublished":{"readers":[{"observer":"m"}]}}]}}"#;
     let trace = json::parse(trace).unwrap();
