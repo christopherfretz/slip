@@ -19,10 +19,21 @@ pub(crate) struct Recorded {
     /// Of each unit with changed stringised arguments: what kind of unit, its
     /// name, and the texts before and now.
     pub units: Vec<(u8, String, Vec<(Digest, Digest)>)>,
-    /// The names of its rows that differ and that it did not accept.
-    pub open: Vec<String>,
+    /// Its rows that differ and that it did not accept.
+    pub open: Vec<Open>,
     /// Not all of those are known.
     pub more: bool,
+}
+
+/// A row that differs and that verify did not accept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Open {
+    pub name: String,
+    /// The functions, variables and classes in which a substitution was made.
+    /// `None`: not all of them are known.
+    pub sites: Option<Vec<String>>,
+    /// There may be further ones that the front end does not list.
+    pub further: bool,
 }
 
 /// The value of a text of the assembler.
@@ -253,26 +264,29 @@ fn substituted(name: &str) -> Option<Option<String>> {
         Some(name) => name,
         None => of.split_once(" of ").map_or(of, |(_, name)| name),
     };
+    Some(template(name))
+}
+
+/// The template that `name` names, in the same way. It may begin with the
+/// parameters of the template.
+fn template(name: &str) -> Option<String> {
     let head = name.strip_prefix("template ").filter(|rest| rest.starts_with('<'));
-    let name = head.map_or(Some(name), |rest| Some(rest[group(rest)?..].trim_start()));
-    let path = name.and_then(|name| {
-        let mut at = 0;
-        while let Some(c) = name[at..].chars().next() {
-            let rest = &name[at..];
-            if rest.starts_with(" for ") {
-                break;
-            }
-            let of_operator = OPERATORS.iter().find(|op| rest.starts_with(**op));
-            at += match of_operator.filter(|_| name[..at].ends_with("operator")) {
-                Some(op) => op.len(),
-                None if matches!(c, '(' | '<' | '[' | '{') => group(rest)?,
-                None => c.len_utf8(),
-            };
+    let name = head.map_or(Some(name), |rest| Some(rest[group(rest)?..].trim_start()))?;
+    let mut at = 0;
+    while let Some(c) = name[at..].chars().next() {
+        let rest = &name[at..];
+        if rest.starts_with(" for ") {
+            break;
         }
-        let (start, open) = path_of(&name[..at])?;
-        bare(name[start..open.unwrap_or(at)].trim_start_matches(['*', '&']))
-    });
-    Some(path)
+        let of_operator = OPERATORS.iter().find(|op| rest.starts_with(**op));
+        at += match of_operator.filter(|_| name[..at].ends_with("operator")) {
+            Some(op) => op.len(),
+            None if matches!(c, '(' | '<' | '[' | '{') => group(rest)?,
+            None => c.len_utf8(),
+        };
+    }
+    let (start, open) = path_of(&name[..at])?;
+    bare(name[start..open.unwrap_or(at)].trim_start_matches(['*', '&']))
 }
 
 /// The path of a function without parameters and without the arguments of any
@@ -340,7 +354,7 @@ pub(crate) struct Text {
     /// How many such changes verify accepted in the function.
     pub accepted: u64,
     /// Why this function's record cannot be used.
-    pub doubt: Option<&'static str>,
+    pub doubt: Option<String>,
 }
 
 impl Text {
@@ -349,13 +363,99 @@ impl Text {
     }
 
     pub(crate) fn why(&self) -> String {
-        let doubt = self.doubt.map_or(String::new(), |doubt| format!(" ({doubt})"));
+        let doubt = self.doubt.as_ref().map_or(String::new(), |doubt| format!(" ({doubt})"));
         format!(
             "the text \"{}\" became \"{}\" in `{}` {} time(s), and verify accepted {} such \
              change(s) there{doubt}",
             self.before, self.after, self.function, self.emitted, self.accepted
         )
     }
+}
+
+/// Where verify's open rows may change more than it accepted.
+#[derive(Debug, Default)]
+struct Doubts {
+    /// By function, in the spelling of [`function`].
+    functions: BTreeMap<String, String>,
+    /// In every function with one of these paths, or in such a class: the
+    /// path without parameters and arguments.
+    within: Vec<(String, String)>,
+    /// In every function.
+    anywhere: Option<String>,
+    /// The rows that may have further places.
+    further: Vec<String>,
+}
+
+impl Doubts {
+    fn of(recorded: &Recorded, moved: &Moved) -> Self {
+        let mut out = Self::default();
+        for row in &recorded.open {
+            if out.add(row, moved).is_none() {
+                let why = format!("it is not known where verify's open row is: {}", row.name);
+                out.anywhere.get_or_insert(why);
+            }
+        }
+        if recorded.more {
+            out.anywhere.get_or_insert("verify does not list all of its open rows".to_owned());
+        }
+        out
+    }
+
+    /// `None`: it is not known where `row` is.
+    fn add(&mut self, row: &Open, moved: &Moved) -> Option<()> {
+        let renamed = |name: &str| {
+            let mut unknown = BTreeSet::new();
+            Some(moved.rename(name, &mut unknown)).filter(|_| unknown.is_empty())
+        };
+        // What a unit's name says after `::<` is which part of it is meant.
+        let whole = |name: &str| name.split("::<").next().unwrap_or(name).to_owned();
+        if !row.name.starts_with("bindings in ") {
+            let (of, _) = function(&renamed(&whole(&row.name))?)?;
+            let why = format!("verify has an open row there: {}", row.name);
+            self.functions.entry(of).or_insert(why);
+            return Some(());
+        }
+        // The template whose arguments are not decided, and every place that
+        // uses the outcome.
+        let named = substituted(&renamed(&row.name)?)??;
+        let why = format!("verify has an open row of it: {}", row.name);
+        self.within.push((named, why));
+        for site in row.sites.as_ref().filter(|sites| !sites.is_empty())? {
+            let site = renamed(&whole(site))?;
+            let why = format!("verify has an open row made there: {}", row.name);
+            match function(&site) {
+                Some((of, _)) if of.contains('(') && !site.starts_with("template <") => {
+                    self.functions.entry(of).or_insert(why);
+                }
+                _ => self.within.push((template(&site)?, why)),
+            }
+        }
+        if row.further {
+            self.further.push(row.name.clone());
+        }
+        Some(())
+    }
+
+    fn at(&self, function: &str) -> Option<String> {
+        let own = self.functions.get(function);
+        let name = bare(function);
+        let of = |path: &str| {
+            name.as_ref().is_none_or(|name| {
+                name.strip_prefix(path).is_some_and(|m| m.is_empty() || m.starts_with("::"))
+            })
+        };
+        let within = || self.within.iter().find(|(path, _)| of(path)).map(|(_, why)| why);
+        own.or_else(within).or(self.anywhere.as_ref()).cloned()
+    }
+}
+
+/// What [`held_against`] finds.
+#[derive(Debug, Default)]
+pub(super) struct Held {
+    pub texts: Vec<Text>,
+    /// The open rows that may have further places, which the front end does not
+    /// list. No text speaks for them, only that the code is the same.
+    pub further: Vec<String>,
 }
 
 /// Holds the changed texts of each entity against what verify accepted: `plain`
@@ -366,7 +466,7 @@ pub(super) fn held_against(
     plain: &[(String, BTreeMap<Pair, u64>)],
     recorded: &Recorded,
     moved: &Moved,
-) -> Vec<Text> {
+) -> Held {
     type Pairs = BTreeMap<(Digest, Digest), u64>;
     // By function, then by unit in it. Verify may have one unit declared and
     // derived: that is one function, whose texts count once.
@@ -389,33 +489,13 @@ pub(super) fn held_against(
             *most = (*most).max(n);
         }
     }
-    let mut doubts: BTreeMap<String, &'static str> = BTreeMap::new();
-    let (mut more, mut templates) = (recorded.more, Vec::new());
-    for name in &recorded.open {
-        let mut unknown = BTreeSet::new();
-        let row = moved.rename(name, &mut unknown);
-        if let Some(template) = substituted(&row) {
-            match template.filter(|_| unknown.is_empty()) {
-                Some(template) => templates.push(template),
-                None => more = true,
-            }
-            continue;
-        }
-        unknown.clear();
-        let name = moved.rename(name.split("::<").next().unwrap_or(name), &mut unknown);
-        match function(&name).filter(|_| unknown.is_empty()) {
-            Some((of, _)) => {
-                doubts.entry(of).or_insert("verify has a row there that differs undecided");
-            }
-            None => more = true,
-        }
-    }
+    let mut doubts = Doubts::of(recorded, moved);
     // By function, then by entity in it: of two constructors that are one in
     // the source, the one with more uses counts.
     let mut emitted: BTreeMap<String, BTreeMap<&str, BTreeMap<&Pair, u64>>> = BTreeMap::new();
     // A function with C linkage has no parameters in its symbol. It is the one
     // that verify has under that path, if there is one alone.
-    let known: BTreeSet<String> = accepted.keys().chain(doubts.keys()).cloned().collect();
+    let known: BTreeSet<String> = accepted.keys().chain(doubts.functions.keys()).cloned().collect();
     let linked = |of: String| {
         if of.contains([':', '(']) || known.contains(&of) {
             return of;
@@ -427,12 +507,12 @@ pub(super) fn held_against(
     for (entity, pairs) in plain {
         let (name, several) = one_of(entity);
         let (of, whole) = function(name).unwrap_or_else(|| {
-            doubts.insert(entity.clone(), "not the code of a function");
+            doubts.functions.insert(entity.clone(), "not the code of a function".to_owned());
             (entity.clone(), true)
         });
         let of = linked(of);
         if whole && several {
-            doubts.insert(of.clone(), "two functions have this name");
+            doubts.functions.insert(of.clone(), "two functions have this name".to_owned());
         }
         let of = emitted.entry(of).or_default().entry(name).or_default();
         for (pair, n) in pairs {
@@ -441,21 +521,12 @@ pub(super) fn held_against(
         }
     }
     for of in twice {
-        doubts.entry(of).or_insert("verify has two functions of this name");
+        let why = "verify has two functions of this name";
+        doubts.functions.entry(of).or_insert_with(|| why.to_owned());
     }
     let mut out = Vec::new();
     for (function, entities) in emitted {
-        let named = bare(&function).is_none_or(|name| {
-            let of = |t: &String| {
-                name.strip_prefix(&**t).is_some_and(|m| m.is_empty() || m.starts_with("::"))
-            };
-            templates.iter().any(of)
-        });
-        if named && !templates.is_empty() {
-            doubts
-                .entry(function.clone())
-                .or_insert("verify has a substitution of it that differs undecided");
-        }
+        let doubt = doubts.at(&function);
         let mut sums: BTreeMap<&Pair, u64> = BTreeMap::new();
         for (pair, n) in entities.values().flatten() {
             *sums.entry(pair).or_default() += n;
@@ -470,10 +541,7 @@ pub(super) fn held_against(
                 after: pair.1.clone(),
                 emitted,
                 accepted,
-                doubt: doubts
-                    .get(&function)
-                    .copied()
-                    .or(more.then_some("verify has an undecided row that may be there")),
+                doubt: doubt.clone(),
             });
         }
     }
@@ -486,24 +554,24 @@ pub(super) fn held_against(
                 after: pair.1.clone(),
                 emitted: *n,
                 accepted: 0,
-                doubt: Some("it is not there without optimisation"),
+                doubt: Some("it is not there without optimisation".to_owned()),
             });
         }
     }
-    out
+    Held { texts: out, further: doubts.further }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn of(name: &str) -> (String, bool) {
+    fn of_name(name: &str) -> (String, bool) {
         function(one_of(name).0).unwrap_or_else(|| panic!("{name}"))
     }
 
     #[test]
     fn a_name_of_verify_and_one_of_the_compiler_lead_to_the_same_function() {
-        let same = |a: &str, b: &str| assert_eq!(of(a).0, of(b).0, "{a} / {b}");
+        let same = |a: &str, b: &str| assert_eq!(of_name(a).0, of_name(b).0, "{a} / {b}");
         same("(anonymous namespace)::T::TestBody()", "(anonymous namespace)::T::TestBody()");
         same(
             "{anonymous}::T::TestBody()",
@@ -527,9 +595,9 @@ mod tests {
         same("n::A<n::B>::operator->() const", "n::A<n::B>::operator->() const");
         same("n::O::O()", "n::O::O(){C2}");
         same("n::f()::{lambda(int)#1}::operator()(int) const [clone .cold]", "n::f()");
-        assert_ne!(of("n::f(char *)").0, of("n::f(char const*)").0);
-        assert_ne!(of("n::f(int)").0, of("n::f(long)").0);
-        assert_eq!(of("n::f(int)::x"), ("n::f(int)".into(), false));
+        assert_ne!(of_name("n::f(char *)").0, of_name("n::f(char const*)").0);
+        assert_ne!(of_name("n::f(int)").0, of_name("n::f(long)").0);
+        assert_eq!(of_name("n::f(int)::x"), ("n::f(int)".into(), false));
         assert_eq!(one_of("n::f(int){1 of 2}"), ("n::f(int)", true));
         assert_eq!(function("guard variable for n::f()::x"), None);
     }
@@ -560,17 +628,53 @@ mod tests {
         );
         assert_eq!(substituted("n::f(int)"), None);
         assert_eq!(
-            bare(&super::tests::of("n::operator<< <int*>(int*)").0).as_deref(),
+            bare(&of_name("n::operator<< <int*>(int*)").0).as_deref(),
             Some("n::operator<<")
         );
         assert_eq!(
-            bare(&super::tests::of("(anonymous namespace)::A<int>::f<3>(int)").0).as_deref(),
+            bare(&of_name("(anonymous namespace)::A<int>::f<3>(int)").0).as_deref(),
             Some("(anonymousnamespace)::A::f")
         );
         assert_eq!(group("((N > 3) && a->b, x >= 2)"), Some(25));
         assert_eq!(group("<a<b>>"), Some(6));
         assert_eq!(group("<(a]>"), None);
         assert_eq!(group("(a << b"), None);
+    }
+
+    #[test]
+    fn an_open_substitution_puts_its_template_and_every_place_in_doubt() {
+        let map = Moved::new("old", "neu", std::iter::empty());
+        let row = "bindings in the match of g::S<T, decltype(o << 1)> for <int, void>";
+        let of = |sites: Option<&[&str]>| {
+            let sites = sites.map(|sites| sites.iter().map(|s| (*s).to_owned()).collect());
+            let open = vec![Open { name: row.to_owned(), sites, further: true }];
+            Doubts::of(&Recorded { open, ..Recorded::default() }, &map)
+        };
+        let doubts = of(Some(&[
+            "f()",
+            "n::C<int>",
+            "g::P::put<int>(const int &, long)::<definition>",
+            "template <class T> int h(T)",
+        ]));
+        for (function, doubtful) in [
+            ("f()", true),
+            ("k()", false),
+            ("f(int)", false),
+            ("g::S<int,void>::print(int const&)", true),
+            ("g::Switch<int>::print(int const&)", false),
+            ("n::C<long>::m()", true),
+            ("g::P::put<int>(int const&,long)", true),
+            ("g::P::put<long>(long const&,long)", false),
+            ("h<int>(int)", true),
+        ] {
+            let found = doubts.at(&of_name(function).0);
+            assert_eq!(found.is_some(), doubtful, "{function}: {found:?}");
+        }
+        assert_eq!(doubts.further, [row]);
+        // No place, or not all of them.
+        for doubts in [of(None), of(Some(&[]))] {
+            assert!(doubts.at("k()").is_some_and(|why| why.contains(row)));
+        }
     }
 
     #[test]

@@ -52,6 +52,7 @@ fn shard_with(phase: Phase, status: Status, c_homes: Option<Vec<CEntity>>) -> Sh
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        sites: None,
         token_homes: None,
         c_homes,
         base_image: None,

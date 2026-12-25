@@ -17,7 +17,7 @@ use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, c_homes,
     causes, cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions,
     made_by, names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending,
-    pins, read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
+    pins, read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, sites, spellings,
     token_homes, token_use, verdict, watched,
 };
 
@@ -52,6 +52,7 @@ const PINS: u64 = pins::SHARD_ID;
 const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
+const SITES: u64 = sites::ID;
 const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
@@ -107,6 +108,7 @@ enum Loc {
     CmdlineSkipped(cmdline_skipped::Loc),
     ReadOnlyCuts(read_only_cuts::Loc),
     MadeBy(made_by::Loc),
+    Sites,
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
     Blame(blame::Loc),
@@ -150,6 +152,7 @@ impl Loc {
             Loc::CmdlineSkipped(l) => l.path(),
             Loc::ReadOnlyCuts(l) => l.path(),
             Loc::MadeBy(l) => l.path(),
+            Loc::Sites => "sections.sites".to_owned(),
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
             Loc::Blame(l) => l.path(),
@@ -398,6 +401,9 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if let Some((l, what)) = made_by::violation(s) {
         return Some((Loc::MadeBy(l), what));
     }
+    if let Some(what) = sites::violation(s) {
+        return Some((Loc::Sites, what));
+    }
     // `causes`, id 66 (ignorable; WP-279).
     if let Some((l, what)) = causes::violation(s) {
         return Some((Loc::Causes(l), what));
@@ -524,6 +530,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             ATTEMPT_BLAME,
             section(s.blame.as_ref().filter(|b| !b.attempts.is_empty()), blame::encode_attempts),
         ),
+        (SITES, section(s.sites.as_ref(), sites::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -585,6 +592,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             C_HOMES,
             READ_ONLY_CUTS,
             MADE_BY,
+            SITES,
             CAUSES,
             BLAME,
             ONE_SIDED_DERIVED,
@@ -631,6 +639,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         c_homes,
         read_only_cuts,
         made_by,
+        sites,
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
@@ -920,6 +929,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (sites, sites_at) = match sites {
+        None => (None, None),
+        Some(mut d) => {
+            let at = d.offset();
+            let v = sites::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (by_outcome, by_outcome_at) = match by_outcome_sec {
         None => (None, None),
         Some(mut d) => {
@@ -1007,6 +1025,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
+        sites,
         by_outcome,
         causes,
         blame,
@@ -1121,6 +1140,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a read_only_cuts violation without read_only_cuts"),
                 |o| o.of(l),
             ),
+            Loc::Sites => sites_at.unwrap_or_default(),
             Loc::MadeBy(l) => made_by_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a made_by violation without made_by"), |o| o.of(l)),
@@ -1148,7 +1168,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 39] = [
+const SECTION_NAMES: [SectionName; 40] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1184,6 +1204,7 @@ const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
+    SectionName { id: SITES, name: "sites", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
     SectionName { id: BLAME, name: "blame", required: false },
     SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
@@ -1318,6 +1339,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.made_by {
         sections.push(("made_by", made_by::render(x)));
     }
+    if let Some(x) = &s.sites {
+        sections.push(("sites", sites::render(x)));
+    }
     if let Some(x) = &s.causes {
         sections.push(("causes", causes::render(x)));
     }
@@ -1376,6 +1400,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         c_homes,
         read_only_cuts,
         made_by,
+        sites,
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
@@ -1484,6 +1509,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         .map(|v| read_only_cuts::read(v, &sections.key("read_only_cuts")))
         .transpose()?;
     let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
+    let sites = sites.map(|v| sites::read(v, &sections.key("sites"))).transpose()?;
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
@@ -1538,6 +1564,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
+        sites,
         by_outcome,
         causes,
         blame,

@@ -338,6 +338,21 @@ pub fn pattern_digest(
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
 }
 
+/// Where a substitution was made (WP-799): the functions, variables and
+/// classes that hold its places, whatever it gave. The walk gives one per
+/// substitution unit, sorted by key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubstitutionSites {
+    /// The substitution unit's key.
+    pub key: Digest,
+    /// The names of the units of every holder, ascending. `None`: not every
+    /// place is known.
+    pub holders: Option<Vec<String>>,
+    /// There may be further places that the front end does not list (its
+    /// WP-6645).
+    pub further: bool,
+}
+
 /// What one failed substitution attempt's selection places prove
 /// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
 ///

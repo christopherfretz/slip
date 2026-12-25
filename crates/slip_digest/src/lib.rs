@@ -542,6 +542,9 @@ pub struct Output {
     /// no digest and of no shard. The comparison reads it only through
     /// step 2r's context (`spec/verify.md` §4 step 3).
     pub attempts: Vec<slip_model::relaxed::AttemptFeed>,
+    /// Where each substitution unit was made (WP-799), sorted by key; part of
+    /// no digest.
+    pub sites: Vec<slip_model::relaxed::SubstitutionSites>,
     /// Named fail-closed causes for recording inputs absent from `Relax`
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.

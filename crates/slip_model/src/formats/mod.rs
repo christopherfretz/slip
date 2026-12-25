@@ -72,6 +72,7 @@ mod residue;
 mod result;
 mod run;
 mod shard;
+mod sites;
 mod spellings;
 mod token_homes;
 mod token_use;

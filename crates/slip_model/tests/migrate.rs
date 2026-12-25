@@ -71,6 +71,7 @@ fn base_map_shard() -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        sites: None,
         token_homes: None,
         c_homes: None,
         by_outcome: None,

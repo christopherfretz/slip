@@ -22,7 +22,7 @@ use slip_spelling::real_path;
 use super::build::{Builder, Compiler, OfImage, find_program, library};
 use super::compare::{Changed, Comparison, Verdict, compare};
 use super::names::Moved;
-use super::texts::{Recorded, Text, held_against};
+use super::texts::{Held, Recorded, Text, held_against};
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -77,6 +77,8 @@ pub(crate) struct Same {
     pub unpaired: BTreeMap<(String, String), Changed>,
     /// See [`Comparison::trusted`].
     pub trusted: Option<String>,
+    /// See [`Held::further`].
+    pub further: Vec<String>,
     /// TRIAL: the entities of the image.
     pub names: Vec<String>,
 }
@@ -84,9 +86,9 @@ pub(crate) struct Same {
 /// The answer that `found` is, with its changed texts `held` against what
 /// verify accepted, function by function: one that verify did not accept
 /// refuses the reader, whoever accepted it. `same` names the compiler.
-pub(super) fn settle(found: Comparison, held: &[Text], same: Same) -> Answer {
+pub(super) fn settle(found: Comparison, held: Held, same: Same) -> Answer {
     let refused = |why, first, movers| Answer::Refused { why, first, movers };
-    let open = held.iter().find(|text| !text.proven()).map(Text::why);
+    let open = held.texts.iter().find(|text| !text.proven()).map(Text::why);
     match (found.verdict, open) {
         (Verdict::Equal | Verdict::Strings, Some(why)) => refused(why, None, BTreeSet::new()),
         (Verdict::Equal | Verdict::Strings, None) => Answer::Same(Same {
@@ -95,6 +97,7 @@ pub(super) fn settle(found: Comparison, held: &[Text], same: Same) -> Answer {
             texts: found.texts,
             unpaired: found.unexplained,
             trusted: found.trusted,
+            further: held.further,
             names: found.names,
             ..same
         }),
@@ -109,6 +112,8 @@ pub(super) fn settle(found: Comparison, held: &[Text], same: Same) -> Answer {
 }
 
 /// TRIAL: each changed text with the function it is in, whether proven or not.
+pub(crate) static PROBE_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn trial_texts(observer: &Observer, held: &[Text]) {
     let Some(file) = std::env::var_os("SLIP_TRIAL_ROWS").filter(|_| !held.is_empty()) else {
         return;
@@ -124,7 +129,7 @@ fn trial_texts(observer: &Observer, held: &[Text]) {
             ("after", Value::Str(t.after.clone())),
             ("emitted", count(t.emitted)),
             ("accepted", count(t.accepted)),
-            ("doubt", t.doubt.map_or(Value::Null, |d| Value::Str(d.to_owned()))),
+            ("doubt", t.doubt.clone().map_or(Value::Null, Value::Str)),
             ("proven", Value::Bool(t.proven())),
         ])
     });
@@ -469,11 +474,29 @@ impl Judge {
             library: read,
             ..Same::default()
         };
+        if let Some(dir) = std::env::var_os("SLIP_PROBE_SECOND") {
+            let main = PathBuf::from(OsStr::from_bytes(&observer.main.path));
+            let round = PROBE_ROUND.load(Ordering::Relaxed);
+            let name = format!("{}-{round}", main.file_name().unwrap().to_string_lossy());
+            let dir = PathBuf::from(dir).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("source.s"), &source.text).unwrap();
+            fs::write(dir.join("image.s"), &after.text).unwrap();
+            let added = compiler.as_written().unwrap();
+            for (image, name) in [(None, "plain-source.s"), (Some(image), "plain-image.s")] {
+                match self.builder.side(command, compiler, image, added.to_vec()) {
+                    Ok(side) => fs::write(dir.join(name), side.text).unwrap(),
+                    Err(e) => fs::write(dir.join(format!("{name}.error")), e).unwrap(),
+                }
+            }
+            let r = recorded(observer);
+            fs::write(dir.join("record"), format!("{:#?}\n{:#?}\nmore {}\n", r.units, r.open, r.more)).unwrap();
+        }
         // Only without optimisation does a text stand in the function it is
         // written in: a compiler moves it with the code it copies into a
         // caller, or, as an argument that is always the same, into the callee.
         let held = if found.uses.is_empty() {
-            Vec::new()
+            Held::default()
         } else {
             let as_written = compiler.as_written().ok_or_else(|| {
                 let version = &compiler.version;
@@ -492,8 +515,8 @@ impl Judge {
             }
             held_against(&found.uses, &plain.uses, &recorded(observer), &moved)
         };
-        trial_texts(observer, &held);
-        Ok(settle(found, &held, same))
+        trial_texts(observer, &held.texts);
+        Ok(settle(found, held, same))
     }
 }
 

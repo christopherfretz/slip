@@ -49,7 +49,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind, SubstitutionSites};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -476,7 +476,7 @@ fn compare_live(
         &differ,
         &post.digests,
         &post.relaxed_units,
-        &post.attempts,
+        (&post.attempts, &post.sites),
         post.relax_scope.as_ref(),
         ns_used,
         &edits,
@@ -521,6 +521,7 @@ fn compare_live(
     }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
+    post.sites = std::mem::take(&mut comparison.sites);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
@@ -1588,7 +1589,7 @@ fn pre_image(
     differ: &[&PlacedEntity],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
-    post_attempts: &[AttemptFeed],
+    (post_attempts, post_sites): (&[AttemptFeed], &[SubstitutionSites]),
     post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
@@ -1733,6 +1734,7 @@ fn pre_image(
                         claim_holds: &claim_holds,
                         pre_attempts: &out.attempts,
                         post_attempts,
+                        sites: [&out.sites, post_sites],
                     };
                     let mut comparison =
                         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
@@ -1864,6 +1866,9 @@ struct Post {
     relaxed_units: Vec<RelaxedUnit>,
     /// Post-image failed attempts' selection places from step 1 (WP-345).
     attempts: Vec<AttemptFeed>,
+    /// Where the post-image's substitutions were made, from step 1; from step
+    /// 5 on, section 70: those of the findings (WP-799).
+    sites: Vec<SubstitutionSites>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
     /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
@@ -2137,6 +2142,7 @@ impl Post {
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
+            sites: output.sites,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
@@ -2201,6 +2207,7 @@ impl Post {
             ownership,
             relaxed_units: _,
             attempts: _,
+            sites,
             relax_scope: _,
             relaxed,
             relaxed_stats,
@@ -2268,6 +2275,7 @@ impl Post {
         out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.sites = (compared && !sites.is_empty()).then_some(sites);
         out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;

@@ -101,6 +101,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        sites: None,
         token_homes: None,
         c_homes: None,
         by_outcome,

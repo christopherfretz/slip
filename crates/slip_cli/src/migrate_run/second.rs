@@ -21,7 +21,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Recorded, Same};
+use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Open, Reader, Recorded, Same};
 use super::MigrateRunArgs;
 use super::judge::Basis;
 use super::publication::Verdict;
@@ -442,13 +442,27 @@ impl Second {
             let own = rows.iter().flat_map(|rows| rows.iter());
             // What the front end did not read for this command, other
             // commands know.
-            let more = more.iter().flat_map(|file| self.entities.in_file(file));
-            let entities = own.chain(more).map(|row| Entity {
+            let more: Vec<&Row> =
+                more.iter().flat_map(|file| self.entities.in_file(file)).collect();
+            let entities = own.clone().chain(more.iter().copied()).map(|row| Entity {
                 kind: row.kind,
                 path: &row.path,
                 display: &row.display,
                 moved: movers.contains(&row.unit),
             });
+            if let Some(dir) = std::env::var_os("SLIP_PROBE_SECOND") {
+                let main = path(&observer.main.path);
+                let name = format!("{}-{round}", main.file_name().unwrap().to_string_lossy());
+                let dir = PathBuf::from(dir).join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut text = String::new();
+                for e in own.clone().chain(more.iter().copied()) {
+                    use std::fmt::Write as _;
+                    let moved = movers.contains(&e.unit);
+                    writeln!(text, "{}\u{1}{}\u{1}{}\u{1}{moved}", e.kind.code(), e.path, e.display).unwrap();
+                }
+                std::fs::write(dir.join("entities"), text).unwrap();
+            }
             Ok(Moved::new(&self.from, &self.to, entities))
         };
         let (store, plan) = (basis.store, basis.plan_id);
@@ -460,13 +474,23 @@ impl Second {
             let verdict = shard.verdict;
             let more = verdict.as_ref().is_none_or(|v| v.total > v.findings.len() as u64);
             let open = verdict.into_iter().flat_map(|v| v.findings).filter(|f| f.pre != f.post);
+            let sites = shard.sites.unwrap_or_default();
+            let open = open.map(|f| {
+                let of = sites.iter().find(|s| Some(s.key) == f.key);
+                Open {
+                    name: f.name,
+                    sites: of.and_then(|s| s.holders.clone()),
+                    further: of.is_some_and(|s| s.further),
+                }
+            });
             Recorded {
                 units: units.map(|a| (a.class as u8, a.name, a.texts)).collect(),
-                open: open.map(|f| f.name).collect(),
+                open: open.collect(),
                 more,
             }
         };
         let began = std::time::Instant::now();
+        super::super::emitted::PROBE_ROUND.store(round, std::sync::atomic::Ordering::Relaxed);
         let answers = self
             .judge
             .compare(&readers, &changed, &near, &moved, &recorded)
@@ -849,13 +873,24 @@ impl Images {
         let undecided = || image.into_iter().flat_map(|image| self.undecided(image));
         let accepted = undecided().filter(|(_, covered)| *covered).count();
         // These are parts of `compared`, or were not compiled.
-        let more = [("undecided", undecided().count()), ("accepted_undecided", accepted)];
+        let answers = image.and_then(|image| self.said.get(&image)).map(|said| &said.answers);
+        let further = |a: &&Answer| matches!(a, Answer::Same(s) if !s.further.is_empty());
+        let further = answers.into_iter().flat_map(BTreeMap::values).filter(further).count();
+        let more = [
+            ("undecided", undecided().count()),
+            ("accepted_undecided", accepted),
+            ("further_places_possible", further),
+        ];
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
-        let line = if accepted == 0 {
-            line
-        } else {
-            format!("{line}; it decides {accepted} that verify cannot decide")
-        };
+        let mut line = line;
+        if accepted > 0 {
+            line.push_str(&format!("; it decides {accepted} that verify cannot decide"));
+        }
+        if further > 0 {
+            line.push_str(&format!(
+                "; for {further} of them the front end may not list every place of a row that differs"
+            ));
+        }
         (json_obj(fields.collect()), (unread < readers).then_some(line))
     }
 
@@ -934,6 +969,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("texts", Value::Array(texts)),
+        ("further_places_possible", Value::Array(same.further.iter().cloned().map(Value::Str).collect())),
     ]
 }
 

@@ -251,3 +251,43 @@ fn wp713_parameters_have_one_spelling() {
     assert_ne!(one("(const S *)"), one("(S *)"));
     assert_eq!(parameters("::x"), None);
 }
+
+#[test]
+fn wp799_an_unnamed_type_goes_with_all_that_is_in_its_namespace() {
+    let map = |more: Entity<'static>| {
+        let rows = [
+            entity(KeyKind::Class, "old::Stays", false),
+            entity(KeyKind::Field, "old::diag::Flavor::a", false),
+            entity(KeyKind::Enumeration, "old::diag::Flavor", true),
+            unnamed("old::diag::(anonymous enum)", true),
+            unnamed("old::(anonymous namespace)::(anonymous enum)", true),
+            more,
+        ];
+        Moved::new("old", "neu", rows.into_iter())
+    };
+    let symbol = "_Z1fIN3old4diag3$_0ETnPNSt9enable_ifIXntsr3std10is_pointerIT_EE5valueEvE4typeELPv0EEiv";
+    let inner = "g::f<old::(anonymous namespace)::(anonymous enum for a)>(int)";
+    let whole = map(entity(KeyKind::Variable, "old::diag::closure", true));
+    assert_eq!(renamed(&whole, symbol).as_deref(), Ok(&*symbol.replace("old", "neu")));
+    let verify = "g::f<old::diag::(anonymous enum for err_a)>(int)";
+    assert_eq!(renamed(&whole, verify), Ok(verify.replace("old", "neu")));
+    assert_eq!(renamed(&whole, inner), Ok(inner.replace("old", "neu")));
+    // Another unnamed one that stays, and a variable whose closure would.
+    for more in [
+        unnamed("old::diag::(anonymous struct)", false),
+        entity(KeyKind::Variable, "old::diag::closure", false),
+    ] {
+        let split = map(more);
+        for text in [symbol, verify] {
+            assert_eq!(renamed(&split, text), Err(vec![text.to_owned()]), "{text}");
+        }
+        assert_eq!(renamed(&split, inner), Ok(inner.replace("old", "neu")));
+    }
+    // All that is directly in the root stays.
+    let root = symbol.replace("4diag", "");
+    assert_eq!(renamed(&whole, &root).as_deref(), Ok(&*root));
+}
+
+fn unnamed(path: &'static str, moved: bool) -> Entity<'static> {
+    Entity { kind: KeyKind::Field, path, display: path, moved }
+}

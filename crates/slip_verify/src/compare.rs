@@ -20,7 +20,7 @@ use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
     ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, SubstitutionSites, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -432,6 +432,8 @@ pub struct RelaxedContext<'a> {
     pub pre_attempts: &'a [AttemptFeed],
     /// The same for the post-image.
     pub post_attempts: &'a [AttemptFeed],
+    /// Where each substitution unit of either image was made (WP-799).
+    pub sites: [&'a [SubstitutionSites]; 2],
 }
 
 impl fmt::Debug for RelaxedContext<'_> {
@@ -493,6 +495,9 @@ pub struct Comparison {
     /// image alone has a unit emitted unreferenced. The publication gate
     /// reads it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+    /// Where the substitutions of the findings with two different digests
+    /// were made, in either image, ascending by key (WP-799). Informational.
+    pub sites: Vec<SubstitutionSites>,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -1674,23 +1679,6 @@ pub fn compare_groups_full(
         &mut recorded_part_differs,
     )?;
     if let Some(cx) = relaxed
-        && std::env::var_os("SLIP_PROBE_HOLDERS").is_some()
-    {
-        for f in findings.iter().filter(|f| f.pre != f.post) {
-            let Some(key) = f.key else { continue };
-            for (side, feeds) in [("source", cx.pre_attempts), ("image", cx.post_attempts)] {
-                for f in feeds.iter().filter(|f| f.key == key) {
-                    eprintln!("PROBE {key} {side} {:?} outers {:?}", f.holders, f.outers);
-                }
-            }
-            eprintln!(
-                "PROBE {key} {:?} accepted {:?}",
-                f.kind,
-                accepted.iter().filter(|a| a.strings > 0).map(|a| a.key).collect::<Vec<_>>()
-            );
-        }
-    }
-    if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
     {
         let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
@@ -1792,6 +1780,7 @@ pub fn compare_groups_full(
     // key order already, sorted again to make that independent of `runs`.
     used.sort_unstable();
     used.dedup();
+    let sites = relaxed.map_or_else(Vec::new, |cx| sites_of(&findings, cx.sites));
     Ok(Comparison {
         findings,
         only_pre,
@@ -1805,7 +1794,38 @@ pub fn compare_groups_full(
         unproven,
         indeterminate_attempts,
         recorded_part_differs,
+        sites,
     })
+}
+
+/// Where the substitutions of `findings` that differ were made, in either
+/// image. A place that one image does not know is not known.
+fn sites_of(findings: &[Finding], sites: [&[SubstitutionSites]; 2]) -> Vec<SubstitutionSites> {
+    let mut keys: Vec<Digest> =
+        findings.iter().filter(|f| f.pre != f.post).filter_map(|f| f.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let of = |key: Digest| {
+        let mut out: Option<SubstitutionSites> = None;
+        for side in sites {
+            let from = side.partition_point(|s| s.key < key);
+            for one in side[from..].iter().take_while(|s| s.key == key) {
+                let Some(all) = &mut out else {
+                    out = Some(one.clone());
+                    continue;
+                };
+                all.further |= one.further;
+                all.holders = all.holders.take().zip(one.holders.clone()).map(|(mut a, b)| {
+                    a.extend(b);
+                    a.sort_unstable();
+                    a.dedup();
+                    a
+                });
+            }
+        }
+        out
+    };
+    keys.into_iter().filter_map(of).collect()
 }
 
 /// §4 step 3 (WP-287): why the differing attempt `key` (units `pk`, `qk`)
@@ -2209,6 +2229,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         unproven: _,
         indeterminate_attempts: _,
         recorded_part_differs: _,
+        sites: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

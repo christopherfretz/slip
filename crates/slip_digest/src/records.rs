@@ -984,6 +984,7 @@ mod tests {
             skipped_group_opener: None,
             relaxed: Vec::new(),
             attempts: Vec::new(),
+            sites: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
@@ -1102,6 +1103,7 @@ mod tests {
                     skipped_group_opener: None,
                     relaxed: Vec::new(),
                     attempts: Vec::new(),
+                    sites: Vec::new(),
                     relax_missing: Vec::new(),
                     relax_scope: None,
                 };

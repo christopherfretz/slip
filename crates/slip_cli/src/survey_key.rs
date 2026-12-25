@@ -611,6 +611,7 @@ mod tests {
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by,
+            sites: None,
             by_outcome: None,
             causes: None,
             blame: None,

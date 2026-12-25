@@ -1223,6 +1223,7 @@ pub(super) mod tests {
             c_homes: None,
             read_only_cuts: None,
             made_by: None,
+            sites: None,
             by_outcome: None,
             causes: None,
             blame: None,

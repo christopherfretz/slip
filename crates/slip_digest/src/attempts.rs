@@ -67,13 +67,13 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
-    RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
+    PlaceIncomplete, RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
     WrittenRef, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::written::{is_builtin_operator_entry, is_builtin_operator_spec_row};
 use slip_model::Digest;
-use slip_model::relaxed::AttemptFeed;
+use slip_model::relaxed::{AttemptFeed, SubstitutionSites};
 
 use crate::units::Written;
 use crate::walk::Walk;
@@ -271,6 +271,120 @@ pub(crate) fn feeds(w: &mut Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     }
     out.sort_by_key(|a| (a.key, a.digest));
     out
+}
+
+/// Where each substitution unit in `written` was made, sorted by key.
+pub(crate) fn sites(w: &mut Walk<'_>, written: &[Written]) -> Vec<SubstitutionSites> {
+    let ast = w.ast;
+    let substitution = |u: &Written| {
+        u.part.as_deref().and_then(|p| p.substitution.as_ref()).map(|s| s.key)
+    };
+    let units: Vec<(Digest, Option<SubstKeyId>)> =
+        written.iter().filter_map(|u| Some((u.key, substitution(u)?))).collect();
+    if units.is_empty() {
+        return Vec::new();
+    }
+    let names: HashMap<Digest, String> = crate::names::names(w, written).into_iter().collect();
+    let mut by_entity: HashMap<DeclId, Vec<Digest>> = HashMap::new();
+    for u in written.iter().filter(|u| substitution(u).is_none()) {
+        if let Some(e) = u.entity {
+            by_entity.entry(e).or_default().push(u.key);
+        }
+    }
+    let written_units = |h: DeclId| -> Option<&Vec<Digest>> {
+        let decls = |d: DeclId| std::iter::once(d).chain(ast.redecls_of(d));
+        decls(h)
+            .chain(ast.described_template(h).into_iter().flat_map(decls))
+            .find_map(|d| by_entity.get(&d))
+    };
+    let mut units_of = |h: DeclId| -> Option<Vec<String>> {
+        let units =
+            written_units(h).or_else(|| local_holder(w, h).and_then(written_units))?;
+        units.iter().map(|key| names.get(key).cloned()).collect()
+    };
+    let mut out: Vec<SubstitutionSites> = units
+        .into_iter()
+        .map(|(key, id)| {
+            let (names, done) = (Vec::new(), HashSet::new());
+            let units_of = &mut units_of;
+            let mut found = Holders { ast, units_of, names, further: false, done };
+            let known = id.is_some_and(|id| found.add(id, &mut Vec::new()));
+            let Holders { mut names, further, .. } = found;
+            names.sort_unstable();
+            names.dedup();
+            SubstitutionSites { key, holders: known.then_some(names), further }
+        })
+        .collect();
+    out.sort_by(|a, b| (a.key, &a.holders).cmp(&(b.key, &b.holders)));
+    out
+}
+
+/// Whether the front end may leave out a place of `id` without a mark that
+/// says so. A partial specialization that is matched once more after its class
+/// is instantiated gets no new place, and `UnrecordedSelection` hides what it
+/// would say of an attempt in constant evaluation, for a deduction guide or in
+/// an imported module.
+fn further_places(refs: &WrittenRefs, id: SubstKeyId) -> bool {
+    refs.subst_key(id).kind == SubstKind::PartialMatch
+        || refs.subst_place_incomplete(id) == Some(PlaceIncomplete::UnrecordedSelection)
+}
+
+/// The names of what holds the places of a key.
+struct Holders<'a> {
+    ast: &'a Ast,
+    units_of: &'a mut dyn FnMut(DeclId) -> Option<Vec<String>>,
+    names: Vec<String>,
+    further: bool,
+    done: HashSet<SubstKeyId>,
+}
+
+impl Holders<'_> {
+    /// Adds those of `id`, through every substitution it was made in; `way`
+    /// are the keys before it. `false`: a place is not known, or the way there
+    /// is a circle.
+    fn add(&mut self, id: SubstKeyId, way: &mut Vec<SubstKeyId>) -> bool {
+        if way.contains(&id) || way.len() > CHAIN_LIMIT {
+            return false;
+        }
+        if self.done.contains(&id) {
+            return true;
+        }
+        let refs = &self.ast.written_refs;
+        match refs.subst_place_incomplete(id) {
+            None => {}
+            Some(PlaceIncomplete::UnrecordedSelection) => {}
+            Some(_) => return false,
+        }
+        self.further |= further_places(refs, id);
+        let places = refs.subst_attempt_places(id);
+        // The places of a base clause are no accounting (Kiln §18.14.11).
+        if places.is_empty() || refs.subst_key(id).kind == SubstKind::BaseClause {
+            return false;
+        }
+        way.push(id);
+        for &p in places {
+            let holder = match p {
+                SelectionPlace::Written(r) => refs.get(r).enclosing,
+                SelectionPlace::Spec(r) => Some(refs.spec(r).spec),
+                SelectionPlace::TokenLess(r) => {
+                    let t = refs.token_less(r);
+                    t.spec.or(t.holder)
+                }
+                SelectionPlace::SpecEntry { spec, .. } => Some(spec),
+                SelectionPlace::Subst(outer) => {
+                    if !self.add(outer, way) {
+                        return false;
+                    }
+                    continue;
+                }
+            };
+            let Some(names) = holder.and_then(|h| (self.units_of)(h)) else { return false };
+            self.names.extend(names);
+        }
+        way.pop();
+        self.done.insert(id);
+        true
+    }
 }
 
 /// The unit whose streams write what the local declaration `h` holds: a

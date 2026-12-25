@@ -148,6 +148,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(
@@ -225,6 +226,7 @@ fn step_2r_rejects_multiplicity_two() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
 
@@ -311,6 +313,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let err = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx))
@@ -393,6 +396,7 @@ fn step_2r_fr6_hider_in_the_having_set_refuses() {
             closed_world: None,
             claim_holds: &holds,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         };
         compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
@@ -451,6 +455,7 @@ fn step_2r_hider_and_created_refusal() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp_h = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -659,6 +664,7 @@ fn zz_step_2r_with_alternate_for_key() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
 
@@ -738,6 +744,7 @@ fn step_2r_derived_key_named_by_alternate_refused() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
 
@@ -839,6 +846,7 @@ fn step_2r_pre_image_alternate_refused() {
             closed_world: None,
             claim_holds: &holds,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         };
         let ok =
@@ -906,6 +914,7 @@ fn step_2r_mover_passes_only_in_the_main_file() {
             closed_world: None,
             claim_holds: &holds,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         };
         let cmp =
@@ -980,6 +989,7 @@ fn wp420_closed_world_scoped_elements() {
                 closed_world: premise,
                 claim_holds: &|_| false,
                 pre_attempts: &[],
+                sites: [&[], &[]],
                 post_attempts: &[],
             };
             let cmp = compare_groups_relaxed(&[&pre], &[post], &Exemptions::none(), Some(&context))
@@ -1023,6 +1033,7 @@ fn step_2r_refuses_keyless_differing_element() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -1065,6 +1076,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -1172,6 +1184,7 @@ fn step_2r_kills_m6_class_mismatch() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     // Control: the same class on both sides is accepted.
@@ -1206,6 +1219,7 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -1254,6 +1268,7 @@ fn wp285_string_marks_are_a_sequence_without_a_namespace_rule() {
             closed_world: None,
             claim_holds: &holds,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         };
         compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
@@ -1302,6 +1317,7 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     // Control: a used namespace rule accepts.
@@ -1371,6 +1387,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
             closed_world: None,
             claim_holds: &holds,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         }),
     )
@@ -1389,6 +1406,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx1)).unwrap();
@@ -1445,6 +1463,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         closed_world: None,
         claim_holds: &holds,
         pre_attempts: &[],
+        sites: [&[], &[]],
         post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -1588,6 +1607,7 @@ fn verify_shard_with_relaxed(
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        sites: None,
         token_homes: None,
         c_homes: None,
         by_outcome: None,
@@ -2532,6 +2552,7 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
             closed_world,
             claim_holds: &|id| id != 8 || held,
             pre_attempts: &[],
+            sites: [&[], &[]],
             post_attempts: &[],
         };
         compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()

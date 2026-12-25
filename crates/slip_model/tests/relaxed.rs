@@ -72,6 +72,7 @@ fn sample_entry(class: GroupClass, key: u8) -> Accepted {
         pattern,
         changed: vec![ChangedSite { index: 0, rows: 3, flags: CHANGED_EXPOSED }],
         strings: 0,
+        texts: Vec::new(),
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
     }
@@ -110,6 +111,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        sites: None,
         token_homes: None,
         c_homes: None,
         by_outcome: None,

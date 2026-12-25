@@ -52,6 +52,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         pins: None,
         read_only_cuts: None,
         made_by,
+        sites: None,
         by_outcome: None,
         causes: None,
         blame: None,

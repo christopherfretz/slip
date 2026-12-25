@@ -34,15 +34,18 @@ fn why(answer: &Answer) -> &str {
 #[test]
 fn wp799_a_changed_text_needs_that_change_accepted_in_its_function() {
     let pairs = [("legacy::f(1)", "::acme::f(1)"), ("legacy::g(1)", "::acme::g(1)")];
-    let text = |accepted, doubt| Text {
+    let text = |accepted, doubt: Option<&str>| Text {
         function: "t()".into(),
         before: "legacy::f(1)".into(),
         after: "::acme::f(1)".into(),
         emitted: 2,
         accepted,
-        doubt,
+        doubt: doubt.map(str::to_owned),
     };
-    let settle = |verdict, text| settle(found(verdict, &pairs), &[text], Same::default());
+    let settle = |verdict, text| {
+        let held = Held { texts: vec![text], further: Vec::new() };
+        settle(found(verdict, &pairs), held, Same::default())
+    };
     let Answer::Same(same) = settle(Verdict::Strings, text(2, None)) else { panic!() };
     assert_eq!((same.entities, same.moved, same.unpaired.len(), same.texts.len()), (3, 2, 2, 0));
     assert_eq!(settle(Verdict::Equal, text(3, None)), Answer::Same(same));

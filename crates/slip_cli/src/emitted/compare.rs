@@ -434,6 +434,145 @@ pub(crate) fn compare(
     Ok(out)
 }
 
+/// PROBE: one row for each thing that speaks against the image.
+#[cfg(test)]
+pub(super) struct ProbeRow {
+    pub function: String,
+    pub reason: &'static str,
+    pub detail: String,
+    /// The function holds a text that changed.
+    pub text: bool,
+    /// How many functions that hold one refer to it.
+    pub referred: usize,
+}
+
+/// PROBE: as [`compare`], but it goes on after each reason. A name that the
+/// map does not decide is taken as the image has it.
+#[cfg(test)]
+pub(super) fn probe(
+    source: &str,
+    image: &str,
+    moved: &Moved,
+    mut demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
+) -> (usize, BTreeSet<String>, Vec<ProbeRow>) {
+    let before = Demangled::of(source, &mut demangle).unwrap();
+    let after = Demangled::of(image, &mut demangle).unwrap();
+    let there: BTreeSet<&String> = after.0.values().collect();
+    let (mut names, mut unknown, mut two) = (Names::new(), Vec::new(), Vec::new());
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    let (here_l, there_l) = (asm::locals(source), asm::locals(image));
+    let mut of_image: Names =
+        after.0.iter().map(|(symbol, read)| (symbol.clone(), Name::Kept(read.clone()))).collect();
+    for (symbol, read) in &before.0 {
+        let mut here = BTreeSet::new();
+        let renamed = moved.rename(read, &mut here);
+        if here.is_empty() {
+            if !taken.insert(renamed.clone()) {
+                two.push(renamed.clone());
+            }
+            let name = if renamed == *read { Name::Kept(renamed) } else { Name::Changed(renamed) };
+            names.insert(symbol.clone(), name);
+            continue;
+        }
+        let can_be = [renamed, moved.rename_doubtful(read)];
+        let now: Vec<_> = after
+            .0
+            .iter()
+            .filter(|(_, other)| can_be.iter().any(|n| unnumbered(n) == unnumbered(other)))
+            .collect();
+        if !read.starts_with("_Z")
+            && here_l.contains(symbol.as_str())
+            && now.iter().all(|(symbol, _)| there_l.contains(symbol.as_str()))
+        {
+            names.insert(symbol.clone(), Name::Local);
+            of_image.extend(now.iter().map(|(symbol, _)| ((*symbol).clone(), Name::Local)));
+            continue;
+        }
+        let guess = can_be.iter().find(|n| there.contains(n));
+        // A symbol that the demangler does not read, by its place in the text.
+        let guess = guess.cloned().unwrap_or_else(|| can_be[1].clone());
+        let is_there = there.contains(&guess);
+        names.insert(symbol.clone(), Name::Changed(guess.clone()));
+        unknown.push((read.clone(), guess, is_there));
+    }
+    let p = asm::emitted(source, &names);
+    let q = asm::emitted(image, &of_image);
+    let texts = |parts: Parts<'_>| -> BTreeMap<String, u64> {
+        let mut out = BTreeMap::new();
+        for line in parts.into_iter().flatten().flat_map(|part| &part.lines) {
+            for piece in line.split(asm::OPEN).skip(1) {
+                let text = piece.split(asm::CLOSE).next().unwrap_or("");
+                *out.entry(text.to_owned()).or_default() += 1;
+            }
+        }
+        out
+    };
+    let holders: BTreeSet<String> = entities(&p, &q)
+        .filter(|(_, a, b)| a.is_some() && b.is_some() && texts(*a) != texts(*b))
+        .map(|(name, _, _)| name.to_owned())
+        .collect();
+    let referred = |name: &str| {
+        let refers = |h: &&String| {
+            p.entities.get(*h).is_some_and(|parts| {
+                parts.iter().any(|part| part.lines.iter().any(|l| refers(l, name)))
+            })
+        };
+        holders.iter().filter(refers).count()
+    };
+    let mut rows = Vec::new();
+    let mut row = |function: &str, reason, detail: String| {
+        rows.push(ProbeRow {
+            function: function.to_owned(),
+            reason,
+            detail,
+            text: holders.contains(function),
+            referred: referred(function),
+        });
+    };
+    for (read, guess, is_there) in &unknown {
+        let detail = format!("{read} (in the image: {})", if *is_there { "found" } else { "not found" });
+        row(guess, "map cannot tell", detail);
+    }
+    for name in &two {
+        row(name, "two entities, one name", String::new());
+    }
+    for (side, e) in [("source", &p), ("image", &q)] {
+        for lost in &e.lost {
+            row(lost, "lost label", side.to_owned());
+        }
+    }
+    let mut rests: BTreeMap<&str, Rest> = BTreeMap::new();
+    for (entity, a, b) in entities(&p, &q) {
+        let mut rest = Rest::default();
+        if a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
+            rests.insert(entity, rest);
+        } else {
+            row(entity, "code differs", difference(entity, a, b));
+        }
+    }
+    for (entity, rest) in &rests {
+        if let Err((a, b)) = lengths(&p, entity, rest, &rests) {
+            row(entity, "operand", format!("{a} became {b}"));
+        }
+    }
+    let mut start_up = Rest::default();
+    if !start_up.add(&p.start_up, &q.start_up) || !start_up.numbers.is_empty() {
+        row(START_UP, "start-up", difference(START_UP, Some(&p.start_up), Some(&q.start_up)));
+    } else if !start_up.strings.is_empty() {
+        row(START_UP, "start-up text", format!("{:?}", start_up.strings));
+    }
+    if p.attributes != q.attributes {
+        row(ATTRIBUTES, "attributes", String::new());
+    }
+    if let Some((name, why)) = exchanged(&p, &q) {
+        row(&name, "exchanged", why);
+    }
+    if let Some(name) = doubtful_name(&before, &after, moved) {
+        row(&name, "text of two symbols", String::new());
+    }
+    (p.entities.len(), holders, rows)
+}
+
 /// The first entity that uses another local object or function than before,
 /// where the texts show both by their equal contents. Each of the source has
 /// to be one and the same of the image at every use.

@@ -77,6 +77,8 @@ pub(crate) struct Moved {
     templates: BTreeMap<String, Sides>,
     /// By path and parameters, for a name of which some overloads moved.
     overloads: BTreeMap<(String, String), Sides>,
+    /// By namespace or class, all that is directly in it.
+    scopes: BTreeMap<String, Sides>,
     /// By last word, whatever the kind; empty for what has no name.
     words: BTreeMap<String, Sides>,
 }
@@ -136,6 +138,12 @@ const OPERATORS: [&str; 44] = [
     ",",
     " co_await",
 ];
+
+/// Whether a part of a mangled path is an unnamed type or a closure, as clang
+/// writes one: `$_` and how many of those of the file it named before.
+fn unnamed(part: &str) -> bool {
+    part.strip_prefix("$_").is_some_and(|n| n.parse::<u64>().is_ok())
+}
 
 /// The length of the part of a path that `s` begins with.
 fn segment(s: &str) -> Option<usize> {
@@ -264,6 +272,14 @@ fn written(text: &str, from: &str, to: &str, mut moves: impl FnMut(&str) -> bool
     out + &text[done..]
 }
 
+/// The path that an entity is directly in.
+fn scope(path: &str) -> Option<&str> {
+    let &(start, end) = self::path(path).last()?;
+    // What has no name is written like `(anonymous enum)`.
+    let of = if path[end..].starts_with("::(") { end } else { start.checked_sub(2)? };
+    Some(&path[..of])
+}
+
 fn last_word(path: &str) -> &str {
     let path = &path[..path.find(['(', '<']).unwrap_or(path.len())];
     path.rsplit("::").next().unwrap_or(path)
@@ -297,7 +313,11 @@ impl Moved {
         let root = format!("{from}::");
         let (mut rows, mut words) = (Vec::new(), BTreeMap::<String, Sides>::new());
         let mut classes: BTreeMap<&str, Sides> = BTreeMap::new();
+        let mut scopes: BTreeMap<String, Sides> = BTreeMap::new();
         for e in entities.filter(|e| e.path.starts_with(&root)) {
+            if let Some(scope) = scope(e.path) {
+                scopes.entry(scope.to_owned()).or_default().add(e.moved);
+            }
             if followed(e.kind) {
                 classes.entry(e.path).or_default().add(e.moved);
                 rows.push(e);
@@ -332,7 +352,7 @@ impl Moved {
             word.moved |= sides.moved;
             word.stayed |= sides.stayed;
         }
-        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, words }
+        Self { from: from.to_owned(), to: to.to_owned(), names, templates, overloads, scopes, words }
     }
 
     /// Whether the entity that `text` begins with moved; `None`: the map
@@ -361,7 +381,17 @@ impl Moved {
             let moved = self.overloads.get(&(name.clone(), list)).and_then(|s| s.only())?;
             return Some((name, moved));
         }
-        None
+        // Verify writes an unnamed type like `(anonymous enum for first)`.
+        let rest = &text[parts.last()?.1..];
+        let moved = rest.starts_with("::(").then(|| self.inside(&name))??;
+        Some((name, moved))
+    }
+
+    /// Whether something without a name that is directly in `scope` moved. Its
+    /// name does not say which one of several it is, nor what a closure is part
+    /// of, so all that is there must be on one side.
+    fn inside(&self, scope: &str) -> Option<bool> {
+        self.scopes.get(scope).and_then(|sides| sides.only())
     }
 
     /// `text` as the image writes it. What does not move keeps its name; a
@@ -450,13 +480,18 @@ impl Moved {
         for &root in &roots {
             exact = exact && begins(root) && !covered(root);
             let (mut name, mut at) = (self.from.clone(), root + from.len());
+            let mut within = None;
             while let Some((len, digits)) = length_at(&symbol[at..]) {
                 let Some(part) = symbol.get(at + digits..at + digits + len) else { break };
+                if unnamed(part) && within.is_none() {
+                    within = Some(name.clone());
+                }
                 name.push_str("::");
                 name.push_str(part);
                 at += digits + len;
             }
-            said.insert(if exact { self.decide(&name) } else { None });
+            let moves = || self.decide(&name).or_else(|| self.inside(&within?));
+            said.insert(exact.then(moves).flatten());
             others.push_str(symbol.get(done..root).unwrap_or_default());
             others.push(' ');
             done = at;
