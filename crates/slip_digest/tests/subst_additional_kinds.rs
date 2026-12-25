@@ -163,6 +163,7 @@ fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: false,
         };
         let output = digest(&input, &opts);
         let sections = if traces { traced(&input, &opts, &output) } else { BTreeMap::new() };

@@ -1469,6 +1469,7 @@ mod tests {
                             existing_local: &[],
                             existing_openings: &[],
                             owned_lists: false,
+                            symbols: false,
                             reach_net: false,
                             tokens: &[],
                         };

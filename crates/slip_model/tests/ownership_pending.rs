@@ -2,8 +2,9 @@
 //! `spec/verify.md` §2.1 rule (2), §9.3; work package WP-180 fix round 4,
 //! MF-D1): round trips in both forms, every invariant in both forms, a
 //! shard without it unchanged in its bytes, and a reader that predates it
-//! refusing the shard (a critical section). Also section 52, the independent
-//! pending opener evidence reference on either phase (WP-477).
+//! refusing the shard (a critical section). Also the sections that name one
+//! blob on either phase: 52, the pending opener evidence (WP-477), and 57,
+//! the symbols (WP-713).
 
 use slip_model::container::{FIRST_IGNORABLE, Reader, Writer};
 use slip_model::formats::{JsonFormError, dump, undump};
@@ -41,6 +42,7 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         owned_lists: None,
         ownership_pending,
         pending_sites: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -231,56 +233,81 @@ fn section_44_invariants() {
     assert!(Shard::from_json(&v).is_err());
 }
 
+/// The critical sections that hold the content id of one blob.
+#[derive(Clone, Copy)]
+struct Reference {
+    id: u64,
+    name: &'static str,
+    field: fn(&mut Shard) -> &mut Option<Digest>,
+}
+
+const REFERENCES: [Reference; 2] = [
+    Reference { id: 52, name: "pending_sites", field: |s| &mut s.pending_sites },
+    Reference { id: 57, name: "symbols", field: |s| &mut s.symbols },
+];
+
 #[test]
-fn pending_sites_round_trips_in_both_phases_and_is_critical() {
-    const { assert!(52 < FIRST_IGNORABLE) };
+fn a_blob_reference_round_trips_in_both_phases_and_is_critical() {
+    for r in REFERENCES {
+        round_trips(r);
+    }
+}
+
+fn round_trips(Reference { id: section, name, field }: Reference) {
+    assert!(section < FIRST_IGNORABLE);
     for phase in [Phase::Map, Phase::Verify] {
         let mut s = verify_shard((phase == Phase::Verify).then(pending));
         s.phase = phase;
         let old = s.to_bytes();
-        assert!(!dump(&old).unwrap().contains("pending_sites"));
-        assert!(Shard::from_bytes(&old).unwrap().pending_sites.is_none());
+        assert!(!dump(&old).unwrap().contains(name));
+        assert!(field(&mut Shard::from_bytes(&old).unwrap()).is_none());
 
         let id = Digest([0xab; 32]);
-        s.pending_sites = Some(id);
+        *field(&mut s) = Some(id);
         s.validate().unwrap();
         let bytes = s.to_bytes();
         assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
         let text = dump(&bytes).unwrap();
-        assert!(text.contains("\"pending_sites\""));
+        assert!(text.contains(&format!("\"{name}\"")));
         let json = json::parse(text.as_bytes()).unwrap();
         assert_eq!(Shard::from_json(&json).unwrap(), s);
         assert_eq!(undump(&json).unwrap(), bytes);
         let bad = json::parse(text.replace(&id.to_string(), "ab").as_bytes()).unwrap();
-        assert_eq!(Shard::from_json(&bad).unwrap_err().path, "sections.pending_sites");
+        assert_eq!(Shard::from_json(&bad).unwrap_err().path, format!("sections.{name}"));
 
         let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-        assert_eq!(reader.section(52).unwrap(), &id.0);
+        assert_eq!(reader.section(section).unwrap(), &id.0);
         let older = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-        for n in older.ids().filter(|&n| n != 52) {
+        for n in older.ids().filter(|&n| n != section) {
             let _ = older.section(n);
         }
         assert_eq!(older.finish().unwrap_err().kind, ErrorKind::UnknownSection);
     }
 }
 
-/// Append section 52 without passing through the shard writer's validation.
-fn with_sites(s: &Shard, payload: &[u8]) -> Vec<u8> {
+/// Append a section without passing through the shard writer's validation.
+fn with_section(s: &Shard, section: u64, payload: &[u8]) -> Vec<u8> {
     let bytes = s.to_bytes();
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
     let mut w = Writer::new(Shard::KIND, Shard::VERSION);
     for id in r.ids() {
         w.section(id, r.section(id).unwrap());
     }
-    w.section(52, payload);
+    w.section(section, payload);
     w.finish()
 }
 
 #[test]
-fn pending_sites_requires_one_digest_and_success() {
+fn a_blob_reference_requires_one_digest_and_success() {
+    for r in REFERENCES {
+        requires_one_digest_and_success(r);
+    }
+}
+
+fn requires_one_digest_and_success(Reference { id: section, name, field }: Reference) {
     let base = verify_shard(None);
     for n in [0, 31, 33] {
-        assert!(Shard::from_bytes(&with_sites(&base, &vec![0xab; n])).is_err());
+        assert!(Shard::from_bytes(&with_section(&base, section, &vec![0xab; n])).is_err());
     }
     for phase in [Phase::Map, Phase::Verify] {
         for status in [Status::Diagnosed, Status::Rejected, Status::Failed] {
@@ -288,12 +315,12 @@ fn pending_sites_requires_one_digest_and_success() {
             s.phase = phase;
             s.outcome = Outcome { status, errors: 1, warnings: 0, message: "e".to_owned() };
             let id = Digest([0xab; 32]);
-            let bytes = with_sites(&s, &id.0);
+            let bytes = with_section(&s, section, &id.0);
             let err = Shard::from_bytes(&bytes).unwrap_err();
             assert_eq!(err.kind, ErrorKind::Malformed);
             assert_eq!(err.offset, bytes.windows(32).position(|p| p == id.0).unwrap());
-            s.pending_sites = Some(id);
-            let path = "sections.pending_sites";
+            *field(&mut s) = Some(id);
+            let path = format!("sections.{name}");
             assert_eq!(s.validate().unwrap_err(), format!("{path}: {}", err.what));
             assert_eq!(Shard::from_json(&s.to_json()).unwrap_err().path, path);
         }

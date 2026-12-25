@@ -60,6 +60,7 @@ fn options(rules: &RuleTable) -> Options<'_> {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: false,
     }
 }
 

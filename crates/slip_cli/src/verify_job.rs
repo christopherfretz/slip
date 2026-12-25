@@ -244,10 +244,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some(Judged { mut post, verdict, made, fixed }) = judged else {
+    let Some(Judged { mut post, verdict, made, fixed, symbols }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
+    shard.symbols = Some(crate::symbols::publish(store, &observer.main.path, &symbols)?);
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
@@ -278,6 +279,7 @@ struct Judged {
     verdict: Verdict,
     made: Vec<slip_digest::Made>,
     fixed: Vec<slip_digest::Fixed>,
+    symbols: Vec<slip_model::migrate::symbols::SymbolRow>,
 }
 
 impl VerifyWalk<'_> {
@@ -291,12 +293,13 @@ impl VerifyWalk<'_> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
+        let symbols = std::mem::take(&mut output.symbols);
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
-        Ok(Judged { post, verdict, made, fixed })
+        Ok(Judged { post, verdict, made, fixed, symbols })
     }
 }
 
@@ -974,6 +977,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: true,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1156,6 +1160,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: true,
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1539,6 +1544,7 @@ fn pre_image(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: false,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);

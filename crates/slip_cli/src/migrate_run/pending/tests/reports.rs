@@ -115,6 +115,7 @@ fn shard(r: &Reader, rules: Digest) -> Shard {
             column: 1,
         }),
         pending_sites: r.sites,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

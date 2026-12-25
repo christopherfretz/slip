@@ -62,6 +62,7 @@ fn digest_counted(label: &str, src: &str, names: bool, max_steps: u64) -> (usize
                     names,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: false,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -277,6 +278,7 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
                     names,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: false,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -768,6 +770,7 @@ fn units_under(
                     names,
                     rule_use: !rules.is_empty(),
                     owned_lists: !rules.is_empty(),
+                    symbols: false,
                     reach_net: false,
                     tokens: &[],
                 };

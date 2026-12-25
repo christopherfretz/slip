@@ -58,6 +58,7 @@ fn digest_snippet(
             rule_use,
             reach_net: false,
             owned_lists: false,
+            symbols: false,
         };
         slip_digest::digest(&input, &options)
     })

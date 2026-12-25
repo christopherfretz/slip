@@ -169,6 +169,7 @@ fn walk_observer(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: false,
             };
             slip_digest::map::map_unit(unit, &options, &identity)
         } else {
@@ -184,6 +185,7 @@ fn walk_observer(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: false,
             };
             slip_digest::map::map_unit(unit, &options, &identity)
         };
