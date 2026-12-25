@@ -323,6 +323,38 @@ fn wp636_the_cause_of_a_stay_is_the_first_row_of_its_reader() {
     }
 }
 
+/// An error or a difference refutes a reader. A row that verify cannot decide
+/// does not, nor does another reader's.
+#[test]
+fn only_an_error_or_a_difference_refutes_a_reader() {
+    use slip_model::verdict::{Finding, FindingKind};
+    let row = |reason, detail| {
+        let mut rows = compare::Rows::default();
+        rows.add(READER, Digest([1; 32]), reason, detail);
+        (rows.refuted(READER), rows.refuted(Digest([9; 32])))
+    };
+    let finding = |kind| {
+        blame::finding_detail(&Finding {
+            kind,
+            key: None,
+            file: Vec::new(),
+            pre: None,
+            post: None,
+            name: String::new(),
+            location: None,
+        })
+    };
+    assert_eq!(row("diagnostic", Value::Null), (true, false));
+    for reason in ["finding", "unverified"] {
+        assert_eq!(row(reason, finding(FindingKind::Changed)), (true, false));
+        assert_eq!(row(reason, finding(FindingKind::DerivedChanged)), (true, false));
+        assert_eq!(row(reason, finding(FindingKind::Indeterminate)), (false, false));
+        assert_eq!(row(reason, finding(FindingKind::DerivedIndeterminate)), (false, false));
+    }
+    assert_eq!(row("binding", Value::Null), (false, false));
+    assert_eq!(row("no_verdict", Value::Str("collision".into())), (false, false));
+}
+
 type Change = fn(&mut Case);
 
 /// One fact at a time, with every other in the reader's favour.
@@ -495,11 +527,12 @@ fn next_plan(
     let again = with_basis("wp636-next-plan", |basis| {
         let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
             *asked.borrow_mut() = Some(pins.clone());
-            Ok(())
+            Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).is_some()
+        let movers = BTreeSet::from([UNIT]);
+        p.stay(result, basis.ordinary, &movers, &table, &basis, &mut driver, 1).is_some()
     });
     (again, asked.into_inner())
 }
