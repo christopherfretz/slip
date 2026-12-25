@@ -4,19 +4,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::asm::{self, Demangled, Emitted, Name, Names, Part, unnumbered};
-use super::names::{Moved, word};
+use super::names::Moved;
 
-/// A string constant that differs, without its directive.
-type Pair = (String, String);
-/// A number of the source and the one in its place.
-type Numbers = (u64, u64);
+/// A string constant whose text changed, without its directive.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Text {
+    pub before: String,
+    pub after: String,
+    /// The compiler made both of the name of a function that moved, and the
+    /// entity map gives the second from the first.
+    pub of_function: bool,
+}
+
+/// How often each changed text is used, by the symbol that the source gives
+/// to what uses it. `None`: that has no name.
+pub(crate) type Uses = BTreeMap<Option<String>, BTreeMap<Text, u64>>;
 
 /// What the comparison of one command's two texts says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
     Equal,
-    /// Equal apart from the texts of string constants, of which the entity
-    /// map does not explain those in [`Comparison::unexplained`].
+    /// Equal apart from the texts of string constants, [`Comparison::texts`].
     Strings,
     /// The first entity that differs, and how; `movers` are the paths of
     /// the moved entities that the names of all that differ are written with.
@@ -32,15 +40,6 @@ pub(crate) enum Verdict {
     },
 }
 
-/// A string constant whose text changed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Changed {
-    /// How often it is used.
-    pub uses: u64,
-    /// Operands that held its length: before and now.
-    pub lengths: BTreeSet<(u64, u64)>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Comparison {
     pub verdict: Verdict,
@@ -48,117 +47,39 @@ pub(crate) struct Comparison {
     pub entities: u64,
     /// How many of them hold a name that moved.
     pub moved: u64,
-    /// String constants whose new text is the old one with the entity map
-    /// applied.
-    pub texts: BTreeMap<Pair, Changed>,
-    /// Those the entity map does not explain.
-    pub unexplained: BTreeMap<Pair, Changed>,
+    pub texts: Uses,
+    /// The names of types that a program can read and that follow the rename.
+    pub type_names: BTreeSet<(String, String)>,
 }
 
-/// The length of a string constant as the program sees it.
-fn length(text: &str) -> u64 {
-    let mut bytes = text.bytes().peekable();
-    let mut n = 0;
-    while let Some(b) = bytes.next() {
-        n += 1;
-        if b != b'\\' {
-            continue;
-        }
-        match bytes.next() {
-            Some(b'0'..=b'7') => {
-                for _ in 0..2 {
-                    if bytes.next_if(|b| matches!(b, b'0'..=b'7')).is_none() {
-                        break;
-                    }
-                }
-            }
-            Some(b'x' | b'X') => while bytes.next_if(u8::is_ascii_hexdigit).is_some() {},
-            _ => {}
-        }
-    }
-    n
-}
-
-/// The operands of an instruction, or `None` for a directive or a label.
-fn operands(line: &str) -> Option<(&str, Vec<&str>)> {
-    if line.starts_with('.') || line.ends_with(':') {
-        return None;
-    }
-    let (name, rest) = line.split_once(char::is_whitespace)?;
-    let (mut depth, mut from, mut out) = (0i32, 0, Vec::new());
-    for (at, c) in rest.char_indices() {
-        match c {
-            '(' | '[' | '{' | '<' => depth += 1,
-            ')' | ']' | '}' | '>' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(rest[from..at].trim());
-                from = at + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(rest[from..].trim());
-    Some((name, out))
-}
-
-/// The number an operand is, if it is nothing else. A bare number is one
-/// only where registers have no `%`: elsewhere it is an address.
-fn immediate(operand: &str, line: &str) -> Option<u64> {
-    match operand.strip_prefix(['$', '#']) {
-        Some(number) => number.parse().ok(),
-        None if !line.contains('%') => operand.parse().ok(),
-        None => None,
-    }
-}
-
-/// The immediate operands in which two instructions differ, if nothing
-/// else does.
-fn number_differences(a: &str, b: &str) -> Option<Vec<(u64, u64)>> {
-    let ((name_a, of_a), (name_b, of_b)) = (operands(a)?, operands(b)?);
-    if name_a != name_b || of_a.len() != of_b.len() {
-        return None;
-    }
-    let differ = of_a.iter().zip(&of_b).filter(|(x, y)| x != y);
-    differ.map(|(x, y)| Some((immediate(x, a)?, immediate(y, b)?))).collect()
-}
-
-/// What is left to explain where two definitions of an entity are equal
-/// apart from texts and numbers.
+/// The texts in which two definitions of an entity differ, by the symbol that
+/// the source gives it.
 #[derive(Default)]
-struct Rest {
-    strings: Vec<Pair>,
-    numbers: Vec<Numbers>,
-}
+struct Rest(Vec<(Option<String>, Text)>);
 
 impl Rest {
-    /// `false`: something else differs.
+    /// `false`: something else differs. A number is no text, even where it is
+    /// the length of one.
     fn add(&mut self, a: &[Part], b: &[Part]) -> bool {
         a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines.iter().zip(&b.lines).all(|(a, b)| self.line(a, b))
+                    && a.lines.iter().zip(&b.lines).all(|(x, y)| self.line(&a.symbol, x, y))
             })
     }
 
-    fn line(&mut self, a: &str, b: &str) -> bool {
+    fn line(&mut self, symbol: &Option<String>, a: &str, b: &str) -> bool {
         if a == b {
             return true;
         }
-        if let Some(pairs) = asm::string_differences(a, b) {
-            self.strings.extend(pairs.iter().map(|&(x, y)| (x.to_owned(), y.to_owned())));
-            return true;
-        }
-        number_differences(a, b).map(|n| self.numbers.extend(n)).is_some()
+        let Some(texts) = asm::string_differences(a, b) else { return false };
+        self.0.extend(texts.iter().map(|t| {
+            let (before, after) = (t.before.to_owned(), t.after.to_owned());
+            (symbol.clone(), Text { before, after, of_function: t.of_function })
+        }));
+        true
     }
-}
-
-/// Whether `line` holds `name` as a whole name.
-fn refers(line: &str, name: &str) -> bool {
-    line.match_indices(name).any(|(at, _)| {
-        let part = |c: char| word(c) || matches!(c, ':' | '{' | '(' | '[' | '<');
-        !line[..at].ends_with(|c| word(c) || c == ':') && !line[at + name.len()..].starts_with(part)
-    })
 }
 
 const START_UP: &str = "(start-up order)";
@@ -211,7 +132,7 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
 /// A line for a report: one line of bounded length.
 fn shown(line: &str) -> String {
     const LONGEST: usize = 160;
-    let marks = |c: &char| !matches!(c, '\u{1}' | '\u{2}');
+    let marks = |c: &char| !asm::MARKS.contains(c);
     let mut out: String = line
         .chars()
         .filter(marks)
@@ -291,8 +212,8 @@ pub(crate) fn compare(
         verdict: Verdict::Equal,
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
-        texts: BTreeMap::new(),
-        unexplained: BTreeMap::new(),
+        texts: Uses::new(),
+        type_names: BTreeSet::new(),
     };
     let first = |set: &BTreeSet<String>| set.first().cloned();
     if let Some(first) = first(&p.lost).or_else(|| first(&q.lost)) {
@@ -309,7 +230,7 @@ pub(crate) fn compare(
         let mut movers = moved.named(&first);
         movers.extend(differing(&p, &q).into_iter().flat_map(|name| moved.named(name)));
         out.verdict = Verdict::Differs { first, why, movers };
-    } else if !out.unexplained.is_empty() {
+    } else if !out.texts.is_empty() {
         out.verdict = Verdict::Strings;
     }
     Ok(out)
@@ -347,77 +268,30 @@ fn entities<'a>(
     names.map(|name| (name.as_str(), p.entities.get(name), q.entities.get(name)))
 }
 
-/// The changed text whose length each number of `rest` is, or the first number
-/// that is none. The texts are those of `entity` and of the named constants it
-/// refers to.
-fn lengths(
-    p: &Emitted,
-    entity: &str,
-    rest: &Rest,
-    rests: &BTreeMap<&str, Rest>,
-) -> Result<Vec<(Pair, Numbers)>, Numbers> {
-    if rest.numbers.is_empty() {
-        return Ok(Vec::new());
-    }
-    let refers = |name: &str| {
-        p.entities[entity].iter().any(|part| part.lines.iter().any(|l| refers(l, name)))
-    };
-    let near: Vec<&Pair> = rests
-        .iter()
-        .filter(|(name, other)| !other.strings.is_empty() && (**name == entity || refers(name)))
-        .flat_map(|(_, other)| &other.strings)
-        .collect();
-    let of = |&(a, b): &Numbers| {
-        let is = |(x, y): &&&Pair| {
-            let (x, y) = (length(x), length(y));
-            (x, y) == (a, b) || (x + 1, y + 1) == (a, b)
-        };
-        near.iter().find(is).map(|pair| ((*pair).clone(), (a, b))).ok_or((a, b))
-    };
-    rest.numbers.iter().map(of).collect()
-}
-
-/// The names of all entities that differ by more than texts and their
-/// lengths.
+/// The names of all entities that differ by more than texts.
 fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
-    let (mut names, mut rests) = (BTreeSet::new(), BTreeMap::new());
-    for (entity, a, b) in entities(p, q) {
-        let mut rest = Rest::default();
-        if a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
-            rests.insert(entity, rest);
-        } else {
-            names.insert(entity);
-        }
-    }
-    let other = rests.iter().filter(|(entity, rest)| lengths(p, entity, rest, &rests).is_err());
-    names.extend(other.map(|(entity, _)| *entity));
-    names
+    entities(p, q)
+        .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| Rest::default().add(a, b)))
+        .map(|(entity, ..)| entity)
+        .collect()
 }
 
-/// The first entity that differs by more than texts and their lengths.
+/// The first entity that differs by more than texts.
 fn differs(
     p: &Emitted,
     q: &Emitted,
     moved: &Moved,
     out: &mut Comparison,
 ) -> Option<(String, String)> {
-    let mut rests: BTreeMap<&str, Rest> = BTreeMap::new();
+    let mut rest = Rest::default();
     for (entity, a, b) in entities(p, q) {
-        let mut rest = Rest::default();
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }
-        if !rest.strings.is_empty() || !rest.numbers.is_empty() {
-            rests.insert(entity, rest);
-        }
     }
-    let mut start_up = Rest::default();
-    if !start_up.add(&p.start_up, &q.start_up) || !start_up.numbers.is_empty() {
+    if !rest.add(&p.start_up, &q.start_up) {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
         return Some((START_UP.to_owned(), why));
-    }
-    if !start_up.strings.is_empty() {
-        rests.insert(START_UP, start_up);
     }
     if p.attributes != q.attributes {
         let only = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| {
@@ -430,28 +304,16 @@ fn differs(
     if let Some(found) = exchanged(p, q) {
         return Some(found);
     }
-    let mut found = Vec::new();
-    for (entity, rest) in &rests {
-        match lengths(p, entity, rest, &rests) {
-            Ok(pairs) => found.extend(pairs),
-            Err((a, b)) => {
-                return Some(((*entity).to_owned(), format!("the operand {a} became {b}")));
-            }
-        }
-    }
-    for pair in rests.values().flat_map(|rest| &rest.strings) {
+    for (symbol, mut text) in rest.0 {
         let mut unknown = BTreeSet::new();
-        let explained = moved.rename_text(&pair.0, &mut unknown) == pair.1 && unknown.is_empty();
-        let list = if explained { &mut out.texts } else { &mut out.unexplained };
-        list.entry(pair.clone()).or_default().uses += 1;
+        text.of_function = text.of_function
+            && moved.rename_text(&text.before, &mut unknown) == text.after
+            && unknown.is_empty();
+        *out.texts.entry(symbol).or_default().entry(text).or_default() += 1;
     }
-    for (pair, numbers) in found {
-        for list in [&mut out.texts, &mut out.unexplained] {
-            if let Some(changed) = list.get_mut(&pair) {
-                changed.lengths.insert(numbers);
-            }
-        }
-    }
+    let both = p.type_names.iter().filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
+    let changed = both.filter(|(a, b)| a != b);
+    out.type_names = changed.map(|(a, b)| (a.clone(), b.clone())).collect();
     None
 }
 
