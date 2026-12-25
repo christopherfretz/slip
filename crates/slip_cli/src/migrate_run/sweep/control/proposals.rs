@@ -50,7 +50,7 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
 /// The edits that `ladders` have at the places of `failures`. Left out are a
 /// directive, for what it has to name can change when more of its namespace
 /// stays, and an opening, for that depends on what stays.
-fn refused(
+pub(super) fn refused(
     ladders: &Ladders,
     table: &Physical,
     failures: &BTreeSet<Site>,

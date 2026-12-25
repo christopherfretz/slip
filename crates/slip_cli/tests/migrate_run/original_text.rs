@@ -6,8 +6,9 @@
 //! and the original text suits both if the function finds the name otherwise.
 //!
 //! So the judged engine tries the original texts of the refused places as the
-//! last thing of a search: all in one image, once in a run. An edit that was
-//! refused at its own place is not written again for a later plan of the run.
+//! last thing of a search: all in one image, once in a run. In a later plan an
+//! edit that was refused at its own place comes after the others of that place:
+//! see `refused_again`.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{answered, causes, same_value};
@@ -16,9 +17,9 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// The enumeration is declared in what nobody may change, so it stays.
-const DEP: &str = "#pragma once\nnamespace legacy { int unrelated(); \
+pub(super) const DEP: &str = "#pragma once\nnamespace legacy { int unrelated(); \
                    namespace tok { enum Kind : unsigned short; } }\n";
-const DEF: &str = "#ifndef TOK\n#define TOK(X)\n#endif\n\
+pub(super) const DEF: &str = "#ifndef TOK\n#define TOK(X)\n#endif\n\
                    #ifndef PUNCTUATOR\n#define PUNCTUATOR(X, Y) TOK(X)\n#endif\n\
                    TOK(unknown)\nTOK(eof)\n\
                    PUNCTUATOR(l_square, \"[\")\nPUNCTUATOR(r_square, \"]\")\n\
@@ -42,15 +43,28 @@ const LOOK: &str = "#include \"look.h\"\nnamespace legacy { namespace tok {\n\
                     int look(Kind k) {\n  switch (k) {\n\
                     #define PUNCTUATOR(X, Y) case X: return Y[0];\n#include \"kinds.def\"\n  \
                     default: return names[k][0];\n  }\n}\n} }\n";
-const OTHER: &str = "#pragma once\nnamespace legacy { inline int other(int x) { return x; } }\n";
+pub(super) const OTHER: &str =
+    "#pragma once\nnamespace legacy { inline int other(int x) { return x; } }\n";
 const NAMES: &str = "constexpr int unknown = 10, eof = 9, l_square = 7, r_square = 8;";
 
 /// How a run ends: the stop, all judgments, what stayed and why, and the files
 /// that are changed.
-type End<'a> = (&'a str, u64, &'a [&'a str], &'a [&'a str]);
+pub(super) type End<'a> = (&'a str, u64, &'a [&'a str], &'a [&'a str]);
 
-/// The program returns `value` before and after, with each compiler.
 fn ends(tag: &str, main: &str, files: &[(&str, &str)], value: i32, end: End<'_>) -> Vec<Value> {
+    let runs = patches(tag, main, files, value, end);
+    runs.into_iter().map(|(summary, _)| summary).collect()
+}
+
+/// The program returns `value` before and after, with each compiler. The patch
+/// is empty if nothing is published.
+pub(super) fn patches(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    value: i32,
+    end: End<'_>,
+) -> Vec<(Value, String)> {
     let summaries = STANDARDS.map(|standard| {
         let root = test_root(&format!("original-text-{tag}-{standard}"));
         let summary =
@@ -68,13 +82,13 @@ fn ends(tag: &str, main: &str, files: &[(&str, &str)], value: i32, end: End<'_>)
         let stays: Vec<_> = stays.iter().map(String::as_str).collect();
         assert_eq!((stop, judgments, &stays[..], &changed[..]), end, "{tag} {standard}");
         same_value(standard, &root, &summary, value);
-        summary
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
     });
     summaries.into()
 }
 
 /// The judgments that refused an edit in `file`, in order.
-fn refused_edits(summary: &Value, file: &str) -> Vec<u64> {
+pub(super) fn refused_edits(summary: &Value, file: &str) -> Vec<u64> {
     let mut rounds: Vec<_> = rows(report(summary), "blame")
         .iter()
         .filter(|judged| {
@@ -112,16 +126,16 @@ fn the_original_text_is_right_in_both_inclusions() {
     }
 }
 
-const TWO: &str = "#include \"spell.h\"\n#include \"look.h\"\nint main() \
+pub(super) const TWO: &str = "#include \"spell.h\"\n#include \"look.h\"\nint main() \
                    { return legacy::spell(legacy::tok::l_square) - legacy::tok::look(legacy::tok::eof) \
                    + 'e'; }\n";
 
-fn of_two_functions(dep: &str) -> Vec<(&str, &str)> {
+pub(super) fn of_two_functions(dep: &str) -> Vec<(&str, &str)> {
     let one = of_one_function(dep, DEF).into_iter();
     one.chain([("look.h", LOOK_H), ("look.cpp", LOOK)]).collect()
 }
 
-const LOOK_STAYS: &str = "diagnostic: use of undeclared identifier 'l_square': all of look.cpp: \
+pub(super) const LOOK_STAYS: &str = "diagnostic: use of undeclared identifier 'l_square': all of look.cpp: \
                           legacy::tok::look(legacy::tok::Kind); legacy::tok::names";
 
 /// One function finds the original text and moves. The other one does not, so it
