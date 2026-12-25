@@ -340,12 +340,15 @@ fn wp791_a_friend_line_in_a_class_template() {
 /// side: the class stays with it, and `Other` moves. The answer may not depend
 /// on which declaration comes first or last.
 ///
-/// Without the tie the function moves alone. Clang takes the friend of the old
-/// class for the function of the new namespace, and the value is the same. GCC
-/// does not: `'int legacy::A::v' is private within this context`. So the image
-/// is wrong under GCC, and verify accepts it. With GCC as the compiler of the
-/// build, the second judge of WP-713 refuses such an image, because it does not
-/// compile. The assertion of that comes with WP-713.
+/// Without the tie, the function moves alone in `c-file` and `c-third`. Clang
+/// takes the friend of the old class for the function of the new namespace, and
+/// the value is the same. GCC does not: `'int legacy::A::v' is private within
+/// this context`. In the other three, class and function both move, but the
+/// friend line then names `::legacy::cf`, and GCC says the same of
+/// `int acme::A::v`. So each image is wrong under GCC, and verify accepts it.
+/// With GCC as the compiler of the build, the second judge of WP-713 refuses
+/// such an image, because it does not compile. The assertion of that comes with
+/// WP-713.
 #[test]
 fn wp791_a_c_function_with_a_name_in_two_scopes_still_holds_the_class() {
     let here = "namespace legacy { extern \"C\" int cf(int); }\n";
