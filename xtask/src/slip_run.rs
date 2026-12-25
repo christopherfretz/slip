@@ -410,6 +410,9 @@ fn try_lock_dir(dir: &Path) -> Result<DirLock, String> {
 fn open_to_owner(dir: &Path) {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     const OWNER: u32 = 0o700;
+    // `walk_remove` passes only paths just seen to be real directories; re-checking
+    // `symlink_metadata` + `is_dir` narrows the race window if the path is replaced
+    // by a link before `set_permissions`, and `!= OWNER` avoids a redundant chmod.
     if let Ok(m) = std::fs::symlink_metadata(dir)
         && m.is_dir()
         && m.mode() & OWNER != OWNER

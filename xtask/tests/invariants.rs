@@ -514,13 +514,20 @@ fn wp789_remove_tree_changes_no_mode_outside() {
     for (path, bits) in outside {
         chmod(&f.path(path), bits);
     }
+    chmod(&corpus.join("kept"), 0o355);
     let kept = mode(&corpus.join("kept"));
     let inside = std::fs::File::open(src.join("a/b")).unwrap();
+    let shut = src.join("shut");
+    chmod(&shut, 0o700);
+    let shut_open = std::fs::File::open(&shut).unwrap();
+    chmod(&shut, 0o1000);
 
     let removed = slip_run::remove_tree(&corpus, &src);
     let modes = outside.map(|(path, _)| (path, mode(&f.path(path))));
     let texts = ["outside/dir/keep", "outside/linked", "corpus/beside/keep"]
         .map(|path| std::fs::read_to_string(f.path(path)).unwrap());
+    let above = mode(&corpus.join("kept"));
+    chmod(&corpus.join("kept"), 0o755);
     // So that the scratch directory can go.
     for path in ["outside", "outside/dir", "corpus/beside"] {
         chmod(&f.path(path), 0o755);
@@ -529,9 +536,11 @@ fn wp789_remove_tree_changes_no_mode_outside() {
     assert!(!src.exists());
     assert_eq!(modes, outside, "a mode outside the tree changed");
     assert_eq!(texts, ["3", "4", "5"]);
-    assert_eq!(mode(&corpus.join("kept")), kept);
+    assert_eq!(above, kept);
     let bits = inside.metadata().unwrap().permissions().mode() & 0o7777;
     assert_eq!(bits, 0o755, "a directory of the tree gets its owner's bits only");
+    let bits = shut_open.metadata().unwrap().permissions().mode() & 0o7777;
+    assert_eq!(bits, 0o1700, "all three owner's bits, and the sticky bit stays");
 }
 
 /// A store directory with a lock file, and that file opened, as another
@@ -568,7 +577,9 @@ fn s6_6_remove_tree_skips_a_locked_store() {
     let (live, lock) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-1");
     lock.try_lock().unwrap();
     assert_eq!(slip_run::in_use(&live), Ok(true));
+    chmod(&live, 0o555);
     slip_run::remove_tree(&corpus, &live).unwrap();
+    assert_eq!(mode(&live), 0o555, "a held store keeps its mode");
     assert!(live.join("migrate-store/VERSION").is_file(), "a held store is not removed");
     drop(lock);
     assert!(unlocked_soon(&live));
