@@ -1284,11 +1284,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     state,
                     next_bank.as_ref().or(bank.as_ref()).map(|b| b.id),
                 );
-                if bank.is_some() && next_bank.is_none() {
+                let incomplete = result.stop == "incomplete_verification"
+                    || result.gate.as_ref().is_some_and(|v| !v.missing.is_empty());
+                if incomplete {
+                    "incomplete_verification".clone_into(&mut result.stop);
+                    bank = None;
+                    final_edit_set = None;
+                    final_judged = None;
+                    final_declared = None;
+                    final_fold = None;
+                } else if bank.is_some() && next_bank.is_none() {
                     (tracks, frozen) = saved_tracks.take().expect("banked tracks");
                     break;
+                } else {
+                    bank = next_bank;
                 }
-                bank = next_bank;
             }
             let all_movers = (result.stop == "base_verified")
                 .then(|| fold_out.mover_units.iter().copied().collect());
@@ -1404,7 +1414,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             write_round_record(a.rounds_dir.as_deref(), rounds.last().expect("recorded pass"))?;
-            final_fold = Some(reported);
+            if final_stop_reason != "incomplete_verification" || frames.is_empty() {
+                final_fold = Some(reported);
+            }
             if advance {
                 pins = RunPins::default();
                 saved_tracks = Some((tracks.clone(), frozen.clone()));
@@ -1983,7 +1995,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
-    if frames.len() > 1 {
+    if bank.is_some() && frames.len() > 1 {
         #[cfg(test)]
         passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
         let current = bank.as_ref().expect("accepted bank");
@@ -2022,16 +2034,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
         pass_log.sweeps += 1;
         if !checked.clean {
-            let repaired = passes::replay(
-                &basis,
-                &mut frames,
-                &mut pass_log,
-                &mut judge_driver,
-                &mut checked,
-                &rule,
-                &strict_surveys,
-                err,
-            )?;
+            let repaired = if !checked.verdict.missing.is_empty() {
+                None
+            } else {
+                passes::replay(
+                    &basis,
+                    &mut frames,
+                    &mut pass_log,
+                    &mut judge_driver,
+                    &mut checked,
+                    &rule,
+                    &strict_surveys,
+                    err,
+                )?
+            };
             if let Some(repaired) = repaired {
                 if repaired.set.state != SetState::Accepted {
                     "base_verified".clone_into(&mut final_stop_reason);
@@ -2051,7 +2067,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 final_edit_set = None;
                 final_judged = None;
-                "verify_rejected".clone_into(&mut final_stop_reason);
+                final_declared = None;
+                if !checked.verdict.missing.is_empty() {
+                    "incomplete_verification".clone_into(&mut final_stop_reason);
+                    final_fold = None;
+                } else {
+                    "verify_rejected".clone_into(&mut final_stop_reason);
+                }
             }
         }
         if checked.clean

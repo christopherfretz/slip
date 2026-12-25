@@ -155,6 +155,7 @@ kiln = 295.0
 "slip_cli::test::wp283_rule_u" = 3.2
 "slip_cli::test::wp463_retirement" = 8.1
 "slip_cli::test::wp477_worker_loss" = 6.4
+"slip_cli::test::ladders_incomplete_verification" = 12.0
 "slip_cli::test::wp495_status" = 0.5
 "slip_cli::test::wp530_driver" = 11.6
 "slip_digest::lib::slip_digest" = 185.5
