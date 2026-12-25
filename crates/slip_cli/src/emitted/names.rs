@@ -264,11 +264,6 @@ fn written(text: &str, from: &str, to: &str, mut moves: impl FnMut(&str) -> bool
     out + &text[done..]
 }
 
-/// `text` without `::` before the names under `root`.
-fn plainly(text: &str, root: &str) -> String {
-    written(text, root, root, |_| true)
-}
-
 fn last_word(path: &str) -> &str {
     let path = &path[..path.find(['(', '<']).unwrap_or(path.len())];
     path.rsplit("::").next().unwrap_or(path)
@@ -387,65 +382,6 @@ impl Moved {
             }
             moved == Some(true)
         })
-    }
-
-    /// Whether `after` is exactly what the map makes of the text `before`: a
-    /// name that moves is under the new root, with or without `::` before it,
-    /// and all else is the same byte for byte (WP-794).
-    pub(crate) fn explains(&self, before: &str, after: &str) -> bool {
-        let (mut now, mut done) = (String::new(), 0);
-        for name in roots(before, &self.from) {
-            match self.decide(name) {
-                None => return false,
-                Some(false) => {}
-                Some(true) => {
-                    let at = before.len() - name.len();
-                    now.push_str(&before[done..at]);
-                    now.push_str(&self.to);
-                    done = at + self.from.len();
-                }
-            }
-        }
-        now.push_str(&before[done..]);
-        let (now, after) = (plainly(&now, &self.to), plainly(after, &self.to));
-        now == after || self.qualified(&now, &after)
-    }
-
-    /// TRIAL: whether `after` is `now` with the new root and what is below it
-    /// written before names that had no such qualifier, each time that of an
-    /// entity that moved: `Loc()` became `::neu::Loc()`.
-    fn qualified(&self, now: &str, after: &str) -> bool {
-        let root = format!("{}::", self.to);
-        let (mut i, mut j) = (0, 0);
-        loop {
-            let (rest, new) = (&now[i..], &after[j..]);
-            let start = |s: &str, at: usize| !s[..at].ends_with(|c| word(c) || c == ':');
-            let same = rest.starts_with(&root);
-            if new.starts_with(&root) && !same && start(now, i) && start(after, j) {
-                let ends = new[root.len()..].match_indices("::").map(|(at, _)| root.len() + at + 2);
-                let found = std::iter::once(root.len()).chain(ends).find(|&k| {
-                    let path = &new[..k];
-                    let len = new[k..].find(|c| !word(c)).unwrap_or(new.len() - k);
-                    path.chars().all(|c| word(c) || c == ':')
-                        && len > 0
-                        && rest.starts_with(&new[k..k + len])
-                        && !rest[len..].starts_with(word)
-                        && self.decide(&format!("{}{}{rest}", self.from, &path[self.to.len()..]))
-                            == Some(true)
-                });
-                let Some(k) = found else { return false };
-                j += k;
-                // The name itself, which is the same in both.
-                let len = after[j..].find(|c| !word(c)).unwrap_or(after.len() - j);
-                (i, j) = (i + len, j + len);
-                continue;
-            }
-            match (rest.chars().next(), new.chars().next()) {
-                (None, None) => return true,
-                (Some(a), Some(b)) if a == b => (i, j) = (i + a.len_utf8(), j + b.len_utf8()),
-                _ => return false,
-            }
-        }
     }
 
     /// The paths of the moved entities that `text`, a name of the source or

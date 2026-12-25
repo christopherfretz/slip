@@ -15,12 +15,14 @@ use slip_exec::jobserver::Pool;
 use slip_exec::process::{self, Child, GroupSampler, Io, Limits, SAMPLE_INTERVAL};
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
+use slip_model::json::{Value, write_compact};
 use slip_model::{Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, find_program, library};
 use super::compare::{Changed, Comparison, Verdict, compare};
 use super::names::Moved;
+use super::texts::{Recorded, Text, held_against};
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -79,21 +81,15 @@ pub(crate) struct Same {
     pub names: Vec<String>,
 }
 
-/// The answer that `found` is, for a reader of which verify accepted
-/// `stringized` changes of a stringised argument. `same` names the compiler.
-pub(super) fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
+/// The answer that `found` is, with its changed texts `held` against what
+/// verify accepted, function by function: one that verify did not accept
+/// refuses the reader, whoever accepted it. `same` names the compiler.
+pub(super) fn settle(found: Comparison, held: &[Text], same: Same) -> Answer {
     let refused = |why, first, movers| Answer::Refused { why, first, movers };
-    match found.verdict {
-        Verdict::Strings if (found.unexplained.len() as u64) > stringized => {
-            let (a, b) = found.unexplained.keys().next().cloned().unwrap_or_default();
-            let why = format!(
-                "only string constants changed, {} of them: \"{a}\" -> \"{b}\"; verify accepted \
-                 {stringized} changes of a stringised argument",
-                found.unexplained.len()
-            );
-            refused(why, None, BTreeSet::new())
-        }
-        Verdict::Equal | Verdict::Strings => Answer::Same(Same {
+    let open = held.iter().find(|text| !text.proven()).map(Text::why);
+    match (found.verdict, open) {
+        (Verdict::Equal | Verdict::Strings, Some(why)) => refused(why, None, BTreeSet::new()),
+        (Verdict::Equal | Verdict::Strings, None) => Answer::Same(Same {
             entities: found.entities,
             moved: found.moved,
             texts: found.texts,
@@ -102,14 +98,43 @@ pub(super) fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
             names: found.names,
             ..same
         }),
-        Verdict::Differs { first, why, movers } => {
+        (Verdict::Differs { first, why, movers }, _) => {
             refused(format!("the compiler emits something else: {why}"), Some(first), movers)
         }
-        Verdict::NoAnswer { first, why } => {
+        (Verdict::NoAnswer { first, why }, _) => {
             let why = format!("what the compiler emits cannot be compared: {why}");
             refused(why, Some(first), BTreeSet::new())
         }
     }
+}
+
+/// TRIAL: each changed text with the function it is in, whether proven or not.
+fn trial_texts(observer: &Observer, held: &[Text]) {
+    let Some(file) = std::env::var_os("SLIP_TRIAL_ROWS").filter(|_| !held.is_empty()) else {
+        return;
+    };
+    let object = |fields: Vec<(&str, Value)>| {
+        Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    let count = |n: u64| Value::Int(i128::from(n));
+    let texts = held.iter().map(|t| {
+        object(vec![
+            ("function", Value::Str(t.function.clone())),
+            ("before", Value::Str(t.before.clone())),
+            ("after", Value::Str(t.after.clone())),
+            ("emitted", count(t.emitted)),
+            ("accepted", count(t.accepted)),
+            ("doubt", t.doubt.map_or(Value::Null, |d| Value::Str(d.to_owned()))),
+            ("proven", Value::Bool(t.proven())),
+        ])
+    });
+    let row = object(vec![
+        ("reader", Value::Str(String::from_utf8_lossy(&observer.main.path).into_owned())),
+        ("changed_texts", Value::Array(texts.collect())),
+    ]);
+    let file = fs::OpenOptions::new().create(true).append(true).open(file);
+    let line = write_compact(&row).unwrap_or_default() + "\n";
+    let _ = file.map(|mut file| io::Write::write_all(&mut file, line.as_bytes()));
 }
 
 fn refused(why: impl Into<String>) -> Answer {
@@ -320,7 +345,7 @@ impl Judge {
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         moved: &Map<'_>,
-        stringized: &(dyn Fn(&Observer) -> u64 + Sync),
+        recorded: &(dyn Fn(&Observer) -> Recorded + Sync),
     ) -> io::Result<BTreeMap<Digest, Answer>> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
         let answers = Mutex::new(BTreeMap::new());
@@ -357,7 +382,7 @@ impl Judge {
                 changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
             self.each(&open, |(reader, front_end, all), peak| {
                 let image = OfImage { tree: &tree, changed: &digests, inputs: all };
-                let found = self.one(reader.observer, &image, front_end, moved, stringized, peak);
+                let found = self.one(reader.observer, &image, front_end, moved, recorded, peak);
                 answer(reader.observer.id, found.unwrap_or_else(refused));
             });
         }
@@ -404,7 +429,7 @@ impl Judge {
         image: &OfImage<'_>,
         front_end_read: &BTreeSet<PathBuf>,
         moved: &Map<'_>,
-        stringized: &(dyn Fn(&Observer) -> u64 + Sync),
+        recorded: &(dyn Fn(&Observer) -> Recorded + Sync),
         peak: &AtomicU64,
     ) -> Result<Answer, String> {
         let command = &observer.command;
@@ -415,10 +440,14 @@ impl Judge {
             let written = shown(&named(observer).0);
             return Err(format!("`{written}` is not known to be a compiler"));
         }
-        let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+        let source = self
+            .builder
+            .side(command, compiler, None, Vec::new())
+            .map_err(|e| format!("source: {e}"))?;
+        let after = self
+            .builder
+            .side(command, compiler, Some(image), Vec::new())
+            .map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
@@ -440,7 +469,31 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        Ok(settle(found, stringized(observer), same))
+        // Only without optimisation does a text stand in the function it is
+        // written in: a compiler moves it with the code it copies into a
+        // caller, or, as an argument that is always the same, into the callee.
+        let held = if found.uses.is_empty() {
+            Vec::new()
+        } else {
+            let as_written = compiler.as_written().ok_or_else(|| {
+                let version = &compiler.version;
+                format!("a stringized argument changed, and only clang shows in which function: {version}")
+            })?;
+            let plain = |image, side: &str| {
+                let text = self.builder.side(command, compiler, image, as_written.to_vec());
+                text.map(|s| s.text).map_err(|e| format!("{side} without optimisation: {e}"))
+            };
+            let (source, after) = (plain(None, "source")?, plain(Some(image), "image")?);
+            let plain = compare(&source, &after, &moved, |names| demangle(&self.filter, names))?;
+            if let Verdict::Differs { first, why, .. } | Verdict::NoAnswer { first, why } =
+                &plain.verdict
+            {
+                return Err(format!("without optimisation, `{first}`: {why}"));
+            }
+            held_against(&found.uses, &plain.uses, &recorded(observer), &moved)
+        };
+        trial_texts(observer, &held);
+        Ok(settle(found, &held, same))
     }
 }
 

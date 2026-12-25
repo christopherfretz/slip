@@ -126,7 +126,7 @@ impl Driver {
         };
         let marked: BTreeSet<_> = refused.2.undecided.keys().copied().collect();
         second.compare(&mut self.images, basis, image, inputs, round, refused, &barred)?;
-        trial_split(basis, (image.0, round), report, &marked, verdict);
+        trial_split(basis, (image.0, round), report, &marked, verdict, &self.images);
         Ok(())
     }
 
@@ -1477,8 +1477,8 @@ pub(super) mod tests {
     }
 }
 
-/// TRIAL: says of a judged image how many readers the records alone accept,
-/// how many the comparison accepts, and how many are refused.
+/// TRIAL: says of a judged image who accepts its readers, each in one of four
+/// ways, and of those with equal undecided rows what else is known of them.
 #[expect(clippy::print_stderr, reason = "a trial")]
 fn trial_split(
     basis: &Basis<'_>,
@@ -1486,34 +1486,61 @@ fn trial_split(
     report: &slip_verify::run::Report,
     marked: &BTreeSet<Digest>,
     verdict: &publication::Verdict,
+    images: &Images,
 ) {
     let readers = basis.selected.len() - verdict.no_pre_image.len();
-    let refused = verdict.unaccepted.len();
+    let held = verdict.unaccepted.len();
     let compared = marked.difference(&verdict.unaccepted).count();
-    // Verify accepts these with an undecided row, and nobody compared them.
+    // Verify accepts these although a row of theirs is undecided, or was set
+    // aside. Whether their code was compared too is said beside it.
     let found = report.migration_reader_findings();
-    let open = found.iter().filter(|(reader, found)| {
-        let undecided = ["indeterminate", "derived_indeterminate"];
-        undecided.iter().any(|kind| found.kinds.iter().any(|(k, _)| k == kind))
-            && !verdict.unaccepted.contains(*reader)
-            && !marked.contains(*reader)
-    });
-    let open = open.count();
-    let records = readers.saturating_sub(refused + compared + open);
+    let open: BTreeSet<Digest> = found
+        .keys()
+        .filter(|reader| !verdict.unaccepted.contains(*reader) && !marked.contains(*reader))
+        .copied()
+        .collect();
+    let records = readers.saturating_sub(held + compared + open.len());
+    let kinds = |undecided: bool| -> u64 {
+        let kinds = open.iter().flat_map(|reader| &found[reader].kinds);
+        let of = |kind: &str| matches!(kind, "indeterminate" | "derived_indeterminate");
+        kinds.filter(|(kind, _)| of(kind) == undecided).map(|(_, n)| n).sum()
+    };
+    let (rows, aside) = (kinds(true), kinds(false));
+    let places = super::second::largest_places(basis, round, &open);
+    let mut code: BTreeMap<&str, usize> = BTreeMap::new();
+    for reader in &open {
+        *code.entry(images.found(image, *reader)).or_default() += 1;
+    }
+    let listed = |items: Vec<String>| items.join(", ");
     eprintln!(
-        "trial: image {image} round {round}: {readers} readers: {records} by the records alone, \
-         {compared} by the comparison, {open} by the records with an undecided row, \
-         {refused} refused"
+        "trial: image {image} round {round}: {readers} readers: {records} decided by the records \
+         alone, {} accepted with equal undecided rows, {compared} accepted only by the \
+         comparison, {held} held",
+        open.len()
+    );
+    eprintln!(
+        "trial: the {} with equal undecided rows: {rows} undecided row(s), {aside} other row(s) \
+         set aside; most at {}; their code: {}",
+        open.len(),
+        listed(places.iter().map(|(place, n)| format!("{place} x{n}")).collect()),
+        listed(code.iter().map(|(what, n)| format!("{n} {what}")).collect()),
     );
     let count = |n: usize| super::json_u64(n as u64);
+    let object = |items: Vec<(String, u64)>| {
+        super::Value::Object(items.into_iter().map(|(k, n)| (k, super::json_u64(n))).collect())
+    };
     super::second::trial_line(&super::json_obj(vec![
         ("image", super::Value::Str(image.to_string())),
         ("round", super::json_u64(round)),
         ("split", super::Value::Str("trial".to_owned())),
         ("readers", count(readers)),
-        ("records_alone", count(records)),
-        ("comparison", count(compared)),
-        ("records_with_undecided", count(open)),
-        ("refused", count(refused)),
+        ("decided_by_the_records_alone", count(records)),
+        ("accepted_with_equal_undecided_rows", count(open.len())),
+        ("accepted_only_by_the_comparison", count(compared)),
+        ("held", count(held)),
+        ("undecided_rows", super::json_u64(rows)),
+        ("other_rows_set_aside", super::json_u64(aside)),
+        ("largest_places", object(places)),
+        ("their_code", object(code.iter().map(|(k, n)| ((*k).to_owned(), *n as u64)).collect())),
     ]));
 }

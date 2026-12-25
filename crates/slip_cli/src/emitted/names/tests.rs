@@ -251,30 +251,3 @@ fn wp713_parameters_have_one_spelling() {
     assert_ne!(one("(const S *)"), one("(S *)"));
     assert_eq!(parameters("::x"), None);
 }
-
-/// WP-794: a text is explained if it is the renamed one byte for byte. Only
-/// `::` before the new root is free, as a source may be written either way.
-#[test]
-fn wp794_a_text_is_exactly_the_renamed_one() {
-    let map = map();
-    for (before, after, explained) in [
-        ("g(old::lib::Moves)", "g(new_::lib::Moves)", true),
-        ("g(old::lib::Moves)", "g(::new_::lib::Moves)", true),
-        ("g(::old::lib::Moves)", "g(new_::lib::Moves)", true),
-        ("g(::old::lib::Moves)", "g(::new_::lib::Moves)", true),
-        ("::old::lib::Stays, old::lib::Moves", "::old::lib::Stays, new_::lib::Moves", true),
-        // What stays is written as before.
-        ("::old::lib::Stays, old::lib::Moves", "old::lib::Stays, new_::lib::Moves", false),
-        ("old::lib::Stays", "new_::lib::Stays", false),
-        ("old::lib::Moves", "old::lib::Moves", false),
-        ("old::lib::Moves == 4", "new_::lib::Moves == 5", false),
-        ("old::lib::Moves == 4", "new_::lib::Moves ==  4", false),
-        ("old::lib::Moves", "lib::Moves", false),
-        ("old::lib::Moves", "x::new_::lib::Moves", false),
-        // The map does not have it.
-        ("old::lib::unknown", "new_::lib::unknown", false),
-        ("old::lib::unknown", "old::lib::unknown", false),
-    ] {
-        assert_eq!(map.explains(before, after), explained, "{before} -> {after}");
-    }
-}

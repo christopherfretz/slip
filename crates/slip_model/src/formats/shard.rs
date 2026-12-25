@@ -325,7 +325,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
+    // `relaxed`, id 54 (WP-187; 42 retired by WP-189 FR2, 45 by WP-799).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -482,8 +482,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
         (
             CMDLINE_SKIPPED,
@@ -515,6 +513,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             }),
         ),
         (C_HOMES, section(s.c_homes.as_ref(), c_homes::encode)),
+        // `relaxed` is id 54 since WP-799 (42 and 45 retired), after `c_homes`.
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -1173,7 +1173,6 @@ const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
@@ -1182,6 +1181,7 @@ const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
     SectionName { id: C_HOMES, name: "c_homes", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },

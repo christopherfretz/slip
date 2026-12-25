@@ -21,7 +21,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
+use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Recorded, Same};
 use super::MigrateRunArgs;
 use super::judge::Basis;
 use super::publication::Verdict;
@@ -306,6 +306,30 @@ pub(super) fn trial_line(row: &Value) {
     });
 }
 
+/// TRIAL: the three places at which most of the undecided rows of `readers`
+/// are, as far as their records list them.
+pub(super) fn largest_places(
+    basis: &Basis<'_>,
+    round: u64,
+    readers: &BTreeSet<Digest>,
+) -> Vec<(String, u64)> {
+    let mut places: BTreeMap<String, u64> = BTreeMap::new();
+    for reader in readers {
+        let bytes = basis.store.read_shard(&basis.plan_id, Phase::Verify, round, reader);
+        let shard = bytes.ok().flatten().and_then(|b| Shard::from_bytes(&b).ok());
+        let findings = shard.and_then(|s| s.verdict).map(|v| v.findings).unwrap_or_default();
+        for f in findings {
+            let at = f.location.as_ref().map(|at| &at.pre).filter(|at| !at.file.is_empty());
+            let (file, line) = at.map_or((&f.file, 0), |at| (&at.file, at.line));
+            *places.entry(format!("{}:{line}", String::from_utf8_lossy(file))).or_default() += 1;
+        }
+    }
+    let mut places: Vec<_> = places.into_iter().collect();
+    places.sort_by_key(|(place, n)| (std::cmp::Reverse(*n), place.clone()));
+    places.truncate(3);
+    places
+}
+
 /// TRIAL: every row of a reader that the comparison released, and the entities
 /// that its compiler emits for the image.
 fn trial_rows(
@@ -428,16 +452,24 @@ impl Second {
             Ok(Moved::new(&self.from, &self.to, entities))
         };
         let (store, plan) = (basis.store, basis.plan_id);
-        let stringized = |observer: &Observer| {
+        let recorded = |observer: &Observer| {
             let bytes = store.read_shard(&plan, Phase::Verify, round, &observer.id).ok();
             let shard = bytes.flatten().and_then(|b| Shard::from_bytes(&b).ok());
-            let accepted = shard.and_then(|s| s.relaxed).unwrap_or_default();
-            accepted.iter().map(|a| a.strings).sum()
+            let Some(shard) = shard else { return Recorded::default() };
+            let units = shard.relaxed.into_iter().flatten().filter(|a| a.strings > 0);
+            let verdict = shard.verdict;
+            let more = verdict.as_ref().is_none_or(|v| v.total > v.findings.len() as u64);
+            let open = verdict.into_iter().flat_map(|v| v.findings).filter(|f| f.pre != f.post);
+            Recorded {
+                units: units.map(|a| (a.class as u8, a.name, a.texts)).collect(),
+                open: open.map(|f| f.name).collect(),
+                more,
+            }
         };
         let began = std::time::Instant::now();
         let answers = self
             .judge
-            .compare(&readers, &changed, &near, &moved, &stringized)
+            .compare(&readers, &changed, &near, &moved, &recorded)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -620,6 +652,17 @@ impl Images {
             said.answers.remove(&reader);
             said.released.remove(&reader);
             said.undecided.remove(&reader);
+        }
+    }
+
+    /// TRIAL: what the comparison found of the code of `reader`.
+    pub fn found(&self, image: Digest, reader: Digest) -> &'static str {
+        match self.said.get(&image).and_then(|said| said.answers.get(&reader)) {
+            Some(Answer::Same(same)) if same.moved > 0 => "compared, the same",
+            Some(Answer::Same(_)) => "compared, the same, no moved name in it",
+            Some(Answer::Refused { .. }) => "compared, not the same",
+            Some(Answer::NotCompiled { .. }) => "not compiled",
+            None => "not compared: it reads no changed file",
         }
     }
 
@@ -875,7 +918,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
             fields.push(("lengths", Value::Array(lengths)));
         }
         if !paired {
-            let how = "accepted by verify's stringization rule, pairing not checked";
+            let how = "a changed stringized argument that verify accepts in the same function";
             fields.push(("note", Value::Str(how.into())));
         }
         json_obj(fields)

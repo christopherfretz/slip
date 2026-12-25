@@ -19,14 +19,14 @@ use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::written_refs::{
     SpecRefId, TokenLessCause, TokenLessRole, TokenLessSelection, WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId, StringLitId};
 use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
+    frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked, text_digest,
 };
 use slip_model::wire::Encoder;
 
@@ -1130,6 +1130,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    text: None,
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1166,6 +1167,8 @@ impl Walk<'_> {
         }
         let strict_payload = &s.as_bytes()[start..end];
         let can_decay = decayed && self.by_value == 0;
+        let text = StringLitId::try_new(self.ast.exprs.get(expr).a())
+            .map(|id| text_digest(&self.ast.strings.get(id).1));
         // A string candidate is evaluated only by a test predicate or with
         // markable edits (G-str, WP-188); G-pat alone leaves it strict.
         let strings_on = self
@@ -1201,6 +1204,7 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             main: false,
                             marks: data.marks,
+                            text,
                         },
                     });
                 }
@@ -1235,6 +1239,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     main: false,
                     marks: data.marks,
+                    text,
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1276,6 +1281,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    text: None,
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1562,6 +1568,7 @@ fn finalize_pending_unit(
                         elems: Vec::new(),
                         main: false,
                         marks: Vec::new(),
+                        text: None,
                     });
                 }
                 stream_prime.extend_from_slice(list.as_bytes());
@@ -1803,6 +1810,7 @@ fn set_site(
         elems,
         main,
         marks: Vec::new(),
+        text: None,
     };
     Some((site, sel_rows))
 }
@@ -1852,6 +1860,7 @@ mod tests {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            text: None,
         }
     }
 

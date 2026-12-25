@@ -1,6 +1,6 @@
-//! Section 45 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
+//! Section 54 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
 //! WP-187). WP-189 FR2 gave `ChangedSite` its `flags` and moved the section
-//! from id 42, now retired, to 45 (44 is `ownership_pending`).
+//! from id 42 to 45, and WP-799 to 54; both are retired.
 //!
 //! Present only when `phase == Verify`, `status == Ok`, `verdict.kind` is
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
@@ -17,10 +17,11 @@ use super::common::{
 };
 use super::{At, MESSAGE_MAX};
 
-/// Section 45 (`spec/model.md` §8); 42 is retired (WP-189 FR2).
-pub(super) const ID: u64 = 45;
+/// Section 54 (`spec/model.md` §8); 42 and 45, before `Accepted::texts`, are
+/// retired (WP-189 FR2, WP-799).
+pub(super) const ID: u64 = 54;
 
-/// Where a section 45 invariant is violated.
+/// Where a section 54 invariant is violated.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
     Section,
@@ -41,7 +42,7 @@ impl Loc {
     }
 }
 
-/// Context from the enclosing shard for section 45's placement invariants.
+/// Context from the enclosing shard for section 54's placement invariants.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Context {
     pub phase: Phase,
@@ -49,7 +50,7 @@ pub(super) struct Context {
     pub verdict_kind: Option<VerdictKind>,
 }
 
-/// Section 45's invariants (`spec/model.md` §8):
+/// Section 54's invariants (`spec/model.md` §8):
 /// - phase `verify`, status `ok`, verdict `verified` or `mismatch`;
 /// - non-empty;
 /// - strictly ascending by `(class, key)`;
@@ -106,6 +107,9 @@ pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'sta
         if e.changed.iter().filter(|c| c.is_string()).count() as u64 > e.strings {
             return Some((Loc::Entry(i), "a relaxed entry has more string sites than strings"));
         }
+        if e.texts.len() as u64 != e.strings || !e.texts.is_sorted() {
+            return Some((Loc::Entry(i), "a relaxed entry's texts are not its strings, ascending"));
+        }
         if e.name.len() > MESSAGE_MAX {
             return Some((Loc::Name(i), "relaxed entry name is longer than 4096 bytes"));
         }
@@ -122,7 +126,11 @@ pub(super) fn encode(e: &mut Encoder, entries: &[Accepted]) {
         for c in &a.changed {
             e.uv(c.index).uv(c.rows).uv(c.flags);
         }
-        e.uv(a.strings).bytes(&a.file).str(&a.name);
+        e.uv(a.strings).count(a.texts.len());
+        for (before, after) in &a.texts {
+            e.digest(before).digest(after);
+        }
+        e.bytes(&a.file).str(&a.name);
     }
 }
 
@@ -134,7 +142,7 @@ struct EntryOffsets {
     name: usize,
 }
 
-/// File offsets of what a section 45 invariant can name.
+/// File offsets of what a section 54 invariant can name.
 #[derive(Debug, Default)]
 pub(super) struct Offsets {
     section: usize,
@@ -166,11 +174,12 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
             Ok(ChangedSite { index: d.uv()?, rows: d.uv()?, flags: d.uv()? })
         })?;
         let strings = d.uv()?;
+        let texts = dec_list(d, None, |d| Ok((d.digest()?, d.digest()?)))?;
         let file = d.bytes()?.to_vec();
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         entry_offsets.push(EntryOffsets { entry, changed: changed_offsets, name: name_at });
-        Ok(Accepted { class, key, relaxed, pattern, changed, strings, file, name })
+        Ok(Accepted { class, key, relaxed, pattern, changed, strings, texts, file, name })
     })?;
     Ok((entries, Offsets { section, entries: entry_offsets }))
 }
@@ -197,6 +206,15 @@ pub(super) fn render(entries: &[Accepted]) -> Value {
                 ("pattern", json_digest(&a.pattern)),
                 ("changed", Value::Array(changed)),
                 ("strings", json_uv(a.strings)),
+                (
+                    "texts",
+                    Value::Array(
+                        a.texts
+                            .iter()
+                            .map(|(b, a)| Value::Array(vec![json_digest(b), json_digest(a)]))
+                            .collect(),
+                    ),
+                ),
                 ("file", json_bytes(&a.file)),
                 ("name", Value::Str(a.name.clone())),
             ])
@@ -207,10 +225,10 @@ pub(super) fn render(entries: &[Accepted]) -> Value {
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
     read_list(v, at, |v, at| {
-        let [class, key, relaxed, pattern, changed, strings, file, name] = read_record(
+        let [class, key, relaxed, pattern, changed, strings, texts, file, name] = read_record(
             v,
             at,
-            ["class", "key", "relaxed", "pattern", "changed", "strings", "file", "name"],
+            ["class", "key", "relaxed", "pattern", "changed", "strings", "texts", "file", "name"],
         )?;
         let changed = read_list(changed, &at.key("changed"), |v, at| {
             let [index, rows, flags] = read_record(v, at, ["index", "rows", "flags"])?;
@@ -220,6 +238,13 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
                 flags: read_uv(flags, &at.key("flags"))?,
             })
         })?;
+        let texts = read_list(texts, &at.key("texts"), |v, at| {
+            let pair = read_list(v, at, read_digest)?;
+            match pair[..] {
+                [before, after] => Ok((before, after)),
+                _ => Err(at.error("a pair of texts is two digests")),
+            }
+        })?;
         Ok(Accepted {
             class: read_enum(class, &at.key("class"))?,
             key: read_digest(key, &at.key("key"))?,
@@ -227,6 +252,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
             pattern: read_digest(pattern, &at.key("pattern"))?,
             changed,
             strings: read_uv(strings, &at.key("strings"))?,
+            texts,
             file: read_bytes(file, &at.key("file"))?,
             name: read_str(name, &at.key("name"))?.to_owned(),
         })
