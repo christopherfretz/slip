@@ -13,6 +13,7 @@ use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
+use super::wp636_stays::causes;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -356,18 +357,19 @@ int g() { return legacy::add(legacy::T{0}); }
 /// expectations round. `by_clang` is the value of the image with Clang. With
 /// GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
-    published_with_another_value(tag, dep, main, by_clang, true);
+    wrong_value(&format!("start-up-{tag}"), dep, main, by_clang, true);
 }
 
-/// `strict`: `slip verify` says `verified` of the image too, and not only
-/// that what is undecided refuses nothing.
-fn published_with_another_value(tag: &str, dep: &str, main: &str, by_clang: i32, strict: bool) {
+/// Every mode publishes an image whose program returns `by_clang`, or 50 with
+/// GCC, and the sources return 7. `strict`: `slip verify` says `verified` of
+/// the image too, and not only that what is undecided refuses nothing.
+fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32, strict: bool) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
-    let gcc = gcc(&format!("the order at start-up ({tag})"));
+    let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
         for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
-            let at = format!("start-up-{tag}-{standard}{}", mode.concat());
+            let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
             let options = [mode, &["--declared", &declared]].concat();
@@ -438,6 +440,72 @@ template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
 ";
     variable_order("template", variables, ["v<int>", "v<long>"]);
+}
+
+/// `touch` in the destination takes a `K<int>`. After the move the call finds
+/// it and rejects it, and has to instantiate `K<int>` to do so. The call
+/// itself selects the same function as before.
+#[test]
+fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value() {
+    let dep = "#pragma once
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int *b = &St<long>::v;
+int *a = &St<int>::v;
+int z = sizeof(K<int>);
+int main() { return n; }
+";
+    start_up_order("rejected-candidate", dep, main, 50);
+}
+
+/// `touch` as in the test above, but `K<int>` defines the friend `flag`. The
+/// image could evaluate `flag` where `pf` asks for that, and return 50. No code
+/// runs at the start. Every mode published that image until the record of the
+/// friends that an instantiation defines (WP-631). Now none publishes anything,
+/// and with the engine the class stays for it.
+#[test]
+fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
+    let dep = "#pragma once
+struct Tag {};
+constexpr int flag(Tag);
+template <class T> struct K { friend constexpr int flag(Tag) { return 1; } };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+inline int seven() { return 7; }
+inline int fifty() { return 50; }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int (*const pf)() = __builtin_constant_p(flag(Tag{})) ? fifty : seven;
+int z = sizeof(K<int>);
+int main() { return pf(); }
+";
+    for standard in ["c++20", "c++23"] {
+        // The engine is first, so that its own row fails if it publishes.
+        for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+            let at = format!("rejected-candidate-friend-{standard}{}", mode.concat());
+            let root = test_root(&at);
+            let extra = [("dep/dep.h", dep)];
+            let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!(patch.is_empty(), "{at}: {patch}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
+            assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
+            if mode == ["--judged-control"] {
+                let stay = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
+                assert_eq!(causes(&root, &summary), [stay], "{at}");
+            }
+        }
+    }
 }
 
 /// After the move, the call of `hit` has to look into `K<int>`, and that
@@ -533,7 +601,7 @@ int *first = &St<long>::v;
 int *second = &St<int>::v;
 int main() { return n; }
 ";
-    published_with_another_value("alignof-function", dep, main, 7, false);
+    wrong_value("alignof-function", dep, main, 7, false);
 }
 
 /// KNOWN WRONG in the ordinary mode, not a wanted result. `foo` is no member,
@@ -592,4 +660,18 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
             }
         }
     }
+}
+
+/// KNOWN WRONG, not a wanted result (`spec/verify.md` section 8, names in
+/// strings the toolchain resolves). The assembler name of `wk` is the mangled
+/// name of `legacy::f`. The function moves, the string stays, and the linker
+/// leaves the weak symbol at zero instead of failing.
+#[test]
+fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return 7; } }
+extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
+int main() { return wk ? wk() : 50; }
+";
+    wrong_value("weak-assembler-name", "#pragma once\n", main, 50, true);
 }

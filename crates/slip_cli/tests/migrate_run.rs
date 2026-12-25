@@ -3428,6 +3428,8 @@ mod wp630_kiln_pin;
 mod wp630_known_base;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
+#[path = "migrate_run/wp734_block_class.rs"]
+mod wp734_block_class;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
@@ -3435,6 +3437,8 @@ mod wp474_rollback;
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
 
+#[path = "migrate_run/friend_first.rs"]
+mod friend_first;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 #[path = "migrate_run/wp631_friend.rs"]
@@ -3448,6 +3452,30 @@ mod wp610_equal_texts;
 
 #[path = "migrate_run/wp610_many_readers.rs"]
 mod wp610_many_readers;
+
+#[path = "migrate_run/wp636_found_apart.rs"]
+mod wp636_found_apart;
+
+#[path = "migrate_run/wp636_library.rs"]
+mod wp636_library;
+
+#[path = "migrate_run/wp636_local_comparisons.rs"]
+mod wp636_local_comparisons;
+
+#[path = "migrate_run/wp636_mixed.rs"]
+mod wp636_mixed;
+
+#[path = "migrate_run/wp636_programs.rs"]
+mod wp636_programs;
+
+#[path = "migrate_run/wp636_proposals.rs"]
+mod wp636_proposals;
+
+#[path = "migrate_run/wp636_rejected_readers.rs"]
+mod wp636_rejected_readers;
+
+#[path = "migrate_run/wp636_stays.rs"]
+mod wp636_stays;
 
 #[path = "migrate_run/derived_rows.rs"]
 mod derived_rows;
@@ -3684,3 +3712,8 @@ mod trait_builtin_constrained;
 mod wp526;
 #[path = "migrate_run/wp526_engine.rs"]
 mod wp526_engine;
+
+#[path = "migrate_run/failed_lookup.rs"]
+mod failed_lookup;
+#[path = "common/failed_lookup.rs"]
+mod failed_lookup_programs;

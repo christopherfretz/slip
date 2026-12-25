@@ -172,7 +172,13 @@ fn readers() -> Vec<Reader> {
 }
 
 /// Builds and runs the program of `units` in `dir`.
-fn exit(root: &Path, dir: &str, units: &[&str], compiler: std::process::Command, std: &str) -> i32 {
+pub(super) fn exit(
+    root: &Path,
+    dir: &str,
+    units: &[&str],
+    compiler: std::process::Command,
+    std: &str,
+) -> i32 {
     let program = root.join(format!("{dir}.out"));
     let mut c = compiler;
     c.env("TMPDIR", root).current_dir(root.join(dir));
