@@ -35,6 +35,8 @@ pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
 
 /// How a run ends after its first image was rejected, in a pin.
 pub(super) struct Then<'a> {
+    /// The stop reason. For a run that publishes, `refusal_free, 2 moved` also
+    /// says how many units move.
     pub(super) stop: &'a str,
     /// The cause of each stay, the file it speaks of, and what stays.
     pub(super) stays: &'a [&'a str],
@@ -126,8 +128,14 @@ pub(super) fn refused_an_image(tag: &str, summary: &Value) {
 /// `stop` and `stays` are as in [`Then`].
 pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str, stays: &[&str]) {
     let kept = causes(root, summary);
+    let (stop, moved) = stop.split_once(", ").map_or((stop, None), |(s, m)| (s, Some(m)));
     assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
     assert_eq!(kept, stays);
+    if let Some(moved) = moved {
+        let census = get_field(summary, "stayer_census").unwrap();
+        let movers = get_u64(census, "movers").unwrap();
+        assert_eq!(format!("{movers} moved"), moved, "{census:?}");
+    }
     assert_eq!(first_rejection(summary), first, "{kept:?}");
     ended(root, summary);
 }

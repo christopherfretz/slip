@@ -23,9 +23,10 @@
 //! program, the engine's end is `-+<after>`, which is what the program returned
 //! before, see [`Run::kept_by_the_engine`]; of no other program is anything
 //! published then. `//held` lines name the units that stay for that, and no
-//! other unit of the program does. `//refused <exit> <row>` is of the image
-//! that the engine refused before that: what it returns, and the first row of
-//! verify, see [`Run::first_image_is_refused`].
+//! other unit of the program does. `//moved` counts the units that move.
+//! `//refused <exit> <row>` is of the image that the engine refused before that:
+//! what it returns, and the first row of verify, see
+//! [`Run::first_image_is_refused`].
 //! A program that something else refuses is so not taken for a proof of the
 //! gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
@@ -43,10 +44,12 @@
 //! program that is there at several standards the line of C++23 is compared,
 //! and the ends that its other lines have for these two modes are not.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use slip_model::Shard;
+use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact};
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
 
@@ -88,6 +91,8 @@ struct Program<'a> {
     stay: Vec<&'a str>,
     /// The units that the engine keeps so that the rest is published.
     held: Vec<&'a str>,
+    /// How many units move beside them.
+    moved: usize,
     /// What the first image returns, which the engine refused, and the row.
     refused: Option<(Exit, &'a str)>,
     /// The causes of its `indeterminate` rows, sorted.
@@ -135,6 +140,7 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                     .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
                 held: Vec::new(),
+                moved: 0,
                 refused: None,
                 causes: Vec::new(),
                 files: Vec::new(),
@@ -147,6 +153,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
             program.stay.push(&line[2..]);
         } else if let Some(unit) = line.strip_prefix("//held ") {
             program.held.push(unit);
+        } else if let Some(count) = line.strip_prefix("//moved ") {
+            program.moved = count.parse().unwrap();
         } else if let Some(line) = line.strip_prefix("//refused ") {
             let (code, row) = line.split_once(' ').unwrap();
             program.refused = Some((exit(code), row));
@@ -399,11 +407,31 @@ impl Run {
         programs.iter().map(|p| p.name).collect()
     }
 
+    /// The units of the run that move and that `observer` reads, those with
+    /// `part` in the name.
+    fn movers(&self, store: &Store, plan: &Digest, observer: &Digest, part: &str) -> Vec<String> {
+        let sides = rows(self.summary.get("sides").unwrap(), "movers").iter();
+        let movers: Vec<_> = sides.map(|id| Digest::from_hex(id.as_str().unwrap())).collect();
+        let survey = store.read_shard(plan, Phase::Map, 1, observer).unwrap().unwrap();
+        let mut names = BTreeMap::new();
+        for id in Shard::from_bytes(&survey).unwrap().facts.unwrap().blobs {
+            let blob = FactBlob::from_bytes(&store.read_blob(&id).unwrap().unwrap()).unwrap();
+            for row in blob.rows.iter().filter(|row| row.kind == FACT_KIND_OWNERSHIP) {
+                let fact = OwnershipFact::from_bytes(&row.payload).unwrap();
+                names.extend(
+                    fact.entities.into_iter().map(|entity| (Some(entity.key), entity.name)),
+                );
+            }
+        }
+        names.retain(|key, name| name.contains(part) && movers.contains(key));
+        names.into_values().collect()
+    }
+
     /// Verify refuses the first image of a program with the row that
     /// `//refused` names, and what that image returns is written there too. A
     /// name that depends on the standard library's version ends in `...`.
-    /// After that `//held` stays and nothing else of the program, so what is
-    /// in `published` is another image.
+    /// After that `//held` stays and nothing else of the program, and
+    /// `//moved` units move. So what is in `published` is another image.
     fn first_image_is_refused(&self, p: &Program<'_>, published: &Path) {
         let ladders = report(&self.summary);
         let stays = rows(ladders.get("judged_control").unwrap(), "stays");
@@ -420,6 +448,9 @@ impl Run {
         let id = |value: &Value, key| Digest::from_hex(get_str(value, key).unwrap()).unwrap();
         let round = get_u64(&stays[0], "verify_round").unwrap();
         let (plan, observer) = (id(&self.summary, "plan"), id(reader, "observer"));
+        let moved = self.movers(&store, &plan, &observer, &own);
+        assert_eq!(moved.len(), p.moved, "{}: {moved:?}", p.name);
+        assert!(!moved.iter().any(|name| p.held.contains(&&**name)), "{}: {moved:?}", p.name);
         let shard = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
         let (code, row) = p.refused.unwrap();
         let first = rejecting(&Shard::from_bytes(&shard).unwrap());

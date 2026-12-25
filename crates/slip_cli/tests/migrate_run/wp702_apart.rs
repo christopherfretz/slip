@@ -426,6 +426,8 @@ fn wp702_every_lookup_of_one_place_stays_in_one_plan() {
             assert_eq!(get_u64(lookup, "offset"), Some(offset));
             assert_eq!(get_u64(lookup, "readers"), Some(1));
         }
+        let census = get_field(&summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(1));
         same_value(standard, &root, &summary, 43);
     }
 }
@@ -499,18 +501,9 @@ int main() {
     }
 }
 
-/// The destination has a printer already that is better for the class. If the
-/// class moves away from the printer that stays, or the printer from the
-/// class, then the call selects another one: that of the destination, or that
-/// of the library. Neither image is published. In the last program the printer
-/// is found through the base, which has to stay for it. The class still moves
-/// to the better printer then, so that image is refused too, and nothing is
-/// published.
-#[test]
-fn wp702_a_held_printer_does_not_give_way_to_a_better_one_of_the_destination() {
-    let library =
-        PRINT_H.replace("template <class T> int PrintTo(const T &)", "inline int PrintTo(...)");
-    let header = "#pragma once
+/// The destination has a printer already that is better for `Holder`, and that
+/// of `legacy` is found through the base.
+const BETTER_H: &str = "#pragma once
 #include \"dep/c.h\"
 namespace legacy { namespace detail {
 struct Base { int n; };
@@ -522,30 +515,54 @@ namespace acme { namespace detail {
 inline int PrintTo(const legacy::detail::Holder &) { return 40; }
 } }
 ";
-    let main = "#include \"j.h\"
+const BETTER: &str = "#include \"j.h\"
 int main() {
   legacy::detail::Holder h{{2}};
   return gt::print(h) + legacy::detail::other(1);
 }
 ";
-    let files = &[("dep/c.h", &*library), ("j.h", header)];
+
+/// The library of [`BETTER_H`]. Its own printer takes what has no other.
+fn takes_the_rest() -> String {
+    PRINT_H.replace("template <class T> int PrintTo(const T &)", "inline int PrintTo(...)")
+}
+
+/// If the class moves away from the printer that stays, or the printer from the
+/// class, then the call selects another one: that of the destination, or that
+/// of the library. Neither image is published. Then both stay, and the rest
+/// moves. The next test has a program for which that is not enough.
+#[test]
+fn wp702_a_held_printer_does_not_give_way_to_a_better_one_of_the_destination() {
+    let library = takes_the_rest();
+    let files = &[("dep/c.h", &*library), ("j.h", BETTER_H)];
     let printer = "lookup_apart: legacy::detail::PrintTo(const legacy::detail::Base &)";
     let policy = "stay legacy::detail::Holder\nstay legacy::detail::Base\n";
-    check(&Program { name: "full-class", policy, main, files }, &[printer], 1, 13);
+    check(&Program { name: "full-class", policy, main: BETTER, files }, &[printer], 1, 13);
+
+    let library = format!("{library}namespace lib {{ struct Base {{ int n; }}; }}\n");
+    let header = BETTER_H.replace("struct Base { int n; };\n", "").replace("Base", "lib::Base");
+    let files = &[("dep/c.h", &*library), ("j.h", &*header)];
+    let policy = "stay legacy::detail::PrintTo\n";
+    let stays = ["lookup_apart: legacy::detail::Holder"];
+    check(&Program { name: "full-base", policy, main: BETTER, files }, &stays, 1, 13);
+}
+
+/// KNOWN LOSS, not wanted behaviour. The printer stays by the policy and is
+/// found through the base, so only the base stays for it. `Holder` still moves
+/// to the better printer of the destination, and that image is refused too.
+/// Then everything stays, `other` as well, which has no part in it. If the
+/// policy names the two classes, `other` moves: see the test above.
+#[test]
+fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
+    let library = takes_the_rest();
+    let files = &[("dep/c.h", &*library), ("j.h", BETTER_H)];
     let policy = "stay legacy::detail::PrintTo(const legacy::detail::Base &)\n";
     let stays = [
         "lookup_apart: legacy::detail::Base",
         "finding: DerivedChanged: all that m.cpp reads: \
          legacy::detail::Holder; legacy::detail::other(int)",
     ];
-    check(&Program { name: "full-function", policy, main, files }, &stays, 0, 13);
-
-    let library = format!("{library}namespace lib {{ struct Base {{ int n; }}; }}\n");
-    let header = header.replace("struct Base { int n; };\n", "").replace("Base", "lib::Base");
-    let files = &[("dep/c.h", &*library), ("j.h", &*header)];
-    let policy = "stay legacy::detail::PrintTo\n";
-    let stays = ["lookup_apart: legacy::detail::Holder"];
-    check(&Program { name: "full-base", policy, main, files }, &stays, 1, 13);
+    check(&Program { name: "full-function", policy, main: BETTER, files }, &stays, 0, 13);
 }
 
 /// Each stay takes the next one away from its lookup: `A` stays by the policy,

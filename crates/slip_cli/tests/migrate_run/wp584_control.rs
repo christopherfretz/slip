@@ -701,7 +701,7 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
         &[GENERIC, CALL, LATER],
         "",
         "stay legacy::call\n",
-        ("refusal_free", "lookup_apart: legacy::f"),
+        ("refusal_free, 2 moved", "lookup_apart: legacy::f"),
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
@@ -810,7 +810,7 @@ int main() { return legacy::gr() - legacy::w(); }
             migrate_limited(&rounds.to_string(), &[&flag], &tag, source, &[], "", JUDGED)
         };
         let then = Then {
-            stop: "refusal_free",
+            stop: "refusal_free, 1 moved",
             stays: &["lookup_apart: legacy::gr(); lookup_apart: legacy::q2::dr()"],
             value: 0,
         };

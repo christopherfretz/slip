@@ -168,7 +168,10 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let then = ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"][..]);
+    let then = (
+        "refusal_free, 6 moved",
+        &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"][..],
+    );
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
     assert_eq!(rejection(split.why()), ["m.cpp: finding: DerivedChanged"]);
     let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
@@ -208,7 +211,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         swap,
         breaks,
         (
-            "refusal_free",
+            "refusal_free, 6 moved",
             &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
                lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"],
         ),
@@ -225,7 +228,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         "swap(a, b)",
         breaks,
         (
-            "refusal_free",
+            "refusal_free, 7 moved",
             &["lookup_apart: legacy::operator==(const legacy::Arg &, const legacy::Arg &)"],
         ),
     );
@@ -239,7 +242,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         "changed-only",
         swap,
         "a == b",
-        ("refusal_free", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"]),
+        ("refusal_free, 7 moved", &["lookup_apart: legacy::swap(legacy::Arg &, legacy::Arg &)"]),
     );
     assert_eq!(rejection(alone.why()), ["m.cpp: finding: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
@@ -314,7 +317,13 @@ int main() { return c(legacy::A{1}); }
             judge(name, &main, &[]).published();
             continue;
         }
-        let run = first(name, &main, &[], policy, ("refusal_free", &["lookup_apart: legacy::A"]));
+        let run = first(
+            name,
+            &main,
+            &[],
+            policy,
+            ("refusal_free, 1 moved", &["lookup_apart: legacy::A"]),
+        );
         let row = ("finding", "DerivedChanged");
         assert_eq!(
             run.stopped("budget_exhausted"),

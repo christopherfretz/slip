@@ -38,6 +38,7 @@ int g() { return h(llvm::msys::ind_wa_d_tmpl::E{}); }
 int main() { return g(); }
 //== pre_dtor c++17 7 -/-/-+7 derived_changed K::<operands>
 //held llvm::sys::pre_dtor::f(const llvm::msys::pre_dtor::E &, int)
+//moved 1
 //refused 50 derived_changed K::<operands>
 namespace llvm::msys { namespace pre_dtor { struct E { }; struct B { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace pre_dtor { int f(const msys::pre_dtor::E&, int); inline int other() { return 1; } } }
@@ -66,6 +67,7 @@ int g() { struct L { Z z; ~L() = default; }; { K<E, L> k; } return out; }
 int main() { return g(); }
 //== pre_dtor_delete c++17 7 -/-/-+7 derived_changed K::<operands>
 //held llvm::sys::pre_dtor_delete::f(const llvm::msys::pre_dtor_delete::E &, int)
+//moved 1
 //refused 50 derived_changed K::<operands>
 namespace llvm::msys { namespace pre_dtor_delete { struct E { }; struct B { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace pre_dtor_delete { int f(const msys::pre_dtor_delete::E&, int); inline int other() { return 1; } } }
@@ -94,6 +96,7 @@ int g() { struct L { Z z; ~L() = default; }; K<E>::go(new L); return out; }
 int main() { return g(); }
 //== pre_dtor_static c++17 7 -/-/-+7 derived_changed K::<operands>
 //held llvm::sys::pre_dtor_static::f(const llvm::msys::pre_dtor_static::E &, int)
+//moved 1
 //refused 50 derived_changed K::<operands>
 namespace llvm::msys { namespace pre_dtor_static { struct E { }; struct B { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace pre_dtor_static { int f(const msys::pre_dtor_static::E&, int); inline int other() { return 1; } } }
@@ -122,6 +125,7 @@ int g() { struct L { Z z; ~L() = default; }; static K<E, L> k; return 50; }
 int main() { return g(); }
 //== pre_dtor_holder c++17 7 -/-/-+7 derived_changed K::<operands>
 //held llvm::sys::pre_dtor_holder::f(const llvm::msys::pre_dtor_holder::E &, int)
+//moved 1
 //refused 50 derived_changed K::<operands>
 namespace llvm::msys { namespace pre_dtor_holder { struct E { }; struct B { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace pre_dtor_holder { int f(const msys::pre_dtor_holder::E&, int); inline int other() { return 1; } } }
@@ -154,6 +158,7 @@ int g() { (void)&St<E>::o; return 50; }
 int main() { return g(); }
 //== fdef c++20 7 -/-/-+7 derived_changed w<llvm::msys::fdef::E>(llvm::msys::fdef::E, int)::<default_argument 1>
 //held llvm::sys::fdef::f(const llvm::msys::fdef::E &, int)
+//moved 1
 //refused 50 derived_changed w<llvm::msys::fdef::E>(llvm::msys::fdef::E, int)::<default_argument 1>
 namespace llvm::msys { namespace fdef { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace fdef { int f(const msys::fdef::E&, int); inline int other() { return 1; } } }

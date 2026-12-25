@@ -293,6 +293,8 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
             "{tag}"
         );
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+        let census = get_field(&summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(4), "{tag}");
         for line in [
             "+} namespace legacy { struct Info {",
             "+Ref acme::sys::host() {",
