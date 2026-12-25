@@ -9,7 +9,8 @@
 //! `using enum`; that one has a twin without it.
 
 use super::built::{gcc, with_linker};
-use super::wp438_judge::run_with_standard;
+use super::emitted_ends::{ORDER, refused};
+use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
@@ -348,30 +349,35 @@ int g() { return legacy::add(legacy::T{0}); }
     }
 }
 
-/// KNOWN WRONG, not a wanted result: every mode publishes an image whose
-/// program returns 50 instead of 7. The class moves, and an overload in its
-/// new namespace makes the compiler instantiate one of two templates earlier
-/// than before. What they do when the program starts or ends then runs in the
-/// other order. No name in the sources selects anything else. A comparison of
-/// what runs at start-up (WP-631, Part B or its successor) turns the
-/// expectations round. `by_clang` is the value of the image with Clang. With
-/// GCC it is 50.
+const LADDERS: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
+
+/// KNOWN WRONG, not a wanted result: the ordinary mode publishes an image
+/// whose program returns 50 instead of 7. The class moves, and an overload in
+/// its new namespace makes the compiler instantiate one of two templates
+/// earlier than before. What they do when the program starts or ends then runs
+/// in the other order. No name in the sources selects anything else, and verify
+/// says `verified`. The other modes compile the image and refuse it (WP-713).
+/// `by_clang` is the value of the image with Clang. With GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
-    wrong_value(&format!("start-up-{tag}"), dep, main, by_clang);
+    let tag = format!("start-up-{tag}");
+    wrong_value(&tag, dep, main, by_clang, &[&[]]);
+    for standard in ["c++20", "c++23"] {
+        refused_after_a_compile(&tag, dep, main, standard, None, ORDER);
+    }
 }
 
-/// Every mode publishes an image whose program returns `by_clang`, or 50 with
-/// GCC, and the sources return 7.
-fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32) {
+/// Each of `modes` publishes an image whose program returns `by_clang`, or 50
+/// with GCC, and the sources return 7.
+fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32, modes: &[&[&str]]) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
     let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
-        for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
+        for mode in modes {
             let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
-            let options = [mode, &["--declared", &declared]].concat();
+            let options = [*mode, &["--declared", &declared]].concat();
             let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
             verified_at(&root, &summary);
@@ -385,6 +391,35 @@ fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32) {
                 }
             }
         }
+    }
+}
+
+/// The two modes that compile the image publish nothing. The database names
+/// Clang, or `compiler`.
+fn refused_after_a_compile(
+    tag: &str,
+    dep: &str,
+    main: &str,
+    standard: &str,
+    compiler: Option<&oracle::Subject>,
+    names: &[&str],
+) {
+    for mode in LADDERS {
+        let by = compiler.map_or("", |_| "-by-gcc");
+        let at = format!("{tag}{by}-{standard}{}", mode.concat());
+        let root = test_root(&at);
+        let extra = [("dep/dep.h", dep)];
+        let summary = run_configured(&root, "40", main, "", &extra, mode, |db| {
+            let mut raw = fs::read_to_string(db).unwrap().replace("c++20", standard);
+            if let Some(compiler) = compiler {
+                let clang = oracle::oracle().as_command_word().display().to_string();
+                assert!(raw.contains(&clang), "{raw}");
+                raw = raw.replace(&clang, compiler.path().to_str().unwrap());
+            }
+            fs::write(db, raw).unwrap();
+        });
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        refused(&at, &summary, &patch, mode, names);
     }
 }
 
@@ -410,7 +445,8 @@ int main() {{ return n; }}
 }
 
 #[test]
-fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value() {
+fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
+{
     let variables = "template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
@@ -419,7 +455,8 @@ template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 
 }
 
 #[test]
-fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value() {
+fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
+ {
     let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
@@ -431,7 +468,8 @@ template <class T> struct K { char c[sizeof(touch<T>())]; };
 /// it and rejects it, and has to instantiate `K<int>` to do so. The call
 /// itself selects the same function as before.
 #[test]
-fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value() {
+fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value_in_the_ordinary_mode()
+ {
     let dep = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
@@ -495,7 +533,7 @@ int main() { return pf(); }
 
 /// After the move, the call of `hit` has to look into `K<int>`, and that
 /// instantiates `template` for the type `early`.
-fn attribute_order(tag: &str, [early, template, main]: [&str; 3], by_clang: i32) {
+fn attribute_order([early, template, main]: [&str; 3]) -> (String, String) {
     let dep = format!(
         "#pragma once
 template <class T, class U> struct Second {{ using type = U; }};
@@ -511,11 +549,12 @@ namespace legacy {{ struct E : B {{ int v; }}; }}
 int x = hit(legacy::E{{}}) * 0;
 {main}"
     );
-    start_up_order(tag, &dep, &main, by_clang);
+    (dep, main)
 }
 
 #[test]
-fn known_wrong_a_constructor_function_that_is_instantiated_earlier_changes_the_value() {
+fn known_wrong_a_constructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
+ {
     let template = "inline int n = 7;
 template <class T> __attribute__((constructor)) void run() { n = sizeof(T) == 4 ? 50 : 7; }
 template <class T> auto touch() { return &run<T>; }
@@ -526,11 +565,13 @@ void (*second)() = &run<long>;
 int size = sizeof(K<int>);
 int main() { return n; }
 ";
-    attribute_order("constructor", ["long", template, main], 50);
+    let (dep, main) = attribute_order(["long", template, main]);
+    start_up_order("constructor", &dep, &main, 50);
 }
 
 #[test]
-fn known_wrong_a_destructor_function_that_is_instantiated_earlier_changes_the_value() {
+fn known_wrong_a_destructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
+ {
     let template = "extern \"C\" void _exit(int);
 template <class T> __attribute__((destructor)) void run() { _exit(sizeof(T) == 4 ? 7 : 50); }
 template <class T> auto touch() { return &run<T>; }
@@ -541,10 +582,14 @@ void (*second)() = &run<int>;
 int size = sizeof(K<int>);
 int main() { return 0; }
 ";
-    attribute_order("destructor", ["int", template, main], 50);
+    let (dep, main) = attribute_order(["int", template, main]);
+    start_up_order("destructor", &dep, &main, 50);
 }
 
-/// Clang 19 leaves the objects of the section where they were. GCC 14 does not.
+/// KNOWN WRONG with GCC where the database names Clang, in every mode. Clang 19
+/// leaves the objects of the section where they were. GCC 14 does not: 7 before
+/// and 50 after, and the other way round with `-O2`. The comparison asks the
+/// compiler of the database. If that is GCC 14 it refuses the image.
 #[test]
 fn known_wrong_an_object_in_a_named_section_changes_its_place_with_gcc() {
     let template = "template <class T> struct St {
@@ -559,19 +604,33 @@ int *second = &St<long>::v;
 int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
-    attribute_order("section", ["long", template, main], 7);
+    let (dep, main) = attribute_order(["long", template, main]);
+    let modes = [&[][..], LADDERS[0], LADDERS[1]];
+    wrong_value("start-up-section", &dep, &main, 7, &modes);
+    if let Some(gcc) = gcc("the section's order in a database of GCC") {
+        let names = &["regset", "St<int>::v", "St<long>::v"];
+        for standard in ["c++20", "c++23"] {
+            refused_after_a_compile("section", &dep, &main, standard, Some(&gcc), names);
+        }
+    }
 }
 
-/// KNOWN WRONG, not a wanted result (`spec/verify.md` section 8, names in
-/// strings the toolchain resolves). The assembler name of `wk` is the mangled
-/// name of `legacy::f`. The function moves, the string stays, and the linker
-/// leaves the weak symbol at zero instead of failing.
+/// KNOWN WRONG in the ordinary mode, not a wanted result (`spec/verify.md`
+/// section 8, names in strings the toolchain resolves): 7 before and 50 after.
+/// The assembler name of `wk` is the mangled name of `legacy::f`. The function
+/// moves, the string stays, and the linker leaves the weak symbol at zero
+/// instead of failing. The other modes refuse the image (WP-713).
 #[test]
-fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing() {
+fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing_in_the_ordinary_mode() {
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return 7; } }
 extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
 int main() { return wk ? wk() : 50; }
 ";
-    wrong_value("weak-assembler-name", "#pragma once\n", main, 50);
+    let (tag, dep) = ("weak-assembler-name", "#pragma once\n");
+    wrong_value(tag, dep, main, 50, &[&[]]);
+    // `main` tests the symbol that the image no longer defines.
+    for standard in ["c++20", "c++23"] {
+        refused_after_a_compile(tag, dep, main, standard, None, &["first at `main`"]);
+    }
 }

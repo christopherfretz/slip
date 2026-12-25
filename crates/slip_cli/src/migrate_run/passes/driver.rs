@@ -84,7 +84,7 @@ pub(in super::super) fn challenge(
         assert!(opened.iter().all(|k| repair.declared.kept().contains(k)));
         assert!(repair.movers.is_empty());
         let err = &mut io::stderr();
-        assert!(gate(basis, &repair.image, &repair.declared, judge, err)?.clean);
+        assert!(gate(basis, &repair.image, &repair.movers, &repair.declared, judge, err)?.clean);
         // The run has to replay from the first pass.
         refuse(checked, current, b"/m.cpp");
         return Ok(());

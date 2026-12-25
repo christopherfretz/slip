@@ -90,7 +90,23 @@ pub(super) fn run_fixture(
 }
 
 /// The exit code of a run, its output and its summary.
-fn run_to_end(
+pub(super) fn run_to_end(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> (i32, String, Value) {
+    let (code, said) = run_text(root, limit, source, policy, additional, options, configure);
+    let summary = fs::read(root.join("summary.json"));
+    let summary = summary.unwrap_or_else(|_| panic!("no summary: {said}"));
+    (code, said, json::parse(&summary).unwrap())
+}
+
+/// The exit code of a run and its output. It may end before its summary.
+pub(super) fn run_text(
     root: &Path,
     limit: &str,
     source: &str,
@@ -98,7 +114,7 @@ fn run_to_end(
     additional: &[(&str, &str)],
     (options, standard): (&[&str], &str),
     configure: impl FnOnce(&Path),
-) -> (i32, String, Value) {
+) -> (i32, String) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -129,7 +145,6 @@ fn run_to_end(
         args.extend(os(&["--judge-rounds", limit]));
     }
     args.extend(os(options));
-    let summary = root.join("summary.json");
     let policy_file = root.join("policy");
     fs::write(&policy_file, policy).unwrap();
     for (flag, path) in [
@@ -138,7 +153,7 @@ fn run_to_end(
         ("--owned", src.clone()),
         ("--readonly", dep),
         ("--store", root.join("store")),
-        ("--summary", summary.clone()),
+        ("--summary", root.join("summary.json")),
         ("--relative-to", src),
         ("--patch", root.join("final.patch")),
         ("--vfs", root.join("vfs.json")),
@@ -148,9 +163,7 @@ fn run_to_end(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     fs::write(root.join("stdout"), &out).unwrap();
     fs::write(root.join("exit"), code.to_string()).unwrap();
-    let said = format!("{out}\n{err}");
-    let summary = fs::read(&summary).unwrap_or_else(|_| panic!("no summary: {said}"));
-    (code, said, json::parse(&summary).unwrap())
+    (code, format!("{out}\n{err}"))
 }
 
 fn count(summary: &Value, name: &str) -> u64 {

@@ -767,14 +767,14 @@ fn relative_to(from: &Path, to: &Path) -> PathBuf {
 
 /// What a path-bearing word names (§5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PathKind {
+pub(crate) enum PathKind {
     Dir,
     File,
 }
 
 /// What the next word of the command is, after an option word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Next {
+pub(crate) enum Next {
     None,
     /// The value of a path option.
     Path(PathKind),
@@ -838,7 +838,7 @@ const SEPARATE_OTHER: &[&[u8]] = &[
 /// the value of a path option, or an input (a word that does not start
 /// with `-` or `@` and is no option's value). `next` carries an option
 /// whose value is the next word.
-fn path_part(word: &[u8], next: &mut Next) -> Option<(usize, PathKind)> {
+pub(crate) fn path_part(word: &[u8], next: &mut Next) -> Option<(usize, PathKind)> {
     match std::mem::replace(next, Next::None) {
         Next::Path(kind) => return Some((0, kind)),
         Next::Skip => return None,
