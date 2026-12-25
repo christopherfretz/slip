@@ -1,0 +1,12 @@
+transform <id>
+report - note "expect_changed: unsupported" attached
+report t.cpp:1:12-1:13 note "expect_changed: unsupported" attached
+report t.cpp:3:3-3:12 note "expect_changed: unsupported"
+report t.cpp:3:19-3:20 note "expect_changed: unsupported"
+report t.cpp:3:30-3:46 note "expect_changed: unsupported"
+report t.cpp:3:37-3:38 note "expect_changed: unsupported"
+report t.cpp:3:37-3:45 note "expect_changed: returned"
+report t.cpp:3:39-3:40 note "expect_changed: unsupported"
+report t.cpp:3:39-3:44 note "expect_changed: returned"
+changed "f(int)" t.cpp:3:37-3:45 "a test"
+changed "f(int)" t.cpp:3:39-3:44 "a test"

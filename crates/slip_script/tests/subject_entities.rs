@@ -606,7 +606,7 @@ fn s6_4_rule3_redeclarations() {
         let rd = one(s, "sn::rd");
         assert_eq!(decls_at(p, s, rd), ["main.cpp:2", "main.cpp:3", "main.cpp:4"]);
         for d in s.declarations(rd).unwrap() {
-            assert_eq!(s.entity_of(d), rd, "§6.4 rule 4");
+            assert_eq!(s.entity_of(d), Some(rd), "§6.4 rule 4");
             assert_eq!(ident(s, Value::Declaration(d)), "rd", "§6.3 rule 1");
             assert_ne!(Value::Declaration(d), Value::Entity(rd), "§5.1 rule 2");
         }
@@ -620,7 +620,7 @@ fn s6_4_rule3_namespace_bodies() {
         let sn = one(s, "sn");
         assert_eq!(decls_at(p, s, sn), ["main.cpp:1", "main.cpp:12", "main.cpp:13"]);
         for d in s.declarations(sn).unwrap() {
-            assert_eq!(s.entity_of(d), sn);
+            assert_eq!(s.entity_of(d), Some(sn));
         }
         assert_eq!(found_at(p, s, "sn::more"), ["main.cpp:12"]);
     });

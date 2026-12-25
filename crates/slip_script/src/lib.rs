@@ -14,4 +14,5 @@ pub mod resource;
 pub mod script_test;
 pub mod shard;
 pub mod subject;
+pub mod syntax;
 pub mod wire;

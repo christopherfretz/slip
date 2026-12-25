@@ -32,6 +32,7 @@ use slip_model::keys::Rule;
 use crate::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use crate::syntax::{Part, Syntax};
 use crate::wire::{self, Errc};
 
 mod calls;
@@ -39,10 +40,12 @@ mod entities;
 mod keys;
 mod lookup;
 mod references;
+mod tree;
 
 pub use calls::{CallSite, ExtentCensus, NoExtent};
 pub use keys::{Keyed, Why};
 pub use references::name_token;
+pub use tree::TreeCensus;
 
 /// Unit order (§1): `slip_kiln::ranges`' comparator (WP-084), which
 /// replaced WP-083's own, except that an invalid location (a declaration
@@ -95,6 +98,16 @@ pub struct KilnSubject<'u> {
     calls: OnceLock<calls::Index>,
     /// The tiers of each extent of a live expression (`calls.rs`).
     call_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+    /// The written tree (`tree.rs`), built by the first question about a
+    /// node.
+    tree: OnceLock<tree::Tree>,
+    /// Kiln's exact written statement extents; a `Mutex` for the reason
+    /// `expr_extents` has one (`tree.rs`).
+    stmt_extents: OnceLock<Mutex<slip_kiln::kiln::ast::stmt_extent::StmtExtents<'u>>>,
+    /// The tiers of each range the tree gives (`tree.rs`).
+    node_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+    /// Written-reference entry → the node that writes it (`tree.rs`).
+    reference_nodes: OnceLock<HashMap<u32, u32>>,
     /// The running key server, inside `with_keys` (`keys.rs`).
     keys: Mutex<Option<keys::Link>>,
     /// What the holder of a reference reads of Kiln's tables (`keys.rs`).
@@ -172,6 +185,10 @@ impl<'u> KilnSubject<'u> {
             ref_names: OnceLock::new(),
             calls: OnceLock::new(),
             call_tiers: OnceLock::new(),
+            tree: OnceLock::new(),
+            stmt_extents: OnceLock::new(),
+            node_tiers: OnceLock::new(),
+            reference_nodes: OnceLock::new(),
             keys: Mutex::new(None),
             key_tables: OnceLock::new(),
             key_state: keys::KeyState::default(),
@@ -247,10 +264,11 @@ impl Subject for KilnSubject<'_> {
         match v {
             Value::Entity(Entity(n)) => self.decl(n).is_some_and(|d| self.is_entity(d)),
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).is_some_and(|d| self.is_declaration(d))
+                self.decl(n).is_some_and(|d| self.is_declaration(d)) || self.is_node(v)
             }
             Value::Reference(r) => self.reference_is_live(r),
-            Value::Expression(Expression(n)) => self.expression_live(n),
+            Value::Expression(Expression(n)) => self.expression_live(n) || self.is_node(v),
+            Value::Statement(_) | Value::Clause(_) => self.is_node(v),
         }
     }
 
@@ -270,7 +288,10 @@ impl Subject for KilnSubject<'_> {
                     }
                 }
                 Value::Expression(Expression(n)) if self.is_call(n) => wire::KIND_CALL,
-                Value::Reference(_) | Value::Expression(_) => 0,
+                Value::Reference(_)
+                | Value::Expression(_)
+                | Value::Statement(_)
+                | Value::Clause(_) => 0,
             }
     }
 
@@ -290,7 +311,7 @@ impl Subject for KilnSubject<'_> {
                 Some(self.decl(n).map(|d| self.identifier_of(d)).unwrap_or_default())
             }
             Value::Reference(r) => Some(self.reference_identifier(r)),
-            Value::Expression(_) => None,
+            Value::Expression(_) | Value::Statement(_) | Value::Clause(_) => None,
         }
     }
 
@@ -301,15 +322,21 @@ impl Subject for KilnSubject<'_> {
                 None => format!("entity {n}"),
             },
             Value::Declaration(Declaration(n)) => match self.decl(n) {
-                Some(d) => format!(
-                    "a declaration of {} at {}",
-                    slip_digest::display_name(self.ast, self.entity(d)),
-                    self.describe_loc(self.ast.decls.get(d).loc())
-                ),
+                Some(d) => {
+                    let at = self.describe_loc(self.ast.decls.get(d).loc());
+                    match self.declared_entity(d) {
+                        Some(e) => format!(
+                            "a declaration of {} at {at}",
+                            slip_digest::display_name(self.ast, e)
+                        ),
+                        None => format!("a declaration at {at}"),
+                    }
+                }
                 None => format!("declaration {n}"),
             },
             Value::Reference(r) => self.reference_display(r),
             Value::Expression(Expression(n)) => self.expression_display(n),
+            Value::Statement(_) | Value::Clause(_) => self.node_display(v),
         }
     }
 
@@ -326,7 +353,7 @@ impl Subject for KilnSubject<'_> {
                 self.function_of(self.first_written(e).unwrap_or(e))?
             }
             Value::Declaration(Declaration(n)) => self.function_of(self.decl(n)?)?,
-            Value::Reference(_) | Value::Expression(_) => return None,
+            _ => return None,
         };
         Some(self.parameters_of(f).into_iter().map(|p| Entity(p.index())).collect())
     }
@@ -339,8 +366,8 @@ impl Subject for KilnSubject<'_> {
         Ok(self.written_declarations(d).into_iter().map(|x| Declaration(x.index())).collect())
     }
 
-    fn entity_of(&self, d: Declaration) -> Entity {
-        self.decl(d.0).map_or(Entity(self.ast.tu.index()), |x| Entity(self.entity(x).index()))
+    fn entity_of(&self, d: Declaration) -> Option<Entity> {
+        self.decl(d.0).and_then(|x| self.declared_entity(x)).map(|e| Entity(e.index()))
     }
 
     fn origin(&self, e: Entity) -> Entity {
@@ -359,9 +386,10 @@ impl Subject for KilnSubject<'_> {
         Ok(match v {
             Value::Reference(r) => self.reference_name_range(r),
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).and_then(|d| self.declaration_name_range(d))
+                // What a template declares is named by the template's name.
+                self.decl(n).and_then(|d| self.declaration_name_range(self.as_written(d)))
             }
-            Value::Entity(_) | Value::Expression(_) => None,
+            _ => None,
         })
     }
 
@@ -369,7 +397,8 @@ impl Subject for KilnSubject<'_> {
         Ok(match v {
             Value::Reference(r) => self.reference_extent(r),
             Value::Expression(Expression(n)) => self.expression_extent(n),
-            Value::Entity(_) | Value::Declaration(_) => None,
+            Value::Declaration(_) | Value::Statement(_) | Value::Clause(_) => self.node_extent(v),
+            Value::Entity(_) => None,
         })
     }
 
@@ -407,6 +436,34 @@ impl Subject for KilnSubject<'_> {
         self.arguments_of(x)
     }
 
+    fn syntax(&self, v: Value) -> Syntax {
+        self.node_syntax(v)
+    }
+
+    fn part(&self, v: Value) -> Part {
+        self.node_part(v)
+    }
+
+    fn parent_node(&self, v: Value) -> Option<Value> {
+        self.node_parent(v)
+    }
+
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value> {
+        self.node_children(v, part)
+    }
+
+    fn child(&self, v: Value, part: Part) -> Option<Value> {
+        self.node_child(v, part)
+    }
+
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.nodes_of(syntax, within)
+    }
+
+    fn trees_built(&self) -> u64 {
+        self.trees()
+    }
+
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
         Some(self.unresolved_spelled(identifier))
     }
@@ -416,12 +473,13 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn tiers(&self, r: Range) -> Option<[bool; 2]> {
-        // A range is given as a name or reference's, as an expression's, or
-        // both: the tiers at which the unit reaches it, from either.
-        match (self.name_tiers(r), self.expression_tiers(r)) {
-            (Some(a), Some(b)) => Some([a[0] || b[0], a[1] || b[1]]),
-            (a, b) => a.or(b),
-        }
+        // A range is given as a name or reference's, as an expression's, as
+        // a node's, or as several: the tiers at which the unit reaches it,
+        // from any.
+        [self.name_tiers(r), self.expression_tiers(r), self.node_tiers(r)]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| [a[0] || b[0], a[1] || b[1]])
     }
 
     fn qualified(&self, e: Entity) -> Option<Vec<Vec<u8>>> {
@@ -443,7 +501,13 @@ impl Subject for KilnSubject<'_> {
     fn declarations_named_at(&self, r: Range) -> Vec<Declaration> {
         self.declarations_with_name(r)
             .into_iter()
-            .filter(|&n| self.decl(n).is_some_and(|d| self.is_declaration(d)))
+            .filter(|&n| {
+                // Of a template, the template; a parameter once the tree
+                // gave it.
+                self.decl(n)
+                    .is_some_and(|d| self.as_written(d) == d && self.declared_entity(d).is_some())
+                    && self.is_live(Value::Declaration(Declaration(n)))
+            })
             .map(Declaration)
             .collect()
     }
@@ -481,11 +545,12 @@ impl Subject for KilnSubject<'_> {
                 None => PlaceOf::Nowhere,
             },
             Value::Declaration(Declaration(n)) => match self.decl(n) {
-                Some(d) => self.declaration_place(d),
+                Some(d) => self.declaration_place(self.as_written(d)),
                 None => PlaceOf::Unnamed,
             },
             Value::Reference(r) => self.reference_place(r),
             Value::Expression(Expression(n)) => self.expression_place(n),
+            Value::Statement(_) | Value::Clause(_) => self.node_place(v),
         }
     }
 

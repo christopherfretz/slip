@@ -354,6 +354,54 @@ struct widget {
 }
 ";
 
+/// `spec/api.md` §6.9 through the pipeline: a transform that finds its
+/// call by walking the written tree, from a member initializer (a clause,
+/// whose extent the worker's parse must record) of a header two units
+/// read. Both observers give the header the same nodes, so their edits are
+/// one shared group; checked, applied.
+#[test]
+fn wp595_an_edit_found_in_the_written_tree() {
+    let t = Tree::new("tree");
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         struct S { int m; S(int x) : m(foo(x, 2 * x)) {} };\n\
+         inline int twice(int x) { return foo(x, 2 * x); }\n}\n",
+    );
+    t.write(
+        "src/a.cpp",
+        "#include \"lib.h\"\nint lib::foo(int a, int b) { return a - b; }\n\
+         int lib::bar(int a, int b) { return b - a; }\nint ua() { return lib::S(1).m; }\n",
+    );
+    t.write("src/b.cpp", "int one;\n#include \"lib.h\"\nint ub() { return lib::S(2).m; }\n");
+    t.write(
+        "find.cpp",
+        "#include <slip/meta.h>\nusing namespace slip;\nconsteval void transform() {\n  \
+         for (info init : nodes_of(syntax::member_initializer)) {\n    \
+         if (!is_editable(init)) continue;\n    \
+         for (info call : nodes_of(syntax::call, init)) {\n      \
+         info a = children_of(call, part::arguments)[0];\n      \
+         info b = children_of(call, part::arguments)[1];\n      \
+         group g = new_group();\n      \
+         replace(extent_of(child_of(call, part::callee)), spell(lookup(\"lib::bar\")[0]), \
+         {.atomic = g});\n      \
+         replace(extent_of(a), copy(extent_of(b)), {.atomic = g});\n      \
+         replace(extent_of(b), copy(extent_of(a)), {.atomic = g});\n      \
+         expect_changed(call, \"foo(a, b) -> bar(b, a)\");\n    }\n  }\n}\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let s = site_run(&t, &t.path("find.cpp"));
+    assert_eq!(s.map.code(), Some(0), "{s:?}");
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert_eq!(s.set.edits.len(), 3, "{s:?}");
+    assert!(s.set.edits.iter().all(|e| e.observers == 2), "{s:?}");
+    assert_eq!(s.counter("api.trees_built"), 2, "one a run: {:?}", s.set.counters);
+    assert_eq!(s.apply.as_ref().map(Out::code), Some(Some(0)), "{s:?}");
+    let header = t.read("src/lib.h");
+    assert!(header.contains("m(bar(2 * x, x)) {}"), "{header}");
+    assert!(header.contains("return foo(x, 2 * x);"), "{header}");
+}
+
 /// `rename_member.cpp` over two units and a header: the declaration and
 /// the inline uses in the header, the definition in one unit, uses through
 /// an object, a pointer and a macro argument in the other; the rule

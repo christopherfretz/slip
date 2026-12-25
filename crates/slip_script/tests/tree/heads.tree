@@ -1,0 +1,273 @@
+template_declaration template<class T> concept C = sizeof(T) > 0;
+  template_parameters: parameter_declaration class T
+  initializer: binary sizeof(T) > 0
+    left: size_query sizeof(T)
+    right: literal 0
+template_declaration template<class T> inline T f1(T a) { return a; }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T a
+    body: compound { return a; }
+      statements: return_statement return a;
+        operand: name a
+template_declaration template<class T> T f2(T a);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T a
+template_declaration template<class T> [[nodiscard]] static constexpr const T *f3(T a) noexcept;
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    attributes: attribute nodiscard
+    parameters: parameter_declaration T a
+template_declaration template<class T> auto f4(T) -> int;
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+template_declaration template<class T> requires C<T> int f5(T);
+  template_parameters: parameter_declaration class T
+  condition: other_expression C<T>
+    template_arguments: template_argument T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+template_declaration template<class T> requires (sizeof(T) > 1) && C<T> int f6(T) requires C<T> { return 1; }
+  template_parameters: parameter_declaration class T
+  condition: binary (sizeof(T) > 1) && C<T>
+    left: parenthesized (sizeof(T) > 1)
+      operand: binary sizeof(T) > 1
+        left: size_query sizeof(T)
+        right: literal 1
+    right: other_expression C<T>
+      template_arguments: template_argument T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+    condition: other_expression C<T>
+      template_arguments: template_argument T
+    body: compound { return 1; }
+      statements: return_statement return 1;
+        operand: literal 1
+template_declaration template<C T> void f7(T) {}
+  template_parameters: parameter_declaration C T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+    body: compound {}
+template_declaration template<class T> struct S1 { T a; };
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct S1 { T a; };
+    members: member_declaration T a;
+template_declaration template<class T> class S2;
+  template_parameters: parameter_declaration class T
+  inner: other_declaration class S2;
+template_declaration template<class T> requires C<T> struct [[deprecated]] alignas(8) S3 final : S1<T> {};
+  template_parameters: parameter_declaration class T
+  condition: other_expression C<T>
+    template_arguments: template_argument T
+  inner: class_definition struct [[deprecated]] alignas(8) S3 final : S1<T> {};
+    attributes: attribute deprecated
+    attributes: attribute alignas(8)
+      operand: literal 8
+    bases: base_specifier S1<T>
+template_declaration template<class T> union U1 { T t; };
+  template_parameters: parameter_declaration class T
+  inner: class_definition union U1 { T t; };
+    members: member_declaration T t;
+template_declaration template<class T, int N> struct M {\n  M(); explicit M(int); ~M(); operator T() const; M &operator=(const M &);\n  template<class U> M(U *); template<class U> explicit M(U &); template<class U> operator U(); template<class U> explicit operator U *();\n  template<class U> void m1(U); template<class U> static U m2(U) { return U(); } template<class U> struct In; template<class U> class In2 { U u; };\n  template<class U> friend void fr1(U); template<class U> friend void fr2(U); template<class U> friend struct Fr3; template<class U> friend class S2;\n  template<class U> requires C<U> void m3(U); template<class U> U operator+(U);\n  void o1(int); static int o2; struct NN; enum class E : int;\n};
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration int N
+  inner: class_definition struct M {\n  M(); explicit M(int); ~M(); operator T() const; M &operator=(const M &);\n  template<class U> M(U *); template<class U> explicit M(U &); template<class U> operator U(); template<class U> explicit operator U *();\n  template<class U> void m1(U); template<class U> static U m2(U) { return U(); } template<class U> struct In; template<class U> class In2 { U u; };\n  template<class U> friend void fr1(U); template<class U> friend void fr2(U); template<class U> friend struct Fr3; template<class U> friend class S2;\n  template<class U> requires C<U> void m3(U); template<class U> U operator+(U);\n  void o1(int); static int o2; struct NN; enum class E : int;\n};
+    members: function_declaration M();
+    members: function_declaration explicit M(int);
+      parameters: parameter_declaration int
+    members: function_declaration ~M();
+    members: function_declaration operator T() const;
+    members: function_declaration M &operator=(const M &);
+      parameters: parameter_declaration const M &
+    members: template_declaration template<class U> M(U *);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U *
+    members: template_declaration template<class U> explicit M(U &);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U &
+    members: template_declaration template<class U> operator U();
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+    members: template_declaration template<class U> explicit operator U *();
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+    members: template_declaration template<class U> void m1(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: template_declaration template<class U> static U m2(U) { return U(); }
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+        body: compound { return U(); }
+          statements: return_statement return U();
+            operand: construction U()
+    members: template_declaration template<class U> struct In;
+      template_parameters: parameter_declaration class U
+      inner: other_declaration struct In;
+    members: template_declaration template<class U> class In2 { U u; };
+      template_parameters: parameter_declaration class U
+      inner: class_definition class In2 { U u; };
+        members: member_declaration U u;
+    members: template_declaration template<class U> friend void fr1(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: template_declaration template<class U> friend void fr2(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: template_declaration template<class U> friend struct Fr3;
+      template_parameters: parameter_declaration class U
+      inner: other_declaration -
+    members: template_declaration template<class U> friend class S2;
+      template_parameters: parameter_declaration class U
+      inner: other_declaration -
+    members: template_declaration template<class U> requires C<U> void m3(U);
+      template_parameters: parameter_declaration class U
+      condition: other_expression C<U>
+        template_arguments: template_argument U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: template_declaration template<class U> U operator+(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: function_declaration void o1(int);
+      parameters: parameter_declaration int
+    members: member_declaration static int o2;
+    members: other_declaration struct NN;
+    members: other_declaration enum class E : int;
+function_declaration template<class T, int N> M<T, N>::M() {}
+  body: compound {}
+function_declaration template<class T, int N> M<T, N>::~M() {}
+  body: compound {}
+function_declaration template<class T, int N> M<T, N>::operator T() const { return T(); }
+  body: compound { return T(); }
+    statements: return_statement return T();
+      operand: construction T()
+function_declaration template<class T, int N> void M<T, N>::o1(int) {}
+  parameters: parameter_declaration int
+  body: compound {}
+variable_declaration template<class T, int N> int M<T, N>::o2 = 3;
+  initializer: literal 3
+class_definition template<class T, int N> struct M<T, N>::NN { int k; };
+  members: member_declaration int k;
+enum_definition template<class T, int N> enum class M<T, N>::E : int { a };
+  enumerators: enumerator a
+template_declaration template<class T, int N> template<class U> void M<T, N>::m1(U) {}
+  template_parameters: parameter_declaration class U
+  inner: function_declaration -
+    parameters: parameter_declaration U
+    body: compound {}
+template_declaration template<class T, int N> template<class U> M<T, N>::M(U *) {}
+  template_parameters: parameter_declaration class U
+  inner: function_declaration -
+    parameters: parameter_declaration U *
+    body: compound {}
+template_declaration template<class T, int N> template<class U> struct M<T, N>::In { U u; };
+  template_parameters: parameter_declaration class U
+  inner: class_definition struct M<T, N>::In { U u; };
+    members: member_declaration U u;
+template_declaration template<class T, int N> template<class U> requires C<U> void M<T, N>::m3(U) {}
+  template_parameters: parameter_declaration class U
+  condition: other_expression C<U>
+    template_arguments: template_argument U
+  inner: function_declaration -
+    parameters: parameter_declaration U
+    body: compound {}
+class_definition template<> struct S1<int> { int z; };
+  template_arguments: template_argument int
+  members: member_declaration int z;
+class_definition template<class T> struct S1<T *> { T *z; };
+  template_parameters: parameter_declaration class T
+  template_arguments: template_argument T *
+  members: member_declaration T *z;
+class_definition template<class T> requires C<T> struct S1<T &> {};
+  template_parameters: parameter_declaration class T
+  condition: other_expression C<T>
+    template_arguments: template_argument T
+  template_arguments: template_argument T &
+function_declaration template<> inline int f1<int>(int a) { return a; }
+  template_arguments: template_argument int
+  parameters: parameter_declaration int a
+  body: compound { return a; }
+    statements: return_statement return a;
+      operand: name a
+function_declaration template<> template<> void M<int, 1>::m1<int>(int) {}
+  template_arguments: template_argument int
+  parameters: parameter_declaration int
+  body: compound {}
+function_declaration template<> void M<int, 2>::o1(int) {}
+  parameters: parameter_declaration int
+  body: compound {}
+variable_declaration template<> int M<int, 3>::o2 = 4;
+  initializer: literal 4
+template_declaration template<class T> S1(T) -> S1<T>;
+  template_parameters: parameter_declaration class T
+  inner: other_declaration -
+    parameters: parameter_declaration T
+template_declaration template<class T> int sv = 1;
+  template_parameters: parameter_declaration class T
+  inner: variable_declaration -
+    initializer: literal 1
+variable_declaration template<class T> int sv<T *> = 2;
+  template_parameters: parameter_declaration class T
+  template_arguments: template_argument T *
+  initializer: literal 2
+variable_declaration template<> int sv<int> = 3;
+  template_arguments: template_argument int
+  initializer: literal 3
+template_declaration template<class T> using Al = S1<T>;
+  template_parameters: parameter_declaration class T
+  inner: alias_declaration -
+other_declaration template char f1<char>(char);
+  template_arguments: template_argument char
+other_declaration template struct S1<char>;
+  template_arguments: template_argument char
+other_declaration extern template struct S1<short>;
+  template_arguments: template_argument short
+template_declaration template<class T> extern int f9(T);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+other_declaration extern "C++" template<class T> void f10(T) {}
+  members: template_declaration extern "C++" template<class T> void f10(T) {}
+    template_parameters: parameter_declaration class T
+    inner: function_declaration -
+      parameters: parameter_declaration T
+      body: compound {}
+template_declaration auto f11(auto x) { return x; }
+  inner: function_declaration -
+    parameters: parameter_declaration auto x
+    body: compound { return x; }
+      statements: return_statement return x;
+        operand: name x
+template_declaration template<class T> struct S4 { } ;
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct S4 { } ;
+template_declaration template<template<class> class TT> void f12() { }
+  template_parameters: parameter_declaration template<class> class TT
+    template_parameters: parameter_declaration class
+  inner: function_declaration -
+    body: compound { }
+template_declaration template<class T> int (*f13(T))[3];
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+template_declaration template<class T> __attribute__((noinline)) void f14(T);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    attributes: attribute noinline
+    parameters: parameter_declaration T
+template_declaration template<class T> struct __attribute__((packed)) S5 {};
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct __attribute__((packed)) S5 {};
+    attributes: attribute packed
+template_declaration template<class T> const struct S1<T> f15();
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -

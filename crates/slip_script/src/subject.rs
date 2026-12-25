@@ -17,6 +17,7 @@
 //! the host cannot see. Numbers of different sorts are independent
 //! (`Entity(3)` and `Declaration(3)` are unrelated).
 
+use crate::syntax::{Part, Syntax};
 use crate::wire::Errc;
 
 /// An entity of the subject unit (§5.1).
@@ -34,6 +35,15 @@ pub struct Reference(pub u32);
 /// One written expression (§5.1, §6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Expression(pub u32);
+
+/// One written statement (§5.1, §6.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Statement(pub u32);
+
+/// One written clause (§5.1, §6.9): a member initializer, a base
+/// specifier, a capture, a template argument or an attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Clause(pub u32);
 
 /// A file of the subject unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -96,23 +106,38 @@ impl Unqualified {
     }
 }
 
-/// An `info` (§5.1): a value of one of the four sorts.
+/// An `info` (§5.1): a value of one of the six sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Value {
     Entity(Entity),
     Declaration(Declaration),
     Reference(Reference),
     Expression(Expression),
+    Statement(Statement),
+    Clause(Clause),
 }
 
 impl Value {
-    /// The sort's tag of §3.4 (1 to 4).
+    /// The tags of the sorts (§3.4), ascending: 5 and 6 are a code and a
+    /// group, which are no `info`.
+    pub const TAGS: [u8; 6] = [
+        crate::wire::TAG_ENTITY,
+        crate::wire::TAG_DECLARATION,
+        crate::wire::TAG_REFERENCE,
+        crate::wire::TAG_EXPRESSION,
+        crate::wire::TAG_STATEMENT,
+        crate::wire::TAG_CLAUSE,
+    ];
+
+    /// The sort's tag of §3.4 (one of [`Value::TAGS`]).
     pub fn tag(self) -> u8 {
         match self {
             Value::Entity(_) => crate::wire::TAG_ENTITY,
             Value::Declaration(_) => crate::wire::TAG_DECLARATION,
             Value::Reference(_) => crate::wire::TAG_REFERENCE,
             Value::Expression(_) => crate::wire::TAG_EXPRESSION,
+            Value::Statement(_) => crate::wire::TAG_STATEMENT,
+            Value::Clause(_) => crate::wire::TAG_CLAUSE,
         }
     }
 
@@ -122,17 +147,22 @@ impl Value {
             Value::Entity(Entity(n))
             | Value::Declaration(Declaration(n))
             | Value::Reference(Reference(n))
-            | Value::Expression(Expression(n)) => n,
+            | Value::Expression(Expression(n))
+            | Value::Statement(Statement(n))
+            | Value::Clause(Clause(n)) => n,
         }
     }
 
-    /// The value of sort `tag` (1 to 4) numbered `n`.
+    /// The value of sort `tag` numbered `n`; `None` for a tag that is not
+    /// a sort's.
     pub fn from_tag(tag: u8, n: u32) -> Option<Value> {
         Some(match tag {
             crate::wire::TAG_ENTITY => Value::Entity(Entity(n)),
             crate::wire::TAG_DECLARATION => Value::Declaration(Declaration(n)),
             crate::wire::TAG_REFERENCE => Value::Reference(Reference(n)),
             crate::wire::TAG_EXPRESSION => Value::Expression(Expression(n)),
+            crate::wire::TAG_STATEMENT => Value::Statement(Statement(n)),
+            crate::wire::TAG_CLAUSE => Value::Clause(Clause(n)),
             _ => return None,
         })
     }
@@ -149,6 +179,8 @@ impl Value {
             Value::Declaration(_) => "a declaration",
             Value::Reference(_) => "a reference",
             Value::Expression(_) => "an expression",
+            Value::Statement(_) => "a statement",
+            Value::Clause(_) => "a clause",
         }
     }
 }
@@ -186,10 +218,10 @@ pub trait Subject {
     /// the host refuses with `wrong_kind`. `identifier` is one plain
     /// identifier (the host checked it).
     fn lookup_in(&self, scope: Entity, identifier: &[u8]) -> Option<Vec<Entity>>;
-    /// §6.3 rule 1. `None` only for an expression, which the host never
-    /// asks about: `None` for any other sort is a host failure. An empty
-    /// identifier is `Some(vec![])`.
-    fn identifier(&self, v: Value) -> Option<Vec<u8>>; // None: an expression
+    /// §6.3 rule 1. `None` only for an expression, a statement or a
+    /// clause, which the host never asks about: `None` for any other sort
+    /// is a host failure. An empty identifier is `Some(vec![])`.
+    fn identifier(&self, v: Value) -> Option<Vec<u8>>;
     fn display(&self, v: Value) -> String;
     fn parent(&self, e: Entity) -> Option<Entity>;
     /// §6.4 rule 2, for an entity or a declaration. `None` becomes
@@ -198,15 +230,17 @@ pub trait Subject {
     fn parameters(&self, v: Value) -> Option<Vec<Entity>>; // None: wrong kind
     /// §6.4 rule 3. Allowed: `Err(Unsupported)` (a parameter).
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc>;
-    fn entity_of(&self, d: Declaration) -> Entity;
+    /// §6.4 rule 4. `None`: `d` declares no entity (a `static_assert`, a
+    /// using-directive, an access specifier).
+    fn entity_of(&self, d: Declaration) -> Option<Entity>;
     fn origin(&self, e: Entity) -> Entity; // spec/api.md §5.5
     fn references_to(&self, e: Entity) -> Vec<Reference>;
     fn referent(&self, r: Reference) -> Entity;
     /// §6.6 rule 1, asked only for a declaration or a reference. No `Err`
     /// is allowed.
     fn name_range(&self, v: Value) -> Result<Option<Range>, Errc>;
-    /// §6.6 rules 2 to 4, asked only for a reference or an expression. No
-    /// `Err` is allowed.
+    /// §6.6 rules 2 to 4 and §6.9 rule 6, asked for every sort but an
+    /// entity. No `Err` is allowed.
     fn extent(&self, v: Value) -> Result<Option<Range>, Errc>;
     fn text(&self, r: Range) -> &[u8];
     fn owned(&self, f: File) -> bool;
@@ -225,6 +259,29 @@ pub trait Subject {
     /// again (`spec/landed/api/WP-095.md`): the counter
     /// `api.one_shot_key_servers`, written when not 0.
     fn one_shot_key_servers(&self) -> u64 {
+        0
+    }
+
+    // The written tree (§6.9), asked for every sort but an entity. A value
+    // that is no node (every reference, an expression or a declaration the
+    // tree does not hold) has no syntax, no part and no children.
+    /// §6.9 rule 2.
+    fn syntax(&self, v: Value) -> Syntax;
+    /// §6.9 rule 3; [`Part::None`] for a node with no parent.
+    fn part(&self, v: Value) -> Part;
+    /// §6.9 rule 3; for a reference, the node that writes it.
+    fn parent_node(&self, v: Value) -> Option<Value>;
+    /// §6.9 rule 4: the children of `v` in source order, of every part or
+    /// of `part`.
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value>;
+    /// §6.9 rule 4, asked only for a part that is no list.
+    fn child(&self, v: Value, part: Part) -> Option<Value>;
+    /// §6.9 rule 5: the nodes of `syntax` in the unit, or in `within`
+    /// (itself included), in tree order. None for [`Syntax::None`].
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value>;
+    /// How often the subject built the tree of its unit (0 or 1): the
+    /// counter `api.trees_built`, written when not 0.
+    fn trees_built(&self) -> u64 {
         0
     }
 

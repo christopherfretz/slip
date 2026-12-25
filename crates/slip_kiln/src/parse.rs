@@ -77,6 +77,11 @@ pub struct ParseOptions<'a> {
     /// Record Kiln's declaration-extent table (`FrontEndOptions::decl_extents`)
     /// without turning on `written_refs` or `written_ref_keys` (WP-482).
     pub decl_extents_only: bool,
+    /// Record Kiln's clause-extent table (`FrontEndOptions::clause_extents`,
+    /// Kiln `spec/ast.md` §27): attributes, member initializers,
+    /// base-specifiers, captures and template arguments as written. Only a
+    /// programmable transform reads it (`spec/api.md` §6.9).
+    pub clause_extents: bool,
     /// Suppress Kiln's substitution-key recording (`FrontEndOptions::written_ref_keys`)
     /// even when `written` or `written_refs` is enabled (WP-482). Use only on passes
     /// that read `written_refs` but never read `subst_keys` / `subst_rows`.
@@ -1640,6 +1645,7 @@ pub struct EffectiveRecording {
     pub written_refs: bool,
     pub written_ref_keys: bool,
     pub decl_extents: bool,
+    pub clause_extents: bool,
     pub pp_record: bool,
     pub resolve_skipped_includes: bool,
     pub odr_uses: bool,
@@ -1654,6 +1660,7 @@ impl ParseOptions<'_> {
             written_refs,
             written_ref_keys: written_refs && !self.no_written_ref_keys,
             decl_extents: self.written || self.decl_extents_only,
+            clause_extents: self.clause_extents,
             pp_record: self.pp_record,
             resolve_skipped_includes: self.resolve_skipped_includes,
             odr_uses: self.odr_uses,
@@ -1689,6 +1696,7 @@ fn fe_options(
     // the migrated codebase's command line cannot flip discard marks.
     fe.discard_marks = Some(options.discard_marks);
     fe.decl_extents = rec.decl_extents;
+    fe.clause_extents = rec.clause_extents;
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
     fe.static_init_facts = options.start_up;

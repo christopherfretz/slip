@@ -1,0 +1,118 @@
+function_declaration int g(int);
+  parameters: parameter_declaration int
+class_definition struct S { int operator[](int); int operator()(int); S operator+(S); bool operator!=(S); bool operator==(const S&) const; int* begin(); int* end(); };
+  members: function_declaration int operator[](int);
+    parameters: parameter_declaration int
+  members: function_declaration int operator()(int);
+    parameters: parameter_declaration int
+  members: function_declaration S operator+(S);
+    parameters: parameter_declaration S
+  members: function_declaration bool operator!=(S);
+    parameters: parameter_declaration S
+  members: function_declaration bool operator==(const S&) const;
+    parameters: parameter_declaration const S&
+  members: function_declaration int* begin();
+  members: function_declaration int* end();
+template_declaration template<class T> int pt(T t) { return t + g(1); }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T t
+    body: compound { return t + g(1); }
+      statements: return_statement return t + g(1);
+        operand: binary t + g(1)
+          left: name t
+          right: call g(1)
+            callee: name g
+            arguments: literal 1
+function_declaration int use(S s) { TWICE(3 + 4); ONE(3 + 4); if (s != s) return s[1]; for (int x : s) g(x); s(2); return pt(1) + pt(2L) + int(s + s != s); }
+  parameters: parameter_declaration S s
+  body: compound { TWICE(3 + 4); ONE(3 + 4); if (s != s) return s[1]; for (int x : s) g(x); s(2); return pt(1) + pt(2L) + int(s + s != s); }
+    statements: expression_statement TWICE(3 + 4);
+      operand: parenthesized TWICE(3 + 4)
+        operand: binary -
+          left: call -
+            callee: name -
+            arguments: binary 3 + 4
+              left: literal 3
+              right: literal 4
+          right: call -
+            callee: name -
+            arguments: binary 3 + 4
+              left: literal 3
+              right: literal 4
+    statements: expression_statement ONE(3 + 4);
+      operand: call ONE(3 + 4)
+        callee: name -
+        arguments: binary 3 + 4
+          left: literal 3
+          right: literal 4
+    statements: if_statement if (s != s) return s[1];
+      condition: binary s != s
+        left: name s
+        right: name s
+      then_branch: return_statement return s[1];
+        operand: subscript s[1]
+          object: name s
+          arguments: literal 1
+    statements: range_for_statement for (int x : s) g(x);
+      variable: variable_declaration int x
+      operand: name s
+      body: expression_statement g(x);
+        operand: call g(x)
+          callee: name g
+          arguments: name x
+    statements: expression_statement s(2);
+      operand: call s(2)
+        callee: name s
+        arguments: literal 2
+    statements: return_statement return pt(1) + pt(2L) + int(s + s != s);
+      operand: binary pt(1) + pt(2L) + int(s + s != s)
+        left: binary pt(1) + pt(2L)
+          left: call pt(1)
+            callee: name pt
+            arguments: literal 1
+          right: call pt(2L)
+            callee: name pt
+            arguments: literal 2L
+        right: cast int(s + s != s)
+          operand: binary s + s != s
+            left: binary s + s
+              left: name s
+              right: name s
+            right: name s
+function_declaration [[noreturn]] void co();
+  attributes: attribute noreturn
+variable_declaration auto lam = [k = g(1), &s = *new S](auto a, int b) mutable noexcept -> int { return a + k; };
+  initializer: lambda [k = g(1), &s = *new S](auto a, int b) mutable noexcept -> int { return a + k; }
+    captures: capture k = g(1)
+      initializer: call g(1)
+        callee: name g
+        arguments: literal 1
+    captures: capture &s = *new S
+      initializer: unary *new S
+        operand: new_expression new S
+    parameters: parameter_declaration auto a
+    parameters: parameter_declaration int b
+    body: compound { return a + k; }
+      statements: return_statement return a + k;
+        operand: binary a + k
+          left: name a
+          right: name k
+function_declaration void tr() { try { throw 1; } catch (int e) { throw; } catch (...) {} }
+  body: compound { try { throw 1; } catch (int e) { throw; } catch (...) {} }
+    statements: try_block try { throw 1; } catch (int e) { throw; } catch (...) {}
+      body: compound { throw 1; }
+        statements: expression_statement throw 1;
+          operand: throw_expression throw 1
+            operand: literal 1
+      handlers: handler catch (int e) { throw; }
+        variable: variable_declaration int e
+        body: compound { throw; }
+          statements: expression_statement throw;
+            operand: throw_expression throw
+      handlers: handler catch (...) {}
+        body: compound {}
+function_declaration static int XC(int i);
+  parameters: parameter_declaration int i
+function_declaration static int XC(int i);
+  parameters: parameter_declaration int i

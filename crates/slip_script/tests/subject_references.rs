@@ -914,7 +914,9 @@ fn s6_6_rule1_declaration_names() {
         let names: Vec<String> =
             ds.iter().map(|&d| exact(s, s.name_range(Value::Declaration(d)).unwrap())).collect();
         assert_eq!(names, [at(src, "f()", 0, "f"), at(src, "f()", 1, "f")]);
-        assert_eq!(s.extent(Value::Declaration(ds[0])).unwrap(), None);
+        // §6.9 rule 6.
+        let extent = s.extent(Value::Declaration(ds[0])).unwrap();
+        assert_eq!(exact(s, extent), at(src, "void f();", 0, "void f();"));
     });
 }
 

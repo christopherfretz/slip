@@ -14,13 +14,16 @@ use std::path::Path;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::{Counter, Digest, FileRef};
 use slip_script::fake::{
-    FakeCall, FakeDeclaration, FakeEntity, FakeExpression, FakeOut, FakeReference, FakeSubject,
+    FakeCall, FakeDeclaration, FakeEntity, FakeExpression, FakeNode, FakeOut, FakeReference,
+    FakeSubject,
 };
 use slip_script::host::{Host, KEYWORDS, Limits, check_identifier, parse_qualified_name};
 use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severity, Tiers};
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, Range, Reference, Subject, Unqualified, Value,
+    Clause, Declaration, Entity, Expression, File, Range, Reference, Statement, Subject,
+    Unqualified, Value,
 };
+use slip_script::syntax::{Part, Syntax};
 use slip_script::wire::{self, Arity, Convention, Errc};
 
 // ---------------------------------------------------------------------------
@@ -271,7 +274,7 @@ fn s3_2_table_equals_the_specification() {
         .collect();
     assert_eq!(rows, ours);
     for o in wire::OPERATIONS {
-        assert_eq!(o.effect, o.op >= 64, "{}", o.name);
+        assert_eq!(o.effect, (64..96).contains(&o.op), "{}", o.name);
     }
 }
 
@@ -1038,9 +1041,110 @@ fn s3_2_extent_of() {
     assert_eq!(text_of(&mut h, &e), b"lib::foo(3, 4)");
     assert_eq!(status(&mut h, wire::OP_EXTENT_OF, &[foo], &[]), errc(Errc::WrongKind));
     let d = ints(&mut h, wire::OP_DECLARATIONS_OF, &[foo], &[])[0];
-    assert_eq!(status(&mut h, wire::OP_EXTENT_OF, &[d], &[]), errc(Errc::Unsupported));
-    let failure = h.failures().last().unwrap().clone();
-    assert!(failure.place.is_some(), "the declaration's place");
+    assert!(ints(&mut h, wire::OP_EXTENT_OF, &[d], &[]).is_empty(), "no exact extent: null");
+}
+
+/// §6.9: the operations of the written tree, their sorts and their errors.
+/// `main` is a function whose body is a statement holding the call
+/// `lib::foo(1, 2)`; `hidden` has a clause.
+#[test]
+fn s6_9_the_written_tree() {
+    let mut w = world();
+    let t = w.t;
+    let c1 = w.fake.expressions.len() as u32 - 6;
+    let expr = |n| Value::Expression(Expression(c1 + n));
+    let mut node = |value, syntax, part, parent, extent: Option<&str>| {
+        let extent = extent.map(|x| w.fake.range(t, x));
+        w.fake.nodes.push(FakeNode { value, syntax, part, parent, extent });
+    };
+    let (main, hidden) = (Value::Declaration(Declaration(8)), Value::Declaration(Declaration(7)));
+    node(main, Syntax::FunctionDeclaration, Part::None, None, Some("main"));
+    node(Value::Statement(Statement(5)), Syntax::Compound, Part::Body, Some(0), None);
+    node(expr(0), Syntax::Call, Part::Statements, Some(1), None);
+    node(expr(1), Syntax::Literal, Part::Arguments, Some(2), None);
+    node(expr(2), Syntax::Literal, Part::Arguments, Some(2), None);
+    node(hidden, Syntax::VariableDeclaration, Part::None, None, None);
+    node(Value::Clause(Clause(9)), Syntax::Attribute, Part::Attributes, Some(5), Some("hidden"));
+    let mut h = host(&w.fake);
+    let number = |s: Syntax| u64::from(s.number());
+    let part = |p: Part| u64::from(p.number());
+
+    let f = ints(&mut h, wire::OP_NODES_OF, &[number(Syntax::FunctionDeclaration), 0], &[]);
+    let main = one(&mut h, "main");
+    assert_eq!(f, ints(&mut h, wire::OP_DECLARATIONS_OF, &[main], &[]), "one value, one handle");
+    let f = f[0];
+    let body = v(&mut h, wire::OP_CHILD_OF, &[f, part(Part::Body)]);
+    assert_eq!(wire::handle_tag(body), Some(wire::TAG_STATEMENT));
+    assert_eq!(v(&mut h, wire::OP_KIND, &[body]), wire::KIND_STATEMENT);
+    assert_eq!(v(&mut h, wire::OP_SYNTAX_OF, &[body]), number(Syntax::Compound));
+    assert_eq!(v(&mut h, wire::OP_PART_OF, &[body]), part(Part::Body));
+    assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[body]), f);
+    assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[f]), 0);
+    assert_eq!(v(&mut h, wire::OP_PART_OF, &[f]), 0);
+    assert!(ints(&mut h, wire::OP_EXTENT_OF, &[body], &[]).is_empty());
+    let calls = ints(&mut h, wire::OP_CHILDREN_OF, &[body], &[]);
+    let foo = one(&mut h, "lib::foo");
+    assert_eq!(calls[0], ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0]);
+    let args = ints(&mut h, wire::OP_CHILDREN_IN, &[calls[0], part(Part::Arguments)], &[]);
+    assert_eq!(args, ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[calls[0]], &[]));
+    assert_eq!(args.len(), 2);
+    // A list part has no single child, whatever it holds.
+    assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[body, part(Part::Statements)]), 0);
+    assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[f, part(Part::ElseBranch)]), 0);
+    assert!(ints(&mut h, wire::OP_CHILDREN_IN, &[f, part(Part::Arguments)], &[]).is_empty());
+
+    let clause = ints(&mut h, wire::OP_NODES_OF, &[number(Syntax::Attribute), 0], &[])[0];
+    assert_eq!(wire::handle_tag(clause), Some(wire::TAG_CLAUSE));
+    assert_eq!(v(&mut h, wire::OP_KIND, &[clause]), wire::KIND_CLAUSE);
+    let e = ints(&mut h, wire::OP_EXTENT_OF, &[clause], &[]);
+    assert_eq!(text_of(&mut h, &e), b"hidden");
+    // `within`: a subtree, its node included.
+    let within = |h: &mut Host<'_>, s, n| ints(h, wire::OP_NODES_OF, &[number(s), n], &[]);
+    assert_eq!(within(&mut h, Syntax::Literal, f), args);
+    assert_eq!(within(&mut h, Syntax::Call, calls[0]), calls);
+    assert!(within(&mut h, Syntax::Literal, clause).is_empty());
+    assert!(within(&mut h, Syntax::Attribute, f).is_empty());
+
+    // Both enumerations are open: a number of no value has no nodes.
+    for n in [0, Syntax::ALL.len() as u64, 255, 256 + 3, u64::from(u32::MAX), u64::MAX] {
+        assert!(ints(&mut h, wire::OP_NODES_OF, &[n, 0], &[]).is_empty(), "{n}");
+        assert!(ints(&mut h, wire::OP_NODES_OF, &[n, f], &[]).is_empty(), "{n}");
+    }
+    for n in [0, Part::ALL.len() as u64, 255, 256 + 4, u64::from(u32::MAX), u64::MAX] {
+        assert!(ints(&mut h, wire::OP_CHILDREN_IN, &[f, n], &[]).is_empty(), "{n}");
+        assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[f, n]), 0, "{n}");
+    }
+
+    // Rule 7: an entity is `wrong_kind`, null is `invalid_handle`; a
+    // reference is neither, and no node.
+    let reference = ints(&mut h, wire::OP_REFERENCES_TO, &[foo], &[])[0];
+    let p = part(Part::Body);
+    for (op, more) in [
+        (wire::OP_SYNTAX_OF, None),
+        (wire::OP_PART_OF, None),
+        (wire::OP_PARENT_NODE_OF, None),
+        (wire::OP_CHILDREN_OF, None),
+        (wire::OP_CHILDREN_IN, Some(p)),
+        (wire::OP_CHILD_OF, Some(p)),
+    ] {
+        let args = |n: u64| [Some(n), more].into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(status(&mut h, op, &args(foo), &[]), errc(Errc::WrongKind), "op {op}");
+        assert_eq!(status(&mut h, op, &args(0), &[]), errc(Errc::InvalidHandle), "op {op}");
+        assert_eq!(status(&mut h, op, &args(body + 1), &[]), errc(Errc::InvalidHandle), "op {op}");
+        assert_eq!(status(&mut h, op, &args(reference), &[]), 0, "op {op}");
+    }
+    let literal = number(Syntax::Literal);
+    assert_eq!(status(&mut h, wire::OP_NODES_OF, &[literal, foo], &[]), errc(Errc::WrongKind));
+    assert_eq!(
+        status(&mut h, wire::OP_NODES_OF, &[literal, body + 1], &[]),
+        errc(Errc::InvalidHandle)
+    );
+    // The operations of other sections refuse the two new sorts.
+    for op in [wire::OP_ENTITY_OF, wire::OP_NAME_RANGE_OF, wire::OP_CALLS_TO, wire::OP_CALLEE_OF] {
+        for n in [body, clause] {
+            assert_eq!(status(&mut h, op, &[n], &[]), errc(Errc::WrongKind), "op {op}");
+        }
+    }
 }
 
 /// §6.6 rule 5: `source_text_of` (ranges validated: `s3_4_ranges_are_validated`).
@@ -1559,7 +1663,7 @@ impl Subject for Liar<'_> {
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc> {
         if let Lie::Declarations(x) = self.lie { Err(x) } else { self.fake.declarations(e) }
     }
-    fn entity_of(&self, d: Declaration) -> Entity {
+    fn entity_of(&self, d: Declaration) -> Option<Entity> {
         self.fake.entity_of(d)
     }
     fn origin(&self, e: Entity) -> Entity {
@@ -1594,6 +1698,24 @@ impl Subject for Liar<'_> {
     }
     fn arguments(&self, x: Expression) -> Option<Vec<Expression>> {
         if let Lie::ArgumentsNone = self.lie { None } else { self.fake.arguments(x) }
+    }
+    fn syntax(&self, v: Value) -> Syntax {
+        self.fake.syntax(v)
+    }
+    fn part(&self, v: Value) -> Part {
+        self.fake.part(v)
+    }
+    fn parent_node(&self, v: Value) -> Option<Value> {
+        self.fake.parent_node(v)
+    }
+    fn children(&self, v: Value, part: Option<Part>) -> Vec<Value> {
+        self.fake.children(v, part)
+    }
+    fn child(&self, v: Value, part: Part) -> Option<Value> {
+        self.fake.child(v, part)
+    }
+    fn nodes(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.fake.nodes(syntax, within)
     }
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
         self.fake.unresolved_named(identifier)

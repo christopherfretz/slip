@@ -1536,6 +1536,7 @@ fn front_end(
     // The substitution keys with the table, as `parse.rs` asks (WP-267).
     popts.written_ref_keys = tables && keys;
     popts.decl_extents = tables;
+    popts.clause_extents = tables;
     let limits = lang.args.constexpr.limits();
     let features = lang.features()?;
 

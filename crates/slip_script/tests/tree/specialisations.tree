@@ -1,0 +1,103 @@
+function_declaration constexpr int f(int a) { return a; }
+  parameters: parameter_declaration int a
+  body: compound { return a; }
+    statements: return_statement return a;
+      operand: name a
+template_declaration template <class T, int N> struct P { int m; };
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration int N
+  inner: class_definition struct P { int m; };
+    members: member_declaration int m;
+class_definition template <class T> struct P<T, f(1)> { int n; };
+  template_parameters: parameter_declaration class T
+  template_arguments: template_argument T
+  template_arguments: template_argument f(1)
+    operand: call f(1)
+      callee: name f
+      arguments: literal 1
+  members: member_declaration int n;
+class_definition template <int N> struct P<int[N], N + 1> {};
+  template_parameters: parameter_declaration int N
+  template_arguments: template_argument int[N]
+  template_arguments: template_argument N + 1
+    operand: binary N + 1
+      left: name N
+      right: literal 1
+class_definition template <> struct P<char, 1 + 2> {};
+  template_arguments: template_argument char
+  template_arguments: template_argument 1 + 2
+    operand: binary 1 + 2
+      left: literal 1
+      right: literal 2
+other_declaration template struct P<long, 4 + 5>;
+  template_arguments: template_argument long
+  template_arguments: template_argument 4 + 5
+    operand: binary 4 + 5
+      left: literal 4
+      right: literal 5
+other_declaration extern template struct P<long, 6>;
+  template_arguments: template_argument long
+  template_arguments: template_argument 6
+    operand: literal 6
+template_declaration template <int N> int g(int a) { return a; }
+  template_parameters: parameter_declaration int N
+  inner: function_declaration -
+    parameters: parameter_declaration int a
+    body: compound { return a; }
+      statements: return_statement return a;
+        operand: name a
+function_declaration template <> int g<f(2)>(int a) { return 0; }
+  template_arguments: template_argument f(2)
+    operand: call f(2)
+      callee: name f
+      arguments: literal 2
+  parameters: parameter_declaration int a
+  body: compound { return 0; }
+    statements: return_statement return 0;
+      operand: literal 0
+function_declaration template <> int g<9>(int a);
+  template_arguments: template_argument 9
+    operand: literal 9
+  parameters: parameter_declaration int a
+other_declaration template int g<3 + 4>(int);
+  template_arguments: template_argument 3 + 4
+    operand: binary 3 + 4
+      left: literal 3
+      right: literal 4
+template_declaration template <int N> int v = N;
+  template_parameters: parameter_declaration int N
+  inner: variable_declaration -
+    initializer: name N
+variable_declaration template <> int v<5 + 6> = 7;
+  template_arguments: template_argument 5 + 6
+    operand: binary 5 + 6
+      left: literal 5
+      right: literal 6
+  initializer: literal 7
+other_declaration template int v<8 + 9>;
+  template_arguments: template_argument 8 + 9
+    operand: binary 8 + 9
+      left: literal 8
+      right: literal 9
+template_declaration template <class T, int N> int w = N;
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration int N
+  inner: variable_declaration -
+    initializer: name N
+variable_declaration template <class T> int w<T *, sizeof(T)> = 1;
+  template_parameters: parameter_declaration class T
+  template_arguments: template_argument T *
+  template_arguments: template_argument sizeof(T)
+    operand: size_query sizeof(T)
+  initializer: literal 1
+template_declaration template <template <class, int> class C, class... Ts> struct Q;
+  template_parameters: parameter_declaration template <class, int> class C
+    template_parameters: parameter_declaration class
+    template_parameters: parameter_declaration int
+  template_parameters: parameter_declaration class... Ts
+  inner: other_declaration struct Q;
+class_definition template <class T, int... Ns> struct Q<P, P<T, Ns>...> {};
+  template_parameters: parameter_declaration class T
+  template_parameters: parameter_declaration int... Ns
+  template_arguments: template_argument P
+  template_arguments: template_argument P<T, Ns>...

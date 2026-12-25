@@ -1,0 +1,8 @@
+transform <id>
+report - note "000 none template_declaration template <class T> static T f(T a) { return a; }"
+report - note "001   template_parameters parameter_declaration class T"
+report - note "002   inner function_declaration - (not editable)"
+report - note "003     parameters parameter_declaration T a"
+report - note "004     body compound { return a; }"
+report - note "005       statements return_statement return a;"
+report - note "006         operand name a"

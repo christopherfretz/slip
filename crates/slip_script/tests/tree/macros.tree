@@ -1,0 +1,140 @@
+function_declaration -
+  parameters: parameter_declaration int i
+  body: compound -
+    statements: expression_statement g(ID(i));
+      operand: call g(ID(i))
+        callee: name g
+        arguments: name i
+    statements: expression_statement ID(g(2));
+      operand: call g(2)
+        callee: name g
+        arguments: literal 2
+    statements: expression_statement TWICE(g(3));
+      operand: parenthesized TWICE(g(3))
+        operand: binary -
+          left: parenthesized -
+            operand: call g(3)
+              callee: name g
+              arguments: literal 3
+          right: parenthesized -
+            operand: call g(3)
+              callee: name g
+              arguments: literal 3
+    statements: expression_statement CALL(g);
+      operand: call CALL(g)
+        callee: name g
+        arguments: literal -
+    statements: expression_statement g(BODY);
+      operand: call g(BODY)
+        callee: name g
+        arguments: call -
+          callee: name -
+          arguments: literal -
+    statements: do_statement STMT(g(4));
+      body: compound -
+        statements: expression_statement -
+          operand: call g(4)
+            callee: name g
+            arguments: literal 4
+      condition: literal -
+    statements: expression_statement g(CALL(g) + 5);
+      operand: call g(CALL(g) + 5)
+        callee: name g
+        arguments: binary CALL(g) + 5
+          left: call CALL(g)
+            callee: name g
+            arguments: literal -
+          right: literal 5
+    statements: expression_statement g(6);
+      operand: call g(6)
+        callee: name g
+        arguments: literal 6
+    statements: declaration_statement DECL(k);
+      declarators: variable_declaration DECL(k);
+        initializer: literal -
+    statements: expression_statement g(7) SEMI
+      operand: call g(7)
+        callee: name g
+        arguments: literal 7
+    statements: expression_statement PASTE(g)(8);
+      operand: call PASTE(g)(8)
+        callee: name -
+        arguments: literal 8
+    statements: expression_statement ID(g)(9);
+      operand: call ID(g)(9)
+        callee: name g
+        arguments: literal 9
+    statements: expression_statement g(ID(1) + ID(2));
+      operand: call g(ID(1) + ID(2))
+        callee: name g
+        arguments: binary ID(1) + ID(2)
+          left: literal 1
+          right: literal 2
+    statements: expression_statement g(__LINE__);
+      operand: call g(__LINE__)
+        callee: name g
+        arguments: literal __LINE__
+    statements: if_statement if (ID(i > 0)) { g(1); }
+      condition: binary i > 0
+        left: name i
+        right: literal 0
+      then_branch: compound { g(1); }
+        statements: expression_statement g(1);
+          operand: call g(1)
+            callee: name g
+            arguments: literal 1
+    statements: do_statement STMT(if (i) g(5));
+      body: compound -
+        statements: if_statement -
+          condition: name i
+          then_branch: expression_statement -
+            operand: call g(5)
+              callee: name g
+              arguments: literal 5
+      condition: literal -
+    statements: expression_statement g(10);
+      operand: call g(10)
+        callee: name g
+        arguments: literal 10
+    statements: compound -
+      statements: expression_statement g(11);
+        operand: call g(11)
+          callee: name g
+          arguments: literal 11
+function_declaration int g(int);
+  parameters: parameter_declaration int
+function_declaration int gb(int);
+  parameters: parameter_declaration int
+function_declaration void dig(int i) <% i ? ZZ : 2; int a<:2:>; a<:0:> = g/*c*/( /*d*/ i /*e*/ ) ; g(1\\n2); %>
+  parameters: parameter_declaration int i
+  body: compound <% i ? ZZ : 2; int a<:2:>; a<:0:> = g/*c*/( /*d*/ i /*e*/ ) ; g(1\\n2); %>
+    statements: expression_statement i ? ZZ : 2;
+      operand: conditional i ? ZZ : 2
+        condition: name i
+        then_branch: literal -
+        else_branch: literal 2
+    statements: declaration_statement int a<:2:>;
+      declarators: variable_declaration int a<:2:>;
+    statements: expression_statement a<:0:> = g/*c*/( /*d*/ i /*e*/ ) ;
+      operand: assignment a<:0:> = g/*c*/( /*d*/ i /*e*/ )
+        left: subscript a<:0:>
+          object: name a
+          arguments: literal 0
+        right: call g/*c*/( /*d*/ i /*e*/ )
+          callee: name g
+          arguments: name i
+    statements: expression_statement g(1\\n2);
+      operand: call g(1\\n2)
+        callee: name g
+        arguments: literal 1\\n2
+template_declaration template<class T> struct A1 {};
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct A1 {};
+variable_declaration A1<A1<int>> sp;
+function_declaration inline int hh(int a) { return a + 1; }
+  parameters: parameter_declaration int a
+  body: compound { return a + 1; }
+    statements: return_statement return a + 1;
+      operand: binary a + 1
+        left: name a
+        right: literal 1

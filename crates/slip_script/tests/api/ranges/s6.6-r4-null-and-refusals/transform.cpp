@@ -3,8 +3,8 @@
 // made by a macro's replacement list, inside parentheses that are also the
 // replacement list's, so that the call is not the whole expansion), and
 // that is not an error
-// (spec/api.md §6.6 rule 4). It throws `wrong_kind` for an entity and
-// `unsupported` for a declaration.
+// (spec/api.md §6.6 rule 4). It throws `wrong_kind` for an entity. A
+// declaration has an extent (§6.9 rule 6).
 #include <slip/meta.h>
 
 using namespace slip;

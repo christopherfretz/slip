@@ -879,7 +879,7 @@ impl KilnSubject<'_> {
     /// member name, or of a template name (a member named after
     /// `template`: `d.template t<int>`), that denotes the expression's
     /// declaration.
-    fn reference_index(&self, x: ExprId) -> Option<u32> {
+    pub(super) fn reference_index(&self, x: ExprId) -> Option<u32> {
         let exprs = &self.ast.exprs;
         let decl = exprs.decl(x);
         self.refs_named_at(exprs.get(x).loc())
@@ -901,7 +901,7 @@ impl KilnSubject<'_> {
     /// implicit `this`). No other call names such a function without its
     /// object (`S::f(s, 2)` is ill-formed): the test of the first argument is
     /// a guard.
-    fn has_explicit_object(&self, e: ExprId) -> bool {
+    pub(super) fn has_explicit_object(&self, e: ExprId) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         if exprs.get(e).kind() != ExprKind::CallExpr {
@@ -922,7 +922,7 @@ impl KilnSubject<'_> {
     /// Whether `e` is an object Kiln makes from the implicit `this`: the
     /// implicit `this`, through its dereference, a conversion, a
     /// temporary, a copy.
-    fn is_implicit_object(&self, mut e: ExprId) -> bool {
+    pub(super) fn is_implicit_object(&self, mut e: ExprId) -> bool {
         use slip_kiln::kiln::ast::expr::UnaryOp;
         let ast = self.ast;
         let exprs = &ast.exprs;
@@ -951,7 +951,7 @@ impl KilnSubject<'_> {
     }
 
     /// `e` without the parentheses and implicit conversions around it.
-    fn strip_parens(&self, mut e: ExprId) -> ExprId {
+    pub(super) fn strip_parens(&self, mut e: ExprId) -> ExprId {
         let exprs = &self.ast.exprs;
         loop {
             match exprs.get(e).kind() {
@@ -962,7 +962,7 @@ impl KilnSubject<'_> {
     }
 
     /// An argument as written (rule 5): without what Kiln wraps around it.
-    fn as_written_expr(&self, mut e: ExprId) -> ExprId {
+    pub(super) fn as_written_expr(&self, mut e: ExprId) -> ExprId {
         while let Some(c) = self.transparent(e) {
             e = c;
         }
@@ -1053,9 +1053,14 @@ impl KilnSubject<'_> {
     /// when a macro's body writes them (`#define M(a) f({a})`), so a range
     /// of the node is then too short. Never the tokens beside the file
     /// range: at tier 1 they are the invocation's.
-    fn expr_range_tier(&self, e: ExprId) -> Result<(Range, Tier), NoExtent> {
+    pub(super) fn expr_range_tier(&self, e: ExprId) -> Result<(Range, Tier), NoExtent> {
         use slip_kiln::kiln::lex::{Punct, TokKind};
         let kind = self.ast.exprs.get(e).kind();
+        // `{o}` that initialises an object from `o` alone: Kiln records the
+        // tokens of `o` for the construction, without the braces.
+        if kind == ExprKind::CXXConstructExpr && self.ast.exprs.end_loc(e).is_none() {
+            return Err(NoExtent::new(kind, "braces Kiln does not record"));
+        }
         let (first, last) = self.expr_tokens(e)?;
         // A range in a replacement list (tier 2) is no range of the API
         // (`spec/api.md` §5.4).
@@ -1079,7 +1084,7 @@ impl KilnSubject<'_> {
 
     /// The range of a file range, when its file is a file of the subject
     /// whose bytes are Kiln's text (WP-084 point 6).
-    fn subject_range(
+    pub(super) fn subject_range(
         &self,
         file: slip_kiln::kiln::source::FileId,
         lo: u32,
@@ -1138,6 +1143,9 @@ impl KilnSubject<'_> {
     /// §6.6 rule 3: the extent of a live expression.
     pub(super) fn expression_extent(&self, n: u32) -> Option<Range> {
         let e = self.expr(n)?;
+        if self.node_without_extent(n) {
+            return None;
+        }
         self.expr_range(e).ok()
     }
 
@@ -1162,7 +1170,7 @@ impl KilnSubject<'_> {
     /// else unnamed.
     pub(super) fn expression_place(&self, n: u32) -> PlaceOf {
         let Some(e) = self.expr(n) else { return PlaceOf::Unnamed };
-        if let Ok(r) = self.expr_range(e) {
+        if let Some(r) = self.expression_extent(n) {
             return PlaceOf::Own(r);
         }
         let at = self.first_token(e).unwrap_or_else(|_| self.ast.exprs.get(e).loc());

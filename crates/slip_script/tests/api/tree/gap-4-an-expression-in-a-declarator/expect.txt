@@ -1,0 +1,9 @@
+transform <id>
+report - note "000 none function_declaration constexpr int g(int a) { return a; }"
+report - note "001   parameters parameter_declaration int a"
+report - note "002   body compound { return a; }"
+report - note "003     statements return_statement return a;"
+report - note "004       operand name a"
+report - note "005 none function_declaration void h() noexcept(g(3) == 3);"
+report - note "006 none variable_declaration int a[g(1) + 1];"
+report - note "007 none variable_declaration decltype(g(2)) d;"

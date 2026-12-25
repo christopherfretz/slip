@@ -613,6 +613,9 @@ pub(crate) fn map_parse_options(
     // A loaded transform runs only on the thread that loaded it, which
     // parses (`docs/wp/WP-092.md` rule 2).
     parse.on_calling_thread = on_calling_thread;
+    // The written tree's clauses (`spec/api.md` §6.9), which only a loaded
+    // transform asks about.
+    parse.clause_extents = has_transform && on_calling_thread;
     parse
 }
 
@@ -2562,6 +2565,7 @@ int use() { return hdr_a() + hdr_b(); }
             written_refs,
             written_ref_keys,
             decl_extents,
+            clause_extents: false,
             pp_record,
             resolve_skipped_includes,
             odr_uses,
@@ -2617,6 +2621,13 @@ int use() { return hdr_a() + hdr_b(); }
         assert_eq!(
             super::map_parse_options(true, true, false, false, false).effective_recording(),
             rec(true, true, true, true, false, false, true)
+        );
+        assert_eq!(
+            super::map_parse_options(true, true, false, false, true).effective_recording(),
+            EffectiveRecording {
+                clause_extents: true,
+                ..rec(true, true, true, true, false, false, true)
+            }
         );
         assert_eq!(
             super::map_parse_options(true, false, false, true, false).effective_recording(),

@@ -1,0 +1,422 @@
+class_definition struct O { int a; int f(int); O(); O(int); O(int,int); int& operator[](int); int operator()(int); O operator+(const O&) const; operator int() const; O* operator->(); bool operator==(const O&) const; O& operator=(const O&); };
+  members: member_declaration int a;
+  members: function_declaration int f(int);
+    parameters: parameter_declaration int
+  members: function_declaration O();
+  members: function_declaration O(int);
+    parameters: parameter_declaration int
+  members: function_declaration O(int,int);
+    parameters: parameter_declaration int
+    parameters: parameter_declaration int
+  members: function_declaration int& operator[](int);
+    parameters: parameter_declaration int
+  members: function_declaration int operator()(int);
+    parameters: parameter_declaration int
+  members: function_declaration O operator+(const O&) const;
+    parameters: parameter_declaration const O&
+  members: function_declaration operator int() const;
+  members: function_declaration O* operator->();
+  members: function_declaration bool operator==(const O&) const;
+    parameters: parameter_declaration const O&
+  members: function_declaration O& operator=(const O&);
+    parameters: parameter_declaration const O&
+function_declaration int g(int, int = 2);
+  parameters: parameter_declaration int
+  parameters: parameter_declaration int = 2
+    initializer: literal 2
+function_declaration int h(const O&);
+  parameters: parameter_declaration const O&
+function_declaration int hv(O);
+  parameters: parameter_declaration O
+template_declaration template<class T> T id(T);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+function_declaration void *operator new(decltype(sizeof 0), void*);
+  parameters: parameter_declaration decltype(sizeof 0)
+  parameters: parameter_declaration void*
+class_definition struct Agg { int x; int y; struct In { int p, q; } in; };
+  members: member_declaration int x;
+  members: member_declaration int y;
+  members: class_definition struct In { int p, q; }
+    members: member_declaration p
+    members: member_declaration q
+  members: member_declaration in
+enum_definition enum E { e0 };
+  enumerators: enumerator e0
+function_declaration void t(O o, O* p, int i, int* q, Agg ag, bool b) {\n  i; ::t; o.a; p->a; o->a; g(1); g(1, 2); o.f(3); (g)(4); o(5); o[6]; q[7]; 8[q];\n  -i; i++; !b; *q; &i; i + 1; i, 2; o + o; o == o; o != o; i = 3; i += 4; o = o;\n  b ? i : 2; i ?: 3;\n  (int)i; (void)0; static_cast<long>(i); O(1); O(1, 2); O{1, 2}; O(); Agg{1, 2, {3, 4}}; Agg{1, 2, 3, 4}; Agg{.x = 1, .y = 2};\n  h(1); h({1}); h({1, 2}); h({o}); hv({o}); hv(o); h(O{o}); h({}); g({1}, {2});\n  [i, &b, k = i + 1](int z) { return z + k; }; [=] { return i; }; [&, i] {}; []<class T>(T x) { return x; };\n  new int(1); new int[i]; new O{1, 2}; new (q) int; delete q; delete[] q;\n  sizeof i; sizeof(int); sizeof(i); alignof(int); noexcept(i); throw; \n  "s" "t"; 'c'; 1.5; nullptr; true; __func__;\n  int v1 = 1; int v2(2); int v3{3}; O o1(1, 2); O o2{1, 2}; O o3 = 1; O o4 = {1, 2}; O o5; O o6 = O(1); int arr[g(1)+1]; int ar2[] = {1, 2}; const O& r = 1; Agg a2{1, 2, 3, 4}; auto l = [] {};\n  id<int>(1); id<O>(o); static_cast<const O&>(o); reinterpret_cast<int*>(p); decltype(g(2)) dt; if (int c = i) {} ({ i; 2; }); \n  switch (O(2)) { } while (o) break;\n}
+  parameters: parameter_declaration O o
+  parameters: parameter_declaration O* p
+  parameters: parameter_declaration int i
+  parameters: parameter_declaration int* q
+  parameters: parameter_declaration Agg ag
+  parameters: parameter_declaration bool b
+  body: compound {\n  i; ::t; o.a; p->a; o->a; g(1); g(1, 2); o.f(3); (g)(4); o(5); o[6]; q[7]; 8[q];\n  -i; i++; !b; *q; &i; i + 1; i, 2; o + o; o == o; o != o; i = 3; i += 4; o = o;\n  b ? i : 2; i ?: 3;\n  (int)i; (void)0; static_cast<long>(i); O(1); O(1, 2); O{1, 2}; O(); Agg{1, 2, {3, 4}}; Agg{1, 2, 3, 4}; Agg{.x = 1, .y = 2};\n  h(1); h({1}); h({1, 2}); h({o}); hv({o}); hv(o); h(O{o}); h({}); g({1}, {2});\n  [i, &b, k = i + 1](int z) { return z + k; }; [=] { return i; }; [&, i] {}; []<class T>(T x) { return x; };\n  new int(1); new int[i]; new O{1, 2}; new (q) int; delete q; delete[] q;\n  sizeof i; sizeof(int); sizeof(i); alignof(int); noexcept(i); throw; \n  "s" "t"; 'c'; 1.5; nullptr; true; __func__;\n  int v1 = 1; int v2(2); int v3{3}; O o1(1, 2); O o2{1, 2}; O o3 = 1; O o4 = {1, 2}; O o5; O o6 = O(1); int arr[g(1)+1]; int ar2[] = {1, 2}; const O& r = 1; Agg a2{1, 2, 3, 4}; auto l = [] {};\n  id<int>(1); id<O>(o); static_cast<const O&>(o); reinterpret_cast<int*>(p); decltype(g(2)) dt; if (int c = i) {} ({ i; 2; }); \n  switch (O(2)) { } while (o) break;\n}
+    statements: expression_statement i;
+      operand: name i
+    statements: expression_statement ::t;
+      operand: name ::t
+    statements: expression_statement o.a;
+      operand: member_access o.a
+        object: name o
+    statements: expression_statement p->a;
+      operand: member_access p->a
+        object: name p
+    statements: expression_statement o->a;
+      operand: member_access o->a
+        object: name o
+    statements: expression_statement g(1);
+      operand: call g(1)
+        callee: name g
+        arguments: literal 1
+    statements: expression_statement g(1, 2);
+      operand: call g(1, 2)
+        callee: name g
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement o.f(3);
+      operand: call o.f(3)
+        callee: member_access o.f
+          object: name o
+        arguments: literal 3
+    statements: expression_statement (g)(4);
+      operand: call (g)(4)
+        callee: parenthesized (g)
+          operand: name g
+        arguments: literal 4
+    statements: expression_statement o(5);
+      operand: call o(5)
+        callee: name o
+        arguments: literal 5
+    statements: expression_statement o[6];
+      operand: subscript o[6]
+        object: name o
+        arguments: literal 6
+    statements: expression_statement q[7];
+      operand: subscript q[7]
+        object: name q
+        arguments: literal 7
+    statements: expression_statement 8[q];
+      operand: subscript 8[q]
+        object: literal 8
+        arguments: name q
+    statements: expression_statement -i;
+      operand: unary -i
+        operand: name i
+    statements: expression_statement i++;
+      operand: unary i++
+        operand: name i
+    statements: expression_statement !b;
+      operand: unary !b
+        operand: name b
+    statements: expression_statement *q;
+      operand: unary *q
+        operand: name q
+    statements: expression_statement &i;
+      operand: unary &i
+        operand: name i
+    statements: expression_statement i + 1;
+      operand: binary i + 1
+        left: name i
+        right: literal 1
+    statements: expression_statement i, 2;
+      operand: binary i, 2
+        left: name i
+        right: literal 2
+    statements: expression_statement o + o;
+      operand: binary o + o
+        left: name o
+        right: name o
+    statements: expression_statement o == o;
+      operand: binary o == o
+        left: name o
+        right: name o
+    statements: expression_statement o != o;
+      operand: binary o != o
+        left: name o
+        right: name o
+    statements: expression_statement i = 3;
+      operand: assignment i = 3
+        left: name i
+        right: literal 3
+    statements: expression_statement i += 4;
+      operand: assignment i += 4
+        left: name i
+        right: literal 4
+    statements: expression_statement o = o;
+      operand: assignment o = o
+        left: name o
+        right: name o
+    statements: expression_statement b ? i : 2;
+      operand: conditional b ? i : 2
+        condition: name b
+        then_branch: name i
+        else_branch: literal 2
+    statements: expression_statement i ?: 3;
+      operand: conditional i ?: 3
+        condition: name i
+        else_branch: literal 3
+    statements: expression_statement (int)i;
+      operand: cast (int)i
+        operand: name i
+    statements: expression_statement (void)0;
+      operand: cast (void)0
+        operand: literal 0
+    statements: expression_statement static_cast<long>(i);
+      operand: cast static_cast<long>(i)
+        operand: name i
+    statements: expression_statement O(1);
+      operand: construction O(1)
+        arguments: literal 1
+    statements: expression_statement O(1, 2);
+      operand: construction O(1, 2)
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement O{1, 2};
+      operand: construction O{1, 2}
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement O();
+      operand: construction O()
+    statements: expression_statement Agg{1, 2, {3, 4}};
+      operand: construction Agg{1, 2, {3, 4}}
+        arguments: literal 1
+        arguments: literal 2
+        arguments: braced_list {3, 4}
+          arguments: literal 3
+          arguments: literal 4
+    statements: expression_statement Agg{1, 2, 3, 4};
+      operand: construction Agg{1, 2, 3, 4}
+        arguments: literal 1
+        arguments: literal 2
+        arguments: literal 3
+        arguments: literal 4
+    statements: expression_statement Agg{.x = 1, .y = 2};
+      operand: construction Agg{.x = 1, .y = 2}
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement h(1);
+      operand: call h(1)
+        callee: name h
+        arguments: literal 1
+    statements: expression_statement h({1});
+      operand: call h({1})
+        callee: name h
+        arguments: construction {1}
+          arguments: literal 1
+    statements: expression_statement h({1, 2});
+      operand: call h({1, 2})
+        callee: name h
+        arguments: construction {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement h({o});
+      operand: call h({o})
+        callee: name h
+        arguments: name -
+    statements: expression_statement hv({o});
+      operand: call hv({o})
+        callee: name hv
+        arguments: construction {o}
+          arguments: name o
+    statements: expression_statement hv(o);
+      operand: call hv(o)
+        callee: name hv
+        arguments: name o
+    statements: expression_statement h(O{o});
+      operand: call h(O{o})
+        callee: name h
+        arguments: construction O{o}
+          arguments: name o
+    statements: expression_statement h({});
+      operand: call h({})
+        callee: name h
+        arguments: construction {}
+    statements: expression_statement g({1}, {2});
+      operand: call g({1}, {2})
+        callee: name g
+        arguments: braced_list {1}
+          arguments: literal 1
+        arguments: braced_list {2}
+          arguments: literal 2
+    statements: expression_statement [i, &b, k = i + 1](int z) { return z + k; };
+      operand: lambda [i, &b, k = i + 1](int z) { return z + k; }
+        captures: capture i
+        captures: capture &b
+        captures: capture k = i + 1
+          initializer: binary i + 1
+            left: name i
+            right: literal 1
+        parameters: parameter_declaration int z
+        body: compound { return z + k; }
+          statements: return_statement return z + k;
+            operand: binary z + k
+              left: name z
+              right: name k
+    statements: expression_statement [=] { return i; };
+      operand: lambda [=] { return i; }
+        body: compound { return i; }
+          statements: return_statement return i;
+            operand: name i
+    statements: expression_statement [&, i] {};
+      operand: lambda [&, i] {}
+        captures: capture i
+        body: compound {}
+    statements: expression_statement []<class T>(T x) { return x; };
+      operand: lambda []<class T>(T x) { return x; }
+        template_parameters: parameter_declaration class T
+        parameters: parameter_declaration T x
+        body: compound { return x; }
+          statements: return_statement return x;
+            operand: name x
+    statements: expression_statement new int(1);
+      operand: new_expression new int(1)
+        initializer: literal 1
+    statements: expression_statement new int[i];
+      operand: new_expression new int[i]
+        operand: name i
+    statements: expression_statement new O{1, 2};
+      operand: new_expression new O{1, 2}
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: expression_statement new (q) int;
+      operand: new_expression new (q) int
+        arguments: name q
+    statements: expression_statement delete q;
+      operand: delete_expression delete q
+        operand: name q
+    statements: expression_statement delete[] q;
+      operand: delete_expression delete[] q
+        operand: name q
+    statements: expression_statement sizeof i;
+      operand: size_query sizeof i
+        operand: name i
+    statements: expression_statement sizeof(int);
+      operand: size_query sizeof(int)
+    statements: expression_statement sizeof(i);
+      operand: size_query sizeof(i)
+        operand: parenthesized (i)
+          operand: name i
+    statements: expression_statement alignof(int);
+      operand: size_query alignof(int)
+    statements: expression_statement noexcept(i);
+      operand: other_expression noexcept(i)
+        operand: name i
+    statements: expression_statement throw;
+      operand: throw_expression throw
+    statements: expression_statement "s" "t";
+      operand: literal "s" "t"
+    statements: expression_statement 'c';
+      operand: literal 'c'
+    statements: expression_statement 1.5;
+      operand: literal 1.5
+    statements: expression_statement nullptr;
+      operand: literal nullptr
+    statements: expression_statement true;
+      operand: literal true
+    statements: expression_statement __func__;
+      operand: other_expression __func__
+    statements: declaration_statement int v1 = 1;
+      declarators: variable_declaration int v1 = 1;
+        initializer: literal 1
+    statements: declaration_statement int v2(2);
+      declarators: variable_declaration int v2(2);
+        initializer: literal 2
+    statements: declaration_statement int v3{3};
+      declarators: variable_declaration int v3{3};
+        initializer: braced_list {3}
+          arguments: literal 3
+    statements: declaration_statement O o1(1, 2);
+      declarators: variable_declaration O o1(1, 2);
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: declaration_statement O o2{1, 2};
+      declarators: variable_declaration O o2{1, 2};
+        initializer: construction -
+          arguments: literal 1
+          arguments: literal 2
+    statements: declaration_statement O o3 = 1;
+      declarators: variable_declaration O o3 = 1;
+        initializer: literal 1
+    statements: declaration_statement O o4 = {1, 2};
+      declarators: variable_declaration O o4 = {1, 2};
+        initializer: construction {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: declaration_statement O o5;
+      declarators: variable_declaration O o5;
+    statements: declaration_statement O o6 = O(1);
+      declarators: variable_declaration O o6 = O(1);
+        initializer: construction O(1)
+          arguments: literal 1
+    statements: declaration_statement int arr[g(1)+1];
+      declarators: variable_declaration int arr[g(1)+1];
+    statements: declaration_statement int ar2[] = {1, 2};
+      declarators: variable_declaration int ar2[] = {1, 2};
+        initializer: braced_list {1, 2}
+          arguments: literal 1
+          arguments: literal 2
+    statements: declaration_statement const O& r = 1;
+      declarators: variable_declaration const O& r = 1;
+        initializer: literal 1
+    statements: declaration_statement Agg a2{1, 2, 3, 4};
+      declarators: variable_declaration Agg a2{1, 2, 3, 4};
+        initializer: braced_list {1, 2, 3, 4}
+          arguments: literal 1
+          arguments: literal 2
+          arguments: literal 3
+          arguments: literal 4
+    statements: declaration_statement auto l = [] {};
+      declarators: variable_declaration auto l = [] {};
+        initializer: lambda [] {}
+          body: compound {}
+    statements: expression_statement id<int>(1);
+      operand: call id<int>(1)
+        callee: name id<int>
+          template_arguments: template_argument int
+        arguments: literal 1
+    statements: expression_statement id<O>(o);
+      operand: call id<O>(o)
+        callee: name id<O>
+          template_arguments: template_argument O
+        arguments: name o
+    statements: expression_statement static_cast<const O&>(o);
+      operand: cast static_cast<const O&>(o)
+        operand: name o
+    statements: expression_statement reinterpret_cast<int*>(p);
+      operand: cast reinterpret_cast<int*>(p)
+        operand: name p
+    statements: declaration_statement decltype(g(2)) dt;
+      declarators: variable_declaration decltype(g(2)) dt;
+    statements: if_statement if (int c = i) {}
+      condition: variable_declaration int c = i
+        initializer: name i
+      then_branch: compound {}
+    statements: expression_statement ({ i; 2; });
+      operand: other_expression ({ i; 2; })
+        body: compound { i; 2; }
+          statements: expression_statement i;
+            operand: name i
+          statements: expression_statement 2;
+            operand: literal 2
+    statements: switch_statement switch (O(2)) { }
+      condition: construction O(2)
+        arguments: literal 2
+      body: compound { }
+    statements: while_statement while (o) break;
+      condition: name o
+      body: break_statement break;
+class_definition struct M { int m; int n() { return m + this->m + n(); } };
+  members: member_declaration int m;
+  members: function_declaration int n() { return m + this->m + n(); }
+    body: compound { return m + this->m + n(); }
+      statements: return_statement return m + this->m + n();
+        operand: binary m + this->m + n()
+          left: binary m + this->m
+            left: name m
+            right: member_access this->m
+              object: this_expression this
+          right: call n()
+            callee: name n

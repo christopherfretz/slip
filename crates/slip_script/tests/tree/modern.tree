@@ -1,0 +1,417 @@
+template_declaration template<class A, class B> concept Same = __is_same(A, B);
+  template_parameters: parameter_declaration class A
+  template_parameters: parameter_declaration class B
+  initializer: other_expression __is_same(A, B)
+template_declaration template<class T> concept Big = requires(T a, int n) { a + n; { a.f() } noexcept -> Same<int>; typename T::type; requires sizeof(T) > 1; };
+  template_parameters: parameter_declaration class T
+  initializer: other_expression requires(T a, int n) { a + n; { a.f() } noexcept -> Same<int>; typename T::type; requires sizeof(T) > 1; }
+    parameters: parameter_declaration T a
+    parameters: parameter_declaration int n
+    arguments: binary a + n
+      left: name a
+      right: name n
+    arguments: call a.f()
+      callee: member_access a.f
+        object: name a
+    arguments: binary sizeof(T) > 1
+      left: size_query sizeof(T)
+      right: literal 1
+class_definition struct Self { int m; int get(this Self s, int i) { return s.m + i; } int use() { return get(1) + this->get(2); } explicit(sizeof(int) == 4) Self(int); Self(); int operator[](int, int); static int operator()(int); };
+  members: member_declaration int m;
+  members: function_declaration int get(this Self s, int i) { return s.m + i; }
+    parameters: parameter_declaration this Self s
+    parameters: parameter_declaration int i
+    body: compound { return s.m + i; }
+      statements: return_statement return s.m + i;
+        operand: binary s.m + i
+          left: member_access s.m
+            object: name s
+          right: name i
+  members: function_declaration int use() { return get(1) + this->get(2); }
+    body: compound { return get(1) + this->get(2); }
+      statements: return_statement return get(1) + this->get(2);
+        operand: binary get(1) + this->get(2)
+          left: call get(1)
+            callee: name get
+            arguments: literal 1
+          right: call this->get(2)
+            object: this_expression this
+            callee: name get
+            arguments: literal 2
+  members: function_declaration explicit(sizeof(int) == 4) Self(int);
+    operand: binary sizeof(int) == 4
+      left: size_query sizeof(int)
+      right: literal 4
+    parameters: parameter_declaration int
+  members: function_declaration Self();
+  members: function_declaration int operator[](int, int);
+    parameters: parameter_declaration int
+    parameters: parameter_declaration int
+  members: function_declaration static int operator()(int);
+    parameters: parameter_declaration int
+template_declaration template<class... T> auto pick(T... t) { return t...[0]; }
+  template_parameters: parameter_declaration class... T
+  inner: function_declaration -
+    parameters: parameter_declaration T... t
+    body: compound { return t...[0]; }
+      statements: return_statement return t...[0];
+        operand: other_expression t...[0]
+          object: name t
+          operand: literal 0
+template_declaration template<class... T> requires (sizeof...(T) > 1) int fold(T... t) { return (t + ... + 0) + (... + t) + ((t = 0), ...); }
+  template_parameters: parameter_declaration class... T
+  condition: parenthesized (sizeof...(T) > 1)
+    operand: binary sizeof...(T) > 1
+      left: size_query sizeof...(T)
+      right: literal 1
+  inner: function_declaration -
+    parameters: parameter_declaration T... t
+    body: compound { return (t + ... + 0) + (... + t) + ((t = 0), ...); }
+      statements: return_statement return (t + ... + 0) + (... + t) + ((t = 0), ...);
+        operand: binary (t + ... + 0) + (... + t) + ((t = 0), ...)
+          left: binary (t + ... + 0) + (... + t)
+            left: other_expression (t + ... + 0)
+              arguments: name t
+              arguments: literal 0
+            right: other_expression (... + t)
+              arguments: name t
+          right: other_expression ((t = 0), ...)
+            arguments: parenthesized (t = 0)
+              operand: assignment t = 0
+                left: name t
+                right: literal 0
+function_declaration int gen(int i) { return _Generic(i, int: 1, default: 2) + __builtin_offsetof(Self, m) + __alignof__(int); }
+  parameters: parameter_declaration int i
+  body: compound { return _Generic(i, int: 1, default: 2) + __builtin_offsetof(Self, m) + __alignof__(int); }
+    statements: return_statement return _Generic(i, int: 1, default: 2) + __builtin_offsetof(Self, m) + __alignof__(int);
+      operand: binary _Generic(i, int: 1, default: 2) + __builtin_offsetof(Self, m) + __alignof__(int)
+        left: binary _Generic(i, int: 1, default: 2) + __builtin_offsetof(Self, m)
+          left: other_expression _Generic(i, int: 1, default: 2)
+            operand: name i
+            arguments: literal 1
+            arguments: literal 2
+          right: other_expression __builtin_offsetof(Self, m)
+        right: size_query __alignof__(int)
+enum_definition enum class Hue { red, green };
+  enumerators: enumerator red
+  enumerators: enumerator green
+function_declaration int hue(Hue h) { using enum Hue; switch (h) { case red: return 1; default: return static_cast<int>(green); } }
+  parameters: parameter_declaration Hue h
+  body: compound { using enum Hue; switch (h) { case red: return 1; default: return static_cast<int>(green); } }
+    statements: declaration_statement using enum Hue;
+      declarators: using_declaration using enum Hue;
+    statements: switch_statement switch (h) { case red: return 1; default: return static_cast<int>(green); }
+      condition: name h
+      body: compound { case red: return 1; default: return static_cast<int>(green); }
+        statements: case_label case red: return 1;
+          left: name red
+          body: return_statement return 1;
+            operand: literal 1
+        statements: case_label default: return static_cast<int>(green);
+          body: return_statement return static_cast<int>(green);
+            operand: cast static_cast<int>(green)
+              operand: name green
+class_definition struct Base { virtual ~Base(); virtual int v(int) const; protected: Base(int); int k; };
+  members: function_declaration virtual ~Base();
+  members: function_declaration virtual int v(int) const;
+    parameters: parameter_declaration int
+  members: other_declaration protected:
+  members: function_declaration Base(int);
+    parameters: parameter_declaration int
+  members: member_declaration int k;
+class_definition struct Der final : public virtual Base { using Base::Base; int v(int) const override; using Base::k; };
+  bases: base_specifier public virtual Base
+  members: using_declaration using Base::Base;
+  members: function_declaration int v(int) const override;
+    parameters: parameter_declaration int
+  members: using_declaration using Base::k;
+function_declaration int Base::v(int a) const { return Base::k + a; }
+  parameters: parameter_declaration int a
+  body: compound { return Base::k + a; }
+    statements: return_statement return Base::k + a;
+      operand: binary Base::k + a
+        left: name Base::k
+        right: name a
+function_declaration int Der::v(int b) const { return Base::v(b) + this->Base::k + (*this).k; }
+  parameters: parameter_declaration int b
+  body: compound { return Base::v(b) + this->Base::k + (*this).k; }
+    statements: return_statement return Base::v(b) + this->Base::k + (*this).k;
+      operand: binary Base::v(b) + this->Base::k + (*this).k
+        left: binary Base::v(b) + this->Base::k
+          left: call Base::v(b)
+            callee: name Base::v
+            arguments: name b
+          right: member_access this->Base::k
+            object: this_expression this
+        right: member_access (*this).k
+          object: parenthesized (*this)
+            operand: unary *this
+              operand: this_expression this
+template_declaration template<class T> struct Dep { typename T::type x; int f() { return this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f(); } static constexpr int c = T::value; };
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct Dep { typename T::type x; int f() { return this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f(); } static constexpr int c = T::value; };
+    members: member_declaration typename T::type x;
+    members: function_declaration int f() { return this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f(); }
+      body: compound { return this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f(); }
+        statements: return_statement return this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f();
+          operand: binary this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4} + f()
+            left: binary this->x + T::value + x.template g<int>(1) + T(2) + T{3, 4}
+              left: binary this->x + T::value + x.template g<int>(1) + T(2)
+                left: binary this->x + T::value + x.template g<int>(1)
+                  left: binary this->x + T::value
+                    left: member_access this->x
+                      object: this_expression this
+                    right: name T::value
+                  right: call x.template g<int>(1)
+                    callee: member_access x.template g<int>
+                      object: name x
+                      template_arguments: template_argument int
+                    arguments: literal 1
+                right: construction T(2)
+                  arguments: literal 2
+              right: construction T{3, 4}
+                arguments: literal 3
+                arguments: literal 4
+            right: call f()
+              callee: name f
+    members: member_declaration static constexpr int c = T::value;
+      initializer: name T::value
+function_declaration int um(int Self::* pm, Self s, Self* p, int (Self::*pf)()) { s.*pm = 1; p->*pm; (s.*pf)(); (p->*pf)(); s[1, 2]; s(3); &Self::m; &Self::use; return s.*pm; }
+  parameters: parameter_declaration int Self::* pm
+  parameters: parameter_declaration Self s
+  parameters: parameter_declaration Self* p
+  parameters: parameter_declaration int (Self::*pf)()
+  body: compound { s.*pm = 1; p->*pm; (s.*pf)(); (p->*pf)(); s[1, 2]; s(3); &Self::m; &Self::use; return s.*pm; }
+    statements: expression_statement s.*pm = 1;
+      operand: assignment s.*pm = 1
+        left: binary s.*pm
+          left: name s
+          right: name pm
+        right: literal 1
+    statements: expression_statement p->*pm;
+      operand: binary p->*pm
+        left: name p
+        right: name pm
+    statements: expression_statement (s.*pf)();
+      operand: call (s.*pf)()
+        callee: parenthesized (s.*pf)
+          operand: binary s.*pf
+            left: name s
+            right: name pf
+    statements: expression_statement (p->*pf)();
+      operand: call (p->*pf)()
+        callee: parenthesized (p->*pf)
+          operand: binary p->*pf
+            left: name p
+            right: name pf
+    statements: expression_statement s[1, 2];
+      operand: subscript s[1, 2]
+        object: name s
+        arguments: literal 1
+        arguments: literal 2
+    statements: expression_statement s(3);
+      operand: call s(3)
+        callee: name s
+        arguments: literal 3
+    statements: expression_statement &Self::m;
+      operand: unary &Self::m
+        operand: name Self::m
+    statements: expression_statement &Self::use;
+      operand: unary &Self::use
+        operand: name Self::use
+    statements: return_statement return s.*pm;
+      operand: binary s.*pm
+        left: name s
+        right: name pm
+function_declaration void go(int i) { static int once = gen(1); extern int out; int loc(int); struct L { int a; int f() { return a; } } l; l.f(); if consteval { i; } else { ++i; } if (int j = i; j) { } void* t = &&end; goto *t; end: ; }
+  parameters: parameter_declaration int i
+  body: compound { static int once = gen(1); extern int out; int loc(int); struct L { int a; int f() { return a; } } l; l.f(); if consteval { i; } else { ++i; } if (int j = i; j) { } void* t = &&end; goto *t; end: ; }
+    statements: declaration_statement static int once = gen(1);
+      declarators: variable_declaration static int once = gen(1);
+        initializer: call gen(1)
+          callee: name gen
+          arguments: literal 1
+    statements: declaration_statement extern int out;
+      declarators: variable_declaration extern int out;
+    statements: declaration_statement int loc(int);
+      declarators: function_declaration int loc(int);
+        parameters: parameter_declaration int
+    statements: declaration_statement struct L { int a; int f() { return a; } } l;
+      declarators: class_definition struct L { int a; int f() { return a; } }
+        members: member_declaration int a;
+        members: function_declaration int f() { return a; }
+          body: compound { return a; }
+            statements: return_statement return a;
+              operand: name a
+      declarators: variable_declaration l
+    statements: expression_statement l.f();
+      operand: call l.f()
+        callee: member_access l.f
+          object: name l
+    statements: if_statement if consteval { i; } else { ++i; }
+      then_branch: compound { i; }
+        statements: expression_statement i;
+          operand: name i
+      else_branch: compound { ++i; }
+        statements: expression_statement ++i;
+          operand: unary ++i
+            operand: name i
+    statements: if_statement if (int j = i; j) { }
+      init: declaration_statement int j = i;
+        declarators: variable_declaration int j = i;
+          initializer: name i
+      condition: name j
+      then_branch: compound { }
+    statements: declaration_statement void* t = &&end;
+      declarators: variable_declaration void* t = &&end;
+        initializer: other_expression &&end
+    statements: goto_statement goto *t;
+      operand: name t
+    statements: label end: ;
+      body: null_statement ;
+function_declaration int operator""_km(unsigned long long);
+  parameters: parameter_declaration unsigned long long
+variable_declaration int km = 12_km;
+  initializer: literal 12_km
+variable_declaration auto s8 = u8"x";
+  initializer: literal u8"x"
+variable_declaration long long big = 1'000'000LL;
+  initializer: literal 1'000'000LL
+function_declaration int def(int a, int b = gen(3), int c = 4);
+  parameters: parameter_declaration int a
+  parameters: parameter_declaration int b = gen(3)
+    initializer: call gen(3)
+      callee: name gen
+      arguments: literal 3
+  parameters: parameter_declaration int c = 4
+    initializer: literal 4
+function_declaration int def(int a, int b, int c) { return a; }
+  parameters: parameter_declaration int a
+  parameters: parameter_declaration int b
+  parameters: parameter_declaration int c
+  body: compound { return a; }
+    statements: return_statement return a;
+      operand: name a
+variable_declaration int use_def = def(1) + def(1, 2);
+  initializer: binary def(1) + def(1, 2)
+    left: call def(1)
+      callee: name def
+      arguments: literal 1
+    right: call def(1, 2)
+      callee: name def
+      arguments: literal 1
+      arguments: literal 2
+function_declaration void vla(int n) { int a[n]; sizeof a; __typeof__(n) q = n; __extension__ n; __real__ 1.0; }
+  parameters: parameter_declaration int n
+  body: compound { int a[n]; sizeof a; __typeof__(n) q = n; __extension__ n; __real__ 1.0; }
+    statements: declaration_statement int a[n];
+      declarators: variable_declaration int a[n];
+    statements: expression_statement sizeof a;
+      operand: size_query sizeof a
+        operand: name a
+    statements: declaration_statement __typeof__(n) q = n;
+      declarators: variable_declaration __typeof__(n) q = n;
+        initializer: name n
+    statements: expression_statement __extension__ n;
+      operand: unary __extension__ n
+        operand: name n
+    statements: expression_statement __real__ 1.0;
+      operand: unary __real__ 1.0
+        operand: literal 1.0
+template_declaration template<int N, class T = int, T V = N> struct Nt { static int f(); };
+  template_parameters: parameter_declaration int N
+  template_parameters: parameter_declaration class T = int
+  template_parameters: parameter_declaration T V = N
+    initializer: name N
+  inner: class_definition struct Nt { static int f(); };
+    members: function_declaration static int f();
+variable_declaration int nt = Nt<1 + 2, int, 3>::f() + Nt<4>::f();
+  initializer: binary Nt<1 + 2, int, 3>::f() + Nt<4>::f()
+    left: call Nt<1 + 2, int, 3>::f()
+      callee: name Nt<1 + 2, int, 3>::f
+    right: call Nt<4>::f()
+      callee: name Nt<4>::f
+template_declaration template<class T> int over(T);
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T
+function_declaration template<> int over<long>(long);
+  template_arguments: template_argument long
+  parameters: parameter_declaration long
+variable_declaration int ov = over<int>(1) + (over<char>)('c');
+  initializer: binary over<int>(1) + (over<char>)('c')
+    left: call over<int>(1)
+      callee: name over<int>
+        template_arguments: template_argument int
+      arguments: literal 1
+    right: call (over<char>)('c')
+      callee: parenthesized (over<char>)
+        operand: name over<char>
+          template_arguments: template_argument char
+      arguments: literal 'c'
+variable_declaration constexpr int ce = [](auto... x) { return sizeof...(x); }(1, 2);
+  initializer: call [](auto... x) { return sizeof...(x); }(1, 2)
+    callee: lambda [](auto... x) { return sizeof...(x); }
+      parameters: parameter_declaration auto... x
+      body: compound { return sizeof...(x); }
+        statements: return_statement return sizeof...(x);
+          operand: size_query sizeof...(x)
+    arguments: literal 1
+    arguments: literal 2
+variable_declaration auto rec = [n = 1, &p = ce]() mutable { return n++; };
+  initializer: lambda [n = 1, &p = ce]() mutable { return n++; }
+    captures: capture n = 1
+      initializer: literal 1
+    captures: capture &p = ce
+      initializer: name ce
+    body: compound { return n++; }
+      statements: return_statement return n++;
+        operand: unary n++
+          operand: name n
+template_declaration template<class T> void un(T a) { T{a}; T({a, 1}); T(a, 2); T(); T{}; new T{a, 1}; new T(a); T b{a}; T c(a, 1); T d = {a}; auto e{a}; }
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+    parameters: parameter_declaration T a
+    body: compound { T{a}; T({a, 1}); T(a, 2); T(); T{}; new T{a, 1}; new T(a); T b{a}; T c(a, 1); T d = {a}; auto e{a}; }
+      statements: expression_statement T{a};
+        operand: construction T{a}
+          arguments: name a
+      statements: expression_statement T({a, 1});
+        operand: construction T({a, 1})
+          arguments: braced_list {a, 1}
+            arguments: name a
+            arguments: literal 1
+      statements: expression_statement T(a, 2);
+        operand: construction T(a, 2)
+          arguments: name a
+          arguments: literal 2
+      statements: expression_statement T();
+        operand: construction T()
+      statements: expression_statement T{};
+        operand: construction T{}
+      statements: expression_statement new T{a, 1};
+        operand: new_expression new T{a, 1}
+          initializer: braced_list {a, 1}
+            arguments: name a
+            arguments: literal 1
+      statements: expression_statement new T(a);
+        operand: new_expression new T(a)
+          initializer: construction (a)
+            arguments: name a
+      statements: declaration_statement T b{a};
+        declarators: variable_declaration T b{a};
+          initializer: braced_list {a}
+            arguments: name a
+      statements: declaration_statement T c(a, 1);
+        declarators: variable_declaration T c(a, 1);
+          initializer: construction (a, 1)
+            arguments: name a
+            arguments: literal 1
+      statements: declaration_statement T d = {a};
+        declarators: variable_declaration T d = {a};
+          initializer: braced_list {a}
+            arguments: name a
+      statements: declaration_statement auto e{a};
+        declarators: variable_declaration auto e{a};
+          initializer: braced_list {a}
+            arguments: name a
