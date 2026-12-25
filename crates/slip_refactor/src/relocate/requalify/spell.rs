@@ -416,7 +416,10 @@ pub(super) fn split_lookup_spelling(
             }
             answer => answer.map(|prefix| (prefix, false)),
         }
-        .map_err(|_| R::MacroSplitKilnRefused)?;
+        .map_err(|e: RequalReason| {
+            LAST_SPLIT_ERROR.with(|l| *l.borrow_mut() = Some(format!("kiln {e:?}")));
+            R::MacroSplitKilnRefused
+        })?;
     let symbols = ask.unit.ast().symbols();
     let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
     let candidate = BuiltSpelling::certified(
@@ -521,6 +524,67 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
         }
         _ => None,
     })
+}
+
+thread_local! {
+    // Throwaway: Kiln's own answer to the last counterfactual lookup.
+    pub(super) static LAST_VIEW_ERROR: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    pub(super) static LAST_TRACE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    pub(super) static LAST_SPLIT_ERROR: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn trace_786() -> bool {
+    std::env::var_os("SLIP_TRACE_786").is_some()
+}
+
+/// Appends one line to the file that the variable names, in one write.
+pub(super) fn trace_line(line: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("SLIP_TRACE_786")
+        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+pub(super) fn propose_786() -> bool {
+    std::env::var_os("SLIP_PROPOSE_786").is_some()
+}
+
+/// Throwaway: the rooted spelling of a macro argument whose image lookup was
+/// refused because a macro's state differs between the places of the move.
+pub(super) fn argument_rooted(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    (side, view): (Side, DeclId),
+    why: Why,
+) -> Result<Replacement, String> {
+    let refs = &ask.unit.ast().written_refs;
+    if why != Why::from(R::AdmitImageLookupFailed) {
+        return Err(format!("why {why:?}"));
+    }
+    if [ask.anchor, ask.terminal].iter().any(|&id| refs.get(id).flags & INCOMPLETE_BINDING != 0) {
+        return Err("incomplete_binding".into());
+    }
+    if ask.head {
+        return Err("head".into());
+    }
+    let image = image_path(ask, side, view).map_err(|w| format!("path {w:?}"))?;
+    let kiln = LAST_VIEW_ERROR.with(|e| e.borrow().clone()).unwrap_or_default();
+    if matches!(image.lookup, Err(ImageLookupError::Structure(_)))
+        && !kiln.starts_with("MacroStateDiffers")
+    {
+        return Err(format!("structure {kiln}"));
+    }
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components)
+        .map_err(|w| format!("spelling {w:?}"))?;
+    let anchor = anchor_piece(ask, keys, false).map_err(|w| format!("anchor {w:?}"))?;
+    let replacement = spelled(true, path, anchor, 3);
+    writable(ask, &replacement).map_err(|w| format!("writable {w:?}"))?;
+    Ok(replacement)
 }
 
 /// The rooted spelling of `view` for a name in a macro body whose image lookup
@@ -1988,6 +2052,7 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
+    LAST_VIEW_ERROR.with(|e| *e.borrow_mut() = result.as_ref().err().map(|e| format!("{e:?}")));
     let child_opening = |opening: DeclId| match rehome.as_slice() {
         [(child, _)] => ast.primary_context(opening) == ast.primary_context(*child),
         _ => false,

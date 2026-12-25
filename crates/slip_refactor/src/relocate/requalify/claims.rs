@@ -687,14 +687,49 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
+                spell::LAST_VIEW_ERROR.with(|l| *l.borrow_mut() = None);
+                spell::LAST_TRACE.with(|l| *l.borrow_mut() = None);
                 let planned = spell::spell(ask, keys, rung, side, view);
                 retry_split_lookup(planned, ask.site, notes, || {
-                    if spell::split_lookup_site(ask)
-                        && let Some(Ok(session)) = retained_session(false)?
-                    {
-                        return Ok(
-                            spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
-                        );
+                    if spell::split_lookup_site(ask) {
+                        let session = retained_session(false)?;
+                        spell::LAST_SPLIT_ERROR.with(|l| *l.borrow_mut() = None);
+                        let answer = match session {
+                            Some(Ok(session)) => {
+                                spell::split_lookup_spelling(ask, keys, session, judge_enabled)
+                                    .map_err(|why| {
+                                        let kiln = spell::LAST_SPLIT_ERROR
+                                            .with(|l| l.borrow().clone())
+                                            .unwrap_or_default();
+                                        format!("{why:?} {kiln}")
+                                    })
+                            }
+                            Some(Err(refusal)) => Err(format!("session_refused {refusal:?}")),
+                            None => Err("no_session".to_owned()),
+                        };
+                        if spell::trace_786() {
+                            let view = spell::LAST_VIEW_ERROR
+                                .with(|l| l.borrow().clone())
+                                .unwrap_or_else(|| "-".to_owned());
+                            let (f, lo, hi) = ask.site;
+                            let text = unit
+                                .sm()
+                                .text(f)
+                                .as_bytes()
+                                .get(lo as usize..hi as usize)
+                                .map(|b| String::from_utf8_lossy(b).into_owned())
+                                .unwrap_or_default();
+                            let line = format!(
+                                "{}:{lo}\t{text}\t{:?}\t{view}\t{}",
+                                unit.sm().file_name(f),
+                                ask.tier,
+                                answer.as_ref().err().map_or("ok", String::as_str),
+                            );
+                            spell::LAST_TRACE.with(|l| *l.borrow_mut() = Some(line));
+                        }
+                        if let Ok(answer) = answer {
+                            return Ok(Some(answer));
+                        }
                     }
                     if ask.terminal == ask.anchor
                         && ast.written_refs.get(ask.terminal).role == RefRole::UsingDirective
@@ -1053,6 +1088,41 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Err(why) = planned
                                 && let Some(write) =
                                     spell::body_rooted(&ask, keys, (view_side, view), why)
+                            {
+                                planned = Ok(spell::Spelled::Replace(write));
+                            }
+                            if spell::trace_786()
+                                && let Some(line) = spell::LAST_TRACE.with(|l| l.borrow_mut().take())
+                            {
+                                let main = unit.main_file().map(|f| unit.sm().file_name(f));
+                                let writer = classifier.writer_unit_of(keys, row.id).map(|d| {
+                                    format!("{} #{}", slip_digest::display_name(ast, d), d.index())
+                                });
+                                let string = site_reads
+                                    .get(&site)
+                                    .is_some_and(SiteFates::stringized);
+                                let asked = spell::argument_rooted(&ask, keys, (view_side, view), match &planned {
+                                    Err(why) => *why,
+                                    Ok(_) => Why::from(SpellRejected::AnchorUnnamed),
+                                })
+                                .err()
+                                .unwrap_or_else(|| "proposable".to_owned());
+                                spell::trace_line(&format!(
+                                    "{}\t{line}\t{}\t{}\t{}\t{asked}\t{}",
+                                    main.unwrap_or_default(),
+                                    writer.unwrap_or_default(),
+                                    if string { "stringized" } else { "-" },
+                                    if planned.is_ok() { "written" } else { "refused" },
+                                    if builder.judged { "engine" } else { "other" },
+                                ));
+                            }
+                            if builder.judged
+                                && spell::propose_786()
+                                && tier == Tier::MacroArgument
+                                && !site_reads.get(&site).is_some_and(SiteFates::stringized)
+                                && let Err(why) = planned
+                                && let Ok(write) =
+                                    spell::argument_rooted(&ask, keys, (view_side, view), why)
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
