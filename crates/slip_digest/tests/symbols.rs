@@ -329,7 +329,7 @@ fn touched(text: &str, want: &[(&str, &str)], more: &[&str]) {
             }
             assert_eq!(pre.symbols.len(), post.symbols.len());
             got.sort();
-            let mut want: Vec<_> = want.iter().copied().collect();
+            let mut want = want.to_vec();
             want.extend(more.iter().map(|n| (*n, *n)));
             want.sort_unstable();
             let got: Vec<_> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();

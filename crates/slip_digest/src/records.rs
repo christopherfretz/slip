@@ -1248,6 +1248,7 @@ mod tests {
     // the two counterfactual resolutions (aborted entity forced existing vs
     // not existing), without calling `ns_own_view_res`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one program and its two resolutions")]
     fn counterfactual_oracle_catches_missing_cause() {
         use slip_model::keys::Rule;
         let files = [(

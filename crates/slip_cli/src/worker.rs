@@ -1710,6 +1710,7 @@ fn map_shard_migrate_plan(
 /// `RuleTable`) and the image are kept from one job to the next while the
 /// job's `post.declared` and `post.image` are the same.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct VerifyTask {
     store: Option<Store>,
     limit: usize,
@@ -1963,7 +1964,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         }
     };
     let symbols = args.symbols.as_ref().map(|(from, to)| {
-        let rule = MigrateRule::parse(from, to).map_err(|e| e.to_string())?;
+        let rule = MigrateRule::parse(from, to)?;
         RuleTable::new(vec![rule.to_key_rule()]).map_err(|e| e.to_string())
     });
     let symbols = match symbols.transpose() {
