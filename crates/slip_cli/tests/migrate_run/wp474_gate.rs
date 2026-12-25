@@ -501,7 +501,8 @@ fn wp474_nine_guard_readers_and_the_insertion_writer_stay() {
 /// with a rejection that definitely names a live writer. The directive through
 /// the alias is a trial pin. Its target still splits after the pin, so the
 /// gate releases the trial when it has to withhold the reader anyway. The
-/// alias alone is accepted (`alias_targets.rs`).
+/// alias alone was the rejected change here until it was accepted
+/// (`alias_targets.rs`), so the directive was added.
 #[test]
 fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
     for limit in ["0", "1"] {

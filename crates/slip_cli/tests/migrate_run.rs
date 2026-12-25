@@ -475,7 +475,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // 5. The old WP-328 rejection now compiles with WP-329's certified
     //    unrooted declarator. Verify still detects the directive whose target is
-    //    an alias of the split namespace. The alias alone would be accepted.
+    //    an alias of the split namespace. The alias alone was the rejected change
+    //    here until it was accepted (`alias_targets.rs`), so the directive was added.
     let lookup = src.join("lookup.h");
     let visibility = dep.join("visibility.h");
     let policy = root.join("policy");
