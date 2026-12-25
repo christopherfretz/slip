@@ -136,3 +136,54 @@ fn zz_a_directive_through_an_alias_in_a_moved_opening_does_not_end_the_run() {
         assert!(moved(&run) >= Some(3), "{options:?}");
     }
 }
+
+/// The target is the inline namespace itself. Kills "the nominee of the alias is counted as a
+/// written component" (`image_spelling`).
+#[test]
+fn zz_an_alias_of_an_inline_namespace_moves() {
+    let header = "#pragma once\nnamespace legacy::in { inline namespace v1 { \
+                  inline int f() { return 7; } } }\n";
+    let main = "#include \"h.h\"\nnamespace L = legacy::in::v1;\nint main() { return L::f(); }\n";
+    for options in [JUDGED, LADDERS] {
+        let run = go("inline-self", main, &[("h.h", header)], "", options);
+        assert_eq!(moved(&run), Some(4), "{options:?}: {}", run.patch);
+        assert!(run.patch.contains("+namespace L = acme::in::v1;"), "{}", run.patch);
+        assert_eq!(run.code, 7);
+    }
+}
+
+/// A function that stays has a directive through an alias of a turned alias. Kills "an alias of a
+/// turned alias is not turned" (the classifier's `turned`).
+#[test]
+fn zz_a_directive_through_a_chain_in_a_function_that_stays_writes_the_names() {
+    let header = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
+    let main = "#include \"h.h\"\nnamespace L = legacy::in;\nnamespace M = L;\n\
+                namespace legacy::app { int z() { using namespace M; return f(); } }\n\
+                int main() { return legacy::app::z(); }\n";
+    for options in [JUDGED, LADDERS] {
+        let policy = "stay legacy::app::z()\n";
+        let run = go("chain-stay", main, &[("h.h", header)], policy, options);
+        assert_eq!(moved(&run), Some(4), "{options:?}: {}", run.patch);
+        assert!(run.patch.contains("return ::acme::in::f();"), "{options:?}: {}", run.patch);
+        assert_eq!(run.code, 7);
+    }
+}
+
+/// The program of `limit_an_alias_before_the_owned_opening_holds_a_unit` in the ordinary mode.
+/// Kills "a refused alias target names no unit" (`alias_subjects` in `holder_and_found`).
+#[test]
+fn zz_a_refused_alias_target_holds_its_own_unit_only() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy::in { inline int d() { return 7; } }\n"),
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy::in { inline int f() { return 7; } \
+             inline int g() { return 7; } }\n",
+        ),
+    ];
+    let main = "#include \"dep/d.h\"\nnamespace L = legacy::in;\n#include \"h.h\"\n\
+                int main() { return L::f(); }\n";
+    let run = go("early", main, &files, "", &[]);
+    assert_eq!(moved(&run), Some(4), "{}", run.patch);
+    assert_eq!(run.code, 7);
+}
