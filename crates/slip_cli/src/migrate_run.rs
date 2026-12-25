@@ -2038,10 +2038,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
-    if bank.is_some() && frames.len() > 1 {
+    if let Some(current) = bank.as_mut()
+        && frames.len() > 1
+    {
         #[cfg(test)]
-        passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
-        let current = bank.as_ref().expect("accepted bank");
+        passes::driver::lose_banked(&store, current)?;
+        let current = &*current;
         let frame = frames.last().expect("last pass");
         let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
@@ -2079,9 +2081,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
         pass_log.sweeps += 1;
         if !checked.clean {
-            let repaired = if !checked.verdict.missing.is_empty() {
-                None
-            } else {
+            let repaired = if checked.verdict.missing.is_empty() {
                 passes::replay(
                     &basis,
                     &mut frames,
@@ -2092,6 +2092,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &strict_surveys,
                     err,
                 )?
+            } else {
+                None
             };
             if let Some(repaired) = repaired {
                 if repaired.set.state != SetState::Accepted {
@@ -2113,11 +2115,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 final_edit_set = None;
                 final_judged = None;
                 final_declared = None;
-                if !checked.verdict.missing.is_empty() {
+                if checked.verdict.missing.is_empty() {
+                    "verify_rejected".clone_into(&mut final_stop_reason);
+                } else {
                     "incomplete_verification".clone_into(&mut final_stop_reason);
                     final_fold = None;
-                } else {
-                    "verify_rejected".clone_into(&mut final_stop_reason);
                 }
             }
         }

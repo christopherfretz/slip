@@ -98,7 +98,7 @@ fn main() -> ExitCode {
         let here = format!("verify-diagnostics-{lost}");
         if !lost.is_empty() && args.iter().any(|a| a.to_string_lossy().ends_with(&here)) {
             if env::var_os("LADDERS_SLOW").is_some() {
-                std::thread::sleep(std::time::Duration::from_secs(600));
+                std::thread::sleep(std::time::Duration::from_mins(10));
             }
             return ExitCode::FAILURE;
         }
@@ -204,8 +204,7 @@ fn run_fixture(
     extra_args: &[&str],
     lose: Option<u64>,
     slow: bool,
-    crash_once: bool,
-) -> (Got, std::path::PathBuf) {
+) -> Got {
     let root = scratch::Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
@@ -229,9 +228,6 @@ fn run_fixture(
     if let Some(n) = lose {
         cmd.env("LADDERS_LOSE", n.to_string());
     }
-    if crash_once {
-        cmd.env("LADDERS_CRASH_ONCE_MARKER", root.join("crashed-once"));
-    }
     cmd.args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     cmd.args(extra_args);
     if slow {
@@ -252,13 +248,7 @@ fn run_fixture(
     let output = cmd.output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{tag}: {stderr}");
-    let got = parse_summary(&root.join("summary"), &root.join("patch"));
-    let store = root.join("store");
-    // Keep root alive long enough for store inspection by returning store path
-    // only after reading what we need; callers that need the store read inside
-    // or keep `root` alive via the helper below.
-    let _ = store;
-    (got, root.path().to_path_buf())
+    parse_summary(&root.join("summary"), &root.join("patch"))
 }
 
 fn test_later_pass_and_final_gate_worker_loss() {
@@ -281,16 +271,8 @@ fn test_later_pass_and_final_gate_worker_loss() {
         ("policy", String::new()),
     ];
     let args = ["--site-ladders", "--judge-rounds", "10", "--passes", "3"];
-    let (clean, _) = run_fixture(
-        "ladders-gate-clean",
-        &files,
-        &["m.cpp", "b.cpp"],
-        "c++23",
-        &args,
-        None,
-        false,
-        false,
-    );
+    let clean =
+        run_fixture("ladders-gate-clean", &files, &["m.cpp", "b.cpp"], "c++23", &args, None, false);
     assert_eq!(clean.stop, "refusal_free", "{clean:?}");
     assert_eq!(clean.movers, 4, "{clean:?}");
     assert!(!clean.patch.is_empty());
@@ -301,7 +283,7 @@ fn test_later_pass_and_final_gate_worker_loss() {
     for slow in [false, true] {
         let range = if slow { count..=count } else { 0..=count };
         for n in range {
-            let (got, _) = run_fixture(
+            let got = run_fixture(
                 &format!("ladders-gate-loss-{slow}-{n}"),
                 &files,
                 &["m.cpp", "b.cpp"],
@@ -309,7 +291,6 @@ fn test_later_pass_and_final_gate_worker_loss() {
                 &args,
                 Some(n),
                 slow,
-                false,
             );
             if got.stop == "incomplete_verification" {
                 assert!(
@@ -355,14 +336,13 @@ fn test_replay_recheck_worker_loss() {
     ];
     let args =
         ["--site-ladders", "--judge-rounds", "8", "--passes", "2", "--no-old-spelling-aliases"];
-    let (clean, _) = run_fixture(
+    let clean = run_fixture(
         "ladders-replay-clean",
         &files,
         &["m.cpp", "b.cpp"],
         "c++17",
         &args,
         None,
-        false,
         false,
     );
     assert_eq!(clean.stop, "refusal_free", "{clean:?}");
@@ -372,14 +352,13 @@ fn test_replay_recheck_worker_loss() {
 
     // The clean run's final verify round is the replay recheck itself.
     let recheck_n = clean.last_round - (1_u64 << 63);
-    let (lost, _) = run_fixture(
+    let lost = run_fixture(
         "ladders-replay-loss",
         &files,
         &["m.cpp", "b.cpp"],
         "c++17",
         &args,
         Some(recheck_n),
-        false,
         false,
     );
     assert_eq!(
@@ -429,14 +408,13 @@ fn test_verify_retry_after_first_attempt_crash_preserves_summary() {
 
     for (mode_name, mode_flag) in [("ladders", "--site-ladders"), ("engine", "--judged-control")] {
         let args = [mode_flag, "--judge-rounds", "10"];
-        let (clean, _) = run_fixture(
+        let clean = run_fixture(
             &format!("retry-clean-{mode_name}"),
             &files,
             &["a.cpp", "z.cpp"],
             "c++23",
             &args,
             None,
-            false,
             false,
         );
         assert_eq!(clean.stop, "refusal_free", "{mode_name}: {clean:?}");
