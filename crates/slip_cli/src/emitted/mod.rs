@@ -4,6 +4,7 @@
 mod asm;
 mod build;
 mod compare;
+mod identity;
 mod judge;
 mod names;
 mod tree;

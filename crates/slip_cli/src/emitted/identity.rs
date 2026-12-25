@@ -1,0 +1,178 @@
+//! Which symbol of the source is which of the image
+//! (`spec/landed/migrate/WP-713.md` §2).
+//!
+//! A symbol is its bytes. No name is read, neither mangled nor demangled:
+//! one that changed is placed only by what the front end says of both sides.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_model::Digest;
+use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
+
+use super::asm::{Name, Names};
+
+/// One entity's symbol, by the keys of the source.
+type Id = (Digest, SymbolRole);
+
+/// The rows of one side, both ways.
+#[derive(Debug, Default)]
+struct Rows<'a> {
+    ids: BTreeMap<&'a str, BTreeSet<Id>>,
+    symbols: BTreeMap<Id, BTreeSet<&'a str>>,
+}
+
+impl<'a> Rows<'a> {
+    fn of(rows: &'a [SymbolRow]) -> Self {
+        let mut out = Self::default();
+        for row in rows {
+            // What is no text stands in no text.
+            let Ok(symbol) = std::str::from_utf8(&row.symbol) else { continue };
+            let id = (row.key, row.role);
+            out.ids.entry(symbol).or_default().insert(id);
+            out.symbols.entry(id).or_default().insert(symbol);
+        }
+        out
+    }
+
+    fn ids(&self, symbol: &str) -> impl Iterator<Item = &Id> {
+        self.ids.get(symbol).into_iter().flatten()
+    }
+
+    /// The entity of `symbol`, if there is exactly one.
+    fn id(&self, symbol: &str) -> Option<Id> {
+        let mut ids = self.ids(symbol);
+        ids.next().copied().filter(|_| ids.next().is_none())
+    }
+
+    /// The one symbol of `id` that is among `free`.
+    fn only(&self, id: &Id, free: &BTreeSet<&'a str>) -> Option<&'a str> {
+        let mut here = self.symbols.get(id)?.intersection(free);
+        here.next().copied().filter(|_| here.next().is_none())
+    }
+
+    /// Whether an entity of `symbol` in `other` has names here, and this is
+    /// none of them.
+    fn denies(&self, symbol: &str, other: &Rows<'_>) -> bool {
+        let named = |id| self.symbols.get(id).is_some_and(|names| !names.contains(symbol));
+        other.ids(symbol).any(named)
+    }
+}
+
+/// Why a symbol is not placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Unplaced {
+    /// The bytes are on both sides, for two entities.
+    TwoEntities,
+    NoName,
+    OtherName,
+}
+
+impl Unplaced {
+    pub fn why(self) -> &'static str {
+        match self {
+            Unplaced::TwoEntities => {
+                "the symbol is one entity in the source and another in the image"
+            }
+            Unplaced::NoName => "the front end has no name for the symbol",
+            Unplaced::OtherName => "the front end's name is not the compiler's",
+        }
+    }
+}
+
+/// The symbols of one side's text.
+#[derive(Debug, Default)]
+pub(super) struct Symbols<'a> {
+    pub all: BTreeSet<&'a str>,
+    /// Those that the text defines and does not show to other files.
+    pub local: BTreeSet<&'a str>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Identity {
+    /// The symbols of the source as the image writes them.
+    pub source: Names,
+    pub image: Names,
+    /// Those that changed: before and now.
+    pub pairs: BTreeMap<String, String>,
+    pub unplaced: BTreeMap<String, Unplaced>,
+}
+
+/// Places the symbols of `source` in `image`. Without `rows` nothing is
+/// known of the names, and only what is the same on both sides has a place.
+pub(super) fn identity(
+    source: &Symbols<'_>,
+    image: &Symbols<'_>,
+    rows: Option<(&[SymbolRow], &[SymbolRow])>,
+) -> Identity {
+    let (before, after) = rows.map(|(a, b)| (Rows::of(a), Rows::of(b))).unwrap_or_default();
+    let mut out = Identity::default();
+    for &symbol in source.all.intersection(&image.all) {
+        if after.denies(symbol, &before) || before.denies(symbol, &after) {
+            out.unplaced.insert(symbol.to_owned(), Unplaced::TwoEntities);
+        }
+        for names in [&mut out.source, &mut out.image] {
+            names.insert(symbol.to_owned(), Name::Kept(symbol.to_owned()));
+        }
+    }
+    let gone: BTreeSet<&str> = source.all.difference(&image.all).copied().collect();
+    let new: BTreeSet<&str> = image.all.difference(&source.all).copied().collect();
+    for &symbol in &gone {
+        let now = before.id(symbol).and_then(|id| {
+            before.only(&id, &gone)?;
+            after.only(&id, &new).filter(|now| after.id(now) == Some(id))
+        });
+        if let Some(now) = now {
+            out.source.insert(symbol.to_owned(), Name::Changed(now.to_owned()));
+            out.image.insert(now.to_owned(), Name::Kept(now.to_owned()));
+            out.pairs.insert(symbol.to_owned(), now.to_owned());
+        }
+    }
+    let sides = [
+        (&gone, &source.local, &before, &mut out.source),
+        (&new, &image.local, &after, &mut out.image),
+    ];
+    for (symbols, local, rows, names) in sides {
+        for &symbol in symbols {
+            if names.contains_key(symbol) {
+                continue;
+            }
+            let name = if local.contains(symbol) {
+                Name::Local
+            } else {
+                let known = rows.ids(symbol).next().is_some();
+                let why = if known { Unplaced::OtherName } else { Unplaced::NoName };
+                out.unplaced.insert(symbol.to_owned(), why);
+                Name::Kept(symbol.to_owned())
+            };
+            names.insert(symbol.to_owned(), name);
+        }
+    }
+    out
+}
+
+/// The readers of one image whose pairs do not fit those of another: over
+/// all of them one symbol of the source is one of the image, and back.
+pub(super) fn conflicts<'a>(
+    readers: impl IntoIterator<Item = (Digest, &'a BTreeMap<String, String>)>,
+) -> BTreeMap<Digest, &'a str> {
+    type Uses<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<Digest>>>;
+    let (mut now, mut before) = (Uses::new(), Uses::new());
+    for (reader, pairs) in readers {
+        for (a, b) in pairs {
+            now.entry(a).or_default().entry(b).or_default().insert(reader);
+            before.entry(b).or_default().entry(a).or_default().insert(reader);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (symbol, others) in now.into_iter().chain(before) {
+        if others.len() > 1 {
+            for reader in others.into_values().flatten() {
+                out.entry(reader).or_insert(symbol);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;
