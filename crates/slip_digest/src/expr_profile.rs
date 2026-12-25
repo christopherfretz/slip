@@ -1002,6 +1002,11 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
                 TraitKind::from_u8(aux).map(|t| trait_kind::row(&t)),
                 "profile/UnaryExprOrTypeTraitExpr.aux",
             );
+            // The alignment an `alignof` keeps: Kiln's profile does not hold
+            // it, and the unit's list does (`own_spelling`, `Fact::Align`).
+            if n.b() != 0 {
+                raise(w, e);
+            }
             if n.has(ExprFlags::ARG_IS_TYPE) {
                 s.uv(1);
                 type_opt(w, s, x.trait_type_arg(e));

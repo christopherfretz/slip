@@ -1406,7 +1406,10 @@ The rest of profile mode:
      member order can decide it where the name is in no complete-class
      context, `differ/_/dependent-using-owner-return-type`), and then,
      with a `dependent_member_found` entry, a `MemberFound` entry, the
-     declarations found, sorted (WP-362). Types inside the expression are
+     declarations found, sorted (WP-362); per `UnaryExprOrTypeTraitExpr`
+     that keeps an alignment an `Align` entry, its row `b` (WP-802: two
+     declarations of one type can keep different ones,
+     `differ/_/alignof-kept-in-a-dependent-type`). Types inside the expression are
      read as written (rule 2), an argument list and a qualifier as
      written; a parameter's and a template parameter's type are their
      declarations'. A kind walked in full has its facts in its bytes; a

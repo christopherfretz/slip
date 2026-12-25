@@ -1546,7 +1546,7 @@ mod tests {
         let k = ExprKind::UnaryExprOrTypeTraitExpr;
         rows(src, k, 0, unary_expr_or_type_trait_expr, |w, s, e| {
             let n = node(w, e);
-            s.flags(FlagWord::new().bit(false)).tag(trait_kind::SIZE_OF);
+            s.flags(FlagWord::new().bit(false)).tag(trait_kind::SIZE_OF).uv(0);
             child(w, s, expr(n.a));
         });
         for (nth, row) in [
@@ -1556,7 +1556,7 @@ mod tests {
         ] {
             rows(src, k, nth, unary_expr_or_type_trait_expr, |w, s, e| {
                 let n = node(w, e);
-                s.flags(FlagWord::new().bit(true)).tag(row);
+                s.flags(FlagWord::new().bit(true)).tag(row).uv(0);
                 w.write_type(s, ty(n.a));
             });
         }
