@@ -194,8 +194,8 @@ fn migrate(tag: &str, mode: &str, standard: &str, main: &str, extra: &[(&str, &s
 }
 
 /// Runs the program in both modes at both standards. `ends` is how the engine
-/// and the ladders end. Both `left` and `moved` publish. In a `left` image no
-/// text names the enumeration in the new namespace, so the macro is as it was.
+/// and the ladders end. `moved` publishes the respelled macro. `held` is an
+/// image in which the enumeration and the macro stay as they were, or none.
 fn ends(tag: &str, main: &str, extra: &[(&str, &str)], ends: [&str; 2], value: i32) -> Vec<Run> {
     let header = header("");
     let calls = "X(alpha, 3)\nX(, 9)\n#undef X\n";
@@ -209,7 +209,7 @@ fn ends(tag: &str, main: &str, extra: &[(&str, &str)], ends: [&str; 2], value: i
             let at = format!("{tag} {mode} {standard}");
             let left = !run.patch.contains("::acme::tok::");
             let seen = match (run.stop(), left) {
-                ("refusal_free", true) => "left",
+                ("refusal_free" | "base_verified", true) => "held",
                 ("refusal_free", false) => "moved",
                 (stop, _) => stop,
             };
@@ -224,7 +224,7 @@ fn ends(tag: &str, main: &str, extra: &[(&str, &str)], ends: [&str; 2], value: i
     runs
 }
 
-const STAYS: [&str; 2] = ["left"; 2];
+const STAYS: [&str; 2] = ["held"; 2];
 const MOVES: [&str; 2] = ["moved"; 2];
 
 /// LIMIT: each of these images is right. No record says where the chain ends
@@ -298,7 +298,7 @@ fn wp788_a_macro_whose_readers_disagree_is_not_published() {
     let (main, second) = two_readers(["CASE(alpha, 3) CASE(beta, 5)", "CASE(, 9)"], true);
     let second = second.replace("CASE(, 9)", "CASE(alpha, 4) CASE(beta, 8)");
     let main = main.replace("g(3)", "g(1)");
-    ends("disagree-named", &main, &[("n.cpp", &second)], ["rejected", "base_verified"], 11);
+    ends("disagree-named", &main, &[("n.cpp", &second)], ["rejected", "held"], 11);
 }
 
 /// STAYS REFUSED: one of the two calls names an entity of another namespace.
