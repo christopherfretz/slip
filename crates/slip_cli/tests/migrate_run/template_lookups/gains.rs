@@ -112,6 +112,10 @@ fn right() -> Vec<(&'static str, i32, Program)> {
     ]
 }
 
+/// The ordinary mode publishes beside readers that verify cannot decide, so no
+/// definition rests on its instantiations there: it refuses the programs in
+/// which an operator arrives with the move, for the lookup alone. In
+/// `uncovered` it leaves the owned operator, and nothing arrives.
 #[test]
 fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     for (name, value, program) in right() {
@@ -119,7 +123,12 @@ fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_kee
             for mode in [ENGINE, LADDERS] {
                 program.ran_in(name, standard, mode).publishes(value);
             }
-            program.ran_in(name, standard, &[]).refused_by_the_lookup(value);
+            let ran = program.ran_in(name, standard, &[]);
+            if name.starts_with("uncovered") {
+                ran.publishes(value);
+            } else {
+                ran.refused_by_the_lookup(value);
+            }
             // The lookup itself is the reason where other units may exist.
             let ran = program.ran(name, standard, &["--open-world"]);
             ran.rejects();
@@ -252,9 +261,10 @@ inline int operator%(other::W, int) {{ return 11; }}\n}}\n#include \"dep/t.h\"\n
 }
 
 /// The operator that arrives in `acme` turns on a specialization of a
-/// read-only trait there. No selection in the text shows it: the changed row
-/// of the instantiation is the only thing that refuses the reader, and a judge
-/// that set such rows aside would publish 5 as 11.
+/// read-only trait there. No selection in the text shows it: in the judged
+/// modes the changed row of the instantiation is the only thing that refuses
+/// the reader, and a judge that set such rows aside would publish 5 as 11. The
+/// ordinary mode refuses both readers for the lookup too.
 #[test]
 fn wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_instantiation() {
     let has = DECIDES.iter().find(|(name, ..)| *name == "specialization").unwrap().2.template;
@@ -268,11 +278,11 @@ fn wp730_a_trait_of_the_destination_that_gains_an_operator_is_refused_by_its_ins
             ran.has_no_patch("base_verified");
             if mode.is_empty() {
                 let first = rows(&ran.summary, "rounds")[0].get("publication").unwrap();
-                let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
-                assert_eq!(file(reader), "uses.cpp");
-                let Some(Value::Object(found)) = reader.get("findings") else { panic!() };
-                let found: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
-                assert_eq!(found, ["derived_changed"], "{standard}");
+                let both = [
+                    ("plain.cpp", vec!["changed"]),
+                    ("uses.cpp", vec!["changed", "derived_changed"]),
+                ];
+                assert_eq!(rejected(first), both.map(|(f, k)| (f.to_owned(), k)), "{standard}");
                 continue;
             }
             // The rejected verify, then the one after everything stayed.
@@ -305,7 +315,10 @@ template <class T> int pick(T t) { return t % 1; }\n";
             for mode in MODES {
                 let ran = program.ran_in(name, standard, mode);
                 if before == after {
-                    ran.publishes(before);
+                    match mode {
+                        [] => ran.refused_by_the_lookup(before),
+                        _ => ran.publishes(before),
+                    }
                     continue;
                 }
                 ran.never_changes(before);
@@ -448,7 +461,8 @@ constexpr bool is_contained(std::initializer_list<T> s, const E &e) {
   return false; }";
 
 /// No token names the operators of a range-for. The found set of each only
-/// grows here, and its instantiations keep theirs.
+/// grows here, and its instantiations keep theirs. The ordinary mode refuses
+/// the programs for that set.
 #[test]
 fn wp730_a_range_for_that_gains_operators_stays_right_when_its_instantiations_keep_theirs() {
     let not_equal = ITERATOR[0].1.replace("(It b) const", "(It a, It b)").replace("p !=", "a.p !=");

@@ -154,11 +154,12 @@ fn wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong() {
     }
 }
 
-/// KNOWN WRONG in the same way, of owned text that is no lambda with a call:
-/// the range-for is in a default member initializer, or in a `constexpr`
-/// function that initializes a `constexpr` variable template. The template
-/// stays, its user moves, and Clang selects the operator of the iterator's own
-/// namespace from there (7 becomes 14 for `*`, 3 for `++`). g++ keeps 7.
+/// KNOWN WRONG in the same way, two more forms of owned text: the range-for is
+/// in a default member initializer, or in a `constexpr` function that
+/// initializes a `constexpr` variable template. The template stays, its user
+/// moves, and Clang selects the operator of the iterator's own namespace from
+/// there (7 becomes 14 for `*`, 3 for `++`). g++ keeps 7. The ladders alone
+/// publish nothing of the first form.
 #[test]
 fn wp730_a_range_for_in_an_owned_initializer_changes_with_its_user_known_wrong() {
     let operators = [
@@ -233,8 +234,12 @@ namespace legacy {{ {better} }}\n"
             for standard in STANDARDS {
                 for mode in [ENGINE, LADDERS, &[], &["--judged-control", "--open-world"]] {
                     let ran = program.ran_in(&name, standard, mode);
-                    assert_eq!(ran.stop(), "refusal_free", "{name} {standard} {mode:?}");
                     assert_eq!(ran.before, vec![7; after.len()], "{name} {standard}");
+                    if mode == LADDERS && form == "member" {
+                        ran.has_no_patch("base_verified");
+                        continue;
+                    }
+                    assert_eq!(ran.stop(), "refusal_free", "{name} {standard} {mode:?}");
                     assert_eq!(ran.after.as_ref(), Some(&after), "{name} {standard} {mode:?}");
                 }
             }

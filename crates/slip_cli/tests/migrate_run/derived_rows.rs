@@ -1074,20 +1074,26 @@ fn known_lost_moves() {
 }
 
 /// A template that stays, and whose call finds a function that the destination
-/// already had. Its instantiations decide: where none chooses that function,
-/// and every unit is recorded completely, it moves.
+/// already had. In the judged modes its instantiations decide: where none
+/// chooses that function, and every unit is recorded completely, it moves. The
+/// ordinary mode refuses it for the lookup.
 #[test]
 fn a_template_outside_that_finds_more_is_judged_by_its_instantiations() {
-    let fixture = include_str!("derived_rows/outside_same_name.txt");
-    let right = |p: &Program<'_>| p.name.starts_with("complete_outside_");
-    check("outside", fixture, |p| if right(p) { moved(p) } else { kept(p) });
+    check("outside", include_str!("derived_rows/outside_same_name.txt"), outside);
+}
+
+/// `complete_outside_` moves in the judged modes, and nothing else in any.
+fn outside(p: &Program<'_>) -> bool {
+    let same = After::Published(p.before);
+    let right = p.name.starts_with("complete_outside_");
+    if right { p.after == [After::Kept, same, same] } else { kept(p) }
 }
 
 /// The programs of that file that are recorded completely, each at its own
 /// standard (C++17, C++20 and C++23) in every mode. In the open world an
 /// instantiation outside the run could choose the function: the changed row of
-/// the template refuses them all. Where the instantiation chooses it, its own
-/// row says so too, in either world.
+/// the template refuses them all, as it does in the ordinary mode in either
+/// world. Where the instantiation chooses it, its own row says so too.
 #[test]
 fn a_template_outside_that_finds_more_is_refused_in_the_open_world() {
     const OPEN: &[&str] = &["--open-world"];
@@ -1095,7 +1101,7 @@ fn a_template_outside_that_finds_more_is_refused_in_the_open_world() {
     all.retain(|p| p.name.contains("complete_") || p.name.starts_with("control_"));
     assert_eq!(all.len(), 7);
     let right = |p: &Program<'_>| p.name.starts_with("complete_outside_");
-    check_with("outside-own", &all, &all, &[], |p| if right(p) { moved(p) } else { kept(p) });
+    check_with("outside-own", &all, &all, &[], outside);
 
     let rows = |name: &str, chosen: bool| {
         let mut rows =
@@ -1118,7 +1124,7 @@ fn a_template_outside_that_finds_more_is_refused_in_the_open_world() {
         let run = Run::new(root.join("ordinary"), &of, options);
         for p in &all {
             let chosen = p.name.starts_with("chosen_");
-            let refused = chosen || (right(p) && world == "open");
+            let refused = chosen || right(p);
             let want = if refused { rows(p.name, chosen) } else { Vec::new() };
             assert_eq!(run.changes(p), want, "{}, {world} world", p.name);
         }

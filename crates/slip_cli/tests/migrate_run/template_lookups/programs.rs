@@ -577,22 +577,6 @@ fn wp730_a_template_that_loses_operators_moves_when_its_instantiations_keep_thei
     }
 }
 
-/// The ordinary mode publishes beside readers that verify cannot decide, so no
-/// definition rests on its instantiations there. The engine publishes these
-/// right programs, of which one loses an operator and one gains it; the
-/// ordinary mode refuses them, by the lookup alone.
-#[test]
-fn wp730_the_ordinary_mode_refuses_a_lookup_that_its_instantiations_do_not_use() {
-    let call = main("return $DEPpick(5) + 5;").1;
-    for (name, program) in [("ordinary-lost", CALLS.read_only()), ("ordinary-gained", gains())] {
-        let program = program.with("m.cpp", call.clone());
-        for standard in STANDARDS {
-            program.ran(name, standard, &[]).publishes(5);
-            program.ran_in(name, standard, &[]).refused_by_the_lookup(5);
-        }
-    }
-}
-
 #[test]
 fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     let call = &["finding/Changed", "finding/DerivedChanged"][..];

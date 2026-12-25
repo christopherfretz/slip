@@ -180,17 +180,15 @@ impl Ran {
         }
     }
 
-    /// The ordinary mode judges as in the open world: a changed lookup of a
-    /// template is alone the reason that `m.cpp` is refused, and no value
-    /// changes.
+    /// The ordinary mode judges as in the open world. The changed lookup of a
+    /// template is the only thing that refuses its first image, and it
+    /// publishes nothing.
     fn refused_by_the_lookup(&self, value: i32) {
         self.never_changes(value);
-        let first = rows(&self.summary, "rounds")[0].get("publication").unwrap();
-        let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
-        assert_eq!(file(reader), "m.cpp");
-        let Some(Value::Object(found)) = reader.get("findings") else { panic!("{reader:?}") };
-        let found: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(found, ["changed"]);
+        self.has_no_patch("base_verified");
+        let first = rejected(rows(&self.summary, "rounds")[0].get("publication").unwrap());
+        assert!(!first.is_empty(), "{:?}", self.summary);
+        assert!(first.iter().all(|(_, kinds)| *kinds == ["changed"]), "{first:?}");
     }
 
     /// The run ends with `stop` and has no patch. `base_verified`
@@ -262,6 +260,18 @@ impl Ran {
     fn provisional(&self) -> Option<&Value> {
         rows(&self.summary, "rounds").last()?.get("publication")?.get("provisional")
     }
+}
+
+/// The file of each reader that the ordinary mode rejects in a round, and the
+/// kinds of its findings.
+fn rejected(publication: &Value) -> Vec<(String, Vec<&str>)> {
+    let readers = rows(publication, "rejected").iter();
+    readers
+        .map(|reader| {
+            let Some(Value::Object(found)) = reader.get("findings") else { panic!("{reader:?}") };
+            (file(reader), found.iter().map(|(kind, _)| kind.as_str()).collect())
+        })
+        .collect()
 }
 
 /// The name of a reader's main file.

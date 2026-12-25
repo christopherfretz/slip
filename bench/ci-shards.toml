@@ -54,6 +54,7 @@ kiln = 295.0
 "slip_cli::test::migrate_run::template_lookups::images::wp730_a_better_begin_of_a_range_for_is_refused" = 11.0
 "slip_cli::test::migrate_run::template_lookups::images::wp730_a_better_operator_that_a_lambdas_noexcept_shows_is_refused" = 21.0
 "slip_cli::test::migrate_run::template_lookups::images::wp730_a_lambda_as_a_template_argument_moves_in_no_judged_mode_known_limit" = 12.0
+"slip_cli::test::migrate_run::template_lookups::images::wp730_a_range_for_in_an_owned_initializer_changes_with_its_user_known_wrong" = 34.0
 "slip_cli::test::migrate_run::template_lookups::images::wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong" = 40.0
 "slip_cli::test::migrate_run::template_lookups::images::wp730_a_template_name_that_is_lost_before_cxx20_is_refused" = 19.8
 "slip_cli::test::migrate_run::template_lookups::local_types::wp406_a_resident_operator_moves_where_no_instantiation_selects_it" = 12.5
