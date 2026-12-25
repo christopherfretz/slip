@@ -343,6 +343,9 @@ pub(super) struct Trace {
     erred: BTreeSet<Digest>,
     /// Whether the original texts had their one trial in this run.
     originals_tried: bool,
+    /// The spellings of one place, the most of any, that this plan did not try
+    /// first as an earlier search had refused them.
+    known_refused: u64,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     blame: Vec<Value>,

@@ -620,8 +620,8 @@ fn the_last_steps_of_a_moving_site_end_with_its_original_text() {
 }
 
 /// The next plan of the same run, with the refuted edits behind the others.
-/// Says whether its own image had one of them.
-fn later_plan(engine: &mut Engine<'_, '_>, mut plan: Projection) -> bool {
+/// Says how many of them its own image and the next ones would have had.
+fn later_plan(engine: &mut Engine<'_, '_>, mut plan: Projection) -> u64 {
     plan.trace = std::mem::take(&mut engine.p.trace);
     *engine.p = plan;
     engine.refused.clear();
@@ -642,16 +642,17 @@ fn a_refuted_edit_goes_behind_the_others_in_each_later_plan() {
             engine.remember_refuted(&m);
         };
         refuse(engine, at(40));
-        assert!(engine.p.trace.ledger.refuted_edits.is_empty() && !engine.p.defer_refuted());
+        assert!(engine.p.trace.ledger.refuted_edits.is_empty());
+        assert_eq!(engine.p.defer_refuted(), 0);
         refuse(engine, at(10));
         // Two plans later as well as in the next one.
         for _ in 0..2 {
-            assert!(later_plan(engine, projection()), "the plan had it");
+            assert_eq!(later_plan(engine, projection()), 1, "the plan had it");
             assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
             assert_eq!(rungs(engine.p), [write(b"::acme"), Rung::Base, write(b"acme")]);
         }
         refuse(engine, at(10));
-        assert!(later_plan(engine, projection()));
+        assert_eq!(later_plan(engine, projection()), 2);
         assert_eq!(rungs(engine.p), [Rung::Base, write(b"acme"), write(b"::acme")]);
         assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &Rung::Base);
         refuse(engine, at(10));
@@ -660,6 +661,43 @@ fn a_refuted_edit_goes_behind_the_others_in_each_later_plan() {
         assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
         assert!(engine.p.was_refuted(&at(20), &write(b"acme")).is_none());
     });
+}
+
+/// Two places were refused in the same images, so a search is spared as many
+/// as at one of them.
+#[test]
+fn refused_edits_of_two_places_spare_a_search_the_most_of_one() {
+    let plan = || {
+        let mut pass = Sweep::default();
+        for (site, texts) in [(at(10), &[&b"acme"[..], b"::acme"][..]), (at(20), &[b"acme"])] {
+            let rungs = texts.iter().zip(0..).map(|(text, rank)| (rank, write(text))).collect();
+            pass.proposals.add(Proposal { site, rungs, subjects: vec![ENTITY], unit: vec![] });
+        }
+        pass.finish(&Offers::default(), &ContestTally::default())
+    };
+    with_engine(&[], &[ENTITY], plan(), |engine| {
+        for known in 1..=2 {
+            let m = measured(engine.p, &[at(10), at(20)], &[]);
+            engine.remember_refuted(&m);
+            assert_eq!(later_plan(engine, plan()), known);
+        }
+    });
+}
+
+/// What an earlier search refused counts for a search that was spared it, and
+/// the one trial of the original texts counts for none.
+#[test]
+fn a_search_from_nothing_takes_what_it_was_spared() {
+    for (judgments, originals, known, takes) in
+        [(1, 0, 0, 1), (2, 0, 0, 2), (3, 1, 0, 2), (1, 0, 1, 2), (4, 0, 1, 4), (2, 1, 2, 3)]
+    {
+        let stay = json_obj(vec![
+            ("judgments", json_u64(judgments)),
+            ("original_text_judgments", json_u64(originals)),
+            ("known_refused_spellings", json_u64(known)),
+        ]);
+        assert_eq!(stay::from_nothing(&stay), takes, "{judgments} {originals} {known}");
+    }
 }
 
 /// An edit can be the cause as soon as one of its refusals can, whatever the

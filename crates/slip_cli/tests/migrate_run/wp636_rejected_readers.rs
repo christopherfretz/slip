@@ -258,10 +258,17 @@ fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
     }
 }
 
-/// The same if each search takes two judgments: `acme::` is ambiguous in
-/// `n.cpp`, so it needs the second spelling, and each plan starts at the first.
-/// As many are left for the last plan. STATED LIMIT: with a budget of 3 only
-/// one is left for it after the first search, and nothing is published.
+/// The judgments of the search before each stay.
+fn took(run: &Run) -> Vec<u64> {
+    let stays = rows(control(&run.summary), "stays").iter();
+    stays.map(|stay| get_u64(stay, "judgments").unwrap()).collect()
+}
+
+/// The same if a search takes two judgments: `acme::` is ambiguous in `n.cpp`,
+/// so it needs the second spelling. The later plans start with that one, and
+/// still two are left for the last plan, which could need a new spelling.
+/// STATED LIMIT: with a budget of 3 only one is left for it after the first
+/// search, and nothing is published.
 #[test]
 fn wp636_the_last_plan_of_a_chain_has_as_many_judgments_as_a_search_took() {
     let alone = "namespace legacy { int k() { return 3; } }
@@ -274,17 +281,109 @@ int n() { return legacy::k(); }
     for standard in ["c++17", "c++20", "c++23"] {
         let run = within("8", "chain-steps", standard, &main, &extra, 4);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        let stays = rows(control(&run.summary), "stays").iter();
-        let took: Vec<_> = stays.map(|stay| get_u64(stay, "judgments").unwrap()).collect();
-        assert_eq!((took, passes(&run)), (vec![2, 2, 2], 8));
+        assert_eq!((took(&run), passes(&run)), (vec![2, 1, 1, 1], 6));
         let causes = causes(&run.root, &run.summary);
-        assert_eq!(causes[..2], ["diagnostic: legacy::f0()", "diagnostic: legacy::f1()"]);
-        assert!(causes[2].contains("all that m.cpp reads: "), "{causes:?}");
+        let links = [0, 1, 2].map(|i| format!("diagnostic: legacy::f{i}()"));
+        assert_eq!(causes[..3], links);
+        assert!(causes[3].contains("all that m.cpp reads: "), "{causes:?}");
         assert!(run.patch.contains("+int n() { return ::acme::k(); }"), "{}", run.patch);
         assert_eq!(run.side("movers").len(), 1);
         let run = within("3", "chain-steps-3", standard, &main, &extra, 4);
         assert_eq!(run.stop(), "budget_exhausted", "{:?}", run.summary);
         assert!(run.patch.is_empty() && passes(&run) == 3, "{}", run.patch);
+    }
+}
+
+/// `solo` moves alone in the last plan, since `m.cpp` reads `zero`. The stays
+/// before it are of `m.cpp`.
+const SOLO: &str = "#include \"dep/dep.h\"\n#include \"k.h\"\nnamespace legacy {
+int solo() { return 0; }\nint zero() { return legacy::solo(); }\nint k() { return 3; }\n}
+int n() { return legacy::k(); }\n";
+
+/// `legacy::acme` exists too, so `acme::` is wrong in a function that stays and
+/// right in one that moves.
+fn with_solo(count: usize, main: impl Fn(&str) -> String, n: &str) -> [(&'static str, String); 4] {
+    let [dep, m] = chain(count);
+    let dep = format!("{dep}namespace legacy {{ namespace acme {{ int z(); }} }}\n");
+    let declared = "#pragma once\nnamespace legacy { int zero(); }\n";
+    let m = main(&m.replacen("dep.h\"\n", "dep.h\"\n#include \"k.h\"\n", 1));
+    [("dep/dep.h", dep), ("k.h", declared.into()), ("n.cpp", n.into()), ("m.cpp", m)]
+}
+
+/// [`within`] for files of which `m.cpp` is the last.
+fn tight(budget: &str, tag: &str, standard: &str, files: &[(&str, String)]) -> Run {
+    let files: Vec<_> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+    let [extra @ .., (_, main)] = &files[..] else { unreachable!() };
+    within(budget, tag, standard, main, extra, 4)
+}
+
+/// `solo` and `k` moved, and nothing else.
+fn solo_moved(run: &Run, k: &str) {
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.side("movers").len(), 2);
+    let apart =
+        "\n+} namespace legacy { int zero() { return ::acme::solo(); } } namespace acme {\n";
+    assert!(run.patch.contains(apart) && run.patch.contains(k), "{}", run.patch);
+    assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
+}
+
+/// The later searches take one judgment, as they start with the spelling that
+/// the first one found for `n`. The last plan has a new place, and its first
+/// spelling is wrong, so it takes two. What the latest search took is not
+/// enough to keep back.
+#[test]
+fn the_latest_search_does_not_say_what_the_last_plan_takes() {
+    let n = format!("namespace other {{ namespace acme {{ int z(); }} }}\n{SOLO}")
+        .replace("int n() { ", "int n() { using namespace other; ");
+    let files = with_solo(10, str::to_owned, &n);
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (budget, searches) in [("8", vec![2, 1, 1, 1]), ("5", vec![2, 1])] {
+            let run = tight(budget, &format!("new-place-{budget}"), standard, &files);
+            solo_moved(&run, "\n+int n() { using namespace other; return ::acme::k(); }\n");
+            assert_eq!((passes(&run), took(&run)), (searches.len() + 3, searches));
+        }
+    }
+}
+
+/// Each plan has a new place with a wrong first spelling, since each `f` calls
+/// `zero`. So each search takes two judgments, and after the first stay the
+/// budget has two for one more search and two for the last plan.
+#[test]
+fn one_search_and_the_last_plan_have_their_judgments_left() {
+    let zero = |main: &str| main.replace("(); }", "() + legacy::zero(); }");
+    let files = with_solo(10, |main| zero(main).replace("n() + legacy::zero()", "n()"), SOLO);
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = tight("7", "new-places", standard, &files);
+        solo_moved(&run, "\n+int n() { return acme::k(); }\n");
+        assert_eq!((took(&run), passes(&run)), (vec![1, 2, 2], 7));
+    }
+}
+
+/// Only the first search takes two judgments: `acme::` is ambiguous in `twice`,
+/// and once `f0` stays nothing is written there. So the later ones are not kept
+/// back two each. `own` is in the file of the chain and moves, as the chain ends
+/// before the budget does.
+#[test]
+fn the_costliest_search_does_not_say_what_a_later_one_takes() {
+    let n = "namespace legacy { int f0(); int k() { return 2; } }
+namespace other { namespace acme { int k(); } }
+int twice() { using namespace other; return legacy::f0(); }
+int n() { return legacy::k() + twice(); }\n";
+    for (standard, budget, count) in
+        [("c++17", "9", 6), ("c++20", "9", 6), ("c++23", "9", 6), ("c++20", "40", 37)]
+    {
+        let [dep, main] = chain(count);
+        let main = main
+            .replacen("}\nint n();", "int own() { return 0; }\n}\nint n();", 1)
+            .replace("+ n();", "+ n() + legacy::own();");
+        let files = [("dep/dep.h", dep), ("n.cpp", n.to_owned()), ("m.cpp", main)];
+        let run = tight(budget, &format!("costly-first-{count}"), standard, &files);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        let mut searches = vec![1; count];
+        searches[0] = 2;
+        assert_eq!((took(&run), passes(&run)), (searches, count + 2));
+        assert!(run.patch.contains(" + n() + acme::own(); }\n"), "{}", run.patch);
+        assert_eq!(run.side("movers").len(), 2);
     }
 }
 

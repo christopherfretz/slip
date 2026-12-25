@@ -243,7 +243,8 @@ pub(super) fn run(
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
     // The plan's own image has the edits that an earlier plan's judgments refuted.
-    let first_id = (!p.defer_refuted()).then_some(first_id);
+    p.trace.known_refused = p.defer_refuted();
+    let first_id = (p.trace.known_refused == 0).then_some(first_id);
     let mut engine = Engine {
         counts,
         judges: judged,

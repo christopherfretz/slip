@@ -317,8 +317,10 @@ impl Projection {
     }
 
     /// Put the edits that a judgment of an earlier plan refuted behind the
-    /// others on their ladders. Says whether the plan's own image had one.
-    pub(super) fn defer_refuted(&mut self) -> bool {
+    /// others on their ladders. Says how many it spares the search at a place
+    /// where the plan's own image had one: the most of any place, since each
+    /// image refuses the next one everywhere at once.
+    pub(super) fn defer_refuted(&mut self) -> u64 {
         let mut known = BTreeMap::<Site, Vec<Rung>>::new();
         for (at, l) in &self.ladders.sites {
             for (_, rung) in
@@ -327,9 +329,13 @@ impl Projection {
                 known.entry(at.clone()).or_default().push(rung.clone());
             }
         }
-        known
-            .iter()
-            .fold(false, |any, (at, rungs)| self.ladders.defer(at, |r| rungs.contains(r)) || any)
+        let mut most = 0;
+        for (at, rungs) in &known {
+            if self.ladders.defer(at, |r| rungs.contains(r)) {
+                most = most.max(rungs.len());
+            }
+        }
+        most as u64
     }
 
     #[allow(clippy::too_many_arguments)]
