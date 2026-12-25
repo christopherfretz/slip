@@ -1,0 +1,29 @@
+exit 1 | walked 18 sides of 9 readers | differing rows 130
+   95 a: compiled here
+      4 of these: further places may exist (a match of a partial specialization or an unrecorded selection on the chain), in FileEntryTest.cpp 1, FileManagerTest.cpp 2, IdentifierTable.cpp 1
+   14 using directive, decided by the older nomination rule
+    9 b: not compiled here
+    6 a: compiled here + b: not compiled here
+    3 template definition, Used
+    3 no function: CXXRecord
+      3 of these: further places may exist (a match of a partial specialization or an unrecorded selection on the chain), in FileEntryTest.cpp 1, FileManagerTest.cpp 2
+
+   91 DerivedIndeterminate   a: compiled here
+    9 DerivedIndeterminate   b: not compiled here
+    7 Removed                using directive, decided by the older nomination rule
+    7 Added                  using directive, decided by the older nomination rule
+    6 DerivedIndeterminate   a: compiled here + b: not compiled here
+    4 DerivedChanged         a: compiled here
+    3 DerivedIndeterminate   no function: CXXRecord
+    2 DerivedIndeterminate   template definition, Used
+    1 DerivedChanged         template definition, Used
+
+IdentifierTable.cpp {'using directive, decided by the older nomination rule': 2, 'a: compiled here': 2}
+Targets.cpp {'template definition, Used': 3, 'using directive, decided by the older nomination rule': 2, 'b: not compiled here': 3, 'a: compiled here': 3}
+PPC.cpp {'a: compiled here': 21, 'using directive, decided by the older nomination rule': 2, 'b: not compiled here': 3}
+ModuleMap.cpp {'a: compiled here': 16, 'using directive, decided by the older nomination rule': 2, 'a: compiled here + b: not compiled here': 2, 'b: not compiled here': 1}
+PPDirectives.cpp {'a: compiled here': 24, 'using directive, decided by the older nomination rule': 2, 'a: compiled here + b: not compiled here': 2, 'b: not compiled here': 1}
+PPMacroExpansion.cpp {'using directive, decided by the older nomination rule': 2, 'a: compiled here': 12, 'a: compiled here + b: not compiled here': 2, 'b: not compiled here': 1}
+Preprocessor.cpp {'a: compiled here': 14, 'using directive, decided by the older nomination rule': 2}
+FileEntryTest.cpp {'no function: CXXRecord': 1, 'a: compiled here': 1}
+FileManagerTest.cpp {'no function: CXXRecord': 2, 'a: compiled here': 2}
