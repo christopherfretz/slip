@@ -56,7 +56,7 @@ namespace acme {{ constexpr {result} operator{op}(const {class} &, const {class}
                         continue;
                     }
                     ran.never_changes(7);
-                    ran.withholds("base_verified");
+                    ran.has_no_patch("base_verified");
                     if mode == ENGINE {
                         let rows = BTreeSet::from(["finding/DerivedChanged".to_owned()]);
                         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name}");
@@ -168,7 +168,7 @@ fn wp730_a_trait_that_only_a_lost_candidate_asked_known_limit() {
         ran.rejects();
         let row = BTreeSet::from(["finding/DerivedChanged".to_owned()]);
         assert_eq!(ran.refusing(), [("m.cpp".to_owned(), row)], "{standard}");
-        migrate("trait", standard, TRAIT, LADDERS).withholds("reader_not_accepted");
+        migrate("trait", standard, TRAIT, LADDERS).has_no_patch("base_verified");
         migrate("trait", standard, TRAIT, &[]).publishes(7);
     }
 }

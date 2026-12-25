@@ -166,7 +166,7 @@ fn ends_with(name: &str, standard: &str, program: &Program, value: i32, ends: En
         assert_eq!(ran.before, vec![value; ran.before.len()], "{name} {standard} {mode:?}");
         match end {
             None => ran.publishes(value),
-            Some(stop) => ran.withholds(stop),
+            Some(stop) => ran.has_no_patch(stop),
         }
         if mode == ENGINE && end.is_some() {
             let rows = rows.iter().map(ToString::to_string).collect();
@@ -293,8 +293,8 @@ namespace acme {{ constexpr int operator%({parameters}) {{ return 11; }} }}"
 }
 
 /// A generic lambda as a default template argument, by its value and by its
-/// type. The destination or the old namespace has the better operator, and
-/// only clang takes both programs.
+/// type. The destination or the old namespace has the better operator. g++ 13
+/// takes neither program; g++ 14 takes the second one, and it changes there too.
 fn lambda_arguments() -> [(&'static str, i32, i32, Program, Program); 2] {
     let of_value = |legacy: &str| {
         beside(
@@ -359,7 +359,7 @@ fn wp730_a_lambda_as_a_template_argument_moves_in_no_judged_mode_known_limit() {
         for standard in ["c++20", "c++23"] {
             for (mode, stop) in [(ENGINE, "base_verified"), (LADDERS, "reader_not_accepted")] {
                 let ran = wrong.ran_in(name, standard, mode);
-                ran.withholds(stop);
+                ran.has_no_patch(stop);
                 assert_eq!(ran.before, [before], "{name} {standard}");
             }
             let value = if name == "lambda-argument-value" { 3 } else { 5 };

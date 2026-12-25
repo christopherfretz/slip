@@ -177,10 +177,16 @@ impl Ran {
         }
     }
 
-    /// Nothing is published, and the run ends with `stop`.
-    fn withholds(&self, stop: &str) {
+    /// The run ends with `stop` and has no patch.
+    fn has_no_patch(&self, stop: &str) {
         assert_eq!(self.stop(), stop, "{:?}", self.summary);
         assert!(self.patch.is_empty(), "{}", self.patch);
+    }
+
+    /// The same, and it has no overlay. A mode that is not judged keeps the
+    /// one that verify refused.
+    fn withholds(&self, stop: &str) {
+        self.has_no_patch(stop);
         assert_eq!(self.summary.get("overlay"), Some(&Value::Null));
     }
 
