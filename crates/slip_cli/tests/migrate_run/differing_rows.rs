@@ -2,8 +2,8 @@
 //! compiled code that decides them (WP-799,
 //! `spec/landed/migrate/WP-799.md`).
 
-use super::emitted_images::{Compiler, Ran, clang};
-use super::equal_undecided::{Case, compilers, left_open, left_out, moved};
+use super::emitted_images::{Compiler, Ran, clang, failing};
+use super::equal_undecided::{Case, compilers, left_open, moved};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -256,7 +256,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
             left_open(&run("printer-wrong", takes), OTHER);
             let right = run("printer", drops);
             moved(&right, &compiler, standard, [11, 11]);
-            assert_eq!(place(&right), ("compiled_here".into(), "own.h:9".into(), true));
+            assert_eq!(place(&right), ("compiled_here".into(), "own.h:10".into(), true));
         }
     }
 }
@@ -334,8 +334,8 @@ fn without_the_comparison_a_row_that_differs_holds_its_reader() {
     let case = asking("options", DROPPED, "int use() { return can<legacy::K>::v; }", "use()");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
-    let failing = super::emitted_images::failing(&test_root("wp799-failing"));
-    let fails = format!("{}={}", absent.path.display(), failing.display());
+    let root = test_root("wp799-options");
+    let fails = format!("{}={}", absent.path.display(), failing(&root).display());
     let runs: [(&Compiler, &[&str], &str); 3] = [
         (&clang(), &[], "not of a closed world"),
         (&absent, &[CLOSED, &missing], "is not on this machine"),

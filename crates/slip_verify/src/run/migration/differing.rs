@@ -1,7 +1,7 @@
 //! What a comparison of the compiled code can say of a row that differs
 //! (WP-799): the row is judged by the places where it happened, over all
 //! readers of the run. This accepts nothing; it says for each row how much of
-//! it the comparison sees (`spec/verify.md` §7.4).
+//! it the comparison sees (`spec/landed/migrate/WP-799.md` §2).
 
 use std::collections::{BTreeMap, BTreeSet};
 
