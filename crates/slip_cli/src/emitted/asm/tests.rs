@@ -153,3 +153,21 @@ fn wp713_an_object_behind_a_short_section_can_be_written() {
     assert_eq!(locals(&text(".Lb")), [".La", ".Lb"]);
     assert_eq!(locals(&text(".La")), [".La", ".La"]);
 }
+
+/// §3: two texts that differ are not compared if one of them has a mark, and
+/// the reason names it. Equal ones need no marks.
+#[test]
+fn wp713_a_mark_that_a_compiler_wrote_is_found() {
+    let text = |mark: char, at: u32| format!("\t.quad\t\"{mark}row\"+{at}\n");
+    assert_eq!(marked(&text('a', 28), &text('a', 200)), None);
+    assert_eq!(MARKS.len(), 4);
+    for (mark, name) in
+        [('\u{1}', "U+0001"), ('\u{2}', "U+0002"), ('\u{3}', "U+0003"), ('\u{4}', "U+0004")]
+    {
+        assert_eq!(marked(&text(mark, 28), &text(mark, 28)), None, "{name}");
+        for (a, b) in [(mark, mark), (mark, 'a'), ('a', mark)] {
+            let why = marked(&text(a, 28), &text(b, 200)).unwrap_or_default();
+            assert!(why.contains(name), "{name}: {why}");
+        }
+    }
+}

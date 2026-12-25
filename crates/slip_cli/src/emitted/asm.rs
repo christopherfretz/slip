@@ -32,9 +32,24 @@ const ATTRIBUTES: [&str; 12] = [
 pub(super) const LEFT_OUT: [&str; 5] = [".file", ".ident", ".size", ".addrsig", ".loc"];
 const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
 
-/// Marks around the text of a string constant, which no assembly text has.
+/// Marks around the text of a string constant.
 const OPEN: char = '\u{1}';
 const CLOSE: char = '\u{2}';
+/// Marks around what `slots` knows of a slot of the stack.
+pub(super) const SLOT_OPEN: char = '\u{3}';
+pub(super) const SLOT_CLOSE: char = '\u{4}';
+/// Every mark that the comparison writes into a text to read it back. No line
+/// for a report shows one, and [`marked`] finds one that a compiler wrote.
+pub(super) const MARKS: [char; 4] = [OPEN, CLOSE, SLOT_OPEN, SLOT_CLOSE];
+
+/// Why two texts of a compiler cannot be compared: they differ, and one of
+/// them has a mark already. A compiler writes the label of an `asm` as it
+/// stands, so a program can have one there, and it would hide a difference.
+pub(super) fn marked(source: &str, image: &str) -> Option<String> {
+    let find = |text: &str| text.chars().find(|c| MARKS.contains(c));
+    let mark = if source == image { None } else { find(source).or_else(|| find(image)) }?;
+    Some(format!("a text has the character U+{:04X}, a mark of the comparison", u32::from(mark)))
+}
 
 fn label_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')

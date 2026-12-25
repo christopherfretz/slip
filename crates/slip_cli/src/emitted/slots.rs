@@ -11,13 +11,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::asm::{SLOT_CLOSE as CLOSE, SLOT_OPEN as OPEN};
 use super::build::Compiler;
 use super::compare::{self, Comparison, Verdict, operands};
 use super::names::Moved;
 
-/// Marks around what is known of a slot, behind the number in the text.
-const OPEN: char = '\u{3}';
-const CLOSE: char = '\u{4}';
 /// The name g++ gives a slot.
 const SPILLED: &str = "%sfp";
 /// The major versions of g++ that are known to write it so. Tests hold them to
@@ -394,7 +392,7 @@ pub(super) fn compare(
     }
     let marked = |plain, of_image| marked(plain, &verbose(of_image)?);
     match marked(source, false).and_then(|p| Ok(p.zip(marked(image, true)?))) {
-        Ok(Some((p, q))) => return compare::compare(&p, &q, moved, demangle),
+        Ok(Some((p, q))) => return compare::compared(&p, &q, moved, demangle),
         Ok(None) => {}
         Err(unread) => {
             if let Verdict::Differs { why, .. } = &mut found.verdict {

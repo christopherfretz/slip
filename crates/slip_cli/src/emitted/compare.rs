@@ -222,7 +222,7 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
 /// A line for a report: one line of bounded length.
 fn shown(line: &str) -> String {
     const LONGEST: usize = 160;
-    let marks = |c: &char| !matches!(c, '\u{1}' | '\u{2}');
+    let marks = |c: &char| !asm::MARKS.contains(c);
     let mut out: String = line
         .chars()
         .filter(marks)
@@ -250,6 +250,20 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
 /// Compares what `source` and `image` emit. `demangle` is asked once for
 /// each text.
 pub(crate) fn compare(
+    source: &str,
+    image: &str,
+    moved: &Moved,
+    demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
+) -> Result<Comparison, String> {
+    let mut found = compared(source, image, moved, demangle)?;
+    if let Some(why) = asm::marked(source, image) {
+        found.verdict = Verdict::NoAnswer { first: "(characters)".to_owned(), why };
+    }
+    Ok(found)
+}
+
+/// The same for texts that may have marks.
+pub(super) fn compared(
     source: &str,
     image: &str,
     moved: &Moved,
