@@ -407,7 +407,45 @@ impl Moved {
             }
         }
         now.push_str(&before[done..]);
-        plainly(&now, &self.to) == plainly(after, &self.to)
+        let (now, after) = (plainly(&now, &self.to), plainly(after, &self.to));
+        now == after || self.qualified(&now, &after)
+    }
+
+    /// TRIAL: whether `after` is `now` with the new root and what is below it
+    /// written before names that had no such qualifier, each time that of an
+    /// entity that moved: `Loc()` became `::neu::Loc()`.
+    fn qualified(&self, now: &str, after: &str) -> bool {
+        let root = format!("{}::", self.to);
+        let (mut i, mut j) = (0, 0);
+        loop {
+            let (rest, new) = (&now[i..], &after[j..]);
+            let start = |s: &str, at: usize| !s[..at].ends_with(|c| word(c) || c == ':');
+            let same = rest.starts_with(&root);
+            if new.starts_with(&root) && !same && start(now, i) && start(after, j) {
+                let ends = new[root.len()..].match_indices("::").map(|(at, _)| root.len() + at + 2);
+                let found = std::iter::once(root.len()).chain(ends).find(|&k| {
+                    let path = &new[..k];
+                    let len = new[k..].find(|c| !word(c)).unwrap_or(new.len() - k);
+                    path.chars().all(|c| word(c) || c == ':')
+                        && len > 0
+                        && rest.starts_with(&new[k..k + len])
+                        && !rest[len..].starts_with(word)
+                        && self.decide(&format!("{}{}{rest}", self.from, &path[self.to.len()..]))
+                            == Some(true)
+                });
+                let Some(k) = found else { return false };
+                j += k;
+                // The name itself, which is the same in both.
+                let len = after[j..].find(|c| !word(c)).unwrap_or(after.len() - j);
+                (i, j) = (i + len, j + len);
+                continue;
+            }
+            match (rest.chars().next(), new.chars().next()) {
+                (None, None) => return true,
+                (Some(a), Some(b)) if a == b => (i, j) = (i + a.len_utf8(), j + b.len_utf8()),
+                _ => return false,
+            }
+        }
     }
 
     /// The paths of the moved entities that `text`, a name of the source or
