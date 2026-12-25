@@ -27,7 +27,7 @@ const FORMS: [(&str, &str); 10] = [
 const MODES: [(&str, &[&str], &str); 3] = [
     ("ordinary", &[], "refusal_free"),
     ("ladders", LADDERS, "reader_not_accepted"),
-    ("engine", ENGINE, "rejected"),
+    ("engine", ENGINE, "base_verified"),
 ];
 
 /// KNOWN WRONG in the ordinary mode, not a wanted result: `E` is a class of the block, and

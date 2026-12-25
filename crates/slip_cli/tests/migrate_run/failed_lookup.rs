@@ -44,7 +44,8 @@ fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) 
             if p.said != VERIFIED {
                 assert!(patch.is_empty(), "{at}: {patch}");
                 let expected = match (mode, p.said) {
-                    ("engine", _) => "rejected",
+                    // Every mover stays, and the unchanged program is verified.
+                    ("engine", _) => "base_verified",
                     // No finding decides, so the gate does not reject it.
                     (_, UNRESOLVED) => "reader_not_accepted",
                     // The gate rejects the image. The run then verifies the

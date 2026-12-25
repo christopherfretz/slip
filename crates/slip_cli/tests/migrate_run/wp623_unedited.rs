@@ -93,6 +93,10 @@ fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&st
     })
 }
 
+fn gcc_14() -> Vec<oracle::Subject> {
+    gcc("the images of WP-623").into_iter().collect()
+}
+
 fn main_name(reader: &Value) -> &str {
     get_str(reader, "main").unwrap().rsplit('/').next().unwrap()
 }
@@ -127,11 +131,43 @@ impl Judged<'_> {
         rows(unpublished, "readers").iter().map(main_name).collect()
     }
 
+    /// The first image is refused for `readers`, and after that `kept` stays and
+    /// nothing else (WP-636). The program returns `before` as it was and `after`
+    /// in that image, as in [`Self::values`].
+    fn refused_first(
+        &self,
+        readers: &[&str],
+        kept: &str,
+        values: (i32, i32),
+        gccs: &[oracle::Subject],
+    ) {
+        let all = rows(self.control(), "stays");
+        let units: Vec<_> = all.iter().flat_map(|stay| rows(stay, "units")).collect();
+        let names: Vec<_> = units.iter().map(|unit| get_str(unit, "name").unwrap()).collect();
+        assert_eq!(names, [kept], "{}", self.standard);
+        let first = &all[0];
+        let mut refused: Vec<_> =
+            rows(first.get("unpublished").unwrap(), "readers").iter().map(main_name).collect();
+        refused.sort_unstable();
+        assert_eq!(refused, readers, "{}: {first:?}", self.standard);
+        let round = |v| get_u64(v, "verify_round").unwrap();
+        let judged = rows(report(&self.summary), "blame").iter();
+        let image = judged.clone().find(|image| round(image) == round(first)).unwrap();
+        self.values_in(image, values, gccs);
+    }
+
     /// Writes out the sources in the image that the run judged last.
     fn post(&self) -> PathBuf {
-        let last = rows(report(&self.summary), "blame").last().unwrap();
-        let image = write_image(&self.root, get_str(last, "overlay").unwrap());
+        self.post_in(rows(report(&self.summary), "blame").last().unwrap())
+    }
+
+    /// Writes out the sources in a judged image, in place of another one.
+    fn post_in(&self, judged: &Value) -> PathBuf {
         let post = self.root.join("post");
+        if post.exists() {
+            fs::remove_dir_all(&post).unwrap();
+        }
+        let image = write_image(&self.root, get_str(judged, "overlay").unwrap());
         // A file outside the sources is not of the image.
         for (path, _) in self.program.files.iter().filter(|f| !f.0.starts_with("..")) {
             let to = post.join(path);
@@ -143,15 +179,20 @@ impl Judged<'_> {
         for (name, to) in self.program.links {
             std::os::unix::fs::symlink(to, post.join(name)).unwrap();
         }
+        fs::remove_dir_all(image).unwrap();
         post
     }
 
-    /// The program returns `before` as it was and `after` in that image, with
-    /// Clang and `with_gcc` also with GCC.
-    fn values(&self, (before, after): (i32, i32), with_gcc: bool) {
-        self.post();
-        let gcc = with_gcc.then(|| gcc("the images of WP-623")).flatten();
-        self.linked(&[], &gcc.into_iter().collect::<Vec<_>>(), |tree, code| {
+    /// The program returns `before` as it was and `after` in the image that the
+    /// run judged last, with Clang and `with_gcc` also with GCC.
+    fn values(&self, values: (i32, i32), with_gcc: bool) {
+        let gccs = if with_gcc { gcc_14() } else { Vec::new() };
+        self.values_in(rows(report(&self.summary), "blame").last().unwrap(), values, &gccs);
+    }
+
+    fn values_in(&self, judged: &Value, (before, after): (i32, i32), gccs: &[oracle::Subject]) {
+        self.post_in(judged);
+        self.linked(&[], gccs, |tree, code| {
             let value = if tree == "src" { before } else { after };
             assert_eq!(code, Ok(value), "{tree} at {}: {:?}", self.standard, self.summary);
         });
@@ -308,7 +349,8 @@ fn wp623_each_undecided_part_of_an_unedited_reader() {
 /// `b.cpp` is not edited itself, but a header is that it includes, by its
 /// name, through a link, by another path or by the option `-include`. A value depends on which namespace
 /// the header declares a type in. It is judged, and the undecided part
-/// rejects it. A hard link needs no program: a run refuses an image that would
+/// refuses the image, which is wrong. Then the type stays, no edit is left, and
+/// `b.cpp` is `unchanged`. A hard link needs no program: a run refuses an image that would
 /// edit one file under two names (`spec/edits.md` §7.1).
 #[test]
 fn wp623_a_reader_of_an_edited_header_is_judged() {
@@ -341,9 +383,9 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
         let program = Program { files: &files, links, flags: &flags, units: &[] };
         for standard in ALL {
             let run = judge_program(tag, standard, program, &[]);
-            assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
-            assert_eq!(run.unchanged(), (1, vec![]), "{tag} {standard}");
-            run.values((7, 50), true);
+            run.refused_first(&["b.cpp"], "legacy::E", (7, 50), &gcc_14());
+            assert_eq!(run.stop(), "base_verified", "{tag} {standard}");
+            assert_eq!(run.unchanged(), (2, vec!["b.cpp"]), "{tag} {standard}");
         }
     }
 }
@@ -435,7 +477,8 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 }
 
 /// One undecided header for an unedited and an edited reader: only the
-/// edited one keeps the image back.
+/// edited one keeps the image back. What moved in it stays then, so no edit
+/// reaches it any more, and the rest is published.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
     let uses = |name: &str| {
@@ -446,8 +489,11 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
     let files = [("m.cpp", MOVES), ("b.cpp", &b), ("c.cpp", &c), ("dep/dep.h", GONE)];
     for standard in ALL {
         let run = judge("both", standard, &files, &[]);
-        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
+        run.refused_first(&["b.cpp"], "legacy::also()", (7, 7), &gcc_14());
+        run.published();
+        let (count, mut listed) = run.unchanged();
+        listed.sort_unstable();
+        assert_eq!((count, &listed[..]), (2, &["b.cpp", "c.cpp"][..]), "{standard}");
         run.values((7, 7), true);
     }
 }
@@ -474,7 +520,8 @@ fn wp623_what_an_unedited_reader_calls_stays() {
 /// `b.cpp` is not edited and declares the name that the move gives, in a
 /// closure: a weak function that nothing defines before, and `m.cpp` after. A
 /// rule matches a key of `b.cpp`, so its comparison stands, although no edit
-/// reaches it. The image is wrong, and `m.cpp` is rejected too. GCC takes a
+/// reaches it. The image is wrong, and `m.cpp` is refused too. When `moved`
+/// stays, `m.cpp` is accepted, and `b.cpp` alone ends the run. GCC takes a
 /// weak function that a closure in a template declares for a defined one, so
 /// the values are Clang's.
 #[test]
@@ -497,11 +544,10 @@ fn wp623_a_reader_that_names_the_destination_is_judged() {
         let files = [("m.cpp", &main[..]), ("h.h", MOVED_H), ("b.cpp", &b)];
         for standard in standards {
             let run = judge(&format!("destination-{name}"), standard, &files, &[]);
-            let mut rejected = run.rejected();
-            rejected.sort_unstable();
-            assert_eq!(rejected, ["b.cpp", "m.cpp"], "{name} {standard}");
+            run.refused_first(&["b.cpp", "m.cpp"], "legacy::moved()", (0, 1), &[]);
+            assert_eq!(run.rejected(), ["b.cpp"], "{name} {standard}");
             assert_eq!(run.unchanged(), (0, vec![]), "{name} {standard}");
-            run.values((0, 1), false);
+            run.values((0, 0), false);
         }
     }
 }
@@ -915,9 +961,11 @@ fn known_wrong_wp623_one_linkage_name_for_two_kinds_is_not_seen() {
 }
 
 /// The twin of the last test with entities of one kind. No edit reaches
-/// `b.cpp`, which is `unchanged`, and the rows of `m.cpp` refuse the image.
+/// `b.cpp`, which is `unchanged`, and the rows of `m.cpp` refuse the image, in
+/// which the two are one. Then `one` stays, so they are apart as before, and the
+/// rest is published.
 #[test]
-fn wp623_one_linkage_name_for_two_entities_of_one_kind_is_refused() {
+fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
     let main = "#include \"h.h\"\nnamespace legacy { inline int one() { return 7; } }\n\
                 int other();\n\
                 int main() { return legacy::zero() + legacy::one() + other(); }\n";
@@ -928,9 +976,13 @@ fn wp623_one_linkage_name_for_two_entities_of_one_kind_is_refused() {
     for standard in ALL {
         let files = [("m.cpp", main), ("h.h", MOVED_H), ("b.cpp", &b)];
         let run = judge("one-kind", standard, &files, &[]);
-        assert_eq!(run.rejected(), ["m.cpp"], "{standard}");
+        let gccs: Vec<_> = gcc_14().into_iter().chain(oracle::find_subject(&["g++-13"])).collect();
+        run.refused_first(&["m.cpp"], "legacy::one()", (57, 77), &gccs);
+        run.published();
         assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
-        run.values((57, 77), true);
+        let published = rows(report(&run.summary), "blame").last().unwrap();
+        assert_eq!(get_str(published, "overlay"), get_str(&run.summary, "overlay"));
+        run.values_in(published, (57, 57), &gccs);
     }
 }
 
