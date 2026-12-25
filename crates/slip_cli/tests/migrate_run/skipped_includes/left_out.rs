@@ -71,7 +71,12 @@ fn stops_for(what: &str, did: &Did, files: &[(&str, &str)]) {
     assert!(did.text.contains(&head), "{what}: {}", did.text);
     for ((file, why, accepted), (name, reason)) in rows.iter().zip(files) {
         assert!(file.ends_with(name) && why.contains(reason) && !accepted, "{what}: {rows:?}");
-        assert!(did.text.contains(&format!("\n  {file} ({why})\n")), "{what}: {}", did.text);
+        // One line for the option, or one for the command.
+        let line = match why.strip_prefix("unsupported_flag: ") {
+            Some(option) => format!("\n  option {option}: "),
+            None => format!("\n  {file} ({why})\n"),
+        };
+        assert!(did.text.contains(&line), "{what}: {}", did.text);
     }
     assert!(did.text.contains(&format!("`{ACCEPT} <file or @list>`")), "{what}: {}", did.text);
     assert!(did.text.contains("\nmoved 0/"), "{what}: {}", did.text);
@@ -97,6 +102,53 @@ fn a_dependency_that_is_not_read_stops_the_run() {
     module(&[&dep_command(UNKNOWN)]).every("left-out-stop", &[], |what, did| {
         stops_for(what, did, &[(DEP, "unsupported_flag: -fno-lifetime-dse")]);
     });
+}
+
+/// The option lines: option, commands, file of the first.
+fn options(did: &Did) -> Vec<(&str, u64, &str)> {
+    let end = "; the front end cannot read the option: go on with `--accept-unread`, or use a \
+               front end that reads it";
+    let lines = did.text.lines().filter_map(|l| l.strip_prefix("  option ")?.strip_suffix(end));
+    lines
+        .map(|line| {
+            let (option, rest) = line.split_once(": ").unwrap();
+            let (count, first) = rest.split_once(" command(s), the first ").unwrap();
+            (option, count.parse().unwrap(), first)
+        })
+        .collect()
+}
+
+// One line for an option, however many commands have it. A command counts for
+// each of its options, though the front end names the first alone.
+#[test]
+fn each_option_that_nobody_reads_is_one_line() {
+    let command = |options: &str, file: &str| format!("g++-13 {options} -c @/other/{file}.cpp");
+    let (first, second) = (UNKNOWN, "-fno-such-thing=1");
+    let commands = [
+        command(first, "a"),
+        command(&format!("{first} {second}"), "b"),
+        command(&format!("{second} -w {first} {first}"), "c"),
+        command(second, "d"),
+        "nvcc -c @/other/e.cu".to_owned(),
+    ];
+    let mut program = module(&commands.each_ref().map(String::as_str));
+    for file in ["a.cpp", "b.cpp", "c.cpp", "d.cpp", "e.cu"] {
+        program.files.push((format!("other/{file}").leak(), String::new()));
+    }
+    for mode in MODES {
+        let what = format!("{mode:?}");
+        let did = program.migrate("left-out-options", "c++23", mode);
+        did.publishes_nothing(&what);
+        assert!(did.text.contains("left_out_commands: 5 C++ command(s)"), "{}", did.text);
+        let said = options(&did);
+        let counts: Vec<_> = said.iter().map(|row| (row.0, row.1)).collect();
+        assert_eq!(counts, [(first, 3), (second, 3)], "{what}: {}", did.text);
+        assert!(said[0].2.ends_with("/other/a.cpp") && said[1].2.ends_with("/other/b.cpp"));
+        // The other four are not named one by one; the summary has them all.
+        assert!(did.text.contains("/other/e.cu (unsupported_language: .cu)\n"), "{}", did.text);
+        assert!(!did.text.contains("c.cpp") && !did.text.contains("d.cpp"), "{}", did.text);
+        assert_eq!(left_out(&did).len(), 5, "{what}");
+    }
 }
 
 // The price of the user's word: nobody looks at that command, and the value
@@ -301,4 +353,83 @@ fn the_open_world_publishes_beside_a_command_that_is_not_read() {
         assert!(did.text.contains("\nworld: open\n"), "{what}: {}", did.text);
         says_what_no_run_checks(what, did);
     });
+}
+
+// The other two commands that answer do not stop: they name the command, end
+// with 0, and the program changes.
+#[test]
+fn known_limit_rename_and_verify_answer_without_a_command_that_is_not_read() {
+    let main = "\
+namespace ns { __attribute__((noinline)) inline int f() { return 5; } }
+int h();
+int main() { return ns::f() + h(); }
+";
+    let dep = "\
+namespace ns { __attribute__((noinline)) inline int g() { return 7; } }
+int h() { return ns::g(); }
+";
+    let root = test_root("left-out-rename");
+    let [src, post] = ["src", "post"].map(|dir| root.join(dir));
+    let after = main.replace("f()", "g()");
+    for (tree, main) in [(&src, main), (&post, &*after)] {
+        fs::create_dir_all(tree.join("dep")).unwrap();
+        fs::write(tree.join("m.cpp"), main).unwrap();
+        fs::write(tree.join(DEP), dep).unwrap();
+    }
+    let at = src.display();
+    let entry = |file: &str, flag: &str| {
+        format!(
+            "{{\"directory\": \"{at}\", \"file\": \"{at}/{file}\", \"arguments\": \
+             [\"g++-13\", \"-std=c++23\"{flag}, \"-c\", \"{at}/{file}\"]}}"
+        )
+    };
+    let unknown = format!(", \"{UNKNOWN}\"");
+    let db = root.join("compile_commands.json");
+    fs::write(&db, format!("[{}, {}]", entry("m.cpp", ""), entry(DEP, &unknown))).unwrap();
+    let units: [(&str, &[&str]); 2] = [("m.cpp", &[]), (DEP, &[])];
+    let taken =
+        |tree: &Path| values(&root, tree, &units, "c++23", &[&["g++-14", "g++"], &["g++-13"]]);
+    let store = root.join("store");
+    let run = |words: &[&str], paths: &[(&str, &Path)]| {
+        let mut args = os(words);
+        for (flag, path) in paths {
+            args.extend([(*flag).into(), path.into()]);
+        }
+        run_slip_env(&args, None)
+    };
+    let word = |text: &str, key: &str| {
+        let line = text.lines().find_map(|l| l.strip_prefix(key)).unwrap();
+        line.split([' ', ':']).next().unwrap().to_owned()
+    };
+    let says =
+        format!("world: open; the command of {at}/{DEP} left out (unsupported_flag: {UNKNOWN})");
+    let patch = root.join("patch");
+    let (code, out, err) = run(
+        &["rename", "--from", "ns::f", "--to", "g", "-j", "1"],
+        &[
+            ("--db", &db),
+            ("--owned", &src.join("m.cpp")),
+            ("--readonly", &src.join("dep")),
+            ("--store", &store),
+            ("--patch", &patch),
+        ],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.lines().any(|l| l == says), "{out}");
+    assert!(
+        fs::read_to_string(&patch)
+            .unwrap()
+            .contains("+namespace ns { __attribute__((noinline)) inline int g()")
+    );
+    let (plan, declared) = (word(&out, "plan "), word(&out, "declared "));
+    let (code, _, err) = run(&["parse", "--plan", &plan], &[("--store", &store)]);
+    assert_eq!(code, 0, "{err}");
+    let declared = store.join("declared").join(format!("{declared}.decl"));
+    let (code, out, err) = run(
+        &["verify", "--plan", &plan],
+        &[("--store", &store), ("--declared", &declared), ("--root", &src), ("--post", &post)],
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.lines().any(|l| l == says) && out.contains("\nverdict verified\n"), "{out}");
+    assert!(taken(&src).iter().all(|v| *v == 12) && taken(&post).iter().all(|v| *v == 10));
 }

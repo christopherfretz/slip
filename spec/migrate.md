@@ -86,9 +86,11 @@ namespace acme { struct Module { int k = 1; int v() const { return k * 7; } }; }
 ```
 
 The run stops after the round-0 survey with the stop reason
-`left_out_commands`, names each command with its reason (the first 50 in the
-text, all in `world_left_out`), writes the summary with `closed_world: false`
-and exits 1. Every kind of refusal counts: an option or a language that Slip
+`left_out_commands`, says why, writes the summary with `closed_world: false`
+and exits 1. The text has one line for each option that the front end refuses,
+with the number of commands that have it and the first of them (a command
+counts for each of its options), and one for each command that is left out for
+another reason, the first 50. `world_left_out` has them all. Every kind of refusal counts: an option or a language that Slip
 does not know, a response file that cannot be read, several sources in one
 command, a source that does not exist (it may be one that the build makes), a
 precompiled header the front end cannot read. It counts by command, not by

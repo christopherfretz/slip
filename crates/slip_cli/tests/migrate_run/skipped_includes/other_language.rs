@@ -218,6 +218,8 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
         let did = skips(&[command]).migrate(&format!("other-kind-{i}"), "c++20", &ENGINE);
         assert!(did.after.is_none(), "{command}: {}", did.patch);
         assert_eq!(get_str(&did.summary, "world"), Some("open"), "{command}: {}", did.text);
+        assert_eq!(did.code, 1, "{command}: {}", did.text);
+        assert_eq!(get_str(&did.summary, "stop_reason"), Some("left_out_commands"), "{command}");
         let left_out = first_left_out(&did);
         let file = get_str(left_out, "file").unwrap();
         let (root, name) = file.rsplit_once("/other/").unwrap();
@@ -227,6 +229,27 @@ fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
         let line = format!("world: open; the command of {file} left out ({why})");
         assert!(did.text.lines().any(|l| l == line), "{command}: {}", did.text);
         did.rests_on_the_declaration(command, 0, 0);
+    }
+}
+
+// Assembler that the front end refuses holds no C++ name.
+#[test]
+fn assembly_does_not_open_the_world() {
+    for (i, command) in [
+        "clang++ -c @/other/x.sx",
+        "clang++ -x assembler-with-cpp -c @/other/x.cpp",
+        "nasm -f elf64 @/other/x.asm",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        skips(&[command]).every(&format!("other-assembly-{i}"), &[], |what, did| {
+            closed(what, did, 9);
+            assert_eq!(did.code, 0, "{what}: {}", did.text);
+            let file = command.rsplit("@/").next().unwrap();
+            let line = did.text.lines().find(|l| l.starts_with("1 assembler command(s) not read"));
+            assert!(line.is_some_and(|l| l.ends_with(file)), "{what}: {}", did.text);
+        });
     }
 }
 

@@ -504,10 +504,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    // The answer of the closed world needs every C++ command of the database.
+    let unanswered = left_out::report(&world, &plan, err);
     // Only a placement assumption asks what a Fortran command reads; without
     // one it is counted in the report and not preprocessed.
     let mut evidence = Cow::Borrowed(&plan);
-    if !a.placement_assumptions && plan.beside().next().is_some() {
+    if !a.placement_assumptions && unanswered {
+        // Nothing is published, whatever such a command reads.
+        evidence.to_mut().excluded.clear();
+    } else if !a.placement_assumptions && plan.beside().next().is_some() {
         let fortran = |x: &Excluded| x.detail.starts_with(slip_model::FORTRAN);
         evidence.to_mut().excluded.retain(|x| !(plan.is_beside(x) && fortran(x)));
     }
@@ -620,8 +625,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-264: the bringer holders (basis root extension 34). They only grow.
     let mut bringer_holders: BTreeSet<Digest> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
-    // The answer of the closed world needs every C++ command of the database.
-    let unanswered = left_out::report(&world, err);
     let mut final_stop_reason =
         if unanswered { left_out::STOP_REASON } else { "no_rounds" }.to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
