@@ -2848,3 +2848,63 @@ fn wp468_token_outside_replacement_list_is_malformed() {
         assert_eq!(err.what, "token outside replacement list");
     }
 }
+
+/// Fact kind 39 (`spec/migrate.md` §2.2, WP-702).
+#[test]
+fn wp702_unresolved_lookups_roundtrip_and_reject_malformed_rows() {
+    use slip_model::migrate::unresolved::{FACT_KIND_UNRESOLVED_ADL, UnresolvedAdl};
+    use std::collections::BTreeSet;
+    type Raw<'a> = (u64, u64, &'a [u64]);
+
+    let row = |site, found, bringers: &[UnitRef]| UnresolvedAdl {
+        site,
+        found,
+        bringers: bringers.iter().copied().collect(),
+    };
+    let (a, b) = (UnitRef::Keyed(d(1)), UnitRef::Keyed(d(2)));
+    // One function with two declarations, and with two sets of bringers.
+    let rows = BTreeSet::from([
+        row(7, a, &[b]),
+        row(7, a, &[b, UnitRef::Pinned]),
+        row(7, UnitRef::Fixed, &[b]),
+        row(90, a, &[b]),
+    ]);
+    let fact = UnresolvedAdl::row(&rows);
+    assert_eq!(fact.kind, FACT_KIND_UNRESOLVED_ADL);
+    assert_eq!(UnresolvedAdl::read(&fact.payload).unwrap(), Vec::from_iter(rows));
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![fact]);
+    assert_eq!(FactBlob::from_bytes(&blob.to_bytes()).unwrap(), blob);
+
+    // `UnitRef` tags 2 and 3 are the units that always stay.
+    let encode = |rows: &[Raw<'_>], tail: &[u8]| {
+        let mut e = Encoder::new();
+        e.count(rows.len());
+        for (site, found, bringers) in rows {
+            e.uv(*site).uv(*found).count(bringers.len());
+            for bringer in *bringers {
+                e.uv(*bringer);
+            }
+        }
+        [e.as_bytes(), tail].concat()
+    };
+    assert!(UnresolvedAdl::read(&encode(&[(7, 2, &[2, 3]), (8, 2, &[3])], &[])).is_ok());
+    let cases: [(&str, &[Raw<'_>], &[u8]); 8] = [
+        ("no row", &[], &[]),
+        ("no bringer", &[(7, 2, &[])], &[]),
+        ("bringers out of order", &[(7, 2, &[3, 2])], &[]),
+        ("a bringer twice", &[(7, 2, &[3, 3])], &[]),
+        ("rows out of order", &[(8, 2, &[3]), (7, 2, &[3])], &[]),
+        ("a row twice", &[(7, 2, &[3]), (7, 2, &[3])], &[]),
+        ("an unlisted tag", &[(7, 9, &[3])], &[]),
+        ("trailing bytes", &[(7, 2, &[3])], &[0]),
+    ];
+    for (name, rows, tail) in cases {
+        let payload = encode(rows, tail);
+        assert_eq!(UnresolvedAdl::read(&payload).unwrap_err().kind, ErrorKind::Malformed, "{name}");
+        // A built-in kind, so the blob is malformed too.
+        let mut e = Encoder::new();
+        e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_UNRESOLVED_ADL).bytes(&payload);
+        let error = FactBlob::from_bytes(e.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{name}");
+    }
+}

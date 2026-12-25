@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, EditSet, Measured, Physical, Projection, Value, compare, json_obj,
-    json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, EditSet, Measured, Physical, Projection, Value, apart, compare,
+    json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -69,12 +69,28 @@ impl Projection {
         );
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
-        // The last stay takes all that the rejected readers read. Otherwise a
-        // type that a function which stays is found through comes first, then
-        // the units that are named, those around the names, whole files.
+        let refold = basis.refold?;
+        let pins = self.pins.clone();
+        let with = |units: &Units| pins.iter().chain(units.keys()).copied().collect();
+        // First comes less than a unit that is named: the lookups that the plan
+        // itself breaks. If the fold refuses that, the wider stays follow, and
+        // the last stay of the budget has no room for a smaller one.
+        let mut apart = BTreeMap::new();
+        if !last {
+            apart = apart::broken(&m.places, rejected, &self.survey, movers, table);
+        }
+        let less: Units = apart.iter().map(|(&key, unit)| (key, unit.why)).collect();
+        if !less.is_empty() && refold(&with(&less), driver).is_err() {
+            apart.clear();
+        }
+        // Then a type that a function which stays is found through, the units
+        // that are named, those around the names, and whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+        }
+        if !apart.is_empty() {
+            units = less;
         }
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
         if units.is_empty() {
@@ -113,11 +129,13 @@ impl Projection {
                 .map(|file| (file.reader, false, std::mem::take(&mut file.units))),
         );
         let rows = units.iter().map(|(key, why)| {
-            json_obj(vec![
+            let mut row = vec![
                 ("key", Value::Str(key.to_string())),
                 ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
                 ("reason", Value::Str((*why).into())),
-            ])
+            ];
+            row.extend(apart.get(key).map(|a| ("lookups", a.report(basis.tracks))));
+            json_obj(row)
         });
         let rows = Value::Array(rows.collect());
         let files = files.into_iter().map(|file| {
@@ -130,8 +148,9 @@ impl Projection {
         });
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
-        let pins = self.pins.iter().chain(units.keys()).copied().collect();
-        if let Err(why) = basis.refold?(&pins, driver) {
+        if apart.is_empty()
+            && let Err(why) = refold(&with(&units), driver)
+        {
             let why = Value::Str(why);
             let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
             self.trace.refused_stay = Some(refused);

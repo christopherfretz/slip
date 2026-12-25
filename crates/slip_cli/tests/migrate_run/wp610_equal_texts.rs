@@ -3,7 +3,7 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -128,8 +128,10 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
 }
 
 /// The new text gives one reader another overload, or none. The ladder loop
-/// keeps the overloads that the macro names, the judged control publishes
-/// nothing.
+/// keeps the overloads that the macro names. The judged control rejects each
+/// first image. In `stays` the other overload is of the source namespace, so
+/// `Take(int)` stays after that (WP-702), and two others move. In the others
+/// all that the reader reads stays, and nothing is published.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
@@ -153,8 +155,17 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
         ),
     ] {
         for standard in STANDARDS {
-            let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
-            rejected(reader, BOX_AND_TAKE, &run(name, standard, &header, units, true));
+            let engine = run(name, standard, &header, units, true);
+            if name == "stays" {
+                let first = ["b.cpp: finding: Changed"];
+                let stay = "found_after_the_move: legacy::detail::Take(int)";
+                answered(&engine.root, &engine.summary, &first, "refusal_free", &[stay]);
+                assert_eq!(engine.side("movers").len(), 2, "{standard}: {:?}", engine.summary);
+                same_value(standard, &engine.root, &engine.summary, 0);
+            } else {
+                let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
+                rejected(reader, BOX_AND_TAKE, &engine);
+            }
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
             assert!(!run.patch.contains("+#define"), "{name} {standard}: {}", run.patch);

@@ -1,24 +1,21 @@
-//! WP-636. A function that argument-dependent lookup found and the class it was
-//! found through do not stay on one side of the move. Only a template of
-//! another library calls the function, so no unit is named, and the judged
-//! control keeps everything of the file, or all that the file reads. Only if the
-//! function stays and the class would move, the class alone stays (WP-726).
-//!
-//! KNOWN LOSS, WP-702: if the file declares both and the function would move
-//! without its class, more is published with one of them kept. The first test
-//! has that policy line.
+//! WP-702 (`spec/landed/migrate/WP-702.md`). A function that argument-dependent
+//! lookup finds and the class it is found through do not stay on one side of
+//! the move. Only a template of another library calls the function, so the
+//! rejection names no unit. One of the two stays, and the rest is published.
+//! With WP-636 alone the whole file was held back, or nothing was proposed.
 //!
 //! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
 //! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
 //! `derived_rows/lookup_records.txt` (WP-609), which says what each mode
-//! publishes. Here is what stays, and what a policy publishes.
+//! publishes. Here is what stays.
 use super::wp438_judge::run_with_standard;
 use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
-/// The program, its policy, how many movers its file holds, and what a policy
-/// has to keep for the others to move.
-const PROGRAMS: [(&str, &str, u64, &str, &str); 4] = [
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+
+/// The program, its policy, how many movers its file holds, and what stays.
+const PROGRAMS: [(&str, &str, u64, &str, &str); 5] = [
     (
         "hash_template",
         "",
@@ -113,8 +110,9 @@ fn run(
     main: &str,
     files: &[(&str, &str)],
 ) -> (case_scratch::Scratch, Value) {
-    let root = test_root(&format!("wp636-apart-{tag}-{standard}"));
-    let options = ["--judged-control", "--from", "llvm::sys", "--to", "llvm::msys"];
+    let root = test_root(&format!("wp702-library-{tag}-{standard}"));
+    let options =
+        ["--judged-control", "--closed-world", "--from", "llvm::sys", "--to", "llvm::msys"];
     let summary = run_with_standard(&root, "", main, policy, files, &options, standard);
     (root, summary)
 }
@@ -123,56 +121,39 @@ fn movers(summary: &Value) -> Option<u64> {
     get_u64(get_field(summary, "stayer_census").unwrap(), "movers")
 }
 
-/// The whole file is held back. The difference is named, not the deduction in
-/// the library that has no digest in either image.
+/// The rejection has a difference in the library alone. The survey has the
+/// lookup at its place, and the function stays, or the class if the function
+/// stays already.
 #[test]
-fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
+fn wp702_a_function_that_a_library_finds_stays_with_its_class() {
     for (name, policy, held, kept, main) in PROGRAMS {
-        for standard in ["c++20", "c++23"] {
-            let policy = &format!("{policy}\n");
-            let (root, summary) = run(name, standard, policy, main, &[]);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{name}");
-            let [all] = &causes(&root, &summary)[..] else { panic!("{name}: {summary:?}") };
-            let names = all.strip_prefix("finding: DerivedChanged: all of m.cpp: ").unwrap();
-            assert_eq!(names.split("; ").count() as u64, held, "{name}: {all}");
-            same_value(standard, &root, &summary, 7);
-
-            let policy = &format!("{policy}stay llvm::sys::{name}::{kept}\n");
-            let (root, summary) = run(&format!("{name}-cured"), standard, policy, main, &[]);
+        for standard in STANDARDS {
+            let (root, summary) = run(name, standard, &format!("{policy}\n"), main, &[]);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name}");
+            let [stay] = &causes(&root, &summary)[..] else { panic!("{name}: {summary:?}") };
+            let unit = stay.strip_prefix("lookup_apart: llvm::sys::").unwrap();
+            let unit = unit.strip_prefix(name).unwrap().strip_prefix("::").unwrap();
+            assert!(!unit.contains("; "), "{name}: {stay}");
+            assert_eq!(unit.split_once('(').map_or(unit, |(name, _)| name), kept, "{name}");
             assert_eq!(movers(&summary), Some(held - 1), "{name}");
             same_value(standard, &root, &summary, 7);
         }
     }
 }
 
-/// The operator stays, and the class that it is found through could move. The
-/// class stays too, for that reason, and the caller moves.
+/// The function gets into the lookup only by the move: its class is in the
+/// destination already. So the survey has no broken lookup. The difference
+/// names the function, which is in a header. The rejected file has no mover of
+/// its own, and the independent file is published.
 #[test]
-fn wp636_a_class_stays_with_the_operator_that_is_found_through_it() {
-    let policy = "stay llvm::sys::class_moves::operator==\n";
-    for standard in ["c++20", "c++23"] {
-        let (root, summary) = run("class_moves", standard, policy, CLASS_MOVES, &[]);
-        let stays = ["adl_reach_lost: llvm::sys::class_moves::Arg"];
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-        assert_eq!(causes(&root, &summary), stays);
-        assert_eq!(movers(&summary), Some(1));
-        same_value(standard, &root, &summary, 7);
-    }
-}
-
-/// The function that is found is in a header, and the rejected file has no
-/// mover of its own. All that it reads stays, which is that function, and the
-/// independent file moves.
-#[test]
-fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
+fn wp702_a_function_that_only_the_move_brings_into_a_lookup_stays() {
     let files = [("a.h", W_HEADER), ("a.cpp", W_OTHER)];
-    for standard in ["c++20", "c++23"] {
+    for standard in STANDARDS {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);
         let first = ["m.cpp: finding: DerivedChanged"];
-        let stays = "finding: DerivedChanged: all that m.cpp reads: \
-                     llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
-        answered(&root, &summary, &first, "refusal_free", &[stays]);
+        let stay = "found_after_the_move: \
+                    llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
+        answered(&root, &summary, &first, "refusal_free", &[stay]);
         assert_eq!(movers(&summary), Some(1));
         same_value(standard, &root, &summary, 7);
     }

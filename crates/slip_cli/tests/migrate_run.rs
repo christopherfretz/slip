@@ -3485,6 +3485,12 @@ mod wp636_rejected_readers;
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 
+#[path = "migrate_run/wp702_apart.rs"]
+mod wp702_apart;
+
+#[path = "migrate_run/wp702_ordinary.rs"]
+mod wp702_ordinary;
+
 #[path = "migrate_run/derived_rows.rs"]
 mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]

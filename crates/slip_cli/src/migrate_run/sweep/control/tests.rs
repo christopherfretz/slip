@@ -477,6 +477,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        places: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),

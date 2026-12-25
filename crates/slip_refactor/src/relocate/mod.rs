@@ -329,6 +329,12 @@ pub fn extract_with_declarations(
         by_file.entry(file).or_default().push(row);
     }
 
+    for (file, rows) in holds::unresolved::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)
+    {
+        let row = slip_model::migrate::unresolved::UnresolvedAdl::row(&rows);
+        by_file.entry(file).or_default().push(row);
+    }
+
     let (survey_fact_bytes, directive_table_passes, directive_witnesses) = collect_survey_rows(
         unit,
         rule,

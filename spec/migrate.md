@@ -81,8 +81,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=36`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `30..=31` and `>= 37`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=39`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `30..=31` and `>= 40`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -97,7 +97,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=36`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=39`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1303,6 +1303,32 @@ invocation, 6 directive use, 7 unrecorded, 8 unused, 9 read-only definition,
 and 10 macro braces. Rows are strictly ascending by `(lo, hi, fate)` in
 this tag order, with root deliveries ordered by `(file, offset)` within
 tag 0. Unknown tags and trailing bytes are malformed.
+
+#### Kind 39 — `unresolved_adl` (`FACT_KIND_UNRESOLVED_ADL`, WP-702)
+
+What argument-dependent lookup finds where no function is chosen: an operator
+that is not viable, or an unresolved call. Kind 7 has no row for these. The
+blob is that of the file which declares the function.
+
+```
+UnresolvedAdlFact := rows: list<UnresolvedAdl>
+UnresolvedAdl     := site:     uv
+                     found:    UnitRef
+                     bringers: list<UnitRef>
+```
+
+`site` is the offset of the declaration that lookup found, `found` its unit,
+and `bringers` the units that bring the namespace of the function into the
+lookup, both as in kind 7. The rows are not empty and strictly ascending, and
+so are the bringers of each. Each route of Kiln's written-reference rows with
+an associated namespace gives a row, except a hidden friend, which goes with
+its class. A route has no row if its function is one of its bringers, if both
+sides always stay, or if a unit of it cannot be named.
+
+Only the stays of a judged control read this kind, after a rejection
+(`spec/landed/migrate/WP-702.md`). It takes no part in the stay set. A blob of
+an older survey has no such row, and that means "not known", not "no such
+lookup": the run proposes nothing from it and goes on with the stays of WP-636.
 
 ### 2.3 Survey raw fact kinds (`16..=29`)
 

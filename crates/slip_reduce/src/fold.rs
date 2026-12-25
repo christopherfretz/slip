@@ -14,6 +14,7 @@ use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
+use slip_model::migrate::unresolved::{FACT_KIND_UNRESOLVED_ADL, UnresolvedAdl};
 use slip_model::migrate::{
     BASIS_EXT_BRINGER_HOLDERS, BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK,
     BASIS_FILE_EXT_MACRO_ROOT_CUTS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
@@ -1276,6 +1277,7 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
+    let mut unresolved = BTreeSet::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1714,6 +1716,11 @@ fn fold_from_summary(
                     let uses = slip_model::migrate::body::BodyUse::read(&row.payload)
                         .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
                     bodies.read(&blob.file, blob_idx, uses);
+                }
+                FACT_KIND_UNRESOLVED_ADL if options.physical_only => {
+                    let rows = UnresolvedAdl::read(&row.payload)
+                        .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+                    unresolved.extend(rows.into_iter().map(|row| (blob.file.clone(), row)));
                 }
                 FACT_KIND_MACRO_OPENINGS => {
                     let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
@@ -2235,6 +2242,7 @@ fn fold_from_summary(
     if let Some(table) = &mut physical {
         table.bodies = bodies;
         table.outside = outside;
+        table.record_unresolved(unresolved);
         // A macro opening with a WP-426 file cut is writable. Check
         // only the availability of this edit kind here. The actual
         // first mover and cut follow the completed physical closure.
