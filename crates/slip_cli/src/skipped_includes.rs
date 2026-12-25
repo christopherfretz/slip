@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use slip_digest::{BeforeImage, SkippedIncludePolicy};
+use slip_digest::SkippedIncludePolicy;
 use slip_model::transform::{FileClass, Ownership, covers};
 
 use crate::image::Image;
@@ -44,14 +44,12 @@ impl SkippedIncludes {
         }
     }
 
-    /// The policy with `owned_named` ([`Self::owned_named`]) and the reader's
-    /// before image, if it has one.
+    /// The policy with `owned_named` ([`Self::owned_named`]).
     pub(crate) fn policy<'a>(
         &self,
         owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
-        before: Option<&'a dyn BeforeImage>,
     ) -> SkippedIncludePolicy<'a> {
-        SkippedIncludePolicy { closed_world: self.closed_world, before, owned_named }
+        SkippedIncludePolicy { closed_world: self.closed_world, owned_named }
     }
 }
 

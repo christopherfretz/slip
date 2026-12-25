@@ -690,7 +690,7 @@ the same bytes.
 | 41 | consulted | no | `Consulted` (`migrate.md` §6.2): basis root digest and consulted entry digests (WP-175); phase `map`, status `ok` |
 | 42 | — | — | retired (WP-189 FR2): `relaxed` before `ChangedSite::flags`; no writer writes it |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
-| 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4), or applied there for a turned directive alone where the verdict is `unverifiable`; phase `verify`, status `ok` |
+| 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 46 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
 | 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
@@ -859,7 +859,7 @@ After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
 tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
-`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 6 (WP-609;
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 15 (WP-783;
 `digest.md` §11).
 A unit's key is `digest.md` §3's, with the kinds and name forms of
 `digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
@@ -875,7 +875,7 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (6) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (15) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |

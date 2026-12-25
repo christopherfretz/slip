@@ -14,7 +14,7 @@ use std::io::{self, Write};
 
 use slip_model::Digest;
 use slip_model::hash::content_digest;
-use slip_model::overlay::{Content, Overlay, OverlaySpan};
+use slip_model::overlay::{Content, Overlay};
 use slip_model::transform::is_canonical;
 
 use crate::{ApplyError, Files};
@@ -242,66 +242,6 @@ fn line(out: &mut dyn Write, mark: u8, l: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The changed lines between `a` and `b`.
-fn changed(a: &[&[u8]], b: &[&[u8]]) -> Vec<Change> {
-    let mut ids: HashMap<&[u8], u32> = HashMap::new();
-    let mut ai = Vec::with_capacity(a.len());
-    let mut bi = Vec::with_capacity(b.len());
-    for (from, to) in [(a, &mut ai), (b, &mut bi)] {
-        for &l in from {
-            let next = ids.len() as u32;
-            to.push(*ids.entry(l).or_insert(next));
-        }
-    }
-    changes(a.len(), b.len(), &common(&ai, &bi))
-}
-
-/// The lines that differ between two texts of one file, without what the old
-/// and the new ones begin and end with alike, as the spans an overlay would
-/// give for them.
-pub fn line_spans(pre: &[u8], post: &[u8]) -> Vec<OverlaySpan> {
-    let (a, b) = (lines(pre), lines(post));
-    let starts = |lines: &[&[u8]]| -> Vec<u64> {
-        let mut at = 0;
-        let ends = lines.iter().map(|l| {
-            at += l.len() as u64;
-            at
-        });
-        std::iter::once(0).chain(ends).collect()
-    };
-    let (sa, sb) = (starts(&a), starts(&b));
-    let span = |c: Change| {
-        let (pre_lo, pre_hi) = (sa[c.alo], sa[c.ahi]);
-        let (post_lo, post_hi) = (sb[c.blo], sb[c.bhi]);
-        let old = &pre[pre_lo as usize..pre_hi as usize];
-        let new = &post[post_lo as usize..post_hi as usize];
-        let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        let (old, new) = (&old[head..], &new[head..]);
-        let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
-        let (head, tail) = (head as u64, tail as u64);
-        OverlaySpan {
-            pre_lo: pre_lo + head,
-            pre_hi: pre_hi - tail,
-            post_lo: post_lo + head,
-            post_hi: post_hi - tail,
-        }
-    };
-    let mut out = Vec::new();
-    for c in changed(&a, &b) {
-        if c.ahi - c.alo != c.bhi - c.blo {
-            out.push(span(c));
-            continue;
-        }
-        // As many lines as before: each stands for its own.
-        for (alo, blo) in (c.alo..c.ahi).zip(c.blo..c.bhi) {
-            if a[alo] != b[blo] {
-                out.push(span(Change { alo, ahi: alo + 1, blo, bhi: blo + 1 }));
-            }
-        }
-    }
-    out
-}
-
 /// The file section of one file: its two header lines and its hunks.
 pub(crate) fn file_diff(
     name: &[u8],
@@ -310,7 +250,16 @@ pub(crate) fn file_diff(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (a, b) = (lines(pre), lines(post));
-    let all = changed(&a, &b);
+    let mut ids: HashMap<&[u8], u32> = HashMap::new();
+    let mut ai = Vec::with_capacity(a.len());
+    let mut bi = Vec::with_capacity(b.len());
+    for (from, to) in [(&a, &mut ai), (&b, &mut bi)] {
+        for &l in from {
+            let next = ids.len() as u32;
+            to.push(*ids.entry(l).or_insert(next));
+        }
+    }
+    let all = changes(a.len(), b.len(), &common(&ai, &bi));
     if all.is_empty() {
         return Ok(());
     }
@@ -443,22 +392,7 @@ pub fn patch(
 
 #[cfg(test)]
 mod tests {
-    use super::{MYERS_CELLS, line_spans, myers_counted};
-
-    #[test]
-    fn line_spans_are_the_lines_that_differ() {
-        let spans = |pre: &str, post: &str| -> Vec<[u64; 4]> {
-            let spans = line_spans(pre.as_bytes(), post.as_bytes()).into_iter();
-            spans.map(|s| [s.pre_lo, s.pre_hi, s.post_lo, s.post_hi]).collect()
-        };
-        assert_eq!(spans("a\nb\n", "a\nb\n"), [[0; 4]; 0]);
-        assert_eq!(spans("a\nb\nc\n", "a\nxyz\nc\n"), [[2, 3, 2, 5]]);
-        assert_eq!(spans("#if a::b\n", "#if a::c::b\n"), [[7, 7, 7, 10]]);
-        assert_eq!(spans("ab\ncd\n", "ax\ncy\n"), [[1, 2, 1, 2], [4, 5, 4, 5]]);
-        assert_eq!(spans("a\nb\nc\nd", "a\nc\nd\ne"), [[2, 4, 2, 2], [7, 7, 5, 7]]);
-        assert_eq!(spans("", "a\n"), [[0, 0, 0, 2]]);
-        assert_eq!(spans("a", ""), [[0, 1, 0, 0]]);
-    }
+    use super::{MYERS_CELLS, myers_counted};
 
     // spec/landed/edits/WP-063.md §3: the cells Myers holds are bounded by
     // MYERS_CELLS, the case of the review (4096 lines against 4096 other

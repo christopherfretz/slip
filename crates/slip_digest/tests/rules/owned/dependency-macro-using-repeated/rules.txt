@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. The same with the same using-declaration already in the dependency's acme.
+relocate legacy => :: acme

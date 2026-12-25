@@ -8,7 +8,7 @@ use super::{
 };
 use crate::commands::{Failure, Result};
 use slip_model::overlay::Overlay;
-use slip_model::ownership::{SkippedGroup, SkippedInclude, SkippedIncludes};
+use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 use slip_model::wire::{Decoder, Encoder, Error};
 use slip_verify::run::Report;
 use slip_verify::run::migration::{JudgeInput, MigrationReport};
@@ -90,10 +90,6 @@ fn encode(groups: &[Group], skipped: &SkippedIncludes) -> Vec<u8> {
     for path in &skipped.unread {
         e.bytes(path);
     }
-    e.count(skipped.groups.len());
-    for g in &skipped.groups {
-        e.bytes(&g.file).uv(g.line).uv(g.column);
-    }
     e.into_bytes()
 }
 
@@ -140,10 +136,6 @@ fn decode(bytes: &[u8]) -> std::result::Result<(Vec<Group>, SkippedIncludes), Er
     }
     for _ in 0..d.count()? {
         skipped.unread.push(d.bytes()?.to_vec());
-    }
-    for _ in 0..d.count()? {
-        let (file, line, column) = (d.bytes()?.to_vec(), d.uv()?, d.uv()?);
-        skipped.groups.push(SkippedGroup { file, line, column });
     }
     d.finish()?;
     Ok((groups, skipped))
@@ -342,22 +334,6 @@ impl Comparison {
     }
 }
 
-/// Takes the cause that a closed world lets through out of the groups of a
-/// survey, and with it the groups that had no other. A survey's walk knows no
-/// world and still applies it; the walk of the post-image does not say it.
-/// Returns how many of the `applied` causes' groups are left: all of them iff
-/// the survey applied every group.
-fn in_closed_world(pre: &mut Vec<Group>, applied: u64) -> u64 {
-    let released = slip_digest::SKIPPED_GROUP_READS_OWNED_MACRO.to_string();
-    let all = pre.len();
-    pre.retain_mut(|group| {
-        let had = group.causes.len();
-        group.causes.retain(|cause| *cause != released);
-        group.causes.len() == had || !group.causes.is_empty()
-    });
-    applied.saturating_sub((all - pre.len()) as u64)
-}
-
 fn classify(
     store: &Store,
     lookup: impl Fn(Digest) -> Option<Survey>,
@@ -380,12 +356,15 @@ fn classify(
                 return Ok(None);
             }
         }
-        let mut pre = read(store, survey.map(|s| s.sites))?;
-        let mut applied = survey.map_or(0, |s| s.applied);
-        if report.world().holds() {
-            applied = in_closed_world(&mut pre, applied);
-        }
-        comparison.observe(observer, image, &pre, applied, &post, finding.is_some());
+        let pre = read(store, survey.map(|s| s.sites))?;
+        comparison.observe(
+            observer,
+            image,
+            &pre,
+            survey.map_or(0, |s| s.applied),
+            &post,
+            finding.is_some(),
+        );
     }
     // An older post shard with 44 alone cannot certify a complete set.
     Ok(findings.is_empty().then_some(comparison))
@@ -534,12 +513,7 @@ mod tests {
         assert!(!before.matches(&row(&after), &overlay));
         assert!(!row(&before).matches(&after, &overlay));
         after = row(&after);
-        let opener = SkippedGroup { file: b"/dep.h".to_vec(), line: 3, column: 1 };
-        let said = SkippedIncludes {
-            named: vec![include],
-            unread: vec![b"/dep2.h".to_vec()],
-            groups: vec![opener],
-        };
+        let said = SkippedIncludes { named: vec![include], unread: vec![b"/dep2.h".to_vec()] };
         let encoded = encode(&[before.clone(), after.clone()], &said);
         assert_eq!(decode(&encoded).unwrap(), (vec![before, after], said));
         for end in 0..encoded.len() {
@@ -900,27 +874,6 @@ mod tests {
         assert_eq!(changed.carried.len(), 1);
         assert_eq!(changed.issues.len(), 1);
         assert!(changed.restored.is_empty());
-    }
-
-    #[test]
-    fn a_closed_world_takes_one_cause_out_of_the_survey() {
-        let released = slip_digest::SKIPPED_GROUP_READS_OWNED_MACRO.to_string();
-        let mut alone = group();
-        alone.causes = vec![released.clone()];
-        let mut both = group();
-        both.causes = vec!["another".into(), released];
-        let other = group();
-        for applied in [0, 2, 3, 4] {
-            let mut pre = vec![alone.clone(), both.clone(), other.clone()];
-            let left = in_closed_world(&mut pre, applied);
-            let causes: Vec<_> = pre.iter().map(|g| g.causes.clone()).collect();
-            assert_eq!(causes, [["another"], ["skipped"]]);
-            // Complete before and after, or neither.
-            assert_eq!(left == pre.len() as u64, applied == 3);
-        }
-        let mut pre = vec![alone];
-        assert_eq!(in_closed_world(&mut pre, 1), 0);
-        assert!(pre.is_empty());
     }
 
     #[test]

@@ -17,7 +17,6 @@
 //! post-image does not parse), or the job's `Err`.
 
 mod expansions;
-pub(crate) mod openers;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -228,23 +227,12 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
     let mut work = slip_model::VerifyWork::default();
-    let before_image = openers::Before::new(
-        &params.image,
-        observer,
-        params.pre,
-        pre.as_ref()
-            .filter(|p| p.shard.outcome.status == Status::Ok)
-            .map(|p| p.shard.inputs.as_deref().unwrap_or_default()),
-        pre.as_ref().map(|p| &p.buffers),
-        params.declared.files(),
-    );
     let walk = VerifyWalk {
         ladders,
         store,
         params,
         observer,
-        pre: pre.as_ref(),
-        before: &before_image,
+        pre,
         active_openings: &active_openings,
         declared_sites,
         work: &mut work,
@@ -252,7 +240,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let before = observer_frontend_runs();
     let (mut shard, judged) =
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
-    work.frontend_runs += observer_frontend_runs() - before + before_image.frontend_runs();
+    work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
@@ -281,9 +269,7 @@ struct VerifyWalk<'a> {
     store: &'a Store,
     params: &'a Params,
     observer: &'a Observer,
-    pre: Option<&'a Pre>,
-    /// The before image, for the directives that the change could turn.
-    before: &'a openers::Before<'a>,
+    pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
     declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
@@ -371,7 +357,7 @@ fn compare_live(
     let Some(pre_digests) = pre.shard.digests.as_ref() else {
         return unverifiable_now(post, "pre-image: the map shard has no digests");
     };
-    let guards = step_2_guards(params, observer, pre, post_inputs, lookups, through.as_ref());
+    let guards = step_2_guards(params, observer, &pre, post_inputs, lookups, through.as_ref());
     if let Some(reason) = guards {
         return unverifiable_now(post, &reason);
     }
@@ -405,7 +391,8 @@ fn compare_live(
         AtSums::Equal => {
             if let Some(t) = through.as_mut().filter(|t| t.body.needs_pre()) {
                 post.reparsed += 1;
-                let Some(answers) = t.body.equal_sums(observer, params, pre, t.loaded.overlay())?
+                let Some(answers) =
+                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay())?
                 else {
                     return unverifiable_now(
                         post,
@@ -453,7 +440,7 @@ fn compare_live(
         walk.work,
         observer,
         params,
-        pre,
+        &pre,
         &g,
         &post.digests,
         &post.relaxed_units,
@@ -607,7 +594,7 @@ fn compare_live(
     let mut sides = (None, None);
 
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before.usable());
+    let policy = params.skipped_includes.policy(&named);
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
@@ -964,7 +951,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before.usable());
+    let policy = params.skipped_includes.policy(&named);
     let parse_opts = post_walk_parse_options(&params.declared);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
@@ -1118,7 +1105,7 @@ fn overlay_walk(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let named = params.skipped_includes.owned_named(files, &params.image);
-    let policy = params.skipped_includes.policy(&named, walk.before.usable());
+    let policy = params.skipped_includes.policy(&named);
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(Some(loaded.overlay()));
     let relax_on = relaxed_active_with_edits(&params.declared, &edits);
@@ -2143,7 +2130,7 @@ impl Post {
             relaxed_stats,
             indeterminate_attempts: _,
             ownership_pending,
-            applied_pending,
+            applied_pending: _,
             cmdline_skipped,
             cmdline_skipped_count,
             skipped_includes: _,
@@ -2191,10 +2178,6 @@ impl Post {
         out.counters = counters;
         out.digests = Some(digests);
         let compared = matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch);
-        // Nothing is compared, so `<order>` does not show the cause of a
-        // directive that the change turned (`spec/verify.md` §2.1 rule (2)).
-        let ownership_pending =
-            ownership_pending.or(applied_pending.filter(|p| p.turned_alone && !compared));
         // Notes only beside a comparison (`spec/model.md` §8.7).
         if !compared {
             names.notes.clear();
@@ -3718,7 +3701,6 @@ mod tests {
             params: &params,
             observer: &observer,
             pre: None,
-            before: &openers::Before::new(&params.image, &observer, 0, None, None, None),
             active_openings: &[],
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),

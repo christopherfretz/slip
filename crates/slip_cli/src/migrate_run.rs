@@ -682,6 +682,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut fold_opts =
                 FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
+            fold_opts.closed_world = world.holds();
             fold_opts.physical_only = a.site_ladders;
             fold_opts.judged_pins = judged;
             fold_opts.policy = policy.clone();

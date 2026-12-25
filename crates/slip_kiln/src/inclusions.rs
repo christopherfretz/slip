@@ -254,8 +254,6 @@ pub struct PpEvent {
     /// The file holding it (`None`: `<built-in>`, the command line, or a
     /// location the record did not see entered).
     pub file: Option<FileId>,
-    /// Where it is (its expansion location); invalid for `Enter` and `Leave`.
-    pub at: Loc,
     /// What it did.
     pub kind: PpEventKind,
 }
@@ -1337,12 +1335,6 @@ fn build_stream(
                 }),
         }
     };
-    let marker = |slot: usize, kind: PpEventKind| PpEvent {
-        ctx: slots.ctx(slot),
-        file: file_of(slot, NONE),
-        at: Loc::INVALID,
-        kind,
-    };
     let mut events: Vec<PpEvent> = Vec::new();
     let mut max_cond: u32 = 0;
     let mut emit = |events: &mut Vec<PpEvent>, slot: usize, at: u32, item: Item| {
@@ -1352,7 +1344,7 @@ fn build_stream(
             max_cond = max_cond.max(i + 1);
         }
         let Some(kind) = event_kind(record, &cx, item) else { return };
-        events.push(PpEvent { ctx, file, at: Loc::from_raw(at), kind });
+        events.push(PpEvent { ctx, file, kind });
     };
 
     // Depth-first: `<built-in>` (its `-include` lines enter their files),
@@ -1370,7 +1362,11 @@ fn build_stream(
             let Some(&(at, _, item)) = per[slot].get(pos) else {
                 stack.pop();
                 if slot != root {
-                    events.push(marker(slot, PpEventKind::Leave));
+                    events.push(PpEvent {
+                        ctx: slots.ctx(slot),
+                        file: file_of(slot, NONE),
+                        kind: PpEventKind::Leave,
+                    });
                 }
                 continue;
             };
@@ -1379,14 +1375,17 @@ fn build_stream(
                 events.push(PpEvent {
                     ctx: slots.ctx(slot),
                     file: file_of(slot, at),
-                    at: Loc::from_raw(at),
                     kind: PpEventKind::Inc { row },
                 });
             }
             match slots.child(item) {
                 Some(ch) if !visited[ch] && !per[ch].is_empty() => {
                     visited[ch] = true;
-                    events.push(marker(ch, PpEventKind::Enter));
+                    events.push(PpEvent {
+                        ctx: slots.ctx(ch),
+                        file: file_of(ch, NONE),
+                        kind: PpEventKind::Enter,
+                    });
                     stack.push((ch, 0));
                 }
                 Some(_) => {}

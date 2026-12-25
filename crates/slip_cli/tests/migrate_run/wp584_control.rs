@@ -755,24 +755,7 @@ fn wp584_a_kept_call_that_keeps_its_overload_is_published() {
 /// is no one's fault, and verify accepts its comparison. It publishes, and
 /// the summary lists the reader.
 #[test]
-fn wp584_a_reader_with_only_a_pending_ownership_row_is_accepted_open_world() {
-    let run = pending_ownership_row("wp584-ownership", &["--open-world"]);
-    let c = control(&run.summary);
-    let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
-    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"));
-    assert_eq!(get_str(reader, "reasons"), Some("ownership"));
-    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
-}
-
-/// The same reader in the closed world: verified, and the group is listed.
-#[test]
-fn wp710_the_reader_of_a_skipped_group_is_verified_in_the_closed_world() {
-    let run = pending_ownership_row("wp710-ownership", &[]);
-    assert!(rows(control(&run.summary), "unverified").is_empty());
-    group_let_through(&run.summary, "/dep/d.h", 4, 1);
-}
-
-fn pending_ownership_row(tag: &str, world: &[&str]) -> Run {
+fn wp584_a_reader_with_only_a_pending_ownership_row_is_accepted() {
     let dep = "#ifdef Y_H
 #define DEP_SKIP_Y 1
 #endif
@@ -785,12 +768,15 @@ namespace depns { void consume(int); }
     let other = "#define Y_H 1\n#include \"dep/d.h\"\nint main(){return 0;}\n";
     let extra = [("b.cpp", other), ("dep/d.h", dep)];
     let main = "namespace legacy { int spare(){return 1;} }\n";
-    let run = migrate(tag, main, &extra, "", &[JUDGED, world].concat(), None);
+    let run = migrate("wp584-ownership", main, &extra, "", JUDGED, None);
     let c = control(&run.summary);
     assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
     assert!(run.patch.contains("+namespace acme { int spare"), "{}", run.patch);
     assert!(rows(c, "stopped_by_verify_alone").is_empty());
-    run
+    let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"));
+    assert_eq!(get_str(reader, "reasons"), Some("ownership"));
+    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
 
 /// The string of a macro argument changes its spelling with the move. That

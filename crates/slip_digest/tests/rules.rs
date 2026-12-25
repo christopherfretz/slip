@@ -3846,11 +3846,7 @@ fn wp180_disk_shard_edited(
     p_opts.lookups = true;
     p_opts.resolve_skipped_includes = true;
     let owned_named = |written: &str| owned_file_named(&real_root, written);
-    let skipped = SkippedIncludePolicy {
-        closed_world: false,
-        before: Some(&slip_digest::Untouched),
-        owned_named: &owned_named,
-    };
+    let skipped = SkippedIncludePolicy { closed_world: false, owned_named: &owned_named };
     let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
         let mut inc = unit.inclusions().expect("pp_record enabled").clone();
         edit(&mut inc, unit.sm());
