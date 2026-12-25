@@ -1891,7 +1891,7 @@ fn an_alias_keeps_its_finding_where_nothing_of_its_target_has_arrived() {
     let both = format!("{part} {own}");
     let old = format!("namespace old {{ {k} {z} }}");
     let stays = format!("{old} namespace fresh {{ }}");
-    let some = format!("namespace old {{ {k} }} namespace fresh {{ {z} }}");
+    let arrived = format!("namespace old {{ {k} }} namespace fresh {{ {z} }}");
     let some_inside = format!("namespace old {{ {k} }} namespace fresh::n {{ {z} }}");
     let inside = format!("namespace old {{ {k} namespace n {{ {z} }} }}");
     let (empty, moved) = ("namespace old { }", "namespace fresh { }");
@@ -1900,8 +1900,8 @@ fn an_alias_keeps_its_finding_where_nothing_of_its_target_has_arrived() {
         ("dest", own, &old, &stays, false),
         ("dest-same-name", same, &old, &stays, false),
         ("part-dest", &both, &old, &stays, false),
-        ("arrived", "", &old, &some, true),
-        ("arrived-dest", own, &old, &some, true),
+        ("arrived", "", &old, &arrived, true),
+        ("arrived-dest", own, &old, &arrived, true),
         ("arrived-inside", own, &inside, &some_inside, true),
         ("nowhere", "", empty, moved, true),
         ("nowhere-part", part, empty, moved, true),

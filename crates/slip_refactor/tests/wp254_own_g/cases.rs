@@ -950,7 +950,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
 /// apply) did with a case, and clang's verdict on its applied post image.
 struct Pipeline {
     _run: common::migrate_driver::CaseResult,
-    _scratch: case_scratch::Scratch,
+    scratch: case_scratch::Scratch,
     post: BTreeMap<String, Vec<u8>>,
     fold_error: Option<String>,
     accepted: Option<bool>,
@@ -1038,7 +1038,7 @@ fn pipeline_with(
         report.push_str(&d);
     }
     Pipeline {
-        _scratch: case,
+        scratch: case,
         post: r.actual_post.clone(),
         fold_error: r.fold_error.clone(),
         accepted: r.edit_set.as_ref().map(|e| e.state == slip_model::editset::SetState::Accepted),
@@ -1259,7 +1259,7 @@ fn own_g_alias_qualified_definition_is_not_bqual() {
     let d = pipeline("own_g_fr3_d07", &as_refs(&p), "rebuilt: gen\n", &["a.cpp"]);
     assert!(d.fold_error.is_none() && d.accepted == Some(true) && d.post_ok, "{}", d.why());
     assert!(d.post("api.h").contains("namespace L = ::acme;"), "{}", d.why());
-    assert_eq!(exit_of(&d._scratch.join("applied"), &["a.cpp"]), Some(3), "{}", d.why());
+    assert_eq!(exit_of(&d.scratch.join("applied"), &["a.cpp"]), Some(3), "{}", d.why());
 }
 
 /// A definition in a rebuilt file whose qualifier is found through a using-directive
