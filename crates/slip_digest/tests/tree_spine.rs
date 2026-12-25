@@ -5294,6 +5294,7 @@ fn flat_trees_of(files: &[(&str, &str)], main: &str, defines: &[&str]) -> FlatTr
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: false,
         };
         let (flat, _) = FlatUnits::walk(&input, &options);
         with_ctx(p, |c| {

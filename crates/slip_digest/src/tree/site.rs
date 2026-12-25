@@ -388,6 +388,7 @@ pub fn site_sides(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
+        symbols: false,
         tokens: &[],
     };
     let image = super::verdict::image_id(input);

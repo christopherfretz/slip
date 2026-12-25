@@ -1059,6 +1059,7 @@ pub fn walk_units(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: false,
     };
     crate::walk::run_with(input, &options, |w, written, _| {
         written

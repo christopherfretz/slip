@@ -712,6 +712,7 @@ fn map_shard_with_reach_net(
         reach_net,
         tokens: &[],
         owned_lists: false,
+        symbols: true,
     };
     let identity = |path: &[u8]| path.to_vec();
     let parse = map_parse_options(
@@ -1497,6 +1498,7 @@ fn map_shard_migrate_plan(
                 rule_use: false,
                 reach_net: false,
                 owned_lists: false,
+                symbols: true,
             };
             pre = map_unit(unit, &options, &identity);
         }

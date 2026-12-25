@@ -974,6 +974,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: false,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1156,6 +1157,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: false,
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1539,6 +1541,7 @@ fn pre_image(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: false,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);

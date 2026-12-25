@@ -179,6 +179,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: false,
                     };
                     let (flat, output) = FlatUnits::walk(&input, &options);
                     let units = common::index(&output);
@@ -357,6 +358,7 @@ fn attribution_differ_corpus_zero_misses() {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: false,
                     };
                     let output = slip_digest::digest(&input, &options);
                     let units = common::index(&output);

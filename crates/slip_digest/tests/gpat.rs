@@ -335,6 +335,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: false,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -366,6 +367,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 names: true,
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
+                symbols: false,
                 reach_net: false,
                 tokens: &[],
             };
@@ -388,6 +390,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
 
     if post_errors > 0 {
         let dummy = Output {
+            symbols: Vec::new(),
             digests: slip_model::digests::Digests {
                 scheme: SCHEME,
                 tu: Digest([0; 32]),
@@ -480,6 +483,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             names: true,
             rule_use: false,
             owned_lists: false,
+            symbols: false,
             reach_net: false,
             tokens: &[],
         };
@@ -717,6 +721,7 @@ fn fold_results(
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -3810,6 +3815,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: true,
                             owned_lists: false,
+                            symbols: false,
                             reach_net: false,
                             tokens: &[],
                         };
@@ -3832,6 +3838,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: false,
                             owned_lists: false,
+                            symbols: false,
                             reach_net: false,
                             tokens: &[],
                         };

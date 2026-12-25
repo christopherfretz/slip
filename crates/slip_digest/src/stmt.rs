@@ -736,6 +736,7 @@ mod tests {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: false,
             };
             RESCAN_STMTS.with(|c| c.set(rescan));
             let _guard = Reset;

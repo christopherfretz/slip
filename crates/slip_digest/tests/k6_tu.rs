@@ -144,6 +144,7 @@ fn digest_main_with(
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: false,
                     };
                     slip_digest::digest(&input, &options)
                 })
