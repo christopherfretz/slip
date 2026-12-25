@@ -833,6 +833,48 @@ int main() { return legacy::k(); }
     }
 }
 
+/// §2, a limit: a template declares a function or a variable of the namespace
+/// again at block scope, after the first declaration of it. Then the front end
+/// takes it for templated, it has no row, and this right image is held. With
+/// the template first, or a plain function in its place, it has its name and
+/// the image is published.
+#[test]
+fn wp713_known_loss_a_function_that_a_template_declares_again() {
+    let defined = "int h() { return 3; }\n";
+    let templated = "template <class T> int g(T) { int h(); return 4 + h(); }\n";
+    let function = Some("_ZN4acme1hEv");
+    let forms = [
+        ("again", [defined, templated, ""], function),
+        ("again-declared", ["int h();\n", templated, defined], function),
+        (
+            "again-variable",
+            ["int v = 3;\n", "template <class T> int g(T) { extern int v; return 4 + v; }\n", ""],
+            Some("_ZN4acme1vE"),
+        ),
+        ("again-before", [templated, defined, ""], None),
+        ("again-plain", [defined, "inline int g(int) { int h(); return 4 + h(); }\n", ""], None),
+    ];
+    let mut compilers = gccs("a function that a template declares again");
+    compilers.push(clang());
+    for (tag, parts, unnamed) in forms {
+        let parts = parts.concat();
+        let main =
+            format!("namespace legacy {{\n{parts}}}\nint main() {{ return legacy::g(0); }}\n");
+        let program = Program { tag, dep: "", main: &main };
+        for standard in STANDARDS {
+            for compiler in &compilers {
+                for mode in ["--site-ladders", "--judged-control"] {
+                    let ran = program.run_with(compiler, standard, mode, &["-O0"]);
+                    match unnamed {
+                        Some(name) => ran.no_name(compiler, standard, mode, name, [0, 2]),
+                        None => ran.published(compiler, standard, [7, 7]),
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// §2, a limit: the front end hands over no name for a thunk, for the guard of
 /// an inline variable or for the functions of a `thread_local` one, so a right
 /// image is refused where such a name changes.
