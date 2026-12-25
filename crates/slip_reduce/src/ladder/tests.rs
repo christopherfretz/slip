@@ -545,3 +545,61 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
         |lo| Rung::replace(vec![Piece::Copy(Range { path: b"/t.h".to_vec(), lo, hi: lo + 1 })]);
     assert_eq!(count(copy(11), copy(12)), 3);
 }
+
+/// A refuted write goes behind all others, the original text among them, and can
+/// still be taken. The next one before those is chosen in its place, and past
+/// the last one the original text, wherever it ranks.
+#[test]
+fn a_refuted_write_goes_behind_the_others() {
+    let texts: [&[u8]; 3] = [b"a", b"b", b"c"];
+    // The rank of the original text, the chosen write, those refuted, and
+    // then the choice: `None` is the original text.
+    for (rank, chosen, refuted, left) in [
+        (u32::MAX, 0, &[0][..], Some(1)),
+        (u32::MAX, 0, &[0, 1], Some(2)),
+        (u32::MAX, 1, &[0], Some(1)),
+        (u32::MAX, 1, &[2], Some(1)),
+        (u32::MAX, 2, &[2], None),
+        (u32::MAX, 1, &[0, 1, 2], None),
+        (0, 0, &[0], Some(1)),
+        (0, 2, &[2], None),
+        (0, 2, &[1, 2], None),
+    ] {
+        let s = site(1, 3);
+        let mut proposals = Proposals::default();
+        let rungs = (1..).zip(texts).map(|(rank, text)| (rank, write(text))).collect();
+        proposals.add(Proposal { site: s.clone(), rungs, subjects: vec![], unit: vec![] });
+        let mut ls = proposals.reduce(|_, _| Base { rank, start: false });
+        assert!(ls.retry(&s, &write(texts[chosen])));
+        let mut order: Vec<_> = texts.iter().map(|text| write(text)).collect();
+        order.insert(if rank == 0 { 0 } else { 3 }, Rung::Base);
+        let gone: Vec<_> = refuted.iter().map(|&i| write(texts[i])).collect();
+        order.sort_by_key(|rung| gone.contains(rung));
+        let case = (rank, chosen, refuted);
+        assert_eq!(ls.defer(&s, |r| gone.contains(r)), refuted.contains(&chosen), "{case:?}");
+        let want = left.map_or(Rung::Base, |i| write(texts[i]));
+        assert_eq!(ls.sites[&s].chosen(), &want, "{case:?}");
+        let rungs: Vec<_> = ls.sites[&s].rungs().iter().map(|(_, r)| r.clone()).collect();
+        assert_eq!(rungs, order, "{case:?}");
+        assert!(gone.iter().all(|r| ls.retry(&s, r)));
+        // The original text is never among those that go behind.
+        ls.defer(&s, |_| true);
+        assert_eq!(ls.sites[&s].rungs()[0].1, Rung::Base);
+        assert_eq!((ls.sites[&s].rungs().len(), ls.sites[&s].chosen()), (4, &Rung::Base));
+    }
+}
+
+/// The members of an atomic group change together or not at all.
+#[test]
+fn a_group_keeps_its_writes() {
+    let (a, b) = (site(1, 2), site(3, 4));
+    let mut proposals = Proposals::default();
+    for at in [&a, &b] {
+        let unit = vec![a.clone(), b.clone()];
+        proposals.add(Proposal { unit, ..offer(at, 0, b"x", 1) });
+    }
+    let mut ls = proposals.reduce(terminal);
+    let before = ls.clone();
+    assert!(!ls.defer(&a, |_| true) && !ls.defer(&site(8, 9), |_| true));
+    assert_eq!(ls, before);
+}

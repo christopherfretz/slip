@@ -221,6 +221,14 @@ pub(crate) struct Ledger {
     pub previous: Option<Baseline>,
     pub best: Option<Baseline>,
     pub would_skip: BTreeMap<u64, u64>,
+    /// Each edit that was refuted at its own place and that a search of this run
+    /// did not end with, or ended with as refuted. In a later plan the judged
+    /// control tries it after everything else for its place. No directive is
+    /// among them.
+    ///
+    /// The value says whether it can be the cause: false if all refusals of it
+    /// were later errors of readers that had an earlier one.
+    pub refuted_edits: BTreeMap<(SiteId, WriteId), bool>,
 }
 
 impl Ledger {
@@ -301,6 +309,35 @@ impl Ledger {
 }
 
 impl Projection {
+    /// Whether a judgment of an earlier plan refuted this edit, and if so
+    /// whether the edit can be the cause.
+    pub(super) fn was_refuted(&self, at: &Site, rung: &Rung) -> Option<bool> {
+        let edit = (SiteId::new(&self.ladders, at, rung), rung.into());
+        self.trace.ledger.refuted_edits.get(&edit).copied()
+    }
+
+    /// Put the edits that a judgment of an earlier plan refuted behind the
+    /// others on their ladders. Says how many it spares the search at a place
+    /// where the plan's own image had one: the most of any place, since each
+    /// image refuses the next one everywhere at once.
+    pub(super) fn defer_refuted(&mut self) -> u64 {
+        let mut known = BTreeMap::<Site, Vec<Rung>>::new();
+        for (at, l) in &self.ladders.sites {
+            for (_, rung) in
+                l.rungs().iter().filter(|(_, rung)| self.was_refuted(at, rung).is_some())
+            {
+                known.entry(at.clone()).or_default().push(rung.clone());
+            }
+        }
+        let mut most = 0;
+        for (at, rungs) in &known {
+            if self.ladders.defer(at, |r| rungs.contains(r)) {
+                most = most.max(rungs.len());
+            }
+        }
+        most as u64
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_judgment(
         &mut self,

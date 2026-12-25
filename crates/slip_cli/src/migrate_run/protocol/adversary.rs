@@ -49,6 +49,8 @@ struct Script {
     shots: Vec<Shot>,
     forever: Option<Box<dyn Fn(usize) -> Option<Shot>>>,
     offer: fn(usize) -> Unit,
+    /// Whether the last image is that of the last trial.
+    last: bool,
     /// The answer to the first one-reader check. Later ones are `Rejected`.
     retry: Option<Retry<(Digest, bool)>>,
     generation: usize,
@@ -94,8 +96,16 @@ impl Driver for Script {
         if self.generation > LIMIT {
             return Err("the search has no end");
         }
-        let more = self.forever.is_some() || self.generation <= self.shots.len();
+        let shots = self.shots.len() - usize::from(self.last);
+        let more = self.forever.is_some() || self.generation <= shots;
         Ok(if more { vec![(self.offer)(self.generation)] } else { vec![] })
+    }
+    fn last_resort(
+        &mut self,
+        _: &Control<Shot, (Digest, bool)>,
+        _: &Ledger,
+    ) -> Result<Vec<Unit>, &'static str> {
+        Ok(if self.last { vec![(self.offer)(self.generation)] } else { vec![] })
     }
     fn project(
         &mut self,
@@ -114,8 +124,15 @@ impl Driver for Script {
 type Played = (Outcome<Shot, (Digest, bool)>, Script);
 
 fn play_with(first: Shot, shots: Vec<Shot>, retry: Option<Retry<(Digest, bool)>>) -> Played {
-    let mut script =
-        Script { shots, forever: None, offer: fresh, retry, generation: 0, judged: vec![] };
+    let mut script = Script {
+        shots,
+        forever: None,
+        offer: fresh,
+        last: false,
+        retry,
+        generation: 0,
+        judged: vec![],
+    };
     let out = run(&mut script, first, Readers::from([digest(0)]), 40).unwrap();
     (out, script)
 }
@@ -183,6 +200,29 @@ fn wp583_an_acceptance_cannot_overrule_an_earlier_rejection_of_the_same_image() 
     assert_eq!(out.failure_readers, Readers::from([digest(0)]));
 }
 
+/// The same for the image of the last trial.
+#[test]
+fn a_last_image_cannot_overrule_an_earlier_rejection_of_the_same_image() {
+    let mut again = shot(id(1, 7), &[true, true]);
+    again.judged = digest(0);
+    let mut script = Script {
+        shots: vec![shot(id(1, 0), &[false, false]), again],
+        forever: None,
+        offer: fresh,
+        last: true,
+        retry: None,
+        generation: 0,
+        judged: vec![],
+    };
+    let first = shot(id(0, 0), &[false, true]);
+    let out = run(&mut script, first, Readers::from([digest(0), digest(1)]), 40).unwrap();
+    assert_eq!(script.judged.last(), Some(&id(1, 7)));
+    assert_eq!((out.stop, out.forward_stop), (Stop::Rejected, "judgments_disagreed"));
+    assert_eq!(out.control.unwrap().id, id(0, 0));
+    let declined = (fresh(2).deltas, Decision::Declined("judgments_disagreed"));
+    assert_eq!(out.ledger.history.last(), Some(&declined));
+}
+
 /// Equal answers under one identity are no contradiction.
 #[test]
 fn wp583_the_same_answer_twice_ends_nothing() {
@@ -218,6 +258,7 @@ fn wp583_a_contradicted_search_names_the_reader_of_a_reconciled_control() {
             shots,
             forever: None,
             offer: fresh,
+            last: false,
             retry: Some(put_right()),
             generation: 0,
             judged: vec![],
@@ -487,6 +528,7 @@ fn wp583_rounds_without_a_judgment_come_to_an_end() {
                 shots: vec![image(1, ok)],
                 forever: Some(Box::new(move |n| forever(n, ok))),
                 offer: fresh,
+                last: false,
                 retry: None,
                 generation: 0,
                 judged: vec![],
@@ -518,6 +560,7 @@ fn wp583_the_same_units_in_turn_or_again_after_refutation_end_at_once() {
             shots: vec![shot(id(1, 0), &[true, false])],
             forever: Some(Box::new(move |_| refuted.then(|| shot(id(2, 0), &[false, false])))),
             offer: if refuted { |n| fresh(n.min(2)) } else { |n| fresh(n % 2) },
+            last: false,
             retry: None,
             generation: 0,
             judged: vec![],
@@ -539,6 +582,7 @@ fn wp583_a_judgment_starts_the_count_of_empty_rounds_again() {
         shots: vec![],
         forever: Some(Box::new(|n| (n % 8 == 7).then(|| shot(id(n as u32, 0), &[n >= 39])))),
         offer: fresh,
+        last: false,
         retry: None,
         generation: 0,
         judged: vec![],

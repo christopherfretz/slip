@@ -11,6 +11,7 @@ use slip_model::editset::{Cause, Refusal, SetState};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::migrate::MigrateRule;
+use slip_model::migrate::body::{BodyUse, Delivery};
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
@@ -159,6 +160,7 @@ fn with_engine_over<R>(
         judges: 0,
         budget: 0,
         steps: BTreeMap::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
@@ -167,11 +169,9 @@ fn with_engine_over<R>(
     })
 }
 
-/// WP-636. Two images with the same text are two images if other units stay
-/// in them, so an answer for one is none for the other.
-#[test]
-fn wp636_two_staying_sets_with_one_text_have_two_ids() {
-    let units = [Digest([1; 32]), Digest([2; 32])];
+/// Runs `check` on the set without an edit of one source, whose image is that
+/// source, and says how an image declares what stays.
+fn with_no_edit<R>(tag: &str, check: impl FnOnce(&Basis<'_>, &Declare<'_>) -> R) -> R {
     let rule = Rule {
         parent: Parent::Root,
         kind: KeyKind::Namespace,
@@ -181,8 +181,12 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
         to_name: Name::Identifier(b"acme".to_vec()),
     };
     let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
-    let ids = with_basis("wp636-ids", |basis| {
-        // The set without an edit: both images are the sources.
+    let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
+        let kept = applied.iter().copied().collect();
+        let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
+        Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
+    };
+    with_basis(tag, |basis| {
         let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
         let (text, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
         std::fs::write(&path, text).unwrap();
@@ -205,15 +209,20 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
             observers: 0,
             first: vec![],
         }];
+        check(&Basis { ordinary: &ordinary, ..*basis }, &kept)
+    })
+}
+
+/// WP-636. Two images with the same text are two images if other units stay
+/// in them, so an answer for one is none for the other.
+#[test]
+fn wp636_two_staying_sets_with_one_text_have_two_ids() {
+    let units = [Digest([1; 32]), Digest([2; 32])];
+    let ids = with_no_edit("wp636-ids", |basis, kept| {
         units.map(|unit| {
             let fold = fold_with_movers(&[unit]);
-            let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
-            let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
-                let kept = applied.iter().copied().collect();
-                let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
-                Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
-            };
-            with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
+            let basis = Basis { fold: &fold, ..*basis };
+            with_engine_over(&basis, &[unit], projection(), kept, |engine| {
                 engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
             })
         })
@@ -221,6 +230,23 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
     assert_eq!((ids[0].plan, ids[0].overlay), (ids[1].plan, ids[1].overlay));
     assert_ne!(ids[0].declared, ids[1].declared);
     assert_ne!(ids[0], ids[1]);
+}
+
+/// A last trial without any edit would end the run with nothing published.
+#[test]
+fn there_is_no_last_trial_without_an_edit() {
+    let delta = Delta::Step { site: ENTITY.0, write: ENTITY.0 };
+    let unit = measured(&projection(), &[at(10)], &[at(10)]).unit(delta, &at(10));
+    let mut image = with_no_edit("no-last-trial", |basis, kept| {
+        with_engine_over(basis, &[], projection(), kept, |engine| {
+            engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap()
+        })
+    });
+    assert!(image.unchanged);
+    let count = |image: Option<&Prepared>| last_trial(vec![unit.clone()], image).len();
+    assert_eq!((count(None), count(Some(&image))), (0, 0));
+    image.unchanged = false;
+    assert_eq!(count(Some(&image)), 1);
 }
 
 fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {
@@ -441,6 +467,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        causes: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
@@ -474,6 +501,7 @@ fn ended(
         ledger: protocol::Ledger::default(),
         generations: vec![],
         judgments: 1,
+        last_judgments: 0,
         reuses: 0,
         reader_retries: 0,
         states: vec![],
@@ -547,7 +575,7 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
 
 /// The spellings that `wanted` offers, by site.
 fn offered(engine: &mut Engine<'_, '_>, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Rung>> {
-    let wanted = engine.wanted(m, ledger);
+    let wanted = engine.wanted(m, ledger, false);
     assert!(wanted.iter().flatten().all(|(delta, ..)| engine.steps.contains_key(delta)));
     wanted.into_iter().map(|steps| steps.into_iter().map(|(.., rung)| rung).collect()).collect()
 }
@@ -570,11 +598,233 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
                 assert!(engine.p.ladders.advance(&at(10)));
                 assert_eq!(offered(engine, m, &ledger), std::slice::from_ref(&left));
             }
-            let refused = Unit::one(engine.wanted(&by_reader, &ledger)[0][0].0.clone());
+            let refused = Unit::one(engine.wanted(&by_reader, &ledger, false)[0][0].0.clone());
             let mut ledger = protocol::Ledger::default();
             ledger.decline(&[refused], "tried");
             assert_eq!(offered(engine, &by_reader, &ledger), [&left[1..]]);
         });
+    }
+}
+
+/// As the last thing of a search the original text is offered too, after the
+/// spellings that are left, though its subject moves.
+#[test]
+fn the_last_steps_of_a_moving_site_end_with_its_original_text() {
+    let p = projection();
+    let m = measured(&p, &[at(10)], &[]);
+    with_engine(&[], &[ENTITY], p, |engine| {
+        let last = engine.wanted(&m, &protocol::Ledger::default(), true);
+        let rungs: Vec<_> = last[0].iter().map(|(.., rung)| rung.clone()).collect();
+        assert_eq!(rungs, [write(b"::acme"), Rung::Base]);
+    });
+}
+
+/// The next plan of the same run, with the refuted edits behind the others.
+/// Says how many of them its own image and the next ones would have had.
+fn later_plan(engine: &mut Engine<'_, '_>, mut plan: Projection) -> u64 {
+    plan.trace = std::mem::take(&mut engine.p.trace);
+    *engine.p = plan;
+    engine.refused.clear();
+    engine.p.defer_refuted()
+}
+
+/// An edit that was refused at its own place goes behind the others of that
+/// place in every later plan, and the original text too is before it. One at
+/// another place and the original text are not remembered.
+#[test]
+fn a_refuted_edit_goes_behind_the_others_in_each_later_plan() {
+    let rungs = |p: &Projection| -> Vec<_> {
+        p.ladders.sites[&at(10)].rungs().iter().map(|(_, rung)| rung.clone()).collect()
+    };
+    with_engine(&[], &[ENTITY], projection(), |engine| {
+        let refuse = |engine: &mut Engine<'_, '_>, at: Site| {
+            let m = measured(engine.p, &[at], &[]);
+            engine.remember_refuted(&m);
+        };
+        refuse(engine, at(40));
+        assert!(engine.p.trace.ledger.refuted_edits.is_empty());
+        assert_eq!(engine.p.defer_refuted(), 0);
+        refuse(engine, at(10));
+        // Two plans later as well as in the next one.
+        for _ in 0..2 {
+            assert_eq!(later_plan(engine, projection()), 1, "the plan had it");
+            assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
+            assert_eq!(rungs(engine.p), [write(b"::acme"), Rung::Base, write(b"acme")]);
+        }
+        refuse(engine, at(10));
+        assert_eq!(later_plan(engine, projection()), 2);
+        assert_eq!(rungs(engine.p), [Rung::Base, write(b"acme"), write(b"::acme")]);
+        assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &Rung::Base);
+        refuse(engine, at(10));
+        assert_eq!(engine.p.trace.ledger.refuted_edits.len(), 2);
+        // The same text at another place of the file is another edit.
+        assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+        assert!(engine.p.was_refuted(&at(20), &write(b"acme")).is_none());
+    });
+}
+
+/// Two places were refused in the same images, so a search is spared as many
+/// as at one of them.
+#[test]
+fn refused_edits_of_two_places_spare_a_search_the_most_of_one() {
+    let plan = || {
+        let mut pass = Sweep::default();
+        for (site, texts) in [(at(10), &[&b"acme"[..], b"::acme"][..]), (at(20), &[b"acme"])] {
+            let rungs = texts.iter().zip(0..).map(|(text, rank)| (rank, write(text))).collect();
+            pass.proposals.add(Proposal { site, rungs, subjects: vec![ENTITY], unit: vec![] });
+        }
+        pass.finish(&Offers::default(), &ContestTally::default())
+    };
+    with_engine(&[], &[ENTITY], plan(), |engine| {
+        for known in 1..=2 {
+            let m = measured(engine.p, &[at(10), at(20)], &[]);
+            engine.remember_refuted(&m);
+            assert_eq!(later_plan(engine, plan()), known);
+        }
+    });
+}
+
+/// What an earlier search refused counts for a search that was spared it, and
+/// the one trial of the original texts counts for none.
+#[test]
+fn a_search_from_nothing_takes_what_it_was_spared() {
+    for (judgments, originals, known, takes) in
+        [(1, 0, 0, 1), (2, 0, 0, 2), (3, 1, 0, 2), (1, 0, 1, 2), (4, 0, 1, 4), (2, 1, 2, 3)]
+    {
+        let stay = json_obj(vec![
+            ("judgments", json_u64(judgments)),
+            ("original_text_judgments", json_u64(originals)),
+            ("known_refused_spellings", json_u64(known)),
+        ]);
+        assert_eq!(stay::from_nothing(&stay), takes, "{judgments} {originals} {known}");
+    }
+}
+
+/// An edit can be the cause as soon as one of its refusals can, whatever the
+/// others say, before that one or after it.
+#[test]
+fn a_refuted_edit_can_be_the_cause_if_one_refusal_says_so() {
+    for causes in [[false, false], [false, true], [true, false]] {
+        for plans in [false, true] {
+            with_engine(&[], &[ENTITY], projection(), |engine| {
+                for cause in causes {
+                    let mut m = measured(&projection(), &[at(10)], &[]);
+                    m.causes.retain(|_| cause);
+                    if plans {
+                        // The second plan writes the edit for want of another.
+                        later_plan(engine, projection());
+                        assert!(engine.p.ladders.retry(&at(10), &write(b"acme")));
+                        engine.remember_refuted(&m);
+                    } else {
+                        engine.wanted(&m, &protocol::Ledger::default(), false);
+                    }
+                }
+                if !plans {
+                    assert!(engine.p.ladders.advance(&at(10)));
+                    engine.remember_refuted(&measured(&projection(), &[], &[]));
+                }
+                let cause = causes.contains(&true);
+                assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")), Some(cause));
+            });
+        }
+    }
+}
+
+/// What the search refused is what its control wrote, not what the trial that
+/// came last left in the projection.
+#[test]
+fn a_search_remembers_the_edit_of_its_control() {
+    with_no_edit("refused-by-the-control", |basis, kept| {
+        with_engine_over(basis, &[ENTITY], projection(), kept, |engine| {
+            let image = engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap();
+            let evidence = measured(engine.p, &[at(10)], &[]);
+            let judgment = Rc::new(protocol::Judgment { evidence, readers: BTreeMap::new() });
+            let c = Control { id: image.id, image, judgment, accepted: BTreeSet::new() };
+            assert!(engine.p.ladders.advance(&at(10)));
+            engine.p.trace.originals_tried = true;
+            let ledger = protocol::Ledger::default();
+            let units = protocol::Driver::last_resort(engine, &c, &ledger).unwrap();
+            assert!(units.is_empty());
+            assert!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some());
+            assert!(engine.p.was_refuted(&at(10), &write(b"::acme")).is_none());
+        });
+    });
+}
+
+/// An edit that the search stepped past is remembered as well. One that is
+/// refused at first and then accepted in its place is not.
+#[test]
+fn an_edit_that_was_stepped_past_is_remembered() {
+    for accepted in [false, true] {
+        let p = projection();
+        let m = measured(&p, &[at(10)], &[]);
+        with_engine(&[], &[ENTITY], p, |engine| {
+            assert!(!engine.wanted(&m, &protocol::Ledger::default(), false).is_empty());
+            assert!(accepted || engine.p.ladders.advance(&at(10)));
+            engine.remember_refuted(&measured(engine.p, &[], &[]));
+            assert_eq!(engine.p.was_refuted(&at(10), &write(b"acme")).is_some(), !accepted);
+            assert_eq!(engine.p.trace.ledger.refuted_edits.len(), usize::from(!accepted));
+        });
+    }
+}
+
+/// What a directive has to name can change when more of its namespace stays.
+#[test]
+fn a_refuted_directive_is_not_remembered() {
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    let ladders = projection().ladders;
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 0);
+    let table = Physical::default();
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 1);
+}
+
+/// Nor is the opening of a namespace around a declaration, or a place where
+/// one is ended between two of them: that depends on what stays.
+#[test]
+fn a_refuted_opening_is_not_remembered() {
+    let root = |site| slip_reduce::fold::DeclarationRoot {
+        open: 0,
+        end: 90,
+        sites: BTreeSet::from([site]),
+        units: BTreeSet::from([ENTITY]),
+    };
+    let mut table = Physical::default();
+    let roots = vec![root((50, 56)), root((10, 16))];
+    table.roots.insert(b"/src/n.cpp".to_vec(), roots);
+    let ladders = projection().ladders;
+    assert_eq!(proposals::refused(&ladders, &table, &BTreeSet::from([at(10)])).count(), 0);
+    assert!(
+        !proposals::opening(&table, &at(40))
+            && !proposals::opening(&table, &site(b"/src/other.cpp", 10, 16))
+    );
+    let slot =
+        |(side, rank)| Site::Insert(Insertion { path: b"/src/n.cpp".to_vec(), at: 17, side, rank });
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    assert!(
+        proposals::opening(&table, &slot((Side::Before, 0)))
+            && !proposals::opening(&table, &slot(PAIR_ORDER))
+    );
+    // A macro body can write the opening, and then it is no other name.
+    let mut row = BodyUse {
+        lo: 40,
+        hi: 46,
+        replacement: (30, 60),
+        name: "OPEN".into(),
+        invocation: b"/src/n.cpp".to_vec(),
+        offset: 70,
+        line: 1,
+        column: 1,
+        names: BTreeSet::new(),
+        delivery: Delivery::Qualifier,
+    };
+    let Site::Range(range) = at(40) else { unreachable!() };
+    for opens in [false, true] {
+        table.bodies.sites.entry(range.clone()).or_default().observations.insert(row.clone());
+        assert_eq!(proposals::opening(&table, &at(40)), opens);
+        row.delivery = Delivery::Opening(BTreeSet::from([ENTITY]));
     }
 }
 
@@ -589,7 +839,7 @@ fn wp584_limit_a_site_of_a_group_or_a_dropped_site_is_offered_no_step() {
     for p in [group, dropped] {
         let m = measured(&p, &[at(10)], &[at(10)]);
         with_engine(&[], &[ENTITY], p, |engine| {
-            assert!(engine.wanted(&m, &protocol::Ledger::default()).is_empty());
+            assert!(engine.wanted(&m, &protocol::Ledger::default(), false).is_empty());
             assert!(engine.steps.is_empty());
         });
     }
@@ -603,7 +853,7 @@ fn wp584_a_trial_is_the_control_and_its_own_steps() {
     let m = measured(&p, &[at(10)], &[]);
     let control = p.ladders.clone();
     with_engine(&[], &[ENTITY], p, |engine| {
-        let step = engine.wanted(&m, &protocol::Ledger::default())[0][0].0.clone();
+        let step = engine.wanted(&m, &protocol::Ledger::default(), false)[0][0].0.clone();
         assert!(engine.apply(&m.frame, std::iter::once(&step)));
         assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
         assert!(engine.apply(&m.frame, std::iter::empty()));
@@ -646,6 +896,30 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// A run that the trial of the original texts left without a judgment says so.
+#[test]
+fn the_text_says_what_the_original_texts_took_from_a_spent_budget() {
+    let printed = |stop: &str, before: u64, last: u64| {
+        let ladders = format!(
+            r#"{{"judged_control": {{"stop": "{stop}", "judgments": 1,
+                "original_text_judgments": {last},
+                "stays": [{{"original_text_judgments": {before}}}]}}}}"#
+        );
+        let mut out = Vec::new();
+        text(&mut out, &slip_model::json::parse(ladders.as_bytes()).unwrap(), false);
+        String::from_utf8(out).unwrap()
+    };
+    let spent = "judged control: budget_exhausted, 1 judgment(s)\n";
+    let took = "1 judgment(s) of the budget went to trials of original texts: \
+                a larger --judge-rounds may publish\n";
+    assert_eq!(printed("budget_exhausted", 1, 0), format!("{spent}{took}"));
+    assert_eq!(printed("budget_exhausted", 0, 1), format!("{spent}{took}"));
+    let three = took.replacen('1', "3", 1);
+    assert_eq!(printed("budget_exhausted", 1, 2), format!("{spent}{three}"));
+    assert_eq!(printed("budget_exhausted", 0, 0), spent);
+    assert_eq!(printed("published", 1, 0), "judged control: published, 1 judgment(s)\n");
 }
 
 /// The readers are in the summary by their ids. In the text they are by path:

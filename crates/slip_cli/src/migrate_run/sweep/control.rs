@@ -129,6 +129,8 @@ struct Engine<'a, 'b> {
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
+    /// Every edit that some control of this search refuted at its own place.
+    refused: BTreeMap<(Site, Rung), bool>,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -181,7 +183,22 @@ impl protocol::Driver for Engine<'_, '_> {
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        self.next_units(&c.judgment.evidence, ledger, false)
+    }
+
+    /// The original text of a site whose entity moves. It is right where the
+    /// same bytes mean something else in another inclusion.
+    fn last_resort(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+        c.judgment.evidence.frame.restore(self.p);
+        self.remember_refuted(&c.judgment.evidence);
+        if self.p.trace.originals_tried {
+            return Ok(Vec::new());
+        }
+        let units = self.next_units(&c.judgment.evidence, ledger, true)?;
+        let image = self.project(c, &units)?;
+        let units = last_trial(units, image.as_ref());
+        self.p.trace.originals_tried = !units.is_empty();
+        Ok(units)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -225,6 +242,9 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    // The plan's own image has the edits that an earlier plan's judgments refuted.
+    p.trace.known_refused = p.defer_refuted();
+    let first_id = (p.trace.known_refused == 0).then_some(first_id);
     let mut engine = Engine {
         counts,
         judges: judged,
@@ -238,17 +258,15 @@ pub(super) fn run(
         err,
         movers,
         steps: BTreeMap::new(),
+        refused: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first = if complete {
-        engine.prepare(Some(first_id))?
-    } else {
-        Err("incomplete_verification".into())
-    };
+    let first =
+        if complete { engine.prepare(first_id)? } else { Err("incomplete_verification".into()) };
     let searched = match first {
         Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
@@ -321,6 +339,13 @@ pub(super) fn run(
     Ok(Outcome::Done(Box::new(pass)))
 }
 
+/// The units of a last trial that has `image`. There is none for an image
+/// without any edit: the run would accept that one and end, and what a stay
+/// leaves to move would not be published.
+fn last_trial(units: Vec<Unit>, image: Option<&Prepared>) -> Vec<Unit> {
+    if image.is_some_and(|image| !image.unchanged) { units } else { Vec::new() }
+}
+
 /// The report of a search that had no first image.
 fn no_image(stop: &str, why: String) -> Value {
     json_obj(vec![
@@ -360,6 +385,15 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let nothing = unchanged && field(control, "stop") == "published";
     let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
+    let took = |v: &Value| v.get("original_text_judgments").and_then(Value::as_u64).unwrap_or(0);
+    let originals = took(control) + rows(control, "stays").iter().map(took).sum::<u64>();
+    if originals > 0 && stop == "budget_exhausted" {
+        let _ = writeln!(
+            out,
+            "{originals} judgment(s) of the budget went to trials of original texts: \
+             a larger --judge-rounds may publish"
+        );
+    }
     if nothing
         && let Some(stay) = rows(control, "stays").first()
         && let Some(why) = stay.get("unpublished")

@@ -19,14 +19,23 @@ struct Whole {
     held: usize,
 }
 
+/// The judgments that the search before a stay would have taken if no earlier
+/// search had refused a spelling: the last plan can need one that no plan has
+/// tried, so what this search was spared does not count.
+pub(super) fn from_nothing(stay: &Value) -> u64 {
+    let count = |field| stay.get(field).and_then(Value::as_u64).unwrap_or(0);
+    let took = count("judgments") - count("original_text_judgments");
+    took.max(count("known_refused_spellings") + 1)
+}
+
 impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
     /// The searches so far took `judges` of the budget. If two more like the one
-    /// before the latest stay do not fit in it, then all that the rejected
-    /// readers read stays: a chain of stays does not take from the run what it
-    /// does not touch.
+    /// before the latest stay do not fit in it, even if they start [from
+    /// nothing](from_nothing), then all that the rejected readers read stays: a
+    /// chain of stays does not take from the run what it does not touch.
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
@@ -37,8 +46,7 @@ impl Projection {
         judges: u64,
     ) -> Option<u64> {
         let left = basis.args.judge_rounds.saturating_sub(judges);
-        let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
-        let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
+        let last = left > 0 && left < 2 * self.trace.stays.last().map_or(1, from_nothing);
         let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
@@ -99,6 +107,8 @@ impl Projection {
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),
+            ("original_text_judgments", json_u64(result.last_judgments)),
+            ("known_refused_spellings", json_u64(self.trace.known_refused)),
             ("units", rows),
             ("files", files),
             ("unpublished", why),

@@ -487,6 +487,30 @@ impl Ladders {
         true
     }
 
+    /// Put some writes of a site behind all others and behind the original
+    /// bytes, in the order they had. If the chosen one is among them then the
+    /// next that is left before them is chosen, and the original bytes always
+    /// are. An atomic group keeps its order.
+    pub fn defer(&mut self, site: &Site, refuted: impl Fn(&Rung) -> bool) -> bool {
+        let Some(ladder) = self.sites.get_mut(site).filter(|l| l.unit.is_none()) else {
+            return false;
+        };
+        let refuted = |rung: &Rung| *rung != Rung::Base && refuted(rung);
+        let before = ladder.rungs[..ladder.current].iter().filter(|(_, r)| !refuted(r)).count();
+        let chosen = refuted(ladder.chosen());
+        let (left, behind): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut ladder.rungs).into_iter().partition(|(_, r)| !refuted(r));
+        let past = before == left.len();
+        ladder.current = before;
+        ladder.rungs = left;
+        ladder.rungs.extend(behind);
+        // Past the last one left is the original text, wherever it ranks.
+        if past {
+            ladder.reset();
+        }
+        chosen
+    }
+
     /// Undo all joined members together. No changes to subjects or pins.
     pub fn undo(&mut self, site: &Site) {
         if let Some(id) = self.sites.get(site).and_then(|l| l.unit) {

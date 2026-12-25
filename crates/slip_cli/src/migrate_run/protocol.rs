@@ -58,6 +58,12 @@ impl Unit {
     pub fn one(delta: Delta) -> Self {
         Self::new([delta])
     }
+
+    /// Try `other` together with this one, never apart.
+    pub fn join(&mut self, other: Self) {
+        self.deltas.extend(other.deltas);
+        ledger::add_requests(&mut self.requesters, &other.requesters);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -156,6 +162,16 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
+    /// The units of one last trial, when nothing else is left to propose, a
+    /// reader is still rejected and the budget has a judgment to spare after it. They are tried all at once and only once. The
+    /// search takes the image if it cures a reader and harms none.
+    fn last_resort(
+        &mut self,
+        _control: &Control<Self::Image, Self::Evidence>,
+        _ledger: &Ledger,
+    ) -> Result<Vec<Unit>, Self::Error> {
+        Ok(Vec::new())
+    }
     /// Apply these units, in order, to the control's image and change nothing
     /// else. The deltas of one unit apply in the order of the set. A step
     /// takes the place of the accepted step at its site. A withdrawal removes
@@ -261,6 +277,8 @@ pub struct Outcome<I, E> {
     pub ledger: Ledger,
     pub generations: Vec<Generation>,
     pub judgments: u64,
+    /// How many of them the last trial took: one at most.
+    pub last_judgments: u64,
     pub reuses: u64,
     pub reader_retries: u64,
     pub states: Vec<State>,

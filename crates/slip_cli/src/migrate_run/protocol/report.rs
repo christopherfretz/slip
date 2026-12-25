@@ -198,6 +198,7 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
         ("stop", text(result.stop.as_str())),
         ("forward_stop", text(result.forward_stop)),
         ("judgments", json_u64(result.judgments)),
+        ("original_text_judgments", json_u64(result.last_judgments)),
         ("reader_retries", json_u64(result.reader_retries)),
         ("reuses", json_u64(result.reuses)),
         ("rounds_without_judgment", json_u64(rounds)),

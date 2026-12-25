@@ -710,6 +710,15 @@ pub(super) struct Round {
 }
 
 impl Round {
+    /// The refuted sites that are not only named by a later error of a reader.
+    pub fn causes(&self) -> BTreeSet<Site> {
+        let follows = |at: &Site| {
+            let quality = self.sites.get(at).map(Signals::quality);
+            matches!(quality, Some(super::sweep::ledger::Quality::Follow))
+        };
+        self.failures.keys().filter(|at| !follows(at)).cloned().collect()
+    }
+
     pub fn binding(&mut self, at: Site, written: bool) {
         self.add(
             None,
@@ -1503,6 +1512,8 @@ mod tests {
         assert_eq!(later.first, Some(false));
         assert_eq!(later.quality(), Quality::Follow);
         assert!(later.helped.is_empty());
+        assert_eq!(round.failures.len(), 2);
+        assert_eq!(round.causes(), BTreeSet::from([range(0)]));
 
         let other = Digest([17; 32]);
         unit.diagnostics = vec![both];
@@ -1511,6 +1522,7 @@ mod tests {
         assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER, other]));
         assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
         assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+        assert_eq!(round.causes(), BTreeSet::from([range(0), range(4)]));
     }
 
     #[test]
