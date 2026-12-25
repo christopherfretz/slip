@@ -20,7 +20,7 @@ failed-unnamed 10
 found-sets 8 control_found.cpp
 holder 4 control_holder.cpp plain_23.cpp
 indeterminate 19 control_indeterminate.cpp
-lambdas 6 control_lambda.cpp
+lambdas 3 control_lambda.cpp decl_global_same_23_m.cpp decl_member_same_23_m.cpp decl_moved_same_23_m.cpp
 library 6
 local-bodies 22 control_local_bodies.cpp
 local-right 0 control_right_bodies.cpp type_alias_23.cpp type_alias_local_23.cpp type_field_23.cpp type_nttp_call_23.cpp type_nttp_class_23.cpp type_ret_23.cpp type_static_field_23.cpp type_targ_alias_23.cpp type_targ_class_23.cpp type_targ_type_23.cpp type_var_23.cpp type_var_local_23.cpp
@@ -40,3 +40,5 @@ places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_
 recorded 34 control_recorded.cpp
 statement 22 control_plain_23.cpp
 strings 5 plain_alias_23_m.cpp plain_decltype_23_m.cpp plain_trailing_23_m.cpp plain_variable_23_m.cpp
+same-defaulted 0
+same-directives 0

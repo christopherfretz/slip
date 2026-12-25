@@ -76,13 +76,27 @@ fn migrate(
     files: &Files,
     mode: (&str, &[&str]),
 ) -> Ran {
+    migrate_to(7, standard, tag, names, files, mode)
+}
+
+/// One run of a program that returns 7. Its image, if there is one, returns
+/// `after`.
+fn migrate_to(
+    after: i32,
+    standard: &str,
+    tag: &str,
+    names: [&str; 2],
+    files: &Files,
+    mode: (&str, &[&str]),
+) -> Ran {
     let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
     let at = format!("785-{tag}-{}", &standard[3..]);
     let ran = run_mode(standard, &at, names, &files, None, mode);
     for image in [false, true] {
         if !image || ran.published() {
             let values = values(&ran, standard, &files, image);
-            assert!(values.iter().all(|v| *v == 7), "{at} {} image={image}: {values:?}", mode.0);
+            let want = if image { after } else { 7 };
+            assert!(values.iter().all(|v| *v == want), "{at} {} image={image}: {values:?}", mode.0);
         }
     }
     ran
@@ -437,7 +451,9 @@ fn ends(name: &str, files: &Files, standards: &[&str], want: [(&str, u64); 3]) {
             let ran = migrate(standard, name, LEGACY, files, mode);
             let at = format!("{name} {standard} {}", mode.0);
             assert_eq!((ran.stop(), ran.movers().0), (stop, movers), "{at}");
-            assert_eq!(ran.published(), movers > 0, "{at}");
+            // A run that moves nothing accepts the source: an overlay, no change.
+            let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
+            assert_eq!(!patch.is_empty(), movers > 0, "{at}");
         }
     }
 }
@@ -485,6 +501,64 @@ fn limit_a_directive_beside_an_array_of_variable_bound_moves_in_the_ordinary_mod
     let judged = [("base_verified", 0), ("reader_not_accepted", 0)];
     ends("limit-variable", &variable, &STANDARDS, [judged[0], judged[1], ("refusal_free", 2)]);
     ends("limit-bound", &bound, &STANDARDS, [judged[0], judged[1], ("refusal_free", 5)]);
+}
+
+/// KNOWN WRONG in the ordinary mode: the image returns 50, by every compiler.
+/// An array has a variable bound in one image and a constant one in the other,
+/// so what uses it is indeterminate, and the ordinary mode does not refuse an
+/// undecided reader. The engine publishes nothing, and the ladders nothing
+/// wrong. `plain` has no directive and was published before WP-785 too. The
+/// others were refused then, because the row of their directive changed though
+/// it names the same namespace.
+#[test]
+fn known_wrong_a_variable_bound_that_becomes_a_constant_in_the_ordinary_mode() {
+    const BODY: &str = "{ using namespace llvm::sys; char a[k('a')]; return int(sizeof a); }";
+    let user = |form: &str| match form {
+        "plain" => "namespace llvm::sys { int g() { char a[k('a')]; return int(sizeof a); } }\n\
+                    int main() { return llvm::sys::g(); }\n"
+            .to_owned(),
+        "function" => format!("int g() {BODY}\nint main() {{ return g(); }}\n"),
+        "lambda" => format!("int main() {{ return [] {BODY}(); }}\n"),
+        CLOSURE => format!("using L = decltype([] {BODY});\nint main() {{ return L{{}}(); }}\n"),
+        _ => unreachable!("{form}"),
+    };
+    let nothing = ("base_verified", 0);
+    let refused = ("reader_not_accepted", 0);
+    for (form, moved) in [("plain", 2), ("function", 1), ("lambda", 1), (CLOSURE, 1)] {
+        // Which of the two functions gives a constant.
+        for (swapped, theirs, ours) in
+            [(false, "constexpr", "inline"), (true, "inline", "constexpr")]
+        {
+            let dep = format!(
+                "namespace llvm::msys {{ struct Dep {{ int v; }}; \
+                 {theirs} int k(char) {{ return 50; }} }}\n"
+            );
+            let main = format!(
+                "#include \"dep.h\"\nnamespace llvm::sys {{ {ours} int k(int) {{ return 7; }} }}\n{}",
+                user(form)
+            );
+            let files = opened(&dep, &[("m.cpp", &main)]);
+            // The ladders move `k` alone in one program, and the value stays.
+            let ladders = match (form, swapped) {
+                ("plain", false) => refused,
+                ("plain", true) => ("refusal_free", 1),
+                _ => nothing,
+            };
+            let ordinary = ("refusal_free", moved);
+            for standard in STANDARDS.into_iter().filter(|standard| is_in(standard, form)) {
+                for (mode, want) in ALL.into_iter().zip([nothing, ladders, ordinary]) {
+                    let tag = format!("bound-{form}-{swapped}");
+                    let after = if mode.0 == "ordinary" { 50 } else { 7 };
+                    let names = ["llvm::sys", "llvm::msys"];
+                    let ran = migrate_to(after, standard, &tag, names, &files, mode);
+                    let at = format!("{tag} {standard} {}", mode.0);
+                    assert_eq!((ran.stop(), ran.movers().0), want, "{at}");
+                    let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
+                    assert_eq!(!patch.is_empty(), want.1 > 0, "{at}");
+                }
+            }
+        }
+    }
 }
 
 /// An alias of the namespace that moves, in a function that stays: a run does
