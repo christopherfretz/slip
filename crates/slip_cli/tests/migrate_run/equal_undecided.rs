@@ -1,8 +1,10 @@
 //! A reader that verify refuses for equal undecided rows alone, and the
 //! compiler that decides it (`spec/landed/migrate/WP-794.md`).
 
+use std::collections::BTreeSet;
+
 use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
-use super::wp438_judge::run_fixture;
+use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::wp584_compilers::movers;
 use super::wp630_flipped_value::{findings_of, image_report};
@@ -12,7 +14,6 @@ pub(super) const ENGINE: &str = "--judged-control";
 pub(super) const LADDERS: &str = "--site-ladders";
 /// No option: the records alone decide, as before WP-713.
 const ORDINARY: &str = "";
-const TRUST: &str = "what is emitted is the same only on trust";
 const NOTHING: &str = "the compiler emits nothing that is written with a moved name";
 pub(super) const OTHER: &str = "the compiler emits something else";
 /// Why no comparison decides a reader without `--closed-world`.
@@ -41,29 +42,58 @@ impl Case {
     }
 
     /// `level` stands in every command for its `-c`. `MAIN` in an option is the
-    /// path of `m.cpp`.
+    /// path of `m.cpp`, `LOW` that of `low.S` beside it.
     fn run_with(&self, compiler: &Compiler, standard: &str, options: &[&str], level: &str) -> Ran {
+        let (code, _, ran) = self.run_beside(compiler, standard, options, level, &[]);
+        assert_eq!(code, 0, "{}", ran.at);
+        ran
+    }
+
+    /// The database has the commands `more` too: the words, the last of which
+    /// is the file. The result has the exit code and the output.
+    fn run_beside(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        options: &[&str],
+        level: &str,
+        more: &[&[&str]],
+    ) -> (i32, String, Ran) {
         let words = [&[self.tag.as_str(), compiler.name, standard, level], options].concat();
         let at: String = words.join("-");
         let at: String = at.chars().filter(|c| c.is_alphanumeric() || "+-_".contains(*c)).collect();
-        let at = format!("wp794-{at}");
+        // The options can hold paths, and a file name has an end.
+        let at = format!("wp794-{}", &at[..at.len().min(120)]);
         let root = test_root(&at);
         let extra = self.files.iter().filter(|(path, _)| *path != "m.cpp");
         let extra: Vec<_> = extra.map(|(path, text)| (*path, text.as_str())).collect();
         let main = root.join("src/m.cpp");
-        let options = options.iter().map(|o| o.replace("MAIN", main.to_str().unwrap()));
+        let options = options.iter().map(|o| {
+            let low = main.with_file_name("low.S");
+            o.replace("MAIN", main.to_str().unwrap()).replace("LOW", low.to_str().unwrap())
+        });
         let options: Vec<_> = options.collect();
         let options: Vec<_> = options.iter().map(String::as_str).collect();
         let options = (&options[..], standard);
         let main = self.file("m.cpp");
-        let summary = run_fixture(&root, "40", main, self.policy, &extra, options, |db| {
-            compiled_by(db, compiler.path.to_str().unwrap());
-            let raw = fs::read_to_string(db).unwrap();
-            fs::write(db, raw.replace("\"-c\"", level)).unwrap();
-        });
+        let (code, output, summary) =
+            run_to_end(&root, "40", main, self.policy, &extra, options, |db| {
+                compiled_by(db, compiler.path.to_str().unwrap());
+                let raw = fs::read_to_string(db).unwrap().replace("\"-c\"", level);
+                let mut raw = raw.trim_end().strip_suffix(']').unwrap().to_owned();
+                for words in more {
+                    let (src, file) = (root.join("src"), words.last().unwrap());
+                    raw += &format!(
+                        ",{{\"directory\":\"{}\",\"file\":\"{file}\",\"arguments\":[\"{}\"]}}",
+                        src.display(),
+                        words.join("\",\"")
+                    );
+                }
+                fs::write(db, raw + "]\n").unwrap();
+            });
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let said = fs::read_to_string(root.join("summary.json")).unwrap();
-        Ran { at, root, summary, patch, said }
+        (code, output, Ran { at, root, summary, patch, said })
     }
 }
 
@@ -237,6 +267,208 @@ fn wp794_without_the_comparison_the_reader_stays_refused() {
     }
 }
 
+/// The end of a refusal for the want of a name.
+const NO_NAME: &str = "the front end has no name for the symbol";
+
+/// §2: a symbol that changed and that the front end does not name leaves the
+/// comparison without an answer, and that never accepts a reader. What the
+/// name belongs to stays where there is one, and the image after that is
+/// compared anew. The program without such a symbol is published.
+#[test]
+fn wp794_a_symbol_without_a_name_decides_no_reader() {
+    // A guard; the twin's value is a constant.
+    let variable = |made: &str| {
+        let moved = format!("{G} inline {made} made() {{ return 0; }} inline int more = made();");
+        let rest = "int main() { char a[ASK]; return sizeof a + legacy::g() + legacy::more; }\n";
+        (moved, rest)
+    };
+    // A thunk; the twin has one base.
+    let class = |bases: &str| {
+        let moved = format!(
+            "{G} struct A {{ virtual int a() {{ return 1; }} int x = 0; }};
+struct B {{ virtual int b() {{ return 2; }} int y = 0; }};
+struct S : {bases} {{ int b() override {{ return 0; }} }};"
+        );
+        let rest = "int main() { char a[ASK]; legacy::S s; legacy::B *b = &s; \
+                    return sizeof a + legacy::g() + b->b(); }\n";
+        (moved, rest)
+    };
+    let shapes = [
+        ("guard", variable("int"), variable("constexpr int")),
+        ("thunk", class("A, B"), class("B")),
+    ];
+    let released = "--publish-unconfirmed=MAIN";
+    for (tag, held, twin) in &shapes {
+        for name in ["other", "k"] {
+            let case = |(moved, rest): &(String, &str)| asking(tag, name, moved, VALUES, rest);
+            for standard in ["c++20", "c++23"] {
+                for compiler in compilers() {
+                    let ladders = [LADDERS, "--closed-world"];
+                    let wrong = name == "k" && compiler.name != "clang";
+                    for options in [&ladders[..], &[LADDERS, "--closed-world", released]] {
+                        let ran = case(held).run(&compiler, standard, options);
+                        left_open(&ran, if wrong { "the compiler" } else { NO_NAME });
+                        let [_, _, _, by_compiler] = counted(&ran, WHOSE);
+                        assert_eq!(by_compiler, Some(0), "{}", ran.at);
+                    }
+                    let engine = [ENGINE, "--closed-world"];
+                    let ran = case(held).run(&compiler, standard, &engine);
+                    if *tag == "thunk" && !wrong {
+                        moved(&ran, &compiler, standard, [7, 7]);
+                        decided(&ran);
+                        let [reader] = rows(&ran.summary, "unconfirmed") else {
+                            panic!("{}", ran.said)
+                        };
+                        assert!(
+                            get_str(reader, "reason").unwrap().ends_with(NO_NAME),
+                            "{}",
+                            ran.at
+                        );
+                    } else {
+                        assert_eq!(ran.patch, "", "{}", ran.at);
+                    }
+                    for options in [ladders, engine] {
+                        let ran = asking(&format!("{tag}-twin"), name, &twin.0, VALUES, twin.1)
+                            .run(&compiler, standard, &options);
+                        if wrong {
+                            left_open(&ran, OTHER);
+                        } else {
+                            moved(&ran, &compiler, standard, [7, 7]);
+                            decided(&ran);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// §6: a command that nothing compares says nothing of a reader, which is
+/// judged by its own code. An assembler file reads the changed header, and two
+/// commands do not say what they read. Without an option for each of them
+/// nothing is published. With them the comparison decides the reader, and the
+/// report names and counts what it did not compare.
+#[test]
+fn wp794_a_released_command_leaves_the_comparison_its_say() {
+    let can = CAN.replace("MOVED", G).replace("FIRST", "7").replace("SECOND", "50");
+    let files = |name: &str| {
+        [
+            ("dep/dep.h", dep(name)),
+            ("l.h", format!("#pragma once\n#ifndef __ASSEMBLER__\n{can}#endif\n")),
+            ("low.S", "#include \"l.h\"\n".to_owned()),
+            ("one.asm", "; one\n".to_owned()),
+            ("two.asm", "; two\n".to_owned()),
+            (
+                "m.cpp",
+                format!(
+                    "#include \"l.h\"\nint main() {{ char a[{ASK}]; return sizeof a + legacy::g(); }}\n"
+                ),
+            ),
+        ]
+    };
+    let ask = "--allow-not-asked=ld";
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            let path = compiler.path.to_str().unwrap();
+            let words = ["ld", "-f", "elf64"];
+            let more: [&[&str]; 3] = [
+                &[path, "-c", "low.S"],
+                &[&words[..], &["one.asm"]].concat(),
+                &[&words[..], &["two.asm"]].concat(),
+            ];
+            for (name, mode) in
+                [("other", ENGINE), ("other", LADDERS), ("k", ENGINE), ("k", LADDERS)]
+            {
+                let files = files(name);
+                let files: Vec<_> =
+                    files.iter().map(|(path, text)| (*path, text.as_str())).collect();
+                let case = Case::new(&format!("beside-{name}"), &files);
+                let run = |options: &[&str]| {
+                    let options = [&[mode, "--closed-world"], options].concat();
+                    case.run_beside(&compiler, standard, &options, "\"-c\"", &more)
+                };
+                let low = "--publish-unconfirmed=LOW";
+                for (options, held) in
+                    [(&[][..], ["low.S", "ld"]), (&[low], ["", "ld"]), (&[ask], ["low.S", ""])]
+                {
+                    let (_, said, ran) = run(options);
+                    assert_eq!(ran.patch, "", "{}: {said}", ran.at);
+                    if name == "other" {
+                        for held in held.iter().filter(|held| !held.is_empty()) {
+                            let named =
+                                |l: &str| l.starts_with("not confirmed") && l.contains(held);
+                            assert!(said.lines().any(named), "{}: {said}", ran.at);
+                        }
+                    }
+                }
+                let (code, said, ran) = run(&[low, ask]);
+                if name == "k" && compiler.name != "clang" {
+                    left_open(&ran, OTHER);
+                    continue;
+                }
+                assert_eq!(code, 5, "{}: {said}", ran.at);
+                moved(&ran, &compiler, standard, [7, 7]);
+                decided(&ran);
+                let what = "not compared, released by option";
+                let low = ran.root.join("src/low.S").display().to_string();
+                let line = format!(
+                    "{what}: 3 command(s) that the front end does not take, 2 by {ask}, 1 by \
+                     --publish-unconfirmed={low}\n"
+                );
+                assert!(said.contains(&line), "{}: {said}", ran.at);
+                let outside = get_field(&ran.summary, "not_taken_by_the_front_end").unwrap();
+                assert_eq!(get_u64(outside, "not_compared"), Some(3), "{outside:?}");
+                let listed = rows(&ran.summary, "emitted").iter();
+                let listed: BTreeSet<_> = listed
+                    .filter(|row| get_str(row, "result") == Some(what))
+                    .map(|row| {
+                        let main = get_str(row, "main").unwrap().rsplit('/').next().unwrap();
+                        let option = get_str(row, "option").unwrap().split('=').next().unwrap();
+                        (main, option)
+                    })
+                    .collect();
+                let want = [
+                    ("low.S", "--publish-unconfirmed"),
+                    ("one.asm", "--allow-not-asked"),
+                    ("two.asm", "--allow-not-asked"),
+                ];
+                assert_eq!(listed, want.into(), "{}: {}", ran.at, ran.said);
+            }
+        }
+    }
+}
+
+/// §6: a run of a part of the database publishes nothing, and names and counts
+/// what it left out. The whole of it is decided by the comparison.
+#[test]
+fn wp794_a_part_of_the_database_publishes_nothing() {
+    let array = array("other");
+    let files = [
+        ("dep/dep.h", array.file("dep/dep.h")),
+        ("m.cpp", array.file("m.cpp")),
+        // Not an owned file: the run refuses one that no selected command reads.
+        ("../left.cpp", "int left() { return 0; }\n"),
+    ];
+    let case = Case::new("part", &files);
+    for compiler in compilers() {
+        for mode in [ENGINE, LADDERS] {
+            for (options, left) in [(&["--only=/m.cpp"][..], 1), (&[], 0)] {
+                let options = [&[mode, "--closed-world"], options].concat();
+                let (_, said, ran) = case.run_beside(&compiler, "c++23", &options, "\"-c\"", &[]);
+                let line = "not compared: 1 reader(s) that --only or --limit leaves out\n";
+                assert_eq!(said.contains(line), left == 1, "{}: {said}", ran.at);
+                assert_eq!(rows(&ran.summary, "not_selected").len(), left, "{}", ran.at);
+                if left == 1 {
+                    assert_eq!(ran.patch, "", "{}: {said}", ran.at);
+                } else {
+                    moved(&ran, &compiler, "c++23", [7, 7]);
+                    decided(&ran);
+                }
+            }
+        }
+    }
+}
+
 /// The counts of the readers in the summary.
 fn counted(ran: &Ran, names: [&str; 4]) -> [Option<u64>; 4] {
     let counts = get_field(&ran.summary, "emitted_readers").unwrap();
@@ -396,17 +628,9 @@ fn wp794_a_comparison_of_nothing_that_moved_decides_nothing() {
 
 const STD: &str = "#include <string>\n#include <vector>\n";
 
-/// GCC 14, or 13 where that is the one, does not matter here: these programs
-/// include the C++ library, and the front end reads that of GCC 14.
-fn with_library() -> Vec<Compiler> {
-    compilers().into_iter().filter(|c| c.name != "gcc-13").collect()
-}
-
-/// §1: the headers of the C++ library have such rows by the hundred. The new
-/// namespace has names of its own. `std::unique_ptr` has an inherited
-/// constructor in GCC's library, whose symbols all read the same (§5).
-#[test]
-fn wp794_the_library_holds_no_reader_back() {
+/// A right image whose reader includes the C++ library. The new namespace has
+/// names of its own, and no optimisation is on unless `options` say so.
+fn with_library(compiler: &Compiler, standard: &str, mode: &str, options: &[&str]) -> Ran {
     let dep = "#pragma once
 namespace acme { struct Old { int o = 1; }; inline int g(Old) { return 2; } }
 ";
@@ -418,13 +642,63 @@ inline int f(const std::string &s) {{ return (int)s.size(); }} }}
 int main() {{ std::vector<legacy::W> w(1); auto p = std::make_unique<legacy::W>(w[0]); return p->v + legacy::f(\"\") + acme::g({{}}) - 2; }}
 "
     );
+    let options: String = options.iter().map(|option| format!("\"{option}\", ")).collect();
     let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
-    // A run takes long, so each compiler has a standard and a mode of its own.
-    let runs = [("c++23", ENGINE), ("c++20", LADDERS)];
-    for (compiler, (standard, mode)) in with_library().iter().zip(runs) {
-        let ran = case.run(compiler, standard, &[mode, "--closed-world"]);
-        moved(&ran, compiler, standard, [7, 7]);
-        decided(&ran);
+    case.run_with(compiler, standard, &[mode, "--closed-world"], &format!("{options}\"-c\""))
+}
+
+/// The word that gives GCC 13 its own library. The front end reads that of the
+/// newest GCC there is, so this names a root that has no other.
+fn only_gcc_13(root: &Path) -> String {
+    let versions = root.join(format!("usr/lib/gcc/{}-linux-gnu", std::env::consts::ARCH));
+    fs::create_dir_all(&versions).unwrap();
+    let real = Path::new("/").join(versions.strip_prefix(root).unwrap());
+    std::os::unix::fs::symlink(real.join("13"), versions.join("13")).unwrap();
+    std::os::unix::fs::symlink("/usr/include", root.join("usr/include")).unwrap();
+    format!("--sysroot={}", root.display())
+}
+
+/// §1: the headers of the C++ library have such rows by the hundred.
+#[test]
+fn wp794_the_library_holds_no_reader_back() {
+    let root = test_root("wp794-only-gcc-13");
+    let old = only_gcc_13(&root);
+    for compiler in compilers() {
+        let options = match compiler.name {
+            "clang" => &[][..],
+            "gcc-13" => &["-O2", &old],
+            _ => &["-O2"],
+        };
+        // A run takes long, so each standard has a mode of its own.
+        for (standard, mode) in [("c++23", ENGINE), ("c++20", LADDERS)] {
+            let ran = with_library(&compiler, standard, mode, options);
+            moved(&ran, &compiler, standard, [7, 7]);
+            decided(&ran);
+        }
+    }
+}
+
+/// §5, a KNOWN LOSS: the right image of [`with_library`] is refused with GCC
+/// without optimisation. It writes the constructor of the `std::tuple` in
+/// `std::unique_ptr` out under a symbol that the front end does not give. GCC 13
+/// leaves the type of a template parameter out of it. GCC 14 gives the symbol
+/// with the constraint a second one without it, by `.set`.
+#[test]
+fn known_loss_wp794_a_constructor_of_the_library_with_a_condition() {
+    let root = test_root("wp794-only-gcc-13");
+    let old = only_gcc_13(&root);
+    for gcc in gccs("a constructor of the library with a condition") {
+        let (options, end) = match gcc.name {
+            "gcc-13" => (&["-O0", old.as_str()][..], "ILb1ELb1EEEv"),
+            _ => (&["-O0"][..], "Ev"),
+        };
+        for (standard, mode) in [("c++23", ENGINE), ("c++20", LADDERS)] {
+            let ran = with_library(&gcc, standard, mode, options);
+            left_open(&ran, NO_NAME);
+            let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+            let symbol = format!("_ZNSt5tupleIJPN4acme1WESt14default_deleteIS1_EEEC1{end}");
+            assert_eq!(get_str(reader, "first"), Some(&*symbol), "{}", ran.at);
+        }
     }
 }
 
@@ -552,9 +826,9 @@ int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
     asking("sized", name, f, ("12", "10"), &format!("{text}{rest}"))
 }
 
-/// §4: a number is taken for the length of a text only beside that text. The
-/// constant stands behind the call, so it is not: the wrong image is refused
-/// without and with optimisation.
+/// §4: a number that changed is a difference, also where a text changed its
+/// length in just that way: the wrong image is refused without and with
+/// optimisation.
 #[test]
 fn wp794_a_number_away_from_its_text_is_no_length() {
     let rest =
@@ -567,7 +841,7 @@ fn wp794_a_number_away_from_its_text_is_no_length() {
                 assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let why = get_str(reader, "reason").unwrap();
-                assert!(why.contains(TRUST) || why.contains(OTHER), "{}: {why}", ran.at);
+                assert!(why.contains(OTHER), "{}: {why}", ran.at);
             }
         }
     }
@@ -625,32 +899,36 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
     }
 }
 
-/// §4, KNOWN WRONG with GCC: a constant that is no length and stands beside
-/// the text, with the length of that text before and after. The run accepts it
-/// for a length: 12 before and 10 after. With the constant of the right image
-/// 12 stays 12.
+/// §4: a constant that is no length and stands beside the text, with the
+/// length of that text before and after: 12 and 10 with GCC, and its image is
+/// refused. In the right image the constant stays 12. GCC does not show whose
+/// text changed, so that is refused as well (`WP-713.md` §4); clang shows it.
 #[test]
-fn known_wrong_wp794_a_constant_like_the_length_beside_its_text() {
+fn wp794_a_constant_like_the_length_beside_its_text() {
     let rest = "#define SAID(x, n) (said(#x, n) + x)
 int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
 ";
     for compiler in compilers() {
-        for (name, by_gcc) in [("k", 10), ("other", 12)] {
+        for (name, by_gcc) in [
+            ("k", "the operand 12 became 10"),
+            ("other", "does not show which text of the source it is"),
+        ] {
             let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
-            let after = if compiler.name == "clang" { 12 } else { by_gcc };
-            moved(&ran, &compiler, "c++23", [12, after]);
-            decided(&ran);
+            if compiler.name == "clang" {
+                moved(&ran, &compiler, "c++23", [12, 12]);
+                decided(&ran);
+            } else {
+                left_open(&ran, by_gcc);
+            }
         }
     }
 }
 
-/// §5, KNOWN WRONG: the image calls another template, whose symbol reads as
-/// the same text (`_ZN4acme3canI1FciEEiT1_` for `_ZN4acme3canI1FciEEii`). Each
-/// side has one symbol of that text, and its name moves. The symbols do not
-/// settle it: where the two roots become one, a symbol of a right image has
-/// other abbreviations too (`_ZN6legacy1fEN4acme1XE`, `_ZN4acme1fENS_1XE`).
+/// §5: the wrong image calls another template, whose symbol a demangler prints
+/// alike (`_ZN4acme3canI1FciEEiT1_` for `_ZN4acme3canI1FciEEii`). The front end
+/// says which symbol of the image is which of the source, and it is refused.
 #[test]
-fn known_wrong_wp794_another_template_of_the_same_text() {
+fn wp794_another_template_of_the_same_text() {
     let header = "#pragma once
 #include \"dep/dep.h\"
 template <class T> T &&dv();
@@ -679,7 +957,7 @@ int main() {
 }
 ";
     let (first, second) = (body("int", 7), body("N", 50));
-    for (name, after) in [("k", 50), ("other", 7)] {
+    for name in ["k", "other"] {
         let files = [
             ("dep/dep.h", &*dep(name)),
             ("l.h", header),
@@ -690,8 +968,12 @@ int main() {
         let case = Case::new(&format!("same-text-{name}"), &files);
         for compiler in gccs("another template of the same text") {
             let ran = case.run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
-            moved(&ran, &compiler, "c++23", [7, after]);
-            decided(&ran);
+            if name == "k" {
+                left_open(&ran, "`call _ZN6legacy3canI1FciEEii");
+            } else {
+                moved(&ran, &compiler, "c++23", [7, 7]);
+                decided(&ran);
+            }
         }
     }
 }

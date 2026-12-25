@@ -1736,7 +1736,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     if records_only && (compilers != Compilers::default() || !unconfirmed.is_empty()) {
         return usage(
             "`--records-only` compares nothing: it excludes `--compiler`, \
-             `--allow-not-compiled` and `--publish-unconfirmed`",
+             `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`",
         );
     }
     let passes = values.number("--passes", 1)?;

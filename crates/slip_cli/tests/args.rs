@@ -1254,7 +1254,12 @@ fn wp794_records_only_is_for_a_run_that_would_compare() {
     }
     let alone = run("--records-only").unwrap_err().to_string();
     assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");
-    for more in ["--compiler /a=/b", "--allow-not-compiled /a", "--publish-unconfirmed /s/a.cpp"] {
+    for more in [
+        "--compiler /a=/b",
+        "--allow-not-compiled /a",
+        "--allow-not-asked /a",
+        "--publish-unconfirmed /s/a.cpp",
+    ] {
         let error = run(&format!("--judged-control --records-only {more}")).unwrap_err();
         let error = error.to_string();
         assert!(error.contains("`--records-only` compares nothing"), "{more}: {error}");

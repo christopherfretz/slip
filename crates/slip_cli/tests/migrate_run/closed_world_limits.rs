@@ -230,7 +230,7 @@ fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
             let first = first_rejection(&ran.summary);
             let [reader] = &first[..] else { panic!("{}: {first:?}", ran.at) };
             assert!(reader.starts_with(&format!("u00.cpp: unverified: {OTHER}")), "{reader}");
-            assert!(reader.contains("acme::right00()"), "{reader}");
+            assert!(reader.contains("`.byte 1` became `.zero 1`"), "{reader}");
         } else {
             left_open(&ran, OTHER);
             let stop = Some("reader_not_accepted");

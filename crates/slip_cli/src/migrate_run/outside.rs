@@ -25,6 +25,9 @@ use crate::commands;
 /// no command.
 const NO_COMMAND: &str = "(no command)";
 
+/// What is said of one that nothing compares and that an option releases.
+const NOT_COMPARED: &str = "not compared, released by option";
+
 /// One such command.
 #[derive(Debug)]
 struct Row {
@@ -36,6 +39,8 @@ struct Row {
     said: Asked,
     /// The command line publishes in spite of it.
     released: bool,
+    /// By the option for its compiler, and not by one for this command.
+    with_compiler: bool,
 }
 
 impl Row {
@@ -43,6 +48,17 @@ impl Row {
     fn reads<'a>(&self, changed: impl IntoIterator<Item = &'a PathBuf>) -> Option<&'a Path> {
         let Asked::Reads(files) = &self.said else { return None };
         changed.into_iter().find(|file| files.contains(*file)).map(PathBuf::as_path)
+    }
+
+    /// The option that lets an image pass although nothing compares this.
+    fn option(&self) -> Option<String> {
+        if self.said == Asked::NotCompiled {
+            Some(format!("--allow-not-compiled={}", self.compiler))
+        } else if self.with_compiler {
+            Some(format!("--allow-not-asked={}", self.compiler))
+        } else {
+            self.released.then(|| format!("--publish-unconfirmed={}", self.main))
+        }
     }
 }
 
@@ -134,6 +150,7 @@ impl Rows {
                     .map_or(NO_COMMAND.into(), |word| String::from_utf8_lossy(word).into_owned()),
                 said,
                 released: false,
+                with_compiler: false,
             }
         });
         let rows = Self { commands: rows.collect(), processes, seconds };
@@ -168,6 +185,7 @@ impl Rows {
         for row in &mut self.commands {
             let group =
                 matches!(row.said, Asked::Silent(_)) && compilers.contains(row.compiler.as_bytes());
+            row.with_compiler = group;
             row.released = group || row.id.is_some_and(|id| ids.contains(&id));
         }
         Ok(())
@@ -291,6 +309,42 @@ impl Rows {
         rows.filter(|row| row.said == Asked::NotCompiled).map(|row| row.compiler.as_str())
     }
 
+    /// Those of `held` that an option releases, each with that option. Nothing
+    /// compares them, and none of them speaks for or against a reader (WP-794).
+    fn not_compared<'a>(&'a self, held: &'a [Held]) -> impl Iterator<Item = (&'a Row, String)> {
+        let rows = held.iter().filter_map(|(at, _)| self.commands.get(*at));
+        rows.filter_map(|row| Some((row, row.option()?)))
+    }
+
+    /// The same for the record of an image.
+    pub fn not_compared_json<'a>(&'a self, held: &'a [Held]) -> impl Iterator<Item = Value> + 'a {
+        self.not_compared(held).map(|(row, option)| {
+            json_obj(vec![
+                ("observer", row.id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
+                ("main", Value::Str(row.main.clone())),
+                ("result", Value::Str(NOT_COMPARED.into())),
+                ("compiler", Value::Str(row.compiler.clone())),
+                ("option", Value::Str(option)),
+            ])
+        })
+    }
+
+    /// The same as a line of the output.
+    pub fn not_compared_line(&self, held: &[Held]) -> Option<String> {
+        let mut options: BTreeMap<String, u64> = BTreeMap::new();
+        for (_, option) in self.not_compared(held) {
+            *options.entry(option).or_default() += 1;
+        }
+        let all: u64 = options.values().sum();
+        let each: Vec<String> = options.iter().map(|(o, n)| format!("{n} by {o}")).collect();
+        (all > 0).then(|| {
+            format!(
+                "{NOT_COMPARED}: {all} command(s) that the front end does not take, {}",
+                each.join(", ")
+            )
+        })
+    }
+
     /// For the summary: the counts, the commands that read a file which the
     /// image changes, and the groups that do not say what they read.
     pub fn json(&self, held: &[Held]) -> Value {
@@ -322,6 +376,7 @@ impl Rows {
             ("seconds", Value::Float(self.seconds)),
             ("read_changed", Value::Array(reads.collect())),
             ("not_asked", Value::Array(groups.collect())),
+            ("not_compared", json_u64(self.not_compared(held).count() as u64)),
         ])
     }
 

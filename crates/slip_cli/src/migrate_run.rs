@@ -2487,7 +2487,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
     });
     let asked = judge_driver.images.outside.output();
-    let lines = compared.iter().chain(&left_out).chain(&asked).chain(&doubts);
+    let released = judge_driver.images.not_compared(judged);
+    let lines = compared.iter().chain(&released).chain(&left_out).chain(&asked).chain(&doubts);
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }

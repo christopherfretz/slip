@@ -897,6 +897,12 @@ impl Images {
         (json_obj(fields.collect()), Some(format!("{off}\n{whose}")))
     }
 
+    /// A line for the commands of `image`, or of the last one, that nothing
+    /// compares and that the command line releases.
+    pub fn not_compared(&self, image: Option<Digest>) -> Option<String> {
+        self.outside.not_compared_line(self.held(image.or(self.last)))
+    }
+
     /// The commands that the front end does not take, for the summary.
     pub fn outside_json(&self, image: Option<Digest>) -> Value {
         self.outside.json(self.held(image.or(self.last)))
@@ -930,7 +936,8 @@ impl Images {
             fields.extend(undecided.get(&observer.id).map(|u| ("undecided", undecided_json(u))));
             json_obj(fields)
         });
-        Value::Array(rows.collect())
+        let outside = self.outside.not_compared_json(self.held(Some(image)));
+        Value::Array(rows.chain(outside).collect())
     }
 }
 
