@@ -4811,12 +4811,18 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   `refuse(spell_rejected)` unless the out-of-line declarator query below
   admits it;
 - an identifier anchor must be the file token `Sites::name_token` locates
-  at tier 0. A namespace operator redeclaration can instead use a
-  selected `Qualified` route (WP-306). Its recorded range starts at the
-  tier-0 `operator` keyword and exactly spells Kiln's declaration name;
-  comments or different spellings within that range refuse
-  `spell_rejected`. The operator piece carries the selected declaration's
-  key. A class qualifier still anchors a member operator or conversion
+  at tier 0. A namespace operator or literal-operator redeclaration or
+  expression (`RefRole::Redecl | RefRole::Expr`) can instead use a
+  `Qualified` route (WP-306, WP-766; `route_selected` is required when a
+  single entity is bound, and skipped when spelling from the closed
+  definition set). Its recorded range starts at the `operator` keyword
+  located by `Sites::name_token` at tier 0 (plain code) or tier 1 (macro
+  argument) and ends at the site's end; its terminal bytes are copied
+  verbatim from Kiln's recorded range, preserving written spacing,
+  alternative tokens, and comments without token walking. The operator
+  piece carries the selected declaration's key when bound to a single
+  entity, and is an unkeyed literal when spelling from the definition set.
+  A class qualifier still anchors a member operator or conversion
   declarator-id, whose terminal spelling is kept. A middle component
   written by a macro makes the name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
@@ -4829,8 +4835,8 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   without (ledger row 110). The gaps' bytes are never read; no token
   boundary is decided by Slip.
 
-Candidate spellings come from Kiln records. The operator check compares
-the recorded source extent to the canonical name to validate the edit.
+Candidate spellings come from Kiln records. The operator anchor check validates
+the recorded source extent bounds and copies the terminal bytes verbatim.
 For D-1, distinguish lexical and structural admissibility from certification
 of the intended binding. An unresolved semantic lookup may defer to C-post.
 A candidate still needs valid written tokens, an editable range, and any

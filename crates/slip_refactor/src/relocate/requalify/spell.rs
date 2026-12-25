@@ -1481,6 +1481,7 @@ pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &Writt
     if !matches!(row.role, RefRole::Redecl | RefRole::Expr) {
         return false;
     }
+    let require_selected = row.entity.is_some();
     let named = row.found.or(row.entity).or_else(|| {
         refs.found_at_definition(id).and_then(|set| set.decls.first().map(|c| c.found))
     });
@@ -1490,7 +1491,8 @@ pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &Writt
     });
     is_operator
         && refs.routes(id).iter().any(|route| {
-            matches!(route.kind, RouteKind::Qualified { .. }) && refs.route_selected(id, route)
+            matches!(route.kind, RouteKind::Qualified { .. })
+                && (!require_selected || refs.route_selected(id, route))
         })
 }
 
@@ -1630,17 +1632,16 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         || !is_operator
         || !refs.routes(ask.anchor).iter().any(|route| {
             matches!(route.kind, RouteKind::Qualified { .. })
-                && refs.route_selected(ask.anchor, route)
+                && (definition || refs.route_selected(ask.anchor, route))
         })
     {
         return Err(R::OperatorNotQualifiedRedecl.into());
     }
-    let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(R::OperatorNoSpelling)?;
-    let lo = operator_anchor(ask, r, text.as_bytes())?;
+    let (lo, text) = operator_anchor(ask, r)?;
     let piece = if definition {
-        Piece::Literal(text.into_bytes())
+        Piece::Literal(text)
     } else {
-        Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() }
+        Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text }
     };
     Ok(AnchorPiece { piece, lo })
 }
@@ -1712,10 +1713,12 @@ fn using_operator_anchor(ask: &Ask<'_>, row: &WrittenRef, key: Digest) -> Result
     Ok(AnchorPiece { piece, lo: terminal.lo })
 }
 
-/// Checks the compiler's multi-token operator name against the exact written
-/// range. The keyword goes through the same file, ownership and macro checks
-/// as an identifier. The full range has to spell Kiln's name byte for byte.
-fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, Why> {
+/// Copies the compiler's multi-token operator name verbatim from its recorded
+/// range. The `operator` keyword goes through the same file, ownership and
+/// macro checks as an identifier; copying the recorded terminal bytes preserves
+/// valid spellings such as `operator +`, `operator and`, `operator"" _x`, and
+/// comments inside the operator-id without token walking.
+fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef) -> Result<(u32, Vec<u8>), Why> {
     let (file, lo, hi) = ask.site;
     let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
     let keyword = Span::new(row.range.lo, keyword_end);
@@ -1744,11 +1747,18 @@ fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, 
         || u64::from(range.lo) != keyword_lo
         || range.lo < lo
         || range.hi != hi
-        || ask.unit.sm().text(file).as_bytes().get(range.lo as usize..hi as usize) != Some(text)
     {
         return Err(R::OperatorRangeMismatch.into());
     }
-    Ok(range.lo)
+    let text = ask
+        .unit
+        .sm()
+        .text(file)
+        .as_bytes()
+        .get(range.lo as usize..hi as usize)
+        .ok_or(R::OperatorRangeMismatch)?
+        .to_vec();
+    Ok((range.lo, text))
 }
 
 /// Row 110 (WP-249 FR1, length rule FR2): the claim site holds the name's

@@ -3560,6 +3560,10 @@ pub(super) fn head_member(
     Some((text, key))
 }
 
+fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
+    matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3577,10 +3581,6 @@ pub(super) fn head_member(
 /// write through a guarded landing, it adds its cause (and to an own refusal
 /// the union) to that refusal. The site's `stringized <macro>`
 /// notes are the claim's.
-fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
-    matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
-}
-
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
