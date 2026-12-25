@@ -123,7 +123,8 @@ int main() {{ {main} }}
         for mode in LADDERS {
             let ran = program.run_with(&clang(), standard, mode, &["-O2"]);
             refused_for(&ran, &[part]);
-            // What the reason names stays, and the rest may move.
+            // What is published then is not the refused move: the function that
+            // the reason names stays, and the rest moves.
             assert!(ran.patch.is_empty() || mode == "--judged-control", "{}", ran.at);
             if !ran.patch.is_empty() {
                 ran.published(&clang(), standard, [7, 7]);
