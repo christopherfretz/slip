@@ -3715,3 +3715,6 @@ mod wp526_engine;
 mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
+
+#[path = "migrate_run/wp788_empty_argument.rs"]
+mod wp788_empty_argument;
