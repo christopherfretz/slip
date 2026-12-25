@@ -942,6 +942,22 @@ pub(super) mod tests {
         }
     }
 
+    /// WP-794: what an earlier comparison said of a reader does not stand for a
+    /// later one of the same image, which can end without an answer for it.
+    #[test]
+    fn wp794_a_reader_judged_anew_has_no_answer_from_before() {
+        let (image, reader, other) = (Digest([9; 32]), Digest([1; 32]), Digest([2; 32]));
+        let mut images = Images::default();
+        for id in [reader, other] {
+            decide(&mut images, image, id, same(1, None));
+        }
+        images.forget(image, [reader]);
+        assert!(!images.same(image, reader));
+        assert!(images.same(image, other));
+        assert_eq!(images.undecided(image).collect::<Vec<_>>(), [(other, true)]);
+        assert!(images.said[&image].asked.iter().eq([&other]));
+    }
+
     /// WP-794: a reader that verify cannot decide is named with the reason,
     /// and with no option that would release it.
     #[test]

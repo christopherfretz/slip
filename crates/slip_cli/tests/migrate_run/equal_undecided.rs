@@ -187,8 +187,9 @@ fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
                 decided(&right);
                 let wrong = array("k").run(&compiler, standard, &options);
                 if compiler.name == "clang" {
-                    // KNOWN WRONG for a build with GCC, which the database
-                    // does not name (`WP-713.md` §1).
+                    // The database's compiler decides; a product built by another
+                    // compiler than the database names is outside the closed
+                    // world (`WP-713.md` §1).
                     moved(&wrong, &compiler, standard, [7, 7]);
                 } else {
                     left_open(&wrong, OTHER);
