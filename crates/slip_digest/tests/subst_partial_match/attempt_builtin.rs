@@ -266,13 +266,13 @@ const BUG_CLASS: &[Variant] = &[
         name: "lambda",
         body: "ALT int f() { auto l = [] { return ~A; }; return l(); }",
         alt: "constexpr int operator~(F) { return 7; }",
-        holder: Err("place/no-holder-unit"),
+        holder: Ok("outer::f()"),
     },
     Variant {
         name: "lambda in a variable's initialiser",
         body: "ALT inline int v = [] { return ~A; }();",
         alt: "constexpr int operator~(F) { return 7; }",
-        holder: Err("place/no-holder-unit"),
+        holder: Ok("outer::v"),
     },
     Variant {
         name: "non-dependent operator in a function template",
@@ -311,4 +311,462 @@ fn bug_class_variants_and_the_holder_records_the_selection() {
             }
         }
     }
+}
+
+/// Why a place proves nothing when no unit writes its construct.
+const NO_UNIT: &str = "place/no-holder-unit";
+
+/// A place in a declaration that has no unit of its own (WP-800): the name,
+/// whether it needs C++20, the body as in [`Variant`], and the units that
+/// hold the place. A local declaration is written in place, by the function,
+/// variable, field or other declaration whose body or initialiser it is in.
+type Place = (&'static str, bool, &'static str, Result<&'static str, &'static str>);
+
+const LOCAL_PLACES: &[Place] = &[
+    ("variable", false, "ALT\nint f() { int x = ~A; return x; }", Ok("outer::f()")),
+    ("array bound", false, "ALT\nint f() { char x[~A + 9]; return sizeof(x); }", Ok("outer::f()")),
+    (
+        "alias",
+        false,
+        "ALT\nint f() { using t = char[~A + 9]; return sizeof(t); }",
+        Ok("outer::f()"),
+    ),
+    ("enumerator", false, "ALT\nint f() { enum { X = ~A }; return X; }", Ok("outer::f()")),
+    (
+        "static_assert",
+        false,
+        "ALT\nint f() { static_assert(~A != 0); return 0; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "default argument",
+        false,
+        "ALT\nint g(int i = ~A) { return i; }\nint f() { return g(); }",
+        Ok("outer::g(int)"),
+    ),
+    (
+        "parameter type",
+        false,
+        "ALT\nint g(char (*p)[~A + 9]) { return sizeof(*p); }",
+        Ok("outer::g(char (*)[7])"),
+    ),
+    (
+        "lambda variable",
+        false,
+        "ALT\nint f() { auto l = [] { int x = ~A; return x; }; return l(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "lambda default",
+        false,
+        "ALT\nint f() { auto l = [](int i = ~A) { return i; }; return l(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "capture",
+        false,
+        "ALT\nint f() { auto l = [y = ~A] { return y; }; return l(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "lambda return type",
+        false,
+        "ALT\nint f() { auto l = []() -> decltype(~A) { return 1; }; return l(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "lambda noexcept",
+        false,
+        "ALT\nint f() { auto l = []() noexcept(~A == -2) { return 1; }; return l(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "generic lambda",
+        false,
+        "ALT\nint f() { auto l = [](auto a) { return ~A + a; }; return l(1); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "generic lambda dependent",
+        false,
+        "ALT\nint f() { auto l = [](auto a) { return ~a; }; return l(A); }",
+        Ok("outer::f()::local(0)::operator()<outer::F>(outer::F) const"),
+    ),
+    (
+        "nested lambda",
+        false,
+        "ALT\nint f() { return [] { return [] { return ~A; }(); }(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "lambda in default argument",
+        false,
+        "ALT\nint g(int i = [] { return ~A; }()) { return i; }\nint f() { return g(); }",
+        Ok("outer::g(int)"),
+    ),
+    (
+        "lambda in default member",
+        false,
+        "ALT\nstruct S { int m = [] { return ~A; }(); };\nint f() { return S{}.m; }",
+        Ok("outer::S::m"),
+    ),
+    (
+        "lambda in static member",
+        false,
+        "ALT\nstruct S { static inline int m = [] { return ~A; }(); };",
+        Ok("outer::S::m"),
+    ),
+    (
+        "lambda in bitfield",
+        false,
+        "ALT\nstruct S { int b : [] { return ~A + 9; }(); };",
+        Ok("outer::S::b"),
+    ),
+    ("lambda in alias", false, "ALT\nusing t = char[([] { return ~A + 9; })()];", Ok("outer::t")),
+    (
+        "lambda in noexcept",
+        false,
+        "ALT\nvoid g() noexcept([] { return ~A == -2; }());",
+        Ok("outer::g()::local(0)"),
+    ),
+    (
+        "lambda in variable template",
+        false,
+        "ALT\ntemplate <class T> int v = [] { return ~A; }();\nint f() { return v<int>; }",
+        Ok("outer::v"),
+    ),
+    (
+        "lambda in ctor init",
+        false,
+        "ALT\nstruct S { int m; S() : m([] { return ~A; }()) {} };",
+        Ok("outer::S::S()"),
+    ),
+    (
+        "lambda in a default template argument",
+        true,
+        "ALT\ntemplate <int N = ([] { return ~A; })()> struct S {};\nS<> s;",
+        Ok("outer::S"),
+    ),
+    (
+        "lambda in deduction guide",
+        true,
+        "template <class T, int N> struct X { X(T); };\nALT\ntemplate <class T> X(T) -> X<T, [] { return ~A; }()>;",
+        Ok("template <class> outer::X"),
+    ),
+    (
+        "lambda in friend default",
+        false,
+        "ALT\nstruct S { friend int h(S, int i = [] { return ~A; }()) { return i; } };",
+        Ok("outer::h(outer::S, int)"),
+    ),
+    (
+        "local class: member",
+        false,
+        "ALT\nint f() { struct G { int g() { return ~A; } }; return G{}.g(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: field",
+        false,
+        "ALT\nint f() { struct G { int m = ~A; }; return G{}.m; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: bitfield",
+        false,
+        "ALT\nint f() { struct G { int b : ~A + 9; }; return sizeof(G); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: alignas",
+        false,
+        "ALT\nint f() { struct alignas(~A + 10) G {}; return sizeof(G); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: default",
+        false,
+        "ALT\nint f() { struct G { int g(int i = ~A) { return i; } }; return G{}.g(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: nested",
+        false,
+        "ALT\nint f() { struct G { struct H { int g() { return ~A; } }; }; return G::H{}.g(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: conversion",
+        false,
+        "ALT\nint f() { struct G { operator int() { return ~A; } }; return G{}; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: ctor",
+        false,
+        "ALT\nint f() { struct G { int m; G() : m(~A) {} }; return G{}.m; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: dtor",
+        false,
+        "ALT\nint f() { struct G { ~G() { int x = ~A; (void)x; } }; G g; return 0; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: in lambda",
+        false,
+        "ALT\nint f() { return [] { struct G { int g() { return ~A; } }; return G{}.g(); }(); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: alias",
+        false,
+        "ALT\nint f() { struct G { using t = char[~A + 9]; }; return sizeof(G::t); }",
+        Ok("outer::f()"),
+    ),
+    (
+        "local class: enum",
+        false,
+        "ALT\nint f() { struct G { enum { X = ~A }; }; return G::X; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "member template",
+        false,
+        "ALT\ntemplate <class T> struct S { int g() { int x = ~A; return x; } };\nint f() { return S<int>{}.g(); }",
+        Ok("outer::S::g()"),
+    ),
+    (
+        "dependent local",
+        false,
+        "ALT\ntemplate <class T> int g(T t) { int x = ~t; return x; }\nint f() { return g(A); }",
+        Ok("outer::g<outer::F>(outer::F)"),
+    ),
+    (
+        "dependent lambda",
+        false,
+        "ALT\ntemplate <class T> int g(T t) { return [=] { return ~t; }(); }\nint f() { return g(A); }",
+        Ok("outer::g<outer::F>(outer::F)"),
+    ),
+    (
+        "dependent uninstantiated",
+        false,
+        "ALT\ntemplate <class T> int g(T t) { int x = ~A; return x; }",
+        Ok("template <class> int outer::g(type-parameter-0-0)"),
+    ),
+    (
+        "concept lambda",
+        true,
+        "ALT\ntemplate <class T> concept c = [] { return ~A; }() != 0;\nstatic_assert(c<int>);",
+        Ok("outer::c"),
+    ),
+    (
+        "local requires-expression",
+        true,
+        "ALT\nint f() { return requires { ~A; }; }",
+        Ok("outer::f()"),
+    ),
+    (
+        "lambda in decltype",
+        true,
+        "ALT\ndecltype([] { return ~A; }) l;\nint f() { return l(); }",
+        Ok("outer::l::local(0)"),
+    ),
+    (
+        "lambda in a template argument",
+        true,
+        "template <auto> struct Q {};\nALT\nQ<[] { return ~A; }> b;",
+        Ok("outer::b::local(0)"),
+    ),
+];
+
+/// A place in a declaration that is not local. It has units of its own, which
+/// write the selection: no class or namespace around it holds it.
+const OWN_PLACES: &[Place] = &[
+    (
+        "block-scope extern array",
+        false,
+        "ALT\nint f() { extern char x[~A + 9]; return sizeof(x); }",
+        Ok("x"),
+    ),
+    (
+        "block-scope extern default",
+        false,
+        "ALT\nint f() { int g(int = ~A); return g(); }\nint g(int i) { return i; }",
+        Ok("g(int)"),
+    ),
+    (
+        "block-scope extern, parameter type",
+        false,
+        "ALT\nint f() { int g(char (*)[~A + 9]); return g(nullptr); }",
+        Ok("g(char (*)[7])"),
+    ),
+    (
+        "namespace-scope binding",
+        false,
+        "struct P { int a, b; };\nALT\nauto [x, y] = P{~A, 0};",
+        Ok("outer::[x, y]"),
+    ),
+    (
+        "namespace-scope union",
+        false,
+        "ALT\nstatic union { int u = ~A; };",
+        Ok("outer::(anonymous union for u)::u"),
+    ),
+    (
+        "namespace-scope static_assert",
+        false,
+        "ALT\nstatic_assert(~A != 0);",
+        Ok("outer::<static_assert>"),
+    ),
+    ("namespace-scope alias", false, "ALT\nusing t = char[~A + 9];", Ok("outer::t")),
+    ("namespace-scope enumerator", false, "ALT\nenum { X = ~A };", Ok("outer::X")),
+    ("namespace-scope extern", false, "ALT\nextern char x[~A + 9];", Ok("outer::x")),
+    (
+        "namespace-scope function type",
+        false,
+        "ALT\nint g(char (*)[~A + 9]);",
+        Ok("outer::g(char (*)[7])"),
+    ),
+    ("bitfield", false, "ALT\nstruct S { int b : ~A + 9; };", Ok("outer::S::b")),
+    ("alignas", false, "ALT\nstruct alignas(~A + 10) S {};", Ok("outer::S")),
+    (
+        "base clause",
+        false,
+        "template <int> struct Q {};\nALT\nstruct S : Q<~A> {};",
+        Ok("outer::S"),
+    ),
+    ("noexcept", false, "ALT\nvoid g() noexcept(~A == -2);", Ok("outer::g()")),
+    (
+        "deduction guide",
+        false,
+        "template <class T, int N> struct X { X(T); };\nALT\ntemplate <class T> X(T) -> X<T, ~A>;",
+        Ok("template <class> outer::X"),
+    ),
+    (
+        "explicit instantiation",
+        false,
+        "template <int N> struct S {};\nALT\ntemplate struct S<~A>;",
+        Ok("outer::S<-2>"),
+    ),
+    (
+        "explicit specialisation",
+        false,
+        "template <int N> struct S {};\nALT\ntemplate <> struct S<~A> {};",
+        Ok("outer::S<-2>"),
+    ),
+    (
+        "friend",
+        false,
+        "template <int> struct Q {};\nALT\nstruct S { friend int h(Q<~A>); };",
+        Ok("outer::h(outer::Q<-2>)"),
+    ),
+    ("default template argument", false, "ALT\ntemplate <int N = ~A> struct S {};", Ok("outer::S")),
+    (
+        "implicit member",
+        false,
+        "ALT\nstruct M { M(int = 0); M(const M &, int = ~A); };\nstruct S { M m; };\nvoid f(S s) { S t = s; }",
+        Ok("outer::M::M("),
+    ),
+    (
+        "inherited",
+        false,
+        "ALT\nstruct B1 { B1(int, int = ~A); };\nstruct S : B1 { using B1::B1; };\nS s(1);",
+        Ok("outer::B1::B1("),
+    ),
+    (
+        "requires body",
+        true,
+        "ALT\ntemplate <class T> concept c = requires { ~A; };\nstatic_assert(c<int>);",
+        Ok("outer::c"),
+    ),
+];
+
+/// What is left: a lambda outside every function, variable and field, and the
+/// signature of a friend that names a specialisation. The unit of the class or
+/// of the namespace around them is not taken for a holder.
+const UNHELD_PLACES: &[Place] = &[
+    ("lambda in enumerator", false, "ALT\nenum { X = [] { return ~A; }() };", Err(NO_UNIT)),
+    (
+        "lambda in base",
+        true,
+        "template <int> struct Q {};\nALT\nstruct S : Q<[] { return ~A; }()> {};",
+        Err(NO_UNIT),
+    ),
+    (
+        "lambda in static_assert",
+        false,
+        "ALT\nstatic_assert([] { return ~A; }() != 0);",
+        Err(NO_UNIT),
+    ),
+    (
+        "lambda in alignas",
+        false,
+        "ALT\nstruct alignas([] { return ~A + 10; }()) S {};",
+        Err(NO_UNIT),
+    ),
+    (
+        "lambda in explicit instantiation",
+        true,
+        "template <int N> struct S {};\nALT\ntemplate struct S<[] { return ~A; }()>;",
+        Err(NO_UNIT),
+    ),
+    (
+        "friend specialisation",
+        false,
+        "template <int> struct Q {};\ntemplate <class T> int h(T);\nALT\nstruct S { friend int h<>(Q<~A>); };",
+        Err(NO_UNIT),
+    ),
+];
+
+/// The units that hold a place are not the same when the function `ALT` is
+/// selected there instead of the built-in operator, so their equality is the
+/// selection's.
+fn the_holder_records_the_selection(places: &[Place]) {
+    let extra = Extra { args: &["-fclang-compat=19"], ..Extra::default() };
+    let alt = "constexpr int operator~(F) { return 6; }";
+    for std in ["c++17", "c++20", "c++23"] {
+        let digest = |src: &str| inspect_std(src, std, &RuleTable::empty(), &extra, |_| ()).0;
+        for &(name, late, body, holder) in places {
+            if late && std == "c++17" {
+                continue;
+            }
+            let name = format!("{name}, {std}");
+            let o = digest(&VARIANTS.replace("BODY", &body.replace("ALT", "")));
+            let attempts: Vec<_> = o.attempts.iter().filter(|f| f.outers.is_empty()).collect();
+            assert!(!attempts.is_empty(), "{name}: no attempt: {:?}", o.attempts);
+            for f in attempts {
+                let prefix = match holder {
+                    Ok(prefix) => prefix,
+                    Err(why) => {
+                        assert_eq!(f.holders, Err(why), "{name}: {f:?}");
+                        continue;
+                    }
+                };
+                let names = holder_names(&o, f);
+                assert!(names.iter().all(|n| n.starts_with(prefix)), "{name}: {names:?}");
+                let Ok(keys) = &f.holders else { unreachable!("holder_names checked it") };
+                let p = digest(&VARIANTS.replace("BODY", &body.replace("ALT", alt)));
+                let (before, after) = (units_of(&o, keys), units_of(&p, keys));
+                assert!(!before.is_empty(), "{name}");
+                assert_ne!(before, after, "{name}: the holder is the same");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_place_is_held_by_the_unit_that_writes_it() {
+    the_holder_records_the_selection(LOCAL_PLACES);
+}
+
+#[test]
+fn a_place_that_is_not_local_is_held_by_its_own_units() {
+    the_holder_records_the_selection(OWN_PLACES);
+}
+
+#[test]
+fn a_place_that_no_unit_writes_is_not_held() {
+    the_holder_records_the_selection(UNHELD_PLACES);
 }

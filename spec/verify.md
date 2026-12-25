@@ -2851,7 +2851,12 @@ specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
 `spec/landed/verify/WP-298.md`), and its holder
 (the row's enclosing declaration, a specialisation's row's
 specialisation; a template's pattern is held by the template) has a
-unit the walk wrote. Then every unit of every
+unit the walk wrote, or is a local declaration that such a unit writes in
+place: a variable, a parameter with its default argument, a closure or a
+member of a local class, held by the function, variable or field whose body
+or initialiser it is in (WP-800, digest §4.3). Any other declaration
+without a unit has no holder's unit: the class or the namespace around it
+does not write what a construct in it selected. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
 units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
@@ -2952,7 +2957,8 @@ the key's unmatched digests, pre-image first:
   `place/no-construct` (a specialisation's own entry),
   `place/no-selection` (a row that records no selection: no function
   and no built-in operator),
-  `place/no-holder-unit` (a holder without a unit the walk wrote),
+  `place/no-holder-unit` (a holder without a unit the walk wrote that is
+  not a local declaration such a unit writes in place),
   `place/no-outer-unit` (an outer substitution without a unit the walk
   wrote), `place/not-selection` (neither a selection attempt nor a
   substitution place);
