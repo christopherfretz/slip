@@ -3047,7 +3047,18 @@ specialisation it makes is refused in every mode
 - a type whose qualifier finds a namespace of the destination after the move
   (`dep::Class` where `acme::dep` has a `Class` too) is refused by the engine,
   with a reflection and without: it does not offer the spelling `::dep::Class`
-  for a name that has a qualifier already.
+  for a name that has a qualifier already;
+- a reflection of a function or a variable with C language linkage that two
+  namespaces declare is undecided, whether the image is right or wrong: the
+  front end has one reflection for both declarations, g++ 16.1 one for each. The
+  engine and the ladders publish no image that moves the declaration that has
+  it. The ordinary mode publishes it and names the file as not verified. With
+  declarations in one namespace, as those of a system function, it is decided;
+- a reflection substituted into an alias template, a constraint or a partial
+  specialisation has no account of the substitution, which the front end gives
+  for a value. Such a file is accepted by its outcome: every mode publishes the
+  right image, and `slip verify` alone answers `not_verified`
+  (`verify_wrong_images/reflections.rs`).
 
 The summary never leaves such a reader out. `publication.unverified` counts
 them, also in a round whose image is not published. In the last round

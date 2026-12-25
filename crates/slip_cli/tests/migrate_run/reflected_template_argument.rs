@@ -30,13 +30,26 @@ struct Ran {
     changed: bool,
     /// The causes of the rejected readers' undecided rows.
     causes: Counts,
+    /// The causes of the readers whose image is published and not verified.
+    not_verified: Counts,
     err: String,
     at: String,
 }
 
 /// One migration of `m.cpp`, which can include the read-only `dep/d.h`. It
 /// returns 7, and so does the image if there is one.
-fn migrated(tag: &str, (mode, options): (&str, &[&str]), dep: &str, main: &str) -> Ran {
+fn migrated(tag: &str, mode: (&str, &[&str]), dep: &str, main: &str) -> Ran {
+    migrated_to(tag, mode, dep, main, 7)
+}
+
+/// The same; the image, if there is one, returns `after`.
+fn migrated_to(
+    tag: &str,
+    (mode, options): (&str, &[&str]),
+    dep: &str,
+    main: &str,
+    after: i32,
+) -> Ran {
     let root = test_root(&format!("reflected-{tag}-{mode}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
@@ -61,14 +74,19 @@ fn migrated(tag: &str, (mode, options): (&str, &[&str]), dep: &str, main: &str) 
     let patch = fs::read_to_string(root.join("patch")).unwrap_or_default();
     let image = (!patch.trim().is_empty()).then(|| fs::read_to_string(published(&root)).unwrap());
     let at = format!("{tag} {mode}: {out}\n{err}\n{patch}");
-    for text in [Some(main), image.as_deref()].into_iter().flatten() {
+    for (text, value) in [(Some(main), 7), (image.as_deref(), after)] {
+        let Some(text) = text else { continue };
         let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, text);
-        assert!([None, Some(7)].contains(&exit), "{exit:?}: {at}");
+        assert!([None, Some(value)].contains(&exit), "{exit:?}: {at}");
     }
     let summary = json::parse(&fs::read(root.join("summary.json")).expect(&at)).unwrap();
     let rounds = summary.get("rounds").unwrap().as_array().unwrap();
     let rejected: Vec<_> = (rounds.iter().filter_map(|round| round.get("publication")))
         .flat_map(|gate| gate.get("rejected").unwrap().as_array().unwrap())
+        .collect();
+    let not_verified = (rounds.iter().filter_map(|round| round.get("publication")))
+        .flat_map(|gate| gate.get("published_not_verified").unwrap().as_array().unwrap())
+        .flat_map(|row| members(row, "causes"))
         .collect();
     let has_changed = |row| members(row, "findings").iter().any(|(kind, _)| kind == "changed");
     Ran {
@@ -76,6 +94,7 @@ fn migrated(tag: &str, (mode, options): (&str, &[&str]), dep: &str, main: &str) 
         image,
         changed: rejected.iter().any(|row| has_changed(row)),
         causes: rejected.iter().flat_map(|row| members(row, "causes")).collect(),
+        not_verified,
         err,
         at,
     }
@@ -100,15 +119,17 @@ impl Ran {
 }
 
 /// `Q<r>` is 50 for every reflection that it has no specialisation for. A
-/// class, a variable and a function template take the reflection.
+/// class, a variable, a function and an alias template take the reflection.
 const TAKE: &str = "template <auto R> constexpr int Q = 50;\n\
     template <auto R> struct X { static constexpr int v = Q<R>; };\n\
     template <auto R> constexpr int V = Q<R>;\n\
-    template <auto R> int f() { return Q<R>; }\n";
+    template <auto R> int f() { return Q<R>; }\n\
+    template <auto R> using AX = X<R>;\n";
 /// `@`, the operand, at namespace scope, in a class and in a body.
 const USES: &str = "constexpr int a = X<^^@>::v;\n\
     struct S { static constexpr int b = V<^^@>; };\n\
-    inline int c() { return f<^^@>(); }\n";
+    inline int c() { return f<^^@>(); }\n\
+    constexpr int d = AX<^^@>::v;\n";
 
 /// The forms of a type: its declarations in `legacy` and its name.
 const TYPES: [(&str, &str, &str); 4] = [
@@ -118,6 +139,28 @@ const TYPES: [(&str, &str, &str); 4] = [
     ("specialisation", "template <class U> struct T {};", "legacy::T<int>"),
 ];
 
+/// A constraint and a partial specialisation take the reflection, as the alias
+/// template of `TAKE` does. The front end gives no account of a substitution
+/// by a reflection, so `verify` alone accepts these images by their outcome
+/// only (`verify_wrong_images/reflections.rs`).
+#[test]
+fn a_type_reflected_for_a_constraint_or_a_partial_specialisation_moves() {
+    let main = format!(
+        "namespace legacy {{ struct T {{}}; }}\n{TAKE}\
+         template <> constexpr int Q<^^legacy::T> = 7;\n\
+         template <auto R> concept Seven = Q<R> == 7;\n\
+         template <auto R> int g() {{ return 50; }}\n\
+         template <auto R> requires Seven<R> int g() {{ return 7; }}\n\
+         template <auto R, class U> struct Y {{ static constexpr int v = 50; }};\n\
+         template <class U> struct Y<^^legacy::T, U> {{ static constexpr int v = 7; }};\n\
+         namespace legacy {{ inline int h() {{ return (g<^^T>() + Y<^^T, int>::v) / 2; }} }}\n\
+         int main() {{ return legacy::h(); }}\n"
+    );
+    for mode in EVERY_MODE {
+        migrated("matched", mode, "", &main).publishes(&main.replace("legacy", "acme"));
+    }
+}
+
 /// The type moves: every name in a `^^` is the new one, in each place.
 #[test]
 fn a_reflected_type_moves_with_its_declaration() {
@@ -125,7 +168,7 @@ fn a_reflected_type_moves_with_its_declaration() {
         let main = format!(
             "namespace legacy {{ {declared} }}\n{TAKE}\
              template <> constexpr int Q<^^{operand}> = 7;\n{}\
-             int main() {{ return (a + S::b + c()) / 3; }}\n",
+             int main() {{ return (a + S::b + c() + d) / 4; }}\n",
             USES.replace('@', operand)
         );
         for mode in EVERY_MODE {
@@ -140,7 +183,7 @@ fn a_reflected_type_named_inside_the_moved_namespace_moves() {
     let main = format!(
         "namespace legacy {{ struct T {{}}; }}\n{TAKE}\
          template <> constexpr int Q<^^legacy::T> = 7;\nnamespace legacy {{\n{}}}\n\
-         int main() {{ return (legacy::a + legacy::S::b + legacy::c()) / 3; }}\n",
+         int main() {{ return (legacy::a + legacy::S::b + legacy::c() + legacy::d) / 4; }}\n",
         USES.replace('@', "T")
     );
     for mode in EVERY_MODE {
@@ -156,7 +199,7 @@ fn a_reflected_type_of_a_dependency_stays() {
     let main = format!(
         "#include \"dep/d.h\"\nnamespace legacy {{ struct T {{}}; }}\n{TAKE}\
          template <> constexpr int Q<^^legacy::D> = 7;\n{}legacy::T moved;\n\
-         int main() {{ return (a + S::b + c()) / 3; }}\n",
+         int main() {{ return (a + S::b + c() + d) / 4; }}\n",
         USES.replace('@', "legacy::D")
     );
     let image =
@@ -326,7 +369,7 @@ fn a_reflected_type_that_another_one_replaces_is_refused() {
         let main = format!(
             "#include \"dep/d.h\"\nnamespace legacy {{ struct M {{}}; }}\n{TAKE}\
              template <> constexpr int Q<^^{before}> = 7;\nnamespace legacy {{\n{}M m;\n}}\n\
-             int main() {{ return (::legacy::a + ::legacy::S::b + ::legacy::c()) / 3; }}\n",
+             int main() {{ return (::legacy::a + ::legacy::S::b + ::legacy::c() + ::legacy::d) / 4; }}\n",
             USES.replace('@', operand)
         );
         assert_ne!(before, after);
@@ -498,5 +541,157 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
                 assert!(ran.causes.iter().any(|(at, _)| at.contains(cause)), "{}", ran.at);
             }
         }
+    }
+}
+
+/// A function or a variable with C language linkage in two namespaces is one
+/// entity for the front end, and `^^cv` one reflection. g++ 16.1 keeps two: the
+/// image that names the other declaration returns 50 for 7. The engine and the
+/// ladders publish nothing. The ordinary mode publishes the image and names the
+/// file as not verified, as for every reader that is only undecided.
+#[test]
+fn a_reflection_of_an_entity_that_two_namespaces_declare_with_c_linkage_is_undecided() {
+    let selects = "template <auto R> constexpr int Q = 50;\n\
+        template <> constexpr int Q<^^::cv> = 7;\n\
+        namespace legacy { struct M {}; int h() { return Q<^^cv>; } }\n";
+    let compares = "namespace legacy { struct M {};\n\
+        int h() { constexpr bool one = ^^cv == ^^::cv; return one ? 7 : 50; } }\n";
+    for (name, declared, program) in [
+        ("function", "extern \"C\" void cv();", selects),
+        ("variable", "extern \"C\" int cv;", selects),
+        ("compared", "extern \"C\" void cv();", compares),
+    ] {
+        let dep = format!("{declared}\nnamespace acme {{ {declared} }}\n");
+        let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
+        let tag = format!("c-linkage-{name}");
+        for mode in [ENGINE, LADDERS] {
+            let ran = migrated_to(&tag, mode, &dep, &main, 50);
+            assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
+        }
+        let ran = migrated_to(&tag, ORDINARY, &dep, &main, 50);
+        assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
+        let [(cause, _)] = &ran.not_verified[..] else { panic!("{}", ran.at) };
+        assert_eq!(cause, "unsupported kiln/reflected-c-linkage", "{}", ran.at);
+    }
+}
+
+/// With one namespace that declares the entity there is one reflection: that of
+/// a dependency's function stays, and that of a function that moves goes with it.
+#[test]
+fn a_reflection_of_an_entity_that_one_namespace_declares_with_c_linkage_is_right() {
+    let dep = "extern \"C\" int cf(const char *, ...);\n";
+    let main = "#include \"dep/d.h\"\nnamespace legacy {\n\
+        extern \"C\" void of(); extern \"C\" { extern int ov; }\n\
+        template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::cf> = 7;\n\
+        template <> constexpr int Q<^^of> = 7;\ntemplate <> constexpr int Q<^^ov> = 7;\n\
+        int h() { return (Q<^^cf> + Q<^^::cf> + Q<^^of> + Q<^^ov>) / 4; }\n}\n\
+        int main() { return legacy::h(); }\n";
+    for mode in EVERY_MODE {
+        migrated("c-linkage-once", mode, dep, main).publishes(&main.replace("legacy", "acme"));
+    }
+}
+
+/// Two translation units of one program, C++26 with reflection and C++23, that
+/// share a header of the moved namespace.
+const MIXED: [(&str, &str); 4] = [
+    (
+        "types.h",
+        "#pragma once\nnamespace legacy {\n\
+         struct Config { int depth = 3; const char *name = \"\"; };\n\
+         enum class Level : unsigned char { low, high = 4 };\nusing Handle = Config *;\n\
+         template <class T> struct Box { T v{}; };\nint describe(const Config &, Level);\n}\n",
+    ),
+    (
+        "tags.h",
+        "#pragma once\n#include \"types.h\"\nnamespace legacy {\n\
+         template <auto R> struct Tag { static constexpr int id = 0; };\n\
+         template <auto... R> struct List { static constexpr int count = sizeof...(R); };\n\
+         template <> struct Tag<^^Config> { static constexpr int id = 10; };\n\
+         template <> struct Tag<^^legacy::Level> { static constexpr int id = 20; };\n\
+         template <> struct Tag<^^Box<int>> { static constexpr int id = 40; };\n}\n",
+    ),
+    (
+        "refl.cpp",
+        "#include \"tags.h\"\nnamespace legacy {\n\
+         template <auto R> int visit() { return Tag<R>::id; }\n\
+         int describe(const Config &c, Level l) {\n\
+         return c.depth + int(l) + visit<^^Config>() + visit<^^legacy::Level>()\n\
+         + List<^^Config, ^^Handle>::count;\n}\n}\n\
+         int registry() { return legacy::Tag<^^legacy::Box<int>>::id; }\n",
+    ),
+    (
+        "use23.cpp",
+        "#include \"types.h\"\nint registry();\nint main() {\n\
+         legacy::Config c;\nlegacy::Handle h = &c;\n\
+         return legacy::describe(*h, legacy::Level::high) + registry() == 79 ? 7 : 50;\n}\n",
+    ),
+];
+/// How each unit is compiled: with Slip's options, then with GCC and its own.
+const UNITS: [(&str, &str, &str, &[&str]); 2] =
+    [("refl.cpp", "c++26", "g++-16", &["-freflection"]), ("use23.cpp", "c++23", "g++-13", &[])];
+
+/// The exit of the program in `src`, linked of the two GCCs' objects.
+fn mixed_exit(src: &Path) -> Option<i32> {
+    let mut objects = Vec::new();
+    for (unit, standard, compiler, options) in UNITS {
+        if !proc::tool(compiler).arg("--version").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("no {compiler}: the program is NOT run");
+            return None;
+        }
+        let object = src.join(unit).with_extension("o");
+        let mut gcc = proc::tool(compiler);
+        gcc.arg(format!("-std={standard}")).args(options).arg("-c").arg(src.join(unit));
+        let output = gcc.arg("-o").arg(&object).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        objects.push(object);
+    }
+    let executable = src.join("program");
+    let mut gcc = proc::tool("g++-16");
+    assert!(gcc.args(objects).arg("-o").arg(&executable).status().unwrap().success());
+    Some(proc::program(&executable).status().unwrap().code().expect("the program crashed"))
+}
+
+/// A header that a C++23 unit and a C++26 unit with reflections share, in one
+/// database: every declaration moves in both, 7 before and after.
+#[test]
+fn a_reflected_type_moves_in_a_program_of_two_standards() {
+    for (mode, options) in EVERY_MODE {
+        let root = test_root(&format!("reflected-mixed-{mode}"));
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        for (name, text) in MIXED {
+            fs::write(src.join(name), text).unwrap();
+        }
+        let compiler = oracle::oracle().as_command_word();
+        let entries = UNITS.map(|(unit, standard, ..)| {
+            let db = write_cdb_standard(&src, compiler, &[unit], standard);
+            fs::read_to_string(db).unwrap().trim_matches(['[', ']', '\n']).to_owned()
+        });
+        let db = src.join("compile_commands.json");
+        fs::write(&db, format!("[{}]", entries.join(","))).unwrap();
+        assert!([None, Some(7)].contains(&mixed_exit(&src)), "{mode}");
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        args.extend(os(options));
+        for (flag, path) in [
+            ("--db", db),
+            ("--owned", src.clone()),
+            ("--store", root.join("store")),
+            ("--patch", root.join("patch")),
+            ("--summary", root.join("summary.json")),
+            ("--relative-to", src.clone()),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (_, out, err) = run_slip_env(&args, Some("1"));
+        let summary = json::parse(&fs::read(root.join("summary.json")).expect(&err)).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{mode}: {out}\n{err}");
+        let mut patch = proc::tool("patch");
+        patch.args(["-s", "-p0", "-d"]).arg(&src).arg("-i").arg(root.join("patch"));
+        assert!(patch.status().unwrap().success(), "{mode}: {out}");
+        for (name, text) in MIXED {
+            let image = fs::read_to_string(src.join(name)).unwrap();
+            assert_eq!(image, text.replace("legacy", "acme"), "{mode}: {name}");
+        }
+        assert!([None, Some(7)].contains(&mixed_exit(&src)), "{mode}");
     }
 }

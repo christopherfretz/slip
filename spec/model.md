@@ -1284,7 +1284,7 @@ digest.causes.<cause>                the same, for a cause without a text
 `<word>` is the cause's text (`ExprKind/CXXSpliceExpr`, `walk/depth`)
 with ASCII upper-case letters made lower-case, `/` made `.`, every other
 byte outside `[a-z0-9_]` made `_`, and an empty word between two `.`, or
-at either end, made `_`: `digest.cause.unsupported.exprkind.cxxreflectexpr`,
+at either end, made `_`: `digest.cause.unsupported.exprkind.cxxspliceexpr`,
 `digest.cause.unaccounted.walk.depth`. Two texts with one word add up.
 `cargo xtask perf summarize` sums every counter over a run
 (`spec/harness.md` §7.2), so a corpus run lists, per cause, how many keys

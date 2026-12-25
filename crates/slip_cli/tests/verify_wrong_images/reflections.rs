@@ -90,3 +90,63 @@ fn a_reflected_declaration_is_compared_by_the_entity() {
         assert!(r.causes.is_empty(), "{r:?}");
     }
 }
+
+/// A loss: the front end gives no account of a substitution by a reflection,
+/// as it does by a value. The right image of a program that substitutes one
+/// into an alias template, a constraint or a partial specialisation is
+/// accepted by its outcome only, so the verdict is `not_verified`.
+#[test]
+fn known_loss_a_substitution_by_a_reflection_is_accepted_by_outcome_only() {
+    const HEAD: &str = "namespace legacy { struct T {}; }\n\
+        template <auto R> struct X { static constexpr int v = 50; };\n\
+        template <> struct X<^^legacy::T> { static constexpr int v = 7; };\n";
+    for (name, declared, used, rows) in [
+        (
+            "alias",
+            "template <auto R> using AX = X<R>;",
+            "AX<^^legacy::T>::v",
+            &["bindings in alias AX<^^legacy::T>"][..],
+        ),
+        (
+            "constraint",
+            "template <auto R> concept Is = X<R>::v == 7;\n\
+             template <auto R> int g() { return 50; }\n\
+             template <auto R> requires Is<R> int g() { return 7; }",
+            "g<^^legacy::T>()",
+            &[
+                "bindings in the satisfaction of Is<^^legacy::T>",
+                "bindings in the satisfaction of template <auto> requires Is<R> int g()<^^legacy::T>",
+            ],
+        ),
+        (
+            "partial",
+            "template <auto R, class U> struct Y { static constexpr int v = 50; };\n\
+             template <class U> struct Y<^^legacy::T, U> { static constexpr int v = 7; };",
+            "Y<^^legacy::T, int>::v",
+            &["bindings in the match of Y<^^legacy::T, type-parameter-0-0> for <^^legacy::T, int>"],
+        ),
+    ] {
+        let work = Scratch::from_root(common::work_root, &format!("reflections-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let text = format!(
+            "{HEAD}{declared}\nnamespace legacy {{ int h() {{ return {used}; }} }}\n\
+             int main() {{ return legacy::h(); }}\n"
+        );
+        for (side, text) in [("pre", text.clone()), ("post", text.replace("legacy", "acme"))] {
+            fs::create_dir_all(work.join(side)).unwrap();
+            fs::write(work.join(side).join("a.cpp"), text).unwrap();
+        }
+        fs::write(work.join("rule"), "relocate legacy => :: acme\n").unwrap();
+        fs::write(work.join("std"), "c++26").unwrap();
+        let r = run(path_str(&work), &work.join("verify"));
+        assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (1, 1)), "{name}: {r:?}");
+        let expected =
+            rows.iter().map(|row| ("derived_indeterminate".to_owned(), (*row).to_owned()));
+        assert_eq!(r.findings, expected.collect::<Vec<_>>(), "{name}: {r:?}");
+        let causes =
+            |(_, cause): &(String, String)| cause == "unaccounted substitution/unaccounted";
+        assert!(r.group_causes.iter().all(causes), "{name}: {r:?}");
+    }
+}

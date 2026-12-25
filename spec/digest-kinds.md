@@ -6847,6 +6847,17 @@ of the named local types around it and its own. A specialization of a function
 or of a variable template is its own declaration, and its key says which
 template it is of.
 
+For an entity that is keyed under `c_linkage`, which has no namespace in its
+key, the namespace that declares it follows: `uv` 0 for the global namespace, or
+1 and the namespace's `Ref` in the view of the declaration ([digest](digest.md)
+§3.4). Its declarations in two namespaces are one entity ([dcl.link]/6), and
+Kiln's reflection holds the first declaration, not the one that was named. g++
+16.1, the reference for the value of a reflection, keeps one for each namespace:
+`^^::cv` and `^^acme::cv` select two specializations. So where two namespaces
+declare the entity, or two views of one, the reflection is `unsupported`
+(`kiln/reflected-c-linkage`). A class member has C++ language linkage in an
+`extern "C"` block too.
+
 ### `kiln_ast::reflect::Reflectee`
 
 `kind=enum; pin=schema`
@@ -8299,7 +8310,7 @@ reaches is reported even when only one parse instantiates it.
 | What | Rows | Why |
 |---|---|---|
 | Error recovery | `TypeView` `Invalid`; `BuiltinType` `Error`; `TypeFlags` `0-contains-error`; `TypeNode` `flags-contains-error`; `DeclFlags` `0-invalid`; `ExprKind` `RecoveryExpr`; `ExprDeps` `0-error` | the translation unit did not compile; what Kiln built for the erroneous part is not a program (digest §10) |
-| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`, `CXXReflectExpr.a-name`, `CXXReflectExpr.a-alias-template`; `ColdExprData` `splice_args`; `Reflectee` but its rows `Type`, `Decl`, `Namespace`, `NamespaceAlias` and `Template`; `DmsDesc` | a splice turns a reflection back into a name. What is still unsupported of a reflection has no entity or type to write: a value, an object, a base, a data member description, an annotation, a parameter, the null reflection; and, while an operand depends on a template parameter, a name in the parameter and the arguments of an alias template. A reflection of a type or an entity is written (§10.8, WP-772). A metafunction can read names, positions and declaration order, which no unit holds; what it gives is a constant of the program that asks, and the unit that uses the constant writes its value |
+| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`, `CXXReflectExpr.a-name`, `CXXReflectExpr.a-alias-template`; `ColdExprData` `splice_args`; `Reflectee` but its rows `Type`, `Decl`, `Namespace`, `NamespaceAlias` and `Template`; `DmsDesc` | a splice turns a reflection back into a name. What is still unsupported of a reflection has no entity or type to write: a value, an object, a base, a data member description, an annotation, a parameter as `parameters_of` gives it, the null reflection; a function or variable with C language linkage that two namespaces declare (§10.8); and, while an operand depends on a template parameter, a name in the parameter and the arguments of an alias template. A reflection of a type or an entity is written (§10.8, WP-772). A metafunction can read names, positions and declaration order, which no unit holds; what it gives is a constant of the program that asks, and the unit that uses the constant writes its value |
 | Variable length arrays | `TypeView` `VariableArray` | the bound is an expression evaluated at run time inside one function, and a type digest has no unit to number its locals in |
 | Functions without a prototype | `FuncInfo` `0-no-proto` | C only |
 | Defaults too large to follow | none: the cause `default/reach-limit` | a use of a default whose own expression has more than 65,536 nodes, or past 65,536 nested defaults: what it passes on is not followed (digest §9 "Defaults at a use"), so the unit holding the use is indeterminate rather than silent |

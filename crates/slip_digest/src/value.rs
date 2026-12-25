@@ -272,6 +272,50 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
     }
 }
 
+/// A reflection of an entity with C language linkage that two namespaces
+/// declare ([`write_c_linkage_namespace`]).
+const REFLECTED_C_LINKAGE: Cause = Cause::Unsupported("kiln/reflected-c-linkage");
+
+/// The namespace whose declaration of `entity`, which has C language linkage,
+/// a reflection of it names. Its key has none (digest §3), and Kiln's
+/// reflection holds the first declaration whichever was named, while g++ 16.1
+/// keeps a reflection for each namespace that declares the entity. So the
+/// namespace is written when all declarations are in one, in the view of the
+/// entity's part of it; otherwise the reflection is unsupported.
+fn write_c_linkage_namespace(w: &mut Walk<'_>, s: &mut Stream, entity: DeclId) {
+    let ast = w.ast;
+    let mut scopes: Vec<Vec<u8>> = Vec::new();
+    for d in w.chain(entity) {
+        let mut around = ast.semantic_parent(d);
+        while let Some(c) = around
+            && !matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            around = ast.semantic_parent(c);
+        }
+        let mut one = Stream::new();
+        match around.filter(|&c| ast.decls.get(c).kind() == DeclKind::Namespace) {
+            Some(ns) => {
+                let ns = ast.primary_context(ns);
+                let (view, cause) = w.c_linkage_ns_view(d, ns);
+                one.uv(1);
+                w.write_ns_in_view(&mut one, ns, view, cause);
+            }
+            None => {
+                one.uv(0);
+            }
+        }
+        s.absorb_stream(&one);
+        scopes.push(one.as_bytes().to_vec());
+    }
+    scopes.sort();
+    scopes.dedup();
+    if let [scope] = &scopes[..] {
+        s.raw(scope);
+    } else {
+        s.indeterminate(REFLECTED_C_LINKAGE);
+    }
+}
+
 /// `enum Reflectee` of a reflection. What it designates is the answer of
 /// `Ast::reflected_entity`, never the table's index. A specialization is its
 /// own declaration, so its key says which template it is of.
@@ -283,6 +327,9 @@ fn write_reflection(w: &mut Walk<'_>, s: &mut Stream, id: ReflectionId) {
         ReflectedEntity::Type(q) => write_reflected_type(w, s, q),
         ReflectedEntity::Entity { entity, template: _ } => {
             w.write_ref(s, entity);
+            if w.keyed_c_linkage(entity) {
+                write_c_linkage_namespace(w, s, entity);
+            }
             // No key and no rule has a local entity's name, and a program
             // can read it (digest §4.3).
             let local = w.is_local(entity);
