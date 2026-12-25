@@ -335,6 +335,14 @@ fn better() -> Vec<(&'static str, Files)> {
                  return weigh(Tag<Unit>{}) + hit(y); }); return X{}(x); }\n\
                  int footprint() { return of(1) + pick(lib::Arg{}, 1); }"),
         ),
+        // Of the instantiated function, the closure's unit alone has the call.
+        (
+            "closure-type-instance",
+            hit(&format!(
+                "template <class T> int of(T) {{ using X = decltype([] {{ using namespace util; \
+                 return {call}; }}); return X{{}}(); }}\nint footprint() {{ return of(1); }}"
+            )),
+        ),
         (
             "undecided",
             hit(&format!(

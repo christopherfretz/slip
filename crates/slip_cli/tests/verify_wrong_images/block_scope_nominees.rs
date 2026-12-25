@@ -760,3 +760,78 @@ fn a_declared_change_of_a_function_covers_its_directives() {
         }
     }
 }
+
+/// `(tag, text, findings of the wrong image, findings of the right one)`.
+type Closure = (&'static str, &'static str, &'static [&'static str], &'static [&'static str]);
+
+/// A closure in a type is in no stream of its function. So where the overload
+/// of the dependency wins, what the closure calls has a row in the closure's
+/// own unit alone: every other row is the right image's too.
+const CLOSURES: &[Closure] = &[
+    (
+        "function",
+        "int g() { return decltype([] { using namespace @; return f('a'); }){}(); }",
+        &["derived_changed g()::local(0)"],
+        &[],
+    ),
+    (
+        "instance",
+        "template<class T> int t(T) { return decltype([] { using namespace @; return f('a'); }){}(); }\n\
+         int g() { return t('a'); }",
+        &[
+            "derived_changed t<char>(char)::local(0)",
+            "indeterminate template <class> int t(type-parameter-0-0)",
+            "derived_indeterminate template <class> int t(type-parameter-0-0)::<operands>",
+        ],
+        &[
+            "indeterminate template <class> int t(type-parameter-0-0)",
+            "derived_indeterminate template <class> int t(type-parameter-0-0)::<operands>",
+        ],
+    ),
+    // A LIMIT (`docs/wp/WP-785.md`): the closure of an instantiated class has
+    // no body around it that a declared unit holds, so it writes the namespace
+    // in place, and the right image has its row too.
+    (
+        "instance_member",
+        "template<class T> struct D { decltype([] { using namespace @; return f('a'); }) m; };\n\
+         int g() { return D<int>{}.m(); }",
+        &[
+            "derived_changed D<int>::m::local(0)",
+            "indeterminate D::m",
+            "derived_indeterminate D::m::<operands>",
+        ],
+        &[
+            "derived_changed D<int>::m::local(0)",
+            "indeterminate D::m",
+            "derived_indeterminate D::m::<operands>",
+        ],
+    ),
+];
+
+#[test]
+fn what_a_closure_in_a_type_calls_has_the_only_row_of_the_wrong_image() {
+    let other = CLOSER.replace("int f(char)", "int z(char)");
+    for std in &STANDARDS[1..] {
+        for (tag, text, wrong, right) in CLOSURES {
+            let program = |at: &str| {
+                format!(
+                    "#include \"dep.h\"\nnamespace {at} {{ constexpr int f(int) {{ return 7; }} }}\n\
+                     {}\nint main() {{ return g(); }}\n",
+                    text.replace('@', at)
+                )
+            };
+            let (pre, post) = (program("llvm"), program("mason"));
+            for (side, dep, after, findings) in
+                [("wrong", CLOSER, 50, wrong), ("right", other.as_str(), 7, right)]
+            {
+                let tag = format!("closure-{tag}-{side}");
+                let values = [&pre, &post].map(|t| value(&tag, std, dep, t));
+                assert_eq!(values, [7, after], "{tag} {std}");
+                let r = judge(&tag, std, MOVES, dep, &pre, &post);
+                assert_eq!(rows(&r), *findings, "{tag} {std}: {r:?}");
+                let verdict = if findings.is_empty() { "verified" } else { "not_verified" };
+                assert_eq!((r.verdict.as_str(), r.tier), (verdict, (0, 0)), "{tag} {std}");
+            }
+        }
+    }
+}
