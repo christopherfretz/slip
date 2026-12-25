@@ -3498,6 +3498,8 @@ mod emitted_images;
 mod emitted_texts;
 #[path = "migrate_run/emitted_unlisted.rs"]
 mod emitted_unlisted;
+#[path = "migrate_run/emitted_unused.rs"]
+mod emitted_unused;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 

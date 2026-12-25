@@ -1317,6 +1317,7 @@ give:
 |---|---|
 | `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one |
 | `static_local` | a static local has no key |
+| `unused` | it is a function that the front end does not mark as used (on any declaration), whose definition the unit does not emit in any case, and that is not virtual. A virtual one has its row without the mark, because a call that the compiler resolves names it. Two kinds are written without any of the three: a library function that is called as a builtin only (`memchr`), and at `-O0` a static one that nothing uses, whose symbol is local. The front end gives no such mark for a class, so every class has its rows, and so has every variable |
 | `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
 | `unnamed` | the front end cannot write its name |
 | `panicked` | the front end stopped while it made the name |

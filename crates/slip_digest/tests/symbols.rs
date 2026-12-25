@@ -198,7 +198,11 @@ template <class T> T constant = T(1);
 struct S { S(int); ~S(); int m() const; static int s; operator bool() const; };
 int gone() = delete;
 }
-int use() { return legacy::twice(1) + legacy::constant<int> + legacy::f(1) + legacy::hidden; }
+int use() {
+    legacy::S s(1);
+    return legacy::twice(1) + legacy::constant<int> + legacy::f(1) + legacy::hidden + s.m() + s
+        + legacy::c(1) + legacy::labelled();
+}
 ";
     rows(
         text,
@@ -306,6 +310,73 @@ fn a_unit_in_c_has_plain_names() {
     assert_eq!(named(&out), want.map(|(r, n)| (r, n.to_owned())));
 }
 
+/// A function has its rows when the unit uses it, defines it in any case, or
+/// when it is virtual: a compiler can name one that nothing marks. Of the
+/// names that have no row here clang++ 19, g++ 13 and g++ 14 write two from
+/// `-O0` to `-O3` (`nm`): `memchr`, for a call of the builtin does not mark
+/// it, and with g++ at `-O0` the local `idle_static`.
+#[test]
+fn a_function_has_its_rows_when_the_unit_can_name_it() {
+    let text = "\
+extern \"C\" void *memchr(const void *, int, unsigned long);
+extern \"C\" int called_c();
+extern \"C\" int idle_c();
+namespace legacy {
+int defined() { return 1; }
+static int idle_static() { return 1; }
+[[gnu::used]] static int kept() { return 1; }
+inline int called() { return 1; }
+inline int idle() { return 1; }
+int declared();
+int idle_declared();
+template <class T> int made(T) { return 1; }
+template <class T> int idle_made(T) { return 1; }
+template int made(long);
+extern template int idle_made(long);
+struct base {
+    virtual int speculated() const { return 1; }
+    virtual ~base();
+    int idle_member() { return 1; }
+    int called_member() { return 1; }
+};
+struct leaf : base { int speculated() const override { return 2; } };
+struct idle_special { idle_special(); ~idle_special(); };
+}
+int ask(legacy::base *b) { return b->speculated() + b->called_member(); }
+int use(const char *s) {
+    return legacy::called() + legacy::declared() + legacy::made(1) + called_c()
+        + (__builtin_memchr(s, 1, 2) != nullptr);
+}
+";
+    let want = [
+        "_Z3askPN6legacy4baseE",
+        "_Z3usePKc",
+        "_ZN6legacy4base13called_memberEv",
+        "_ZN6legacy4madeIiEEiT_",
+        "_ZN6legacy4madeIlEEiT_",
+        "_ZN6legacy6calledEv",
+        "_ZN6legacy7definedEv",
+        "_ZN6legacy8declaredEv",
+        "_ZN6legacyL4keptEv",
+        "_ZNK6legacy4base10speculatedEv",
+        "_ZNK6legacy4leaf10speculatedEv",
+        "called_c",
+    ];
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+            let rows = named(&out);
+            let functions: Vec<_> =
+                rows.iter().filter(|(r, _)| *r == R::Declaration).map(|(_, n)| n).collect();
+            assert_eq!(functions, want, "{compiler} {standard}");
+            assert!(!rows.iter().any(|(_, n)| n.contains("12idle_specialC")), "{rows:?}");
+            // A class has its rows whether or not the unit uses it.
+            assert!(rows.contains(&(R::TypeInfo, "_ZTIN6legacy12idle_specialE".to_owned())));
+            assert!(counter(&out, "unused") >= 8, "{:?}", out.counters);
+        }
+    }
+}
+
 /// The names that the unit needs in any case, of `text` and of the image in
 /// which `legacy` is `acme`: they join, and are the names that differ, the
 /// given ones and those in `more`, which are the same.
@@ -357,6 +428,7 @@ legacy::S typed;
 }
 void use() {
     other::T1<legacy::S>().m();
+    other::T1<other::T1<legacy::S>>().m();
     other::T1<int>().m();
     other::result(1);
     other::value<legacy::e>();

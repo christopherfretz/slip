@@ -17,6 +17,8 @@
 //!   changes nothing the walk decided);
 //! - it is a static local: these have no key;
 //! - it has no symbol, or the emission query cannot say so;
+//! - it is a function that the unit neither uses nor has to emit
+//!   ([`is_wanted`]);
 //! - its name has a number that the front end gives in the order in which it
 //!   writes the names ([`AnonIds::take_order_dependent_ids`]): in this order
 //!   it can be another entity's;
@@ -60,6 +62,7 @@ struct Missed {
     unnamed: u64,
     numbered: u64,
     static_local: u64,
+    unused: u64,
     panicked: u64,
 }
 
@@ -85,6 +88,10 @@ pub(crate) fn rows(w: &Walk<'_>, touch: &RuleTable) -> (Vec<Symbol>, Vec<Counter
             continue;
         }
         if !has_symbol(ast, d) {
+            continue;
+        }
+        if !is_wanted(ast, d) {
+            missed.unused += 1;
             continue;
         }
         let key = match w.known_key(d) {
@@ -227,6 +234,7 @@ fn counters(rows: u64, untouched: u64, missed: &Missed) -> Vec<Counter> {
         ("unnamed", missed.unnamed),
         ("numbered", missed.numbered),
         ("static_local", missed.static_local),
+        ("unused", missed.unused),
         ("panicked", missed.panicked),
     ]
     .into_iter()
@@ -298,6 +306,24 @@ fn has_symbol(ast: &Ast, d: DeclId) -> bool {
     }) && !Emit::new(ast, options).is_templated(d)
         && ast.decls.compound_literal_of(d).is_none()
         && (!ast.is_function_local(d) || ast.is_block_scope_extern(d))
+}
+
+/// Whether the compiler can write the name of the entity `d`, which has a
+/// symbol. Of a function it can when the unit uses it, by the front end's own
+/// mark, or defines it in any case. It can also when the function is virtual:
+/// a call that the compiler resolves names it, and leaves no mark. A header's
+/// other functions are most of its names, so they are left out before the
+/// names are made. What a compiler writes without one of these (`memchr`, for
+/// its builtin) has no row, and so an unknown name. The front end does not say of a class whether the
+/// unit uses it, so every class is kept, and every variable.
+fn is_wanted(ast: &Ast, d: DeclId) -> bool {
+    if ast.decls.function(d).is_none() {
+        return true;
+    }
+    ast.redecls_of(d).any(|r| {
+        ast.decls.get(r).has(DeclFlags::USED)
+            || ast.decls.function(r).is_some_and(|f| f.spec.is_virtual())
+    }) || matches!(ast.fn_emission(d, EmissionOpts::default()), Emission::Always(_))
 }
 
 fn name(ast: &Ast, names: &mut AnonIds, d: DeclId, role: SymbolRole) -> String {
