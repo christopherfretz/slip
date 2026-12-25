@@ -77,12 +77,10 @@ int right() { std::pair<Arg, int> a, b; a.swap(b); return swaps == 1 ? 7 : 50; }
 int main() { return llvm::sys::std_swap::right(); }
 ",
     ),
-    (
-        "class_moves",
-        "stay llvm::sys::class_moves::operator==",
-        2,
-        "Arg",
-        "#include <utility>
+];
+
+/// A policy line keeps the operator.
+const CLASS_MOVES: &str = "#include <utility>
 namespace base { struct B { int k = 0; }; inline bool operator==(const B &, const B &) { return true; } }
 namespace llvm::sys::class_moves {
 struct Arg : base::B { int v = 0; };
@@ -90,9 +88,7 @@ inline bool operator==(const Arg &a, const Arg &b) { return a.k == b.k && a.v ==
 bool right() { Arg a, b; a.v = 1; b.v = 2; return !(std::make_pair(a, 1) == std::make_pair(b, 1)); }
 }
 int main() { return llvm::sys::class_moves::right() ? 7 : 50; }
-",
-    ),
-];
+";
 
 const W_HEADER: &str = "#pragma once
 namespace llvm { namespace msys { namespace w_independent { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_independent { inline int f(const msys::w_independent::E&) { return 50; } } } }

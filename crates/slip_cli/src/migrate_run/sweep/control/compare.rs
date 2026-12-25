@@ -73,6 +73,19 @@ impl Rows {
             None => (*reason).into(),
         }
     }
+
+    /// Whether an error or a difference rejected this reader, and not only
+    /// something that verify cannot decide. A `binding` row alone does not count.
+    /// It is about a slot that the judge checks for what moves, and the call of a
+    /// function that stays has none. If that call changes, there is a finding.
+    pub fn refuted(&self, id: Digest) -> bool {
+        let rows = self.all.iter().filter(|((reader, _), _)| *reader == id.0);
+        rows.map(|(_, row)| row).any(|(reason, detail)| {
+            let kind = detail.get("kind").and_then(Value::as_str);
+            let open = ["Indeterminate", "DerivedIndeterminate"];
+            *reason == "diagnostic" || kind.is_some_and(|kind| !open.contains(&kind))
+        })
+    }
 }
 
 #[cfg(test)]

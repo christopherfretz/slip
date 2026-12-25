@@ -5,7 +5,7 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::rows;
 use super::wp636_library::{INFO_H, KIT_H, STREAM_H};
-use super::wp636_stays::{causes, control, outcome_of_verify, same_value};
+use super::wp636_stays::{answered, causes, control, outcome_of_verify, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -427,6 +427,149 @@ fn wp702_every_lookup_of_one_place_stays_in_one_plan() {
         }
         same_value(standard, &root, &summary, 43);
     }
+}
+
+/// A printer of a library, with a printer of its own for what has none.
+const PRINT_H: &str = "#pragma once
+namespace gt {
+template <class T> int PrintTo(const T &) { return 1; }
+template <class T> struct Printer { static int go(const T &t) { return PrintTo(t); } };
+template <class T> int print(const T &t) { return Printer<T>::go(t); }
+}
+";
+
+/// A policy line holds one of a class and the printer that the library finds
+/// through it. The image in which the other moves builds, and the library's
+/// own printer takes over there: it is rejected, and with one judgment nothing
+/// is published. With a second one the other stays, the program has its value,
+/// and all else moves. The held printer has an owned declaration in a header
+/// and its body in another file, or it is a template.
+#[test]
+fn wp702_a_held_printer_does_not_give_way_to_that_of_the_library() {
+    let header = "#pragma once
+#include \"dep/c.h\"
+namespace legacy { namespace detail {
+struct Holder { int n; };
+template <class T> struct Exp { T n; };
+int PrintTo(const Holder &);
+template <class T> int PrintTo(const Exp<T> &e) { return 20 + e.n; }
+int other(int v);
+} }
+";
+    let bodies = "#include \"j.h\"
+namespace legacy { namespace detail {
+int PrintTo(const Holder &h) { return 10 + h.n; }
+int other(int v) { return v; }
+} }
+";
+    let main = "#include \"j.h\"
+int main() {
+  legacy::detail::Holder h{2};
+  legacy::detail::Exp<int> e{3};
+  return gt::print(h) + gt::print(e) + legacy::detail::other(1);
+}
+";
+    let files = [("dep/c.h", PRINT_H), ("j.h", header), ("j.cpp", bodies)];
+    let holder = "legacy::detail::PrintTo(const legacy::detail::Holder &)";
+    for (name, held, kept) in [
+        ("class", "legacy::detail::Holder", holder),
+        ("function", holder, "legacy::detail::Holder"),
+        ("template", "legacy::detail::Exp", "legacy::detail::PrintTo"),
+    ] {
+        let policy = &format!("stay {held}\n");
+        for standard in STANDARDS {
+            let run_within = |rounds| {
+                let root = test_root(&format!("wp702-held-{name}-{standard}-{rounds}"));
+                let run = run_with_standard(&root, rounds, main, policy, &files, &JUDGED, standard);
+                (root, run)
+            };
+            let (root, summary) = run_within("40");
+            let stay = format!("lookup_apart: {kept}");
+            let first = ["m.cpp: finding: DerivedChanged"];
+            answered(&root, &summary, &first, "refusal_free", &[&stay]);
+            let census = get_field(&summary, "stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(3), "{name} {standard}");
+            same_value(standard, &root, &summary, 36);
+
+            let (_, summary) = run_within("1");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("budget_exhausted"), "{name}");
+            assert!(rows(control(&summary), "stays").is_empty(), "{name} {standard}: {summary:?}");
+        }
+    }
+}
+
+/// The destination has a printer already that is better for the class. If the
+/// class moves away from the printer that stays, or the printer from the
+/// class, then the call selects another one: that of the destination, or that
+/// of the library. Neither image is published.
+#[test]
+fn wp702_a_held_printer_does_not_give_way_to_a_better_one_of_the_destination() {
+    let library =
+        PRINT_H.replace("template <class T> int PrintTo(const T &)", "inline int PrintTo(...)");
+    let header = "#pragma once
+#include \"dep/c.h\"
+namespace legacy { namespace detail {
+struct Base { int n; };
+struct Holder : Base {};
+inline int PrintTo(const Base &b) { return 10 + b.n; }
+inline int other(int v) { return v; }
+} }
+namespace acme { namespace detail {
+inline int PrintTo(const legacy::detail::Holder &) { return 40; }
+} }
+";
+    let main = "#include \"j.h\"
+int main() {
+  legacy::detail::Holder h{{2}};
+  return gt::print(h) + legacy::detail::other(1);
+}
+";
+    let files = &[("dep/c.h", &*library), ("j.h", header)];
+    let printer = "lookup_apart: legacy::detail::PrintTo(const legacy::detail::Base &)";
+    let policy = "stay legacy::detail::Holder\nstay legacy::detail::Base\n";
+    check(&Program { name: "full-class", policy, main, files }, &[printer], 1, 13);
+    let policy = "stay legacy::detail::PrintTo(const legacy::detail::Base &)\n";
+    let stays = ["lookup_apart: legacy::detail::Holder"];
+    check(&Program { name: "full-function", policy, main, files }, &stays, 1, 13);
+}
+
+/// Each stay takes the next one away from its lookup: `A` stays by the policy,
+/// so `rate` has to, then `B`, which `rate` is found through as well, and then
+/// `tag`. No unit that stays moves again, so the run ends. What is in no such
+/// lookup is published.
+#[test]
+fn wp702_a_chain_of_classes_and_functions_that_strand_each_other_ends() {
+    let library = "#pragma once
+namespace kit {
+template <class T> int first(const T &t) { return rate(t, 1); }
+template <class T> int second(const T &t) { return rate(1, t); }
+template <class T> int third(const T &t) { return tag(t); }
+}
+";
+    let header = "#pragma once
+#include \"dep/k.h\"
+namespace legacy {
+struct A { int n; A(int v) : n(v) {} };
+struct B { int n; B(int v) : n(v) {} };
+inline int rate(const A &a, const B &b) { return a.n + 2 * b.n; }
+inline int tag(const B &b) { return 3 * b.n; }
+inline int beside() { return 4; }
+}
+";
+    let main = "#include \"t.h\"
+int main() {
+  legacy::A a{5};
+  legacy::B b{6};
+  return kit::first(a) + kit::second(b) + kit::third(b) + legacy::beside();
+}
+";
+    let files = &[("dep/k.h", library), ("t.h", header)];
+    let stays = [
+        "lookup_apart: legacy::rate(const legacy::A &, const legacy::B &)",
+        "lookup_apart: legacy::B",
+        "lookup_apart: legacy::tag(const legacy::B &)",
+    ];
+    check(&Program { name: "strand", policy: "stay legacy::A\n", main, files }, &stays, 1, 42);
 }
 
 /// The fold cannot keep a class with a friend of the global namespace

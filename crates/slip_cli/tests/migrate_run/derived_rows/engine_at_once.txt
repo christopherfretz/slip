@@ -21,7 +21,7 @@ found-sets 8 control_found.cpp
 holder 4 control_holder.cpp plain_23.cpp
 indeterminate 19 control_indeterminate.cpp
 lambdas 6 control_lambda.cpp
-library 6
+library 6 class_moves.cpp
 local-bodies 22 control_local_bodies.cpp
 local-right 0 control_right_bodies.cpp type_alias_23.cpp type_alias_local_23.cpp type_field_23.cpp type_nttp_call_23.cpp type_nttp_class_23.cpp type_ret_23.cpp type_static_field_23.cpp type_targ_alias_23.cpp type_targ_class_23.cpp type_targ_type_23.cpp type_var_23.cpp type_var_local_23.cpp
 local-templates 9 gain_adl_local_dependent_same_23.cpp gain_adl_local_plain_same_23.cpp pure_expl_lambda_dependent_same_23.cpp pure_expl_lambda_plain_same_23.cpp pure_expl_local_dependent_same_23.cpp pure_expl_local_plain_same_23.cpp

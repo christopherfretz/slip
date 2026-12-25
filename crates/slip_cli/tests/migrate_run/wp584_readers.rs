@@ -6,7 +6,7 @@ use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
-use super::wp636_stays::{Then, first_answer, refused_by_gcc, rejection, stays};
+use super::wp636_stays::{Then, causes, first_answer, refused_by_gcc, rejection, stays};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -505,10 +505,10 @@ namespace in { inline int q() { return 6; } } }
 #define DEPK() B::k()\n";
 
 /// A using-declaration that a macro writes, or a name that a macro writes
-/// inside a lambda, stays behind when what it names moves. The units around
-/// it stay then.
+/// inside a lambda, stays behind when what it names moves. What it names stays
+/// too, before the first judgment (WP-726), and only the unrelated unit moves.
 #[test]
-fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
+fn wp584_limit_a_name_that_a_macro_writes_keeps_what_it_names() {
     let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
     let function = "auto make() { enum E { a = 7 }; return a; }";
     let rest = "namespace legacy { inline int g() { return static_cast<int>(@a); } }\n\
@@ -533,64 +533,42 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
     let all = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
     let one = "stay legacy::a\n";
     let wildcard = "stay legacy::in2::*\n";
-    let lost = "use of undeclared identifier 'FE'";
-    let no_member = "no member named 'FE' in namespace 'legacy::in'";
-    let programs: [(_, _, _, _, (_, &[&str])); 6] = [
-        ("kept-lambda", used(lambda), all, "split", ("refusal_free", &["split: legacy::make"])),
-        (
-            "kept-function",
-            used(function),
-            all,
-            "split",
-            ("refusal_free", &["split: legacy::make()"]),
-        ),
-        (
-            "using-lambda",
-            used(lambda),
-            one,
-            lost,
-            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make"]),
-        ),
-        (
-            "using-function",
-            used(function),
-            one,
-            lost,
-            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make()"]),
-        ),
+    // The user of the enumerator moves and names it where it stays (WP-630). GCC
+    // returns 7 as well, before and after. At C++17 it refuses the sources: a
+    // using-declaration cannot name an enumeration's scope there.
+    let programs: [(_, _, _, &[&str]); 6] = [
+        ("kept-lambda", used(lambda), all, &["opening: legacy::make"]),
+        ("kept-function", used(function), all, &["opening: legacy::make()"]),
+        ("using-lambda", used(lambda), one, &["opening: legacy::FE; opening: legacy::make"]),
+        ("using-function", used(function), one, &["opening: legacy::FE; opening: legacy::make()"]),
         (
             "wildcard-lambda",
             nested(lambda),
             wildcard,
-            no_member,
-            (
-                "base_verified",
-                &[
-                    "diagnostic: legacy::g()",
-                    "diagnostic: no member named 'FE' in namespace 'legacy::in': \
-                     all of m.cpp: legacy::in::FE; legacy::in::make; legacy::unrelated()",
-                ],
-            ),
+            &["opening: legacy::in::FE; opening: legacy::in::make"],
         ),
         (
             "wildcard-function",
             nested(function),
             wildcard,
-            no_member,
-            (
-                "base_verified",
-                &[
-                    "diagnostic: legacy::g()",
-                    "diagnostic: no member named 'FE' in namespace 'legacy::in': \
-                     all of m.cpp: legacy::in::FE; legacy::in::make(); legacy::unrelated()",
-                ],
-            ),
+            &["opening: legacy::in::FE; opening: legacy::in::make()"],
         ),
     ];
-    for (name, main, policy, why, then) in programs {
-        // Who stays then is the subject of
-        // `wp636_the_function_behind_a_staying_type_stays_too` as well.
-        rejected_first(name, &main, policy, why, then);
+    for (name, main, policy, stays) in programs {
+        let run = judge_with_policy(name, &main, &[("dep/dep.h", DEPK)], policy);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{name}");
+        assert_eq!(causes(&run.root, &run.summary), stays, "{name}");
+        assert_eq!(get_u64(run.control(), "judgments"), Some(1), "{name}");
+        let g =
+            |a| format!("+namespace acme {{ inline int g() {{ return static_cast<int>({a}); }} }}");
+        let mut lines = match policy {
+            _ if policy == one => vec![g("::legacy::a")],
+            _ if policy == wildcard => vec![g("::legacy::in2::a")],
+            _ => vec![],
+        };
+        lines.push("+namespace acme { int unrelated() { return 0; } }".into());
+        let changed = run.patch.lines().filter(|l| l.starts_with("+namespace"));
+        assert_eq!(changed.collect::<Vec<_>>(), lines, "{name}");
     }
 }
 
