@@ -1,0 +1,12 @@
+src/clang/unittests/Basic/SarifTest.cpp:130: Skipped
+This death test is only available for debug builds.
+
+src/clang/unittests/Basic/SarifTest.cpp:151: Skipped
+This death test is only available for debug builds.
+
+src/clang/unittests/Basic/SarifTest.cpp:170: Skipped
+This death test is only available for debug builds.
+
+[==========] 84 tests from 11 test suites ran. (1 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests.

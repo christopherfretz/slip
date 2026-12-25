@@ -1,0 +1,3392 @@
+--- src/clang/include/clang/Basic/ASTSourceDescriptor.h
++++ src/clang/include/clang/Basic/ASTSourceDescriptor.h
+@@ -20,31 +20,31 @@
+ #include <string>
+ #include <utility>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Abstracts clang modules and precompiled header files and holds
+ /// everything needed to generate debug info for an imported module
+ /// or PCH.
+ class ASTSourceDescriptor {
+-  StringRef PCHModuleName;
+-  StringRef Path;
+-  StringRef ASTFile;
+-  ASTFileSignature Signature;
+-  Module *ClangModule = nullptr;
++  ::clang::StringRef PCHModuleName;
++  ::clang::StringRef Path;
++  ::clang::StringRef ASTFile;
++  ::clang::ASTFileSignature Signature;
++  ::clang::Module *ClangModule = nullptr;
+ 
+ public:
+   ASTSourceDescriptor() = default;
+-  ASTSourceDescriptor(StringRef Name, StringRef Path, StringRef ASTFile,
+-                      ASTFileSignature Signature)
++  ASTSourceDescriptor(::clang::StringRef Name, ::clang::StringRef Path, ::clang::StringRef ASTFile,
++                      ::clang::ASTFileSignature Signature)
+       : PCHModuleName(std::move(Name)), Path(std::move(Path)),
+         ASTFile(std::move(ASTFile)), Signature(Signature) {}
+-  ASTSourceDescriptor(Module &M);
++  ASTSourceDescriptor(::clang::Module &M);
+ 
+   std::string getModuleName() const;
+-  StringRef getPath() const { return Path; }
+-  StringRef getASTFile() const { return ASTFile; }
+-  ASTFileSignature getSignature() const { return Signature; }
+-  Module *getModuleOrNull() const { return ClangModule; }
++  ::clang::StringRef getPath() const { return Path; }
++  ::clang::StringRef getASTFile() const { return ASTFile; }
++  ::clang::ASTFileSignature getSignature() const { return Signature; }
++  ::clang::Module *getModuleOrNull() const { return ClangModule; }
+ };
+ 
+ } // namespace clang
+--- src/clang/include/clang/Basic/CLWarnings.h
++++ src/clang/include/clang/Basic/CLWarnings.h
+@@ -11,15 +11,15 @@
+ 
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ namespace diag {
+-enum class Group;
++}} namespace clang { namespace diag { enum class Group; }} namespace llvm { namespace diag {
+ }
+ 
+ /// For cl.exe warning IDs that cleany map to clang diagnostic groups,
+ /// returns the corresponding group. Else, returns an empty Optional.
+-std::optional<diag::Group> diagGroupFromCLWarningID(unsigned);
++std::optional<::clang::diag::Group> diagGroupFromCLWarningID(unsigned);
+ 
+ } // end namespace clang
+ 
+--- src/clang/include/clang/Basic/DarwinSDKInfo.h
++++ src/clang/include/clang/Basic/DarwinSDKInfo.h
+@@ -23,7 +23,7 @@
+ } // end namespace json
+ } // end namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// The information about the darwin SDK that was used during this compilation.
+ class DarwinSDKInfo {
+@@ -86,9 +86,9 @@
+   class RelatedTargetVersionMapping {
+   public:
+     RelatedTargetVersionMapping(
+-        VersionTuple MinimumKeyVersion, VersionTuple MaximumKeyVersion,
+-        VersionTuple MinimumValue, VersionTuple MaximumValue,
+-        llvm::DenseMap<VersionTuple, VersionTuple> Mapping)
++        ::clang::VersionTuple MinimumKeyVersion, ::clang::VersionTuple MaximumKeyVersion,
++        ::clang::VersionTuple MinimumValue, ::clang::VersionTuple MaximumValue,
++        llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping)
+         : MinimumKeyVersion(MinimumKeyVersion),
+           MaximumKeyVersion(MaximumKeyVersion), MinimumValue(MinimumValue),
+           MaximumValue(MaximumValue), Mapping(Mapping) {
+@@ -96,23 +96,23 @@
+     }
+ 
+     /// Returns the value with the lowest version in the mapping.
+-    const VersionTuple &getMinimumValue() const { return MinimumValue; }
++    const ::clang::VersionTuple &getMinimumValue() const { return MinimumValue; }
+ 
+     /// Returns the mapped key, or the appropriate Minimum / MaximumValue if
+     /// they key is outside of the mapping bounds. If they key isn't mapped, but
+     /// within the minimum and maximum bounds, std::nullopt is returned.
+-    std::optional<VersionTuple>
+-    map(const VersionTuple &Key, const VersionTuple &MinimumValue,
+-        std::optional<VersionTuple> MaximumValue) const;
++    std::optional<::clang::VersionTuple>
++    map(const ::clang::VersionTuple &Key, const ::clang::VersionTuple &MinimumValue,
++        std::optional<::clang::VersionTuple> MaximumValue) const;
+ 
+     /// Remap the 'introduced' availability version.
+     /// If None is returned, the 'unavailable' availability should be used
+     /// instead.
+-    std::optional<VersionTuple>
+-    mapIntroducedAvailabilityVersion(const VersionTuple &Key) const {
++    std::optional<::clang::VersionTuple>
++    mapIntroducedAvailabilityVersion(const ::clang::VersionTuple &Key) const {
+       // API_TO_BE_DEPRECATED is 100000.
+       if (Key.getMajor() == 100000)
+-        return VersionTuple(100000);
++        return ::clang::VersionTuple(100000);
+       // Use None for maximum to force unavailable behavior for
+       return map(Key, MinimumValue, std::nullopt);
+     }
+@@ -121,28 +121,28 @@
+     /// If None is returned for 'obsoleted', the 'unavailable' availability
+     /// should be used instead. If None is returned for 'deprecated', the
+     /// 'deprecated' version should be dropped.
+-    std::optional<VersionTuple>
+-    mapDeprecatedObsoletedAvailabilityVersion(const VersionTuple &Key) const {
++    std::optional<::clang::VersionTuple>
++    mapDeprecatedObsoletedAvailabilityVersion(const ::clang::VersionTuple &Key) const {
+       // API_TO_BE_DEPRECATED is 100000.
+       if (Key.getMajor() == 100000)
+-        return VersionTuple(100000);
++        return ::clang::VersionTuple(100000);
+       return map(Key, MinimumValue, MaximumValue);
+     }
+ 
+     static std::optional<RelatedTargetVersionMapping>
+     parseJSON(const llvm::json::Object &Obj,
+-              VersionTuple MaximumDeploymentTarget);
++              ::clang::VersionTuple MaximumDeploymentTarget);
+ 
+   private:
+-    VersionTuple MinimumKeyVersion;
+-    VersionTuple MaximumKeyVersion;
+-    VersionTuple MinimumValue;
+-    VersionTuple MaximumValue;
+-    llvm::DenseMap<VersionTuple, VersionTuple> Mapping;
++    ::clang::VersionTuple MinimumKeyVersion;
++    ::clang::VersionTuple MaximumKeyVersion;
++    ::clang::VersionTuple MinimumValue;
++    ::clang::VersionTuple MaximumValue;
++    llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping;
+   };
+ 
+   DarwinSDKInfo(
+-      VersionTuple Version, VersionTuple MaximumDeploymentTarget,
++      ::clang::VersionTuple Version, ::clang::VersionTuple MaximumDeploymentTarget,
+       llvm::DenseMap<OSEnvPair::StorageType,
+                      std::optional<RelatedTargetVersionMapping>>
+           VersionMappings =
+@@ -175,8 +175,8 @@
+   parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj);
+ 
+ private:
+-  VersionTuple Version;
+-  VersionTuple MaximumDeploymentTarget;
++  ::clang::VersionTuple Version;
++  ::clang::VersionTuple MaximumDeploymentTarget;
+   // Need to wrap the value in an optional here as the value has to be default
+   // constructible, and std::unique_ptr doesn't like DarwinSDKInfo being
+   // Optional as Optional is trying to copy it in emplace.
+@@ -189,8 +189,8 @@
+ ///
+ /// \returns an error if the SDKSettings.json file is invalid, std::nullopt if
+ /// the SDK has no SDKSettings.json, or a valid \c DarwinSDKInfo otherwise.
+-Expected<std::optional<DarwinSDKInfo>>
+-parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, StringRef SDKRootPath);
++::clang::Expected<std::optional<DarwinSDKInfo>>
++parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, ::clang::StringRef SDKRootPath);
+ 
+ } // end namespace clang
+ 
+--- src/clang/include/clang/Basic/DiagnosticError.h
++++ src/clang/include/clang/Basic/DiagnosticError.h
+@@ -13,7 +13,7 @@
+ #include "llvm/Support/Error.h"
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Carries a Clang diagnostic in an llvm::Error.
+ ///
+@@ -22,14 +22,14 @@
+ public:
+   DiagnosticError(PartialDiagnosticAt Diag) : Diag(std::move(Diag)) {}
+ 
+-  void log(raw_ostream &OS) const override { OS << "clang diagnostic"; }
++  void log(::clang::raw_ostream &OS) const override { OS << "clang diagnostic"; }
+ 
+   PartialDiagnosticAt &getDiagnostic() { return Diag; }
+   const PartialDiagnosticAt &getDiagnostic() const { return Diag; }
+ 
+   /// Creates a new \c DiagnosticError that contains the given diagnostic at
+   /// the given location.
+-  static llvm::Error create(SourceLocation Loc, PartialDiagnostic Diag) {
++  static llvm::Error create(::clang::SourceLocation Loc, ::clang::PartialDiagnostic Diag) {
+     return llvm::make_error<DiagnosticError>(
+         PartialDiagnosticAt(Loc, std::move(Diag)));
+   }
+--- src/clang/include/clang/Basic/ExpressionTraits.h
++++ src/clang/include/clang/Basic/ExpressionTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ enum ExpressionTrait {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) ET_##Name,
+--- src/clang/include/clang/Basic/MakeSupport.h
++++ src/clang/include/clang/Basic/MakeSupport.h
+@@ -12,11 +12,11 @@
+ #include "clang/Basic/LLVM.h"
+ #include "llvm/ADT/StringRef.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Quote target names for inclusion in GNU Make dependency files.
+ /// Only the characters '$', '#', ' ', '\t' are quoted.
+-void quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res);
++void quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res);
+ 
+ } // namespace clang
+ 
+--- src/clang/include/clang/Basic/NoSanitizeList.h
++++ src/clang/include/clang/Basic/NoSanitizeList.h
+@@ -20,31 +20,31 @@
+ #include <memory>
+ #include <vector>
+ 
+-namespace clang {
++namespace llvm {
+ 
+-class SanitizerMask;
+-class SourceManager;
++} namespace clang { class SanitizerMask;
++class SourceManager; } namespace llvm {
+ class SanitizerSpecialCaseList;
+ 
+ class NoSanitizeList {
+   std::unique_ptr<SanitizerSpecialCaseList> SSCL;
+-  SourceManager &SM;
++  ::clang::SourceManager &SM;
+ 
+ public:
+   NoSanitizeList(const std::vector<std::string> &NoSanitizeListPaths,
+-                 SourceManager &SM);
++                 ::clang::SourceManager &SM);
+   ~NoSanitizeList();
+-  bool containsGlobal(SanitizerMask Mask, StringRef GlobalName,
+-                      StringRef Category = StringRef()) const;
+-  bool containsType(SanitizerMask Mask, StringRef MangledTypeName,
+-                    StringRef Category = StringRef()) const;
+-  bool containsFunction(SanitizerMask Mask, StringRef FunctionName) const;
+-  bool containsFile(SanitizerMask Mask, StringRef FileName,
+-                    StringRef Category = StringRef()) const;
+-  bool containsMainFile(SanitizerMask Mask, StringRef FileName,
+-                        StringRef Category = StringRef()) const;
+-  bool containsLocation(SanitizerMask Mask, SourceLocation Loc,
+-                        StringRef Category = StringRef()) const;
++  bool containsGlobal(::clang::SanitizerMask Mask, ::clang::StringRef GlobalName,
++                      ::clang::StringRef Category = ::clang::StringRef()) const;
++  bool containsType(::clang::SanitizerMask Mask, ::clang::StringRef MangledTypeName,
++                    ::clang::StringRef Category = ::clang::StringRef()) const;
++  bool containsFunction(::clang::SanitizerMask Mask, ::clang::StringRef FunctionName) const;
++  bool containsFile(::clang::SanitizerMask Mask, ::clang::StringRef FileName,
++                    ::clang::StringRef Category = ::clang::StringRef()) const;
++  bool containsMainFile(::clang::SanitizerMask Mask, ::clang::StringRef FileName,
++                        ::clang::StringRef Category = ::clang::StringRef()) const;
++  bool containsLocation(::clang::SanitizerMask Mask, ::clang::SourceLocation Loc,
++                        ::clang::StringRef Category = ::clang::StringRef()) const;
+ };
+ 
+ } // end namespace clang
+--- src/clang/include/clang/Basic/OpenMPKinds.h
++++ src/clang/include/clang/Basic/OpenMPKinds.h
+@@ -18,7 +18,7 @@
+ #include "llvm/ADT/StringRef.h"
+ #include "llvm/Frontend/OpenMP/OMPConstants.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// OpenMP directives.
+ using OpenMPDirectiveKind = llvm::omp::Directive;
+@@ -233,7 +233,7 @@
+ };
+ 
+ unsigned getOpenMPSimpleClauseType(OpenMPClauseKind Kind, llvm::StringRef Str,
+-                                   const LangOptions &LangOpts);
++                                   const ::clang::LangOptions &LangOpts);
+ const char *getOpenMPSimpleClauseTypeName(OpenMPClauseKind Kind, unsigned Type);
+ 
+ /// Checks if the specified directive is a directive with an associated
+--- src/clang/include/clang/Basic/OperatorKinds.h
++++ src/clang/include/clang/Basic/OperatorKinds.h
+@@ -14,7 +14,7 @@
+ #ifndef LLVM_CLANG_BASIC_OPERATORKINDS_H
+ #define LLVM_CLANG_BASIC_OPERATORKINDS_H
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Enumeration specifying the different kinds of C++ overloaded
+ /// operators.
+--- src/clang/include/clang/Basic/OperatorPrecedence.h
++++ src/clang/include/clang/Basic/OperatorPrecedence.h
+@@ -16,7 +16,7 @@
+ 
+ #include "clang/Basic/TokenKinds.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// PrecedenceLevels - These are precedences for the binary/ternary
+ /// operators in the C99 grammar.  These have been named to relate
+@@ -44,7 +44,7 @@
+ }
+ 
+ /// Return the precedence of the specified binary operator token.
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11);
+ 
+ }  // end namespace clang
+--- src/clang/include/clang/Basic/PartialDiagnostic.h
++++ src/clang/include/clang/Basic/PartialDiagnostic.h
+@@ -26,9 +26,9 @@
+ #include <type_traits>
+ #include <utility>
+ 
+-namespace clang {
++namespace llvm {
+ 
+-class PartialDiagnostic : public StreamingDiagnostic {
++} namespace clang { class PartialDiagnostic : public StreamingDiagnostic {
+ private:
+   // NOTE: Sema assumes that PartialDiagnostic is location-invariant
+   // in the sense that its bits can be safely memcpy'ed and destructed
+@@ -192,17 +192,17 @@
+              == DiagnosticsEngine::ak_std_string && "Not a string arg");
+     return DiagStorage->DiagArgumentsStr[I];
+   }
+-};
++}; } namespace llvm {
+ 
+-inline const DiagnosticBuilder &operator<<(const DiagnosticBuilder &DB,
+-                                           const PartialDiagnostic &PD) {
++inline const ::clang::DiagnosticBuilder &operator<<(const ::clang::DiagnosticBuilder &DB,
++                                           const ::clang::PartialDiagnostic &PD) {
+   PD.Emit(DB);
+   return DB;
+ }
+ 
+ /// A partial diagnostic along with the source location where this
+ /// diagnostic occurs.
+-using PartialDiagnosticAt = std::pair<SourceLocation, PartialDiagnostic>;
++using PartialDiagnosticAt = std::pair<::clang::SourceLocation, ::clang::PartialDiagnostic>;
+ 
+ } // namespace clang
+ 
+--- src/clang/include/clang/Basic/PrettyStackTrace.h
++++ src/clang/include/clang/Basic/PrettyStackTrace.h
+@@ -19,18 +19,18 @@
+ #include "clang/Basic/SourceLocation.h"
+ #include "llvm/Support/PrettyStackTrace.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+   /// If a crash happens while one of these objects are live, the message
+   /// is printed out along with the specified source location.
+   class PrettyStackTraceLoc : public llvm::PrettyStackTraceEntry {
+-    SourceManager &SM;
+-    SourceLocation Loc;
++    ::clang::SourceManager &SM;
++    ::clang::SourceLocation Loc;
+     const char *Message;
+   public:
+-    PrettyStackTraceLoc(SourceManager &sm, SourceLocation L, const char *Msg)
++    PrettyStackTraceLoc(::clang::SourceManager &sm, ::clang::SourceLocation L, const char *Msg)
+       : SM(sm), Loc(L), Message(Msg) {}
+-    void print(raw_ostream &OS) const override;
++    void print(::clang::raw_ostream &OS) const override;
+   };
+ }
+ 
+--- src/clang/include/clang/Basic/ProfileList.h
++++ src/clang/include/clang/Basic/ProfileList.h
+@@ -21,7 +21,7 @@
+ #include <memory>
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ class ProfileSpecialCaseList;
+ 
+@@ -40,26 +40,26 @@
+ private:
+   std::unique_ptr<ProfileSpecialCaseList> SCL;
+   const bool Empty;
+-  SourceManager &SM;
+-  std::optional<ExclusionType> inSection(StringRef Section, StringRef Prefix,
+-                                         StringRef Query) const;
++  ::clang::SourceManager &SM;
++  std::optional<ExclusionType> inSection(::clang::StringRef Section, ::clang::StringRef Prefix,
++                                         ::clang::StringRef Query) const;
+ 
+ public:
+-  ProfileList(ArrayRef<std::string> Paths, SourceManager &SM);
++  ProfileList(::clang::ArrayRef<std::string> Paths, ::clang::SourceManager &SM);
+   ~ProfileList();
+ 
+   bool isEmpty() const { return Empty; }
+-  ExclusionType getDefault(CodeGenOptions::ProfileInstrKind Kind) const;
++  ExclusionType getDefault(::clang::CodeGenOptions::ProfileInstrKind Kind) const;
+ 
+   std::optional<ExclusionType>
+-  isFunctionExcluded(StringRef FunctionName,
+-                     CodeGenOptions::ProfileInstrKind Kind) const;
++  isFunctionExcluded(::clang::StringRef FunctionName,
++                     ::clang::CodeGenOptions::ProfileInstrKind Kind) const;
+   std::optional<ExclusionType>
+-  isLocationExcluded(SourceLocation Loc,
+-                     CodeGenOptions::ProfileInstrKind Kind) const;
++  isLocationExcluded(::clang::SourceLocation Loc,
++                     ::clang::CodeGenOptions::ProfileInstrKind Kind) const;
+   std::optional<ExclusionType>
+-  isFileExcluded(StringRef FileName,
+-                 CodeGenOptions::ProfileInstrKind Kind) const;
++  isFileExcluded(::clang::StringRef FileName,
++                 ::clang::CodeGenOptions::ProfileInstrKind Kind) const;
+ };
+ 
+ } // namespace clang
+--- src/clang/include/clang/Basic/SanitizerSpecialCaseList.h
++++ src/clang/include/clang/Basic/SanitizerSpecialCaseList.h
+@@ -27,7 +27,7 @@
+ }
+ } // namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ 
+ class SanitizerSpecialCaseList : public llvm::SpecialCaseList {
+ public:
+@@ -40,18 +40,18 @@
+               llvm::vfs::FileSystem &VFS);
+ 
+   // Query ignorelisted entries if any bit in Mask matches the entry's section.
+-  bool inSection(SanitizerMask Mask, StringRef Prefix, StringRef Query,
+-                 StringRef Category = StringRef()) const;
++  bool inSection(::clang::SanitizerMask Mask, ::clang::StringRef Prefix, ::clang::StringRef Query,
++                 ::clang::StringRef Category = ::clang::StringRef()) const;
+ 
+ protected:
+   // Initialize SanitizerSections.
+   void createSanitizerSections();
+ 
+   struct SanitizerSection {
+-    SanitizerSection(SanitizerMask SM, SectionEntries &E)
++    SanitizerSection(::clang::SanitizerMask SM, SectionEntries &E)
+         : Mask(SM), Entries(E){};
+ 
+-    SanitizerMask Mask;
++    ::clang::SanitizerMask Mask;
+     SectionEntries &Entries;
+   };
+ 
+--- src/clang/include/clang/Basic/Sarif.h
++++ src/clang/include/clang/Basic/Sarif.h
+@@ -45,10 +45,10 @@
+ #include <optional>
+ #include <string>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ class SarifDocumentWriter;
+-class SourceManager;
++} namespace clang { class SourceManager; } namespace llvm {
+ 
+ namespace detail {
+ 
+@@ -70,7 +70,7 @@
+ /// 2. \ref SarifArtifact
+ class SarifArtifactLocation {
+ private:
+-  friend class clang::SarifDocumentWriter;
++  friend class llvm::SarifDocumentWriter;
+ 
+   std::optional<uint32_t> Index;
+   std::string URI;
+@@ -103,7 +103,7 @@
+ /// 1. <a href="https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html#_Toc34317611">artifact object</a>
+ class SarifArtifact {
+ private:
+-  friend class clang::SarifDocumentWriter;
++  friend class llvm::SarifDocumentWriter;
+ 
+   std::optional<uint32_t> Offset;
+   std::optional<size_t> Length;
+@@ -175,7 +175,7 @@
+ class ThreadFlow {
+   friend class SarifDocumentWriter;
+ 
+-  CharSourceRange Range;
++  ::clang::CharSourceRange Range;
+   ThreadFlowImportance Importance;
+   std::string Message;
+ 
+@@ -184,7 +184,7 @@
+ public:
+   static ThreadFlow create() { return {}; }
+ 
+-  ThreadFlow setRange(const CharSourceRange &ItemRange) {
++  ThreadFlow setRange(const ::clang::CharSourceRange &ItemRange) {
+     assert(ItemRange.isCharRange() &&
+            "ThreadFlows require a character granular source range!");
+     Range = ItemRange;
+@@ -209,7 +209,7 @@
+ /// Reference:
+ /// 1. <a href="https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html#_Toc34317852">reportingConfiguration object</a>
+ class SarifReportingConfiguration {
+-  friend class clang::SarifDocumentWriter;
++  friend class llvm::SarifDocumentWriter;
+ 
+   bool Enabled = true;
+   SarifResultLevel Level = SarifResultLevel::Warning;
+@@ -255,7 +255,7 @@
+ /// Reference:
+ /// 1. <a href="https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html#_Toc34317836">reportingDescriptor object</a>
+ class SarifRule {
+-  friend class clang::SarifDocumentWriter;
++  friend class llvm::SarifDocumentWriter;
+ 
+   std::string Name;
+   std::string Id;
+@@ -313,7 +313,7 @@
+ /// Reference:
+ /// 1. <a href="https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html#_Toc34317638">SARIF<pre>result</pre></a>
+ class SarifResult {
+-  friend class clang::SarifDocumentWriter;
++  friend class llvm::SarifDocumentWriter;
+ 
+   // NOTE:
+   // This type cannot fit all possible indexes representable by JSON, but is
+@@ -322,7 +322,7 @@
+   uint32_t RuleIdx;
+   std::string RuleId;
+   std::string DiagnosticMessage;
+-  llvm::SmallVector<CharSourceRange, 8> Locations;
++  llvm::SmallVector<::clang::CharSourceRange, 8> Locations;
+   llvm::SmallVector<ThreadFlow, 8> ThreadFlows;
+   std::optional<SarifResultLevel> LevelOverride;
+ 
+@@ -347,7 +347,7 @@
+     return *this;
+   }
+ 
+-  SarifResult setLocations(llvm::ArrayRef<CharSourceRange> DiagLocs) {
++  SarifResult setLocations(llvm::ArrayRef<::clang::CharSourceRange> DiagLocs) {
+ #ifndef NDEBUG
+     for (const auto &Loc : DiagLocs) {
+       assert(Loc.isCharRange() &&
+@@ -420,13 +420,13 @@
+ 
+   /// Add the given \ref CharSourceRange to the SARIF document as a physical
+   /// location, with its corresponding artifact.
+-  llvm::json::Object createPhysicalLocation(const CharSourceRange &R);
++  llvm::json::Object createPhysicalLocation(const ::clang::CharSourceRange &R);
+ 
+ public:
+   SarifDocumentWriter() = delete;
+ 
+   /// Create a new empty SARIF document with the given source manager.
+-  SarifDocumentWriter(const SourceManager &SourceMgr) : SourceMgr(SourceMgr) {}
++  SarifDocumentWriter(const ::clang::SourceManager &SourceMgr) : SourceMgr(SourceMgr) {}
+ 
+   /// Release resources held by this SARIF document.
+   ~SarifDocumentWriter() = default;
+@@ -477,7 +477,7 @@
+ 
+ private:
+   /// Source Manager to use for the current SARIF document.
+-  const SourceManager &SourceMgr;
++  const ::clang::SourceManager &SourceMgr;
+ 
+   /// Flag to track the state of this document:
+   /// A closed document is one on which a new runs must be created.
+--- src/clang/include/clang/Basic/SourceManagerInternals.h
++++ src/clang/include/clang/Basic/SourceManagerInternals.h
+@@ -23,7 +23,7 @@
+ #include <map>
+ #include <vector>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ //===----------------------------------------------------------------------===//
+ // Line Table Implementation
+@@ -41,7 +41,7 @@
+   int FilenameID;
+ 
+   /// Set the 0 if no flags, 1 if a system header,
+-  SrcMgr::CharacteristicKind FileKind;
++  ::clang::SrcMgr::CharacteristicKind FileKind;
+ 
+   /// The offset of the virtual include stack location,
+   /// which is manipulated by GNU linemarker directives.
+@@ -50,7 +50,7 @@
+   unsigned IncludeOffset;
+ 
+   static LineEntry get(unsigned Offs, unsigned Line, int Filename,
+-                       SrcMgr::CharacteristicKind FileKind,
++                       ::clang::SrcMgr::CharacteristicKind FileKind,
+                        unsigned IncludeOffset) {
+     LineEntry E;
+     E.FileOffset = Offs;
+@@ -77,7 +77,7 @@
+ }
+ 
+ /// Used to hold and unique data used to represent \#line information.
+-class LineTableInfo {
++} namespace clang { class LineTableInfo {
+   /// Map used to assign unique IDs to filenames in \#line directives.
+   ///
+   /// This allows us to unique the filenames that
+@@ -89,7 +89,7 @@
+ 
+   /// Map from FileIDs to a list of line entries (sorted by the offset
+   /// at which they occur in the file).
+-  std::map<FileID, std::vector<LineEntry>> LineEntries;
++  std::map<FileID, std::vector<::llvm::LineEntry>> LineEntries;
+ 
+ public:
+   void clear() {
+@@ -115,18 +115,18 @@
+   /// Find the line entry nearest to FID that is before it.
+   ///
+   /// If there is no line entry before \p Offset in \p FID, returns null.
+-  const LineEntry *FindNearestLineEntry(FileID FID, unsigned Offset);
++  const ::llvm::LineEntry *FindNearestLineEntry(FileID FID, unsigned Offset);
+ 
+   // Low-level access
+-  using iterator = std::map<FileID, std::vector<LineEntry>>::iterator;
++  using iterator = std::map<FileID, std::vector<::llvm::LineEntry>>::iterator;
+ 
+   iterator begin() { return LineEntries.begin(); }
+   iterator end() { return LineEntries.end(); }
+ 
+   /// Add a new line entry that has already been encoded into
+   /// the internal representation of the line table.
+-  void AddEntry(FileID FID, const std::vector<LineEntry> &Entries);
+-};
++  void AddEntry(FileID FID, const std::vector<::llvm::LineEntry> &Entries);
++}; } namespace llvm {
+ 
+ } // namespace clang
+ 
+--- src/clang/include/clang/Basic/SourceMgrAdapter.h
++++ src/clang/include/clang/Basic/SourceMgrAdapter.h
+@@ -20,29 +20,29 @@
+ #include <string>
+ #include <utility>
+ 
+-namespace clang {
++namespace llvm {
+ 
+-class DiagnosticsEngine;
+-class FileEntry;
++} namespace clang { class DiagnosticsEngine;
++class FileEntry; } namespace llvm {
+ 
+ /// An adapter that can be used to translate diagnostics from one or more
+ /// llvm::SourceMgr instances to a ,
+ class SourceMgrAdapter {
+   /// Clang source manager.
+-  SourceManager &SrcMgr;
++  ::clang::SourceManager &SrcMgr;
+ 
+   /// Clang diagnostics engine.
+-  DiagnosticsEngine &Diagnostics;
++  ::clang::DiagnosticsEngine &Diagnostics;
+ 
+   /// Diagnostic IDs for errors, warnings, and notes.
+   unsigned ErrorDiagID, WarningDiagID, NoteDiagID;
+ 
+   /// The default file to use when mapping buffers.
+-  OptionalFileEntryRef DefaultFile;
++  ::clang::OptionalFileEntryRef DefaultFile;
+ 
+   /// A mapping from (LLVM source manager, buffer ID) pairs to the
+   /// corresponding file ID within the Clang source manager.
+-  llvm::DenseMap<std::pair<const llvm::SourceMgr *, unsigned>, FileID>
++  llvm::DenseMap<std::pair<const llvm::SourceMgr *, unsigned>, ::clang::FileID>
+       FileIDMapping;
+ 
+   /// Diagnostic handler.
+@@ -51,21 +51,21 @@
+ public:
+   /// Create a new \c SourceMgr adaptor that maps to the given source
+   /// manager and diagnostics engine.
+-  SourceMgrAdapter(SourceManager &SM, DiagnosticsEngine &Diagnostics,
++  SourceMgrAdapter(::clang::SourceManager &SM, ::clang::DiagnosticsEngine &Diagnostics,
+                    unsigned ErrorDiagID, unsigned WarningDiagID,
+                    unsigned NoteDiagID,
+-                   OptionalFileEntryRef DefaultFile = std::nullopt);
++                   ::clang::OptionalFileEntryRef DefaultFile = std::nullopt);
+ 
+   ~SourceMgrAdapter();
+ 
+   /// Map a source location in the given LLVM source manager to its
+   /// corresponding location in the Clang source manager.
+-  SourceLocation mapLocation(const llvm::SourceMgr &LLVMSrcMgr,
++  ::clang::SourceLocation mapLocation(const llvm::SourceMgr &LLVMSrcMgr,
+                              llvm::SMLoc Loc);
+ 
+   /// Map a source range in the given LLVM source manager to its corresponding
+   /// range in the Clang source manager.
+-  SourceRange mapRange(const llvm::SourceMgr &LLVMSrcMgr, llvm::SMRange Range);
++  ::clang::SourceRange mapRange(const llvm::SourceMgr &LLVMSrcMgr, llvm::SMRange Range);
+ 
+   /// Handle the given diagnostic from an LLVM source manager.
+   void handleDiag(const llvm::SMDiagnostic &Diag);
+--- src/clang/include/clang/Basic/Stack.h
++++ src/clang/include/clang/Basic/Stack.h
+@@ -19,7 +19,7 @@
+ #include "llvm/ADT/STLExtras.h"
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+   /// The amount of stack space that Clang would like to be provided with.
+   /// If less than this much is available, we may be unable to reach our
+   /// template instantiation depth limit and other similar limits.
+--- src/clang/include/clang/Basic/TypeTraits.h
++++ src/clang/include/clang/Basic/TypeTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ /// Names for traits that operate specifically on types.
+ enum TypeTrait {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) UTT_##Name,
+--- src/clang/include/clang/Basic/Version.h
++++ src/clang/include/clang/Basic/Version.h
+@@ -18,7 +18,7 @@
+ #include "clang/Basic/Version.inc"
+ #include "llvm/ADT/StringRef.h"
+ 
+-namespace clang {
++namespace llvm {
+   /// Retrieves the repository path (e.g., Subversion path) that
+   /// identifies the particular Clang branch, tag, or trunk from which this
+   /// Clang was built.
+--- src/clang/include/clang/Basic/XRayLists.h
++++ src/clang/include/clang/Basic/XRayLists.h
+@@ -22,20 +22,20 @@
+ class SpecialCaseList;
+ }
+ 
+-namespace clang {
++namespace llvm {
+ 
+-class SourceManager;
++} namespace clang { class SourceManager; } namespace llvm {
+ 
+ class XRayFunctionFilter {
+   std::unique_ptr<llvm::SpecialCaseList> AlwaysInstrument;
+   std::unique_ptr<llvm::SpecialCaseList> NeverInstrument;
+   std::unique_ptr<llvm::SpecialCaseList> AttrList;
+-  SourceManager &SM;
++  ::clang::SourceManager &SM;
+ 
+ public:
+-  XRayFunctionFilter(ArrayRef<std::string> AlwaysInstrumentPaths,
+-                     ArrayRef<std::string> NeverInstrumentPaths,
+-                     ArrayRef<std::string> AttrListPaths, SourceManager &SM);
++  XRayFunctionFilter(::clang::ArrayRef<std::string> AlwaysInstrumentPaths,
++                     ::clang::ArrayRef<std::string> NeverInstrumentPaths,
++                     ::clang::ArrayRef<std::string> AttrListPaths, ::clang::SourceManager &SM);
+   ~XRayFunctionFilter();
+ 
+   enum class ImbueAttribute {
+@@ -45,14 +45,14 @@
+     ALWAYS_ARG1,
+   };
+ 
+-  ImbueAttribute shouldImbueFunction(StringRef FunctionName) const;
++  ImbueAttribute shouldImbueFunction(::clang::StringRef FunctionName) const;
+ 
+   ImbueAttribute
+-  shouldImbueFunctionsInFile(StringRef Filename,
+-                             StringRef Category = StringRef()) const;
++  shouldImbueFunctionsInFile(::clang::StringRef Filename,
++                             ::clang::StringRef Category = ::clang::StringRef()) const;
+ 
+-  ImbueAttribute shouldImbueLocation(SourceLocation Loc,
+-                                     StringRef Category = StringRef()) const;
++  ImbueAttribute shouldImbueLocation(::clang::SourceLocation Loc,
++                                     ::clang::StringRef Category = ::clang::StringRef()) const;
+ };
+ 
+ } // namespace clang
+--- src/clang/include/clang/Lex/PPConditionalDirectiveRecord.h
++++ src/clang/include/clang/Lex/PPConditionalDirectiveRecord.h
+@@ -18,38 +18,38 @@
+ #include "llvm/ADT/SmallVector.h"
+ #include <vector>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Records preprocessor conditional directive regions and allows
+ /// querying in which region source locations belong to.
+-class PPConditionalDirectiveRecord : public PPCallbacks {
+-  SourceManager &SourceMgr;
++class PPConditionalDirectiveRecord : public ::clang::PPCallbacks {
++  ::clang::SourceManager &SourceMgr;
+ 
+-  SmallVector<SourceLocation, 6> CondDirectiveStack;
++  ::clang::SmallVector<::clang::SourceLocation, 6> CondDirectiveStack;
+ 
+   class CondDirectiveLoc {
+-    SourceLocation Loc;
+-    SourceLocation RegionLoc;
++    ::clang::SourceLocation Loc;
++    ::clang::SourceLocation RegionLoc;
+ 
+   public:
+-    CondDirectiveLoc(SourceLocation Loc, SourceLocation RegionLoc)
++    CondDirectiveLoc(::clang::SourceLocation Loc, ::clang::SourceLocation RegionLoc)
+       : Loc(Loc), RegionLoc(RegionLoc) {}
+ 
+-    SourceLocation getLoc() const { return Loc; }
+-    SourceLocation getRegionLoc() const { return RegionLoc; }
++    ::clang::SourceLocation getLoc() const { return Loc; }
++    ::clang::SourceLocation getRegionLoc() const { return RegionLoc; }
+ 
+     class Comp {
+-      SourceManager &SM;
++      ::clang::SourceManager &SM;
+     public:
+-      explicit Comp(SourceManager &SM) : SM(SM) {}
++      explicit Comp(::clang::SourceManager &SM) : SM(SM) {}
+       bool operator()(const CondDirectiveLoc &LHS,
+                       const CondDirectiveLoc &RHS) {
+         return SM.isBeforeInTranslationUnit(LHS.getLoc(), RHS.getLoc());
+       }
+-      bool operator()(const CondDirectiveLoc &LHS, SourceLocation RHS) {
++      bool operator()(const CondDirectiveLoc &LHS, ::clang::SourceLocation RHS) {
+         return SM.isBeforeInTranslationUnit(LHS.getLoc(), RHS);
+       }
+-      bool operator()(SourceLocation LHS, const CondDirectiveLoc &RHS) {
++      bool operator()(::clang::SourceLocation LHS, const CondDirectiveLoc &RHS) {
+         return SM.isBeforeInTranslationUnit(LHS, RHS.getLoc());
+       }
+     };
+@@ -63,46 +63,46 @@
+ 
+ public:
+   /// Construct a new preprocessing record.
+-  explicit PPConditionalDirectiveRecord(SourceManager &SM);
++  explicit PPConditionalDirectiveRecord(::clang::SourceManager &SM);
+ 
+   size_t getTotalMemory() const;
+ 
+-  SourceManager &getSourceManager() const { return SourceMgr; }
++  ::clang::SourceManager &getSourceManager() const { return SourceMgr; }
+ 
+   /// Returns true if the given range intersects with a conditional
+   /// directive. if a \#if/\#endif block is fully contained within the range,
+   /// this function will return false.
+-  bool rangeIntersectsConditionalDirective(SourceRange Range) const;
++  bool rangeIntersectsConditionalDirective(::clang::SourceRange Range) const;
+ 
+   /// Returns true if the given locations are in different regions,
+   /// separated by conditional directive blocks.
+-  bool areInDifferentConditionalDirectiveRegion(SourceLocation LHS,
+-                                                SourceLocation RHS) const {
++  bool areInDifferentConditionalDirectiveRegion(::clang::SourceLocation LHS,
++                                                ::clang::SourceLocation RHS) const {
+     return findConditionalDirectiveRegionLoc(LHS) !=
+         findConditionalDirectiveRegionLoc(RHS);
+   }
+ 
+-  SourceLocation findConditionalDirectiveRegionLoc(SourceLocation Loc) const;
++  ::clang::SourceLocation findConditionalDirectiveRegionLoc(::clang::SourceLocation Loc) const;
+ 
+ private:
+-  void If(SourceLocation Loc, SourceRange ConditionRange,
++  void If(::clang::SourceLocation Loc, ::clang::SourceRange ConditionRange,
+           ConditionValueKind ConditionValue) override;
+-  void Elif(SourceLocation Loc, SourceRange ConditionRange,
+-            ConditionValueKind ConditionValue, SourceLocation IfLoc) override;
+-  void Ifdef(SourceLocation Loc, const Token &MacroNameTok,
+-             const MacroDefinition &MD) override;
+-  void Ifndef(SourceLocation Loc, const Token &MacroNameTok,
+-              const MacroDefinition &MD) override;
+-  void Elifdef(SourceLocation Loc, const Token &MacroNameTok,
+-               const MacroDefinition &MD) override;
+-  void Elifdef(SourceLocation Loc, SourceRange ConditionRange,
+-               SourceLocation IfLoc) override;
+-  void Elifndef(SourceLocation Loc, const Token &MacroNameTok,
+-                const MacroDefinition &MD) override;
+-  void Elifndef(SourceLocation Loc, SourceRange ConditionRange,
+-                SourceLocation IfLoc) override;
+-  void Else(SourceLocation Loc, SourceLocation IfLoc) override;
+-  void Endif(SourceLocation Loc, SourceLocation IfLoc) override;
++  void Elif(::clang::SourceLocation Loc, ::clang::SourceRange ConditionRange,
++            ConditionValueKind ConditionValue, ::clang::SourceLocation IfLoc) override;
++  void Ifdef(::clang::SourceLocation Loc, const ::clang::Token &MacroNameTok,
++             const ::clang::MacroDefinition &MD) override;
++  void Ifndef(::clang::SourceLocation Loc, const ::clang::Token &MacroNameTok,
++              const ::clang::MacroDefinition &MD) override;
++  void Elifdef(::clang::SourceLocation Loc, const ::clang::Token &MacroNameTok,
++               const ::clang::MacroDefinition &MD) override;
++  void Elifdef(::clang::SourceLocation Loc, ::clang::SourceRange ConditionRange,
++               ::clang::SourceLocation IfLoc) override;
++  void Elifndef(::clang::SourceLocation Loc, const ::clang::Token &MacroNameTok,
++                const ::clang::MacroDefinition &MD) override;
++  void Elifndef(::clang::SourceLocation Loc, ::clang::SourceRange ConditionRange,
++                ::clang::SourceLocation IfLoc) override;
++  void Else(::clang::SourceLocation Loc, ::clang::SourceLocation IfLoc) override;
++  void Endif(::clang::SourceLocation Loc, ::clang::SourceLocation IfLoc) override;
+ };
+ 
+ } // end namespace clang
+--- src/clang/include/clang/Lex/TokenConcatenation.h
++++ src/clang/include/clang/Lex/TokenConcatenation.h
+@@ -15,9 +15,9 @@
+ 
+ #include "clang/Basic/TokenKinds.h"
+ 
+-namespace clang {
+-  class Preprocessor;
+-  class Token;
++namespace llvm {
++  } namespace clang { class Preprocessor;
++  class Token; } namespace llvm {
+ 
+   /// TokenConcatenation class, which answers the question of
+   ///   "Is it safe to emit two tokens without a whitespace between them, or
+@@ -28,7 +28,7 @@
+   /// and ")" next to each other is safe.
+   ///
+   class TokenConcatenation {
+-    const Preprocessor &PP;
++    const ::clang::Preprocessor &PP;
+ 
+     enum AvoidConcatInfo {
+       /// By default, a token never needs to avoid concatenation.  Most tokens
+@@ -53,18 +53,18 @@
+     /// TokenInfo - This array contains information for each token on what
+     /// action to take when avoiding concatenation of tokens in the AvoidConcat
+     /// method.
+-    char TokenInfo[tok::NUM_TOKENS];
++    char TokenInfo[::clang::tok::NUM_TOKENS];
+   public:
+-    TokenConcatenation(const Preprocessor &PP);
++    TokenConcatenation(const ::clang::Preprocessor &PP);
+ 
+-    bool AvoidConcat(const Token &PrevPrevTok,
+-                     const Token &PrevTok,
+-                     const Token &Tok) const;
++    bool AvoidConcat(const ::clang::Token &PrevPrevTok,
++                     const ::clang::Token &PrevTok,
++                     const ::clang::Token &Tok) const;
+ 
+   private:
+     /// IsIdentifierStringPrefix - Return true if the spelling of the token
+     /// is literally 'L', 'u', 'U', or 'u8'.
+-    bool IsIdentifierStringPrefix(const Token &Tok) const;
++    bool IsIdentifierStringPrefix(const ::clang::Token &Tok) const;
+   };
+   } // end clang namespace
+ 
+--- src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
++++ src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
+@@ -24,7 +24,7 @@
+ class raw_ostream;
+ } // end namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ using VScaleVal = std::optional<unsigned>;
+--- src/clang/lib/Basic/ASTSourceDescriptor.cpp
++++ src/clang/lib/Basic/ASTSourceDescriptor.cpp
+@@ -13,9 +13,9 @@
+ 
+ #include "clang/Basic/ASTSourceDescriptor.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+-ASTSourceDescriptor::ASTSourceDescriptor(Module &M)
++ASTSourceDescriptor::ASTSourceDescriptor(::clang::Module &M)
+     : Signature(M.Signature), ClangModule(&M) {
+   if (M.Directory)
+     Path = M.Directory->getName();
+--- src/clang/lib/Basic/CLWarnings.cpp
++++ src/clang/lib/Basic/CLWarnings.cpp
+@@ -17,13 +17,13 @@
+ using namespace clang;
+ 
+ std::optional<diag::Group>
+-clang::diagGroupFromCLWarningID(unsigned CLWarningID) {
++llvm::diagGroupFromCLWarningID(unsigned CLWarningID) {
+   switch (CLWarningID) {
+-  case 4005: return diag::Group::MacroRedefined;
+-  case 4018: return diag::Group::SignCompare;
+-  case 4100: return diag::Group::UnusedParameter;
+-  case 4910: return diag::Group::DllexportExplicitInstantiationDecl;
+-  case 4996: return diag::Group::DeprecatedDeclarations;
++  case 4005: return ::clang::diag::Group::MacroRedefined;
++  case 4018: return ::clang::diag::Group::SignCompare;
++  case 4100: return ::clang::diag::Group::UnusedParameter;
++  case 4910: return ::clang::diag::Group::DllexportExplicitInstantiationDecl;
++  case 4996: return ::clang::diag::Group::DeprecatedDeclarations;
+   }
+   return {};
+ }
+--- src/clang/lib/Basic/Cuda.cpp
++++ src/clang/lib/Basic/Cuda.cpp
+@@ -5,16 +5,16 @@
+ #include "llvm/Support/ErrorHandling.h"
+ #include "llvm/Support/VersionTuple.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ struct CudaVersionMapEntry {
+   const char *Name;
+-  CudaVersion Version;
++  ::clang::CudaVersion Version;
+   llvm::VersionTuple TVersion;
+ };
+ #define CUDA_ENTRY(major, minor)                                               \
+   {                                                                            \
+-    #major "." #minor, CudaVersion::CUDA_##major##minor,                       \
++    #major "." #minor, ::clang::CudaVersion::CUDA_##major##minor,                       \
+         llvm::VersionTuple(major, minor)                                       \
+   }
+ 
+@@ -43,13 +43,13 @@
+     CUDA_ENTRY(12, 3),
+     CUDA_ENTRY(12, 4),
+     CUDA_ENTRY(12, 5),
+-    {"", CudaVersion::NEW, llvm::VersionTuple(std::numeric_limits<int>::max())},
+-    {"unknown", CudaVersion::UNKNOWN, {}} // End of list tombstone.
++    {"", ::clang::CudaVersion::NEW, llvm::VersionTuple(std::numeric_limits<int>::max())},
++    {"unknown", ::clang::CudaVersion::UNKNOWN, {}} // End of list tombstone.
+ };
+ #undef CUDA_ENTRY
+ 
+-const char *CudaVersionToString(CudaVersion V) {
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++} namespace clang { const char *CudaVersionToString(CudaVersion V) {
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->Version == V)
+       return I->Name;
+ 
+@@ -58,31 +58,31 @@
+ 
+ CudaVersion CudaStringToVersion(const llvm::Twine &S) {
+   std::string VS = S.str();
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->Name == VS)
+       return I->Version;
+   return CudaVersion::UNKNOWN;
+ }
+ 
+ CudaVersion ToCudaVersion(llvm::VersionTuple Version) {
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->TVersion == Version)
+       return I->Version;
+   return CudaVersion::UNKNOWN;
+-}
++} } namespace llvm {
+ 
+ namespace {
+-struct OffloadArchToStringMap {
++}} namespace clang { namespace { struct OffloadArchToStringMap {
+   OffloadArch arch;
+   const char *arch_name;
+   const char *virtual_arch_name;
+-};
++}; }} namespace llvm { namespace {
+ } // namespace
+ 
+ #define SM2(sm, ca) {OffloadArch::SM_##sm, "sm_" #sm, ca}
+ #define SM(sm) SM2(sm, "compute_" #sm)
+ #define GFX(gpu) {OffloadArch::GFX##gpu, "gfx" #gpu, "compute_amdgcn"}
+-static const OffloadArchToStringMap arch_names[] = {
++} namespace clang { static const OffloadArchToStringMap arch_names[] = {
+     // clang-format off
+     {OffloadArch::UNUSED, "", ""},
+     SM2(20, "compute_20"), SM2(21, "compute_20"), // Fermi
+@@ -260,5 +260,5 @@
+     return Version >= CudaVersion::CUDA_101;
+   }
+   llvm_unreachable("Unknown CUDA feature.");
+-}
++} } namespace llvm {
+ } // namespace clang
+--- src/clang/lib/Basic/DarwinSDKInfo.cpp
++++ src/clang/lib/Basic/DarwinSDKInfo.cpp
+@@ -15,9 +15,9 @@
+ 
+ using namespace clang;
+ 
+-std::optional<VersionTuple> DarwinSDKInfo::RelatedTargetVersionMapping::map(
+-    const VersionTuple &Key, const VersionTuple &MinimumValue,
+-    std::optional<VersionTuple> MaximumValue) const {
++std::optional<VersionTuple> llvm::DarwinSDKInfo::RelatedTargetVersionMapping::map(
++    const ::clang::VersionTuple &Key, const ::clang::VersionTuple &MinimumValue,
++    std::optional<::clang::VersionTuple> MaximumValue) const {
+   if (Key < MinimumKeyVersion)
+     return MinimumValue;
+   if (Key > MaximumKeyVersion)
+@@ -29,18 +29,18 @@
+   // a minor version number is present, to avoid recursing indefinitely into
+   // the major-only check.
+   if (Key.getMinor())
+-    return map(VersionTuple(Key.getMajor()), MinimumValue, MaximumValue);
++    return map(::clang::VersionTuple(Key.getMajor()), MinimumValue, MaximumValue);
+   // If this a major only key, return std::nullopt for a missing entry.
+   return std::nullopt;
+ }
+ 
+-std::optional<DarwinSDKInfo::RelatedTargetVersionMapping>
+-DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(
+-    const llvm::json::Object &Obj, VersionTuple MaximumDeploymentTarget) {
+-  VersionTuple Min = VersionTuple(std::numeric_limits<unsigned>::max());
+-  VersionTuple Max = VersionTuple(0);
+-  VersionTuple MinValue = Min;
+-  llvm::DenseMap<VersionTuple, VersionTuple> Mapping;
++std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping>
++llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(
++    const llvm::json::Object &Obj, ::clang::VersionTuple MaximumDeploymentTarget) {
++  ::clang::VersionTuple Min = ::clang::VersionTuple(std::numeric_limits<unsigned>::max());
++  ::clang::VersionTuple Max = ::clang::VersionTuple(0);
++  ::clang::VersionTuple MinValue = Min;
++  llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping;
+   for (const auto &KV : Obj) {
+     if (auto Val = KV.getSecond().getAsString()) {
+       llvm::VersionTuple KeyVersion;
+@@ -73,8 +73,8 @@
+   return Version;
+ }
+ 
+-std::optional<DarwinSDKInfo>
+-DarwinSDKInfo::parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj) {
++std::optional<::llvm::DarwinSDKInfo>
++llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj) {
+   auto Version = getVersionKey(*Obj, "Version");
+   if (!Version)
+     return std::nullopt;
+@@ -89,7 +89,7 @@
+     // FIXME: Generalize this out beyond iOS-deriving targets.
+     // Look for ios_<targetos> version mapping for targets that derive from ios.
+     for (const auto &KV : *VM) {
+-      auto Pair = StringRef(KV.getFirst()).split("_");
++      auto Pair = ::clang::StringRef(KV.getFirst()).split("_");
+       if (Pair.first.compare_insensitive("ios") == 0) {
+         llvm::Triple TT(llvm::Twine("--") + Pair.second.lower());
+         if (TT.getOS() != llvm::Triple::UnknownOS) {
+@@ -128,8 +128,8 @@
+                        std::move(VersionMappings));
+ }
+ 
+-Expected<std::optional<DarwinSDKInfo>>
+-clang::parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, StringRef SDKRootPath) {
++Expected<std::optional<::llvm::DarwinSDKInfo>>
++llvm::parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, ::clang::StringRef SDKRootPath) {
+   llvm::SmallString<256> Filepath = SDKRootPath;
+   llvm::sys::path::append(Filepath, "SDKSettings.json");
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> File =
+@@ -138,7 +138,7 @@
+     // If the file couldn't be read, assume it just doesn't exist.
+     return std::nullopt;
+   }
+-  Expected<llvm::json::Value> Result =
++  ::clang::Expected<llvm::json::Value> Result =
+       llvm::json::parse(File.get()->getBuffer());
+   if (!Result)
+     return Result.takeError();
+--- src/clang/lib/Basic/Diagnostic.cpp
++++ src/clang/lib/Basic/Diagnostic.cpp
+@@ -1224,4 +1224,4 @@
+          "A partial is on the lam");
+ }
+ 
+-char DiagnosticError::ID;
++char ::llvm::DiagnosticError::ID;
+--- src/clang/lib/Basic/ExpressionTraits.cpp
++++ src/clang/lib/Basic/ExpressionTraits.cpp
+@@ -13,7 +13,7 @@
+ #include "clang/Basic/ExpressionTraits.h"
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *ExpressionTraitNames[] = {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) #Name,
+@@ -25,12 +25,12 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(ExpressionTrait T) {
++const char *llvm::getTraitName(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ExpressionTrait T) {
++const char *llvm::getTraitSpelling(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitSpellings[T];
+ }
+--- src/clang/lib/Basic/IdentifierTable.cpp
++++ src/clang/lib/Basic/IdentifierTable.cpp
+@@ -787,7 +787,7 @@
+   delete &getSelectorTableImpl(Impl);
+ }
+ 
+-const char *clang::getOperatorSpelling(OverloadedOperatorKind Operator) {
++const char *llvm::getOperatorSpelling(OverloadedOperatorKind Operator) {
+   switch (Operator) {
+   case OO_None:
+   case NUM_OVERLOADED_OPERATORS:
+--- src/clang/lib/Basic/MakeSupport.cpp
++++ src/clang/lib/Basic/MakeSupport.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "clang/Basic/MakeSupport.h"
+ 
+-void clang::quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res) {
++void llvm::quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res) {
+   for (unsigned i = 0, e = Target.size(); i != e; ++i) {
+     switch (Target[i]) {
+     case ' ':
+--- src/clang/lib/Basic/NoSanitizeList.cpp
++++ src/clang/lib/Basic/NoSanitizeList.cpp
+@@ -19,41 +19,41 @@
+ 
+ using namespace clang;
+ 
+-NoSanitizeList::NoSanitizeList(const std::vector<std::string> &NoSanitizePaths,
+-                               SourceManager &SM)
++::llvm::NoSanitizeList::NoSanitizeList(const std::vector<std::string> &NoSanitizePaths,
++                               ::clang::SourceManager &SM)
+     : SSCL(SanitizerSpecialCaseList::createOrDie(
+           NoSanitizePaths, SM.getFileManager().getVirtualFileSystem())),
+       SM(SM) {}
+ 
+-NoSanitizeList::~NoSanitizeList() = default;
++::llvm::NoSanitizeList::~NoSanitizeList() = default;
+ 
+-bool NoSanitizeList::containsGlobal(SanitizerMask Mask, StringRef GlobalName,
+-                                    StringRef Category) const {
++bool llvm::NoSanitizeList::containsGlobal(::clang::SanitizerMask Mask, ::clang::StringRef GlobalName,
++                                    ::clang::StringRef Category) const {
+   return SSCL->inSection(Mask, "global", GlobalName, Category);
+ }
+ 
+-bool NoSanitizeList::containsType(SanitizerMask Mask, StringRef MangledTypeName,
+-                                  StringRef Category) const {
++bool llvm::NoSanitizeList::containsType(::clang::SanitizerMask Mask, ::clang::StringRef MangledTypeName,
++                                  ::clang::StringRef Category) const {
+   return SSCL->inSection(Mask, "type", MangledTypeName, Category);
+ }
+ 
+-bool NoSanitizeList::containsFunction(SanitizerMask Mask,
+-                                      StringRef FunctionName) const {
++bool llvm::NoSanitizeList::containsFunction(::clang::SanitizerMask Mask,
++                                      ::clang::StringRef FunctionName) const {
+   return SSCL->inSection(Mask, "fun", FunctionName);
+ }
+ 
+-bool NoSanitizeList::containsFile(SanitizerMask Mask, StringRef FileName,
+-                                  StringRef Category) const {
++bool llvm::NoSanitizeList::containsFile(::clang::SanitizerMask Mask, ::clang::StringRef FileName,
++                                  ::clang::StringRef Category) const {
+   return SSCL->inSection(Mask, "src", FileName, Category);
+ }
+ 
+-bool NoSanitizeList::containsMainFile(SanitizerMask Mask, StringRef FileName,
+-                                      StringRef Category) const {
++bool llvm::NoSanitizeList::containsMainFile(::clang::SanitizerMask Mask, ::clang::StringRef FileName,
++                                      ::clang::StringRef Category) const {
+   return SSCL->inSection(Mask, "mainfile", FileName, Category);
+ }
+ 
+-bool NoSanitizeList::containsLocation(SanitizerMask Mask, SourceLocation Loc,
+-                                      StringRef Category) const {
++bool llvm::NoSanitizeList::containsLocation(::clang::SanitizerMask Mask, ::clang::SourceLocation Loc,
++                                      ::clang::StringRef Category) const {
+   return Loc.isValid() &&
+          containsFile(Mask, SM.getFilename(SM.getFileLoc(Loc)), Category);
+ }
+--- src/clang/lib/Basic/OpenMPKinds.cpp
++++ src/clang/lib/Basic/OpenMPKinds.cpp
+@@ -20,8 +20,8 @@
+ using namespace clang;
+ using namespace llvm::omp;
+ 
+-unsigned clang::getOpenMPSimpleClauseType(OpenMPClauseKind Kind, StringRef Str,
+-                                          const LangOptions &LangOpts) {
++unsigned llvm::getOpenMPSimpleClauseType(OpenMPClauseKind Kind, ::clang::StringRef Str,
++                                          const ::clang::LangOptions &LangOpts) {
+   switch (Kind) {
+   case OMPC_default:
+     return llvm::StringSwitch<unsigned>(Str)
+@@ -249,7 +249,7 @@
+   llvm_unreachable("Invalid OpenMP simple clause kind");
+ }
+ 
+-const char *clang::getOpenMPSimpleClauseTypeName(OpenMPClauseKind Kind,
++const char *llvm::getOpenMPSimpleClauseTypeName(OpenMPClauseKind Kind,
+                                                  unsigned Type) {
+   switch (Kind) {
+   case OMPC_default:
+@@ -573,11 +573,11 @@
+   llvm_unreachable("Invalid OpenMP simple clause kind");
+ }
+ 
+-bool clang::isOpenMPLoopDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPLoopDirective(OpenMPDirectiveKind DKind) {
+   return getDirectiveAssociation(DKind) == Association::Loop;
+ }
+ 
+-bool clang::isOpenMPWorksharingDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPWorksharingDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_for || DKind == OMPD_for_simd ||
+          DKind == OMPD_sections || DKind == OMPD_section ||
+          DKind == OMPD_single || DKind == OMPD_parallel_for ||
+@@ -594,41 +594,41 @@
+          DKind == OMPD_target_parallel_loop || DKind == OMPD_target_teams_loop;
+ }
+ 
+-bool clang::isOpenMPTaskLoopDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPTaskLoopDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_taskloop ||
+          llvm::is_contained(getLeafConstructs(DKind), OMPD_taskloop);
+ }
+ 
+-bool clang::isOpenMPParallelDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPParallelDirective(OpenMPDirectiveKind DKind) {
+   if (DKind == OMPD_teams_loop)
+     return true;
+   return DKind == OMPD_parallel ||
+          llvm::is_contained(getLeafConstructs(DKind), OMPD_parallel);
+ }
+ 
+-bool clang::isOpenMPTargetExecutionDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPTargetExecutionDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_target ||
+          llvm::is_contained(getLeafConstructs(DKind), OMPD_target);
+ }
+ 
+-bool clang::isOpenMPTargetDataManagementDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPTargetDataManagementDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_target_data || DKind == OMPD_target_enter_data ||
+          DKind == OMPD_target_exit_data || DKind == OMPD_target_update;
+ }
+ 
+-bool clang::isOpenMPNestingTeamsDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPNestingTeamsDirective(OpenMPDirectiveKind DKind) {
+   if (DKind == OMPD_teams)
+     return true;
+-  ArrayRef<Directive> Leaves = getLeafConstructs(DKind);
++  ::clang::ArrayRef<Directive> Leaves = getLeafConstructs(DKind);
+   return !Leaves.empty() && Leaves.front() == OMPD_teams;
+ }
+ 
+-bool clang::isOpenMPTeamsDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPTeamsDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_teams ||
+          llvm::is_contained(getLeafConstructs(DKind), OMPD_teams);
+ }
+ 
+-bool clang::isOpenMPSimdDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPSimdDirective(OpenMPDirectiveKind DKind) {
+   // Avoid OMPD_declare_simd
+   if (getDirectiveAssociation(DKind) != Association::Loop)
+     return false;
+@@ -639,41 +639,41 @@
+          llvm::is_contained(getLeafConstructs(DKind), OMPD_simd);
+ }
+ 
+-bool clang::isOpenMPNestingDistributeDirective(OpenMPDirectiveKind Kind) {
++bool llvm::isOpenMPNestingDistributeDirective(OpenMPDirectiveKind Kind) {
+   if (Kind == OMPD_distribute)
+     return true;
+-  ArrayRef<Directive> Leaves = getLeafConstructs(Kind);
++  ::clang::ArrayRef<Directive> Leaves = getLeafConstructs(Kind);
+   return !Leaves.empty() && Leaves.front() == OMPD_distribute;
+ }
+ 
+-bool clang::isOpenMPDistributeDirective(OpenMPDirectiveKind Kind) {
++bool llvm::isOpenMPDistributeDirective(OpenMPDirectiveKind Kind) {
+   return Kind == OMPD_distribute ||
+          llvm::is_contained(getLeafConstructs(Kind), OMPD_distribute);
+ }
+ 
+-bool clang::isOpenMPGenericLoopDirective(OpenMPDirectiveKind Kind) {
++bool llvm::isOpenMPGenericLoopDirective(OpenMPDirectiveKind Kind) {
+   if (Kind == OMPD_loop)
+     return true;
+-  ArrayRef<Directive> Leaves = getLeafConstructs(Kind);
++  ::clang::ArrayRef<Directive> Leaves = getLeafConstructs(Kind);
+   return !Leaves.empty() && Leaves.back() == OMPD_loop;
+ }
+ 
+-bool clang::isOpenMPPrivate(OpenMPClauseKind Kind) {
++bool llvm::isOpenMPPrivate(OpenMPClauseKind Kind) {
+   return Kind == OMPC_private || Kind == OMPC_firstprivate ||
+          Kind == OMPC_lastprivate || Kind == OMPC_linear ||
+          Kind == OMPC_reduction || Kind == OMPC_task_reduction ||
+          Kind == OMPC_in_reduction; // TODO add next clauses like 'reduction'.
+ }
+ 
+-bool clang::isOpenMPThreadPrivate(OpenMPClauseKind Kind) {
++bool llvm::isOpenMPThreadPrivate(OpenMPClauseKind Kind) {
+   return Kind == OMPC_threadprivate || Kind == OMPC_copyin;
+ }
+ 
+-bool clang::isOpenMPTaskingDirective(OpenMPDirectiveKind Kind) {
++bool llvm::isOpenMPTaskingDirective(OpenMPDirectiveKind Kind) {
+   return Kind == OMPD_task || isOpenMPTaskLoopDirective(Kind);
+ }
+ 
+-bool clang::isOpenMPLoopBoundSharingDirective(OpenMPDirectiveKind Kind) {
++bool llvm::isOpenMPLoopBoundSharingDirective(OpenMPDirectiveKind Kind) {
+   return Kind == OMPD_distribute_parallel_for ||
+          Kind == OMPD_distribute_parallel_for_simd ||
+          Kind == OMPD_teams_distribute_parallel_for_simd ||
+@@ -683,12 +683,12 @@
+          Kind == OMPD_teams_loop || Kind == OMPD_target_teams_loop;
+ }
+ 
+-bool clang::isOpenMPLoopTransformationDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPLoopTransformationDirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_tile || DKind == OMPD_unroll || DKind == OMPD_reverse ||
+          DKind == OMPD_interchange;
+ }
+ 
+-bool clang::isOpenMPCombinedParallelADirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPCombinedParallelADirective(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_parallel_for || DKind == OMPD_parallel_for_simd ||
+          DKind == OMPD_parallel_master ||
+          DKind == OMPD_parallel_master_taskloop ||
+@@ -696,21 +696,21 @@
+          DKind == OMPD_parallel_sections;
+ }
+ 
+-bool clang::needsTaskBasedThreadLimit(OpenMPDirectiveKind DKind) {
++bool llvm::needsTaskBasedThreadLimit(OpenMPDirectiveKind DKind) {
+   return DKind == OMPD_target || DKind == OMPD_target_parallel ||
+          DKind == OMPD_target_parallel_for ||
+          DKind == OMPD_target_parallel_for_simd || DKind == OMPD_target_simd ||
+          DKind == OMPD_target_parallel_loop;
+ }
+ 
+-bool clang::isOpenMPExecutableDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPExecutableDirective(OpenMPDirectiveKind DKind) {
+   if (DKind == OMPD_error)
+     return true;
+   Category Cat = getDirectiveCategory(DKind);
+   return Cat == Category::Executable || Cat == Category::Subsidiary;
+ }
+ 
+-bool clang::isOpenMPCapturingDirective(OpenMPDirectiveKind DKind) {
++bool llvm::isOpenMPCapturingDirective(OpenMPDirectiveKind DKind) {
+   if (isOpenMPExecutableDirective(DKind)) {
+     switch (DKind) {
+     case OMPD_atomic:
+@@ -742,8 +742,8 @@
+   return false;
+ }
+ 
+-void clang::getOpenMPCaptureRegions(
+-    SmallVectorImpl<OpenMPDirectiveKind> &CaptureRegions,
++void llvm::getOpenMPCaptureRegions(
++    ::clang::SmallVectorImpl<OpenMPDirectiveKind> &CaptureRegions,
+     OpenMPDirectiveKind DKind) {
+   assert(unsigned(DKind) < llvm::omp::Directive_enumSize);
+   assert(isOpenMPCapturingDirective(DKind) && "Expecting capturing directive");
+@@ -829,7 +829,7 @@
+          "Misplaced OMPD_unknown");
+ }
+ 
+-bool clang::checkFailClauseParameter(OpenMPClauseKind FailClauseParameter) {
++bool llvm::checkFailClauseParameter(OpenMPClauseKind FailClauseParameter) {
+   return FailClauseParameter == llvm::omp::OMPC_acquire ||
+          FailClauseParameter == llvm::omp::OMPC_relaxed ||
+          FailClauseParameter == llvm::omp::OMPC_seq_cst;
+--- src/clang/lib/Basic/OperatorPrecedence.cpp
++++ src/clang/lib/Basic/OperatorPrecedence.cpp
+@@ -12,12 +12,12 @@
+ //===----------------------------------------------------------------------===//
+ #include "clang/Basic/OperatorPrecedence.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11) {
+   switch (Kind) {
+-  case tok::greater:
++  case ::clang::tok::greater:
+     // C++ [temp.names]p3:
+     //   [...] When parsing a template-argument-list, the first
+     //   non-nested > is taken as the ending delimiter rather than a
+@@ -26,7 +26,7 @@
+       return prec::Relational;
+     return prec::Unknown;
+ 
+-  case tok::greatergreater:
++  case ::clang::tok::greatergreater:
+     // C++11 [temp.names]p3:
+     //
+     //   [...] Similarly, the first non-nested >> is treated as two
+@@ -38,39 +38,39 @@
+     return prec::Unknown;
+ 
+   default:                        return prec::Unknown;
+-  case tok::comma:                return prec::Comma;
+-  case tok::equal:
+-  case tok::starequal:
+-  case tok::slashequal:
+-  case tok::percentequal:
+-  case tok::plusequal:
+-  case tok::minusequal:
+-  case tok::lesslessequal:
+-  case tok::greatergreaterequal:
+-  case tok::ampequal:
+-  case tok::caretequal:
+-  case tok::pipeequal:            return prec::Assignment;
+-  case tok::question:             return prec::Conditional;
+-  case tok::pipepipe:             return prec::LogicalOr;
+-  case tok::caretcaret:
+-  case tok::ampamp:               return prec::LogicalAnd;
+-  case tok::pipe:                 return prec::InclusiveOr;
+-  case tok::caret:                return prec::ExclusiveOr;
+-  case tok::amp:                  return prec::And;
+-  case tok::exclaimequal:
+-  case tok::equalequal:           return prec::Equality;
+-  case tok::lessequal:
+-  case tok::less:
+-  case tok::greaterequal:         return prec::Relational;
+-  case tok::spaceship:            return prec::Spaceship;
+-  case tok::lessless:             return prec::Shift;
+-  case tok::plus:
+-  case tok::minus:                return prec::Additive;
+-  case tok::percent:
+-  case tok::slash:
+-  case tok::star:                 return prec::Multiplicative;
+-  case tok::periodstar:
+-  case tok::arrowstar:            return prec::PointerToMember;
++  case ::clang::tok::comma:                return prec::Comma;
++  case ::clang::tok::equal:
++  case ::clang::tok::starequal:
++  case ::clang::tok::slashequal:
++  case ::clang::tok::percentequal:
++  case ::clang::tok::plusequal:
++  case ::clang::tok::minusequal:
++  case ::clang::tok::lesslessequal:
++  case ::clang::tok::greatergreaterequal:
++  case ::clang::tok::ampequal:
++  case ::clang::tok::caretequal:
++  case ::clang::tok::pipeequal:            return prec::Assignment;
++  case ::clang::tok::question:             return prec::Conditional;
++  case ::clang::tok::pipepipe:             return prec::LogicalOr;
++  case ::clang::tok::caretcaret:
++  case ::clang::tok::ampamp:               return prec::LogicalAnd;
++  case ::clang::tok::pipe:                 return prec::InclusiveOr;
++  case ::clang::tok::caret:                return prec::ExclusiveOr;
++  case ::clang::tok::amp:                  return prec::And;
++  case ::clang::tok::exclaimequal:
++  case ::clang::tok::equalequal:           return prec::Equality;
++  case ::clang::tok::lessequal:
++  case ::clang::tok::less:
++  case ::clang::tok::greaterequal:         return prec::Relational;
++  case ::clang::tok::spaceship:            return prec::Spaceship;
++  case ::clang::tok::lessless:             return prec::Shift;
++  case ::clang::tok::plus:
++  case ::clang::tok::minus:                return prec::Additive;
++  case ::clang::tok::percent:
++  case ::clang::tok::slash:
++  case ::clang::tok::star:                 return prec::Multiplicative;
++  case ::clang::tok::periodstar:
++  case ::clang::tok::arrowstar:            return prec::PointerToMember;
+   }
+ }
+ 
+--- src/clang/lib/Basic/ProfileList.cpp
++++ src/clang/lib/Basic/ProfileList.cpp
+@@ -21,7 +21,7 @@
+ 
+ using namespace clang;
+ 
+-namespace clang {
++namespace llvm {
+ 
+ class ProfileSpecialCaseList : public llvm::SpecialCaseList {
+ public:
+@@ -35,7 +35,7 @@
+ 
+   bool isEmpty() const { return Sections.empty(); }
+ 
+-  bool hasPrefix(StringRef Prefix) const {
++  bool hasPrefix(::clang::StringRef Prefix) const {
+     for (const auto &It : Sections)
+       if (It.second.Entries.count(Prefix) > 0)
+         return true;
+@@ -64,12 +64,12 @@
+ 
+ }
+ 
+-ProfileList::ProfileList(ArrayRef<std::string> Paths, SourceManager &SM)
++llvm::ProfileList::ProfileList(::clang::ArrayRef<std::string> Paths, ::clang::SourceManager &SM)
+     : SCL(ProfileSpecialCaseList::createOrDie(
+           Paths, SM.getFileManager().getVirtualFileSystem())),
+       Empty(SCL->isEmpty()), SM(SM) {}
+ 
+-ProfileList::~ProfileList() = default;
++::llvm::ProfileList::~ProfileList() = default;
+ 
+ static StringRef getSectionName(CodeGenOptions::ProfileInstrKind Kind) {
+   switch (Kind) {
+@@ -85,9 +85,9 @@
+   llvm_unreachable("Unhandled CodeGenOptions::ProfileInstrKind enum");
+ }
+ 
+-ProfileList::ExclusionType
+-ProfileList::getDefault(CodeGenOptions::ProfileInstrKind Kind) const {
+-  StringRef Section = getSectionName(Kind);
++::llvm::ProfileList::ExclusionType
++llvm::ProfileList::getDefault(::clang::CodeGenOptions::ProfileInstrKind Kind) const {
++  ::clang::StringRef Section = getSectionName(Kind);
+   // Check for "default:<type>"
+   if (SCL->inSection(Section, "default", "allow"))
+     return Allow;
+@@ -101,9 +101,9 @@
+   return Allow;
+ }
+ 
+-std::optional<ProfileList::ExclusionType>
+-ProfileList::inSection(StringRef Section, StringRef Prefix,
+-                       StringRef Query) const {
++std::optional<::llvm::ProfileList::ExclusionType>
++llvm::ProfileList::inSection(::clang::StringRef Section, ::clang::StringRef Prefix,
++                       ::clang::StringRef Query) const {
+   if (SCL->inSection(Section, Prefix, Query, "allow"))
+     return Allow;
+   if (SCL->inSection(Section, Prefix, Query, "skip"))
+@@ -115,10 +115,10 @@
+   return std::nullopt;
+ }
+ 
+-std::optional<ProfileList::ExclusionType>
+-ProfileList::isFunctionExcluded(StringRef FunctionName,
+-                                CodeGenOptions::ProfileInstrKind Kind) const {
+-  StringRef Section = getSectionName(Kind);
++std::optional<::llvm::ProfileList::ExclusionType>
++llvm::ProfileList::isFunctionExcluded(::clang::StringRef FunctionName,
++                                ::clang::CodeGenOptions::ProfileInstrKind Kind) const {
++  ::clang::StringRef Section = getSectionName(Kind);
+   // Check for "function:<regex>=<case>"
+   if (auto V = inSection(Section, "function", FunctionName))
+     return V;
+@@ -129,16 +129,16 @@
+   return std::nullopt;
+ }
+ 
+-std::optional<ProfileList::ExclusionType>
+-ProfileList::isLocationExcluded(SourceLocation Loc,
+-                                CodeGenOptions::ProfileInstrKind Kind) const {
++std::optional<::llvm::ProfileList::ExclusionType>
++llvm::ProfileList::isLocationExcluded(::clang::SourceLocation Loc,
++                                ::clang::CodeGenOptions::ProfileInstrKind Kind) const {
+   return isFileExcluded(SM.getFilename(SM.getFileLoc(Loc)), Kind);
+ }
+ 
+-std::optional<ProfileList::ExclusionType>
+-ProfileList::isFileExcluded(StringRef FileName,
+-                            CodeGenOptions::ProfileInstrKind Kind) const {
+-  StringRef Section = getSectionName(Kind);
++std::optional<::llvm::ProfileList::ExclusionType>
++llvm::ProfileList::isFileExcluded(::clang::StringRef FileName,
++                            ::clang::CodeGenOptions::ProfileInstrKind Kind) const {
++  ::clang::StringRef Section = getSectionName(Kind);
+   // Check for "source:<regex>=<case>"
+   if (auto V = inSection(Section, "source", FileName))
+     return V;
+--- src/clang/lib/Basic/SanitizerSpecialCaseList.cpp
++++ src/clang/lib/Basic/SanitizerSpecialCaseList.cpp
+@@ -14,11 +14,11 @@
+ 
+ using namespace clang;
+ 
+-std::unique_ptr<SanitizerSpecialCaseList>
+-SanitizerSpecialCaseList::create(const std::vector<std::string> &Paths,
++std::unique_ptr<::llvm::SanitizerSpecialCaseList>
++llvm::SanitizerSpecialCaseList::create(const std::vector<std::string> &Paths,
+                                  llvm::vfs::FileSystem &VFS,
+                                  std::string &Error) {
+-  std::unique_ptr<clang::SanitizerSpecialCaseList> SSCL(
++  std::unique_ptr<llvm::SanitizerSpecialCaseList> SSCL(
+       new SanitizerSpecialCaseList());
+   if (SSCL->createInternal(Paths, VFS, Error)) {
+     SSCL->createSanitizerSections();
+@@ -27,23 +27,23 @@
+   return nullptr;
+ }
+ 
+-std::unique_ptr<SanitizerSpecialCaseList>
+-SanitizerSpecialCaseList::createOrDie(const std::vector<std::string> &Paths,
++std::unique_ptr<::llvm::SanitizerSpecialCaseList>
++llvm::SanitizerSpecialCaseList::createOrDie(const std::vector<std::string> &Paths,
+                                       llvm::vfs::FileSystem &VFS) {
+   std::string Error;
+   if (auto SSCL = create(Paths, VFS, Error))
+     return SSCL;
+-  llvm::report_fatal_error(StringRef(Error));
++  llvm::report_fatal_error(::clang::StringRef(Error));
+ }
+ 
+-void SanitizerSpecialCaseList::createSanitizerSections() {
++void ::llvm::SanitizerSpecialCaseList::createSanitizerSections() {
+   for (auto &It : Sections) {
+     auto &S = It.second;
+-    SanitizerMask Mask;
++    ::clang::SanitizerMask Mask;
+ 
+ #define SANITIZER(NAME, ID)                                                    \
+   if (S.SectionMatcher->match(NAME))                                           \
+-    Mask |= SanitizerKind::ID;
++    Mask |= ::clang::SanitizerKind::ID;
+ #define SANITIZER_GROUP(NAME, ID, ALIAS) SANITIZER(NAME, ID)
+ 
+ #include "clang/Basic/Sanitizers.def"
+@@ -54,9 +54,9 @@
+   }
+ }
+ 
+-bool SanitizerSpecialCaseList::inSection(SanitizerMask Mask, StringRef Prefix,
+-                                         StringRef Query,
+-                                         StringRef Category) const {
++bool llvm::SanitizerSpecialCaseList::inSection(::clang::SanitizerMask Mask, ::clang::StringRef Prefix,
++                                         ::clang::StringRef Query,
++                                         ::clang::StringRef Category) const {
+   for (auto &S : SanitizerSections)
+     if ((S.Mask & Mask) &&
+         SpecialCaseList::inSectionBlame(S.Entries, Prefix, Query, Category))
+--- src/clang/lib/Basic/Sarif.cpp
++++ src/clang/lib/Basic/Sarif.cpp
+@@ -32,8 +32,8 @@
+ using namespace clang;
+ using namespace llvm;
+ 
+-using clang::detail::SarifArtifact;
+-using clang::detail::SarifArtifactLocation;
++using llvm::detail::SarifArtifact;
++using llvm::detail::SarifArtifactLocation;
+ 
+ static StringRef getFileName(FileEntryRef FE) {
+   StringRef Filename = FE.getFileEntry().tryGetRealPathName();
+@@ -171,27 +171,27 @@
+   return Ret;
+ }
+ 
+-static StringRef importanceToStr(ThreadFlowImportance I) {
++static StringRef importanceToStr(::llvm::ThreadFlowImportance I) {
+   switch (I) {
+-  case ThreadFlowImportance::Important:
++  case ::llvm::ThreadFlowImportance::Important:
+     return "important";
+-  case ThreadFlowImportance::Essential:
++  case ::llvm::ThreadFlowImportance::Essential:
+     return "essential";
+-  case ThreadFlowImportance::Unimportant:
++  case ::llvm::ThreadFlowImportance::Unimportant:
+     return "unimportant";
+   }
+   llvm_unreachable("Fully covered switch is not so fully covered");
+ }
+ 
+-static StringRef resultLevelToStr(SarifResultLevel R) {
++static StringRef resultLevelToStr(::llvm::SarifResultLevel R) {
+   switch (R) {
+-  case SarifResultLevel::None:
++  case ::llvm::SarifResultLevel::None:
+     return "none";
+-  case SarifResultLevel::Note:
++  case ::llvm::SarifResultLevel::Note:
+     return "note";
+-  case SarifResultLevel::Warning:
++  case ::llvm::SarifResultLevel::Warning:
+     return "warning";
+-  case SarifResultLevel::Error:
++  case ::llvm::SarifResultLevel::Error:
+     return "error";
+   }
+   llvm_unreachable("Potentially un-handled SarifResultLevel. "
+@@ -200,20 +200,20 @@
+ 
+ static json::Object
+ createThreadFlowLocation(json::Object &&Location,
+-                         const ThreadFlowImportance &Importance) {
++                         const ::llvm::ThreadFlowImportance &Importance) {
+   return json::Object{{"location", std::move(Location)},
+                       {"importance", importanceToStr(Importance)}};
+ }
+ ///  @}
+ 
+ json::Object
+-SarifDocumentWriter::createPhysicalLocation(const CharSourceRange &R) {
++llvm::SarifDocumentWriter::createPhysicalLocation(const ::clang::CharSourceRange &R) {
+   assert(R.isValid() &&
+          "Cannot create a physicalLocation from invalid SourceRange!");
+   assert(R.isCharRange() &&
+          "Cannot create a physicalLocation from a token range!");
+-  FullSourceLoc Start{R.getBegin(), SourceMgr};
+-  OptionalFileEntryRef FE = Start.getExpansionLoc().getFileEntryRef();
++  ::clang::FullSourceLoc Start{R.getBegin(), SourceMgr};
++  ::clang::OptionalFileEntryRef FE = Start.getExpansionLoc().getFileEntryRef();
+   assert(FE && "Diagnostic does not exist within a valid file!");
+ 
+   const std::string &FileURI = fileNameToURI(getFileName(*FE));
+@@ -242,7 +242,7 @@
+                        {"region", createTextRegion(SourceMgr, R)}}};
+ }
+ 
+-json::Object &SarifDocumentWriter::getCurrentTool() {
++json::Object &::llvm::SarifDocumentWriter::getCurrentTool() {
+   assert(!Closed && "SARIF Document is closed. "
+                     "Need to call createRun() before using getcurrentTool!");
+ 
+@@ -253,12 +253,12 @@
+   return *Runs.back().getAsObject()->get("tool")->getAsObject();
+ }
+ 
+-void SarifDocumentWriter::reset() {
++void ::llvm::SarifDocumentWriter::reset() {
+   CurrentRules.clear();
+   CurrentArtifacts.clear();
+ }
+ 
+-void SarifDocumentWriter::endRun() {
++void llvm::SarifDocumentWriter::endRun() {
+   // Exit early if trying to close a closed Document.
+   if (Closed) {
+     reset();
+@@ -292,7 +292,7 @@
+   // Flush all the artifacts.
+   json::Object &Run = getCurrentRun();
+   json::Array *Artifacts = Run.getArray("artifacts");
+-  SmallVector<std::pair<StringRef, SarifArtifact>, 0> Vec;
++  ::clang::SmallVector<std::pair<::clang::StringRef, SarifArtifact>, 0> Vec;
+   for (const auto &[K, V] : CurrentArtifacts)
+     Vec.emplace_back(K, V);
+   llvm::sort(Vec, llvm::less_first());
+@@ -322,7 +322,7 @@
+ }
+ 
+ json::Array
+-SarifDocumentWriter::createThreadFlows(ArrayRef<ThreadFlow> ThreadFlows) {
++llvm::SarifDocumentWriter::createThreadFlows(::clang::ArrayRef<ThreadFlow> ThreadFlows) {
+   json::Object Ret{{"locations", json::Array{}}};
+   json::Array Locs;
+   for (const auto &ThreadFlow : ThreadFlows) {
+@@ -336,13 +336,13 @@
+ }
+ 
+ json::Object
+-SarifDocumentWriter::createCodeFlow(ArrayRef<ThreadFlow> ThreadFlows) {
++llvm::SarifDocumentWriter::createCodeFlow(::clang::ArrayRef<ThreadFlow> ThreadFlows) {
+   return json::Object{{"threadFlows", createThreadFlows(ThreadFlows)}};
+ }
+ 
+-void SarifDocumentWriter::createRun(StringRef ShortToolName,
+-                                    StringRef LongToolName,
+-                                    StringRef ToolVersion) {
++void llvm::SarifDocumentWriter::createRun(::clang::StringRef ShortToolName,
++                                    ::clang::StringRef LongToolName,
++                                    ::clang::StringRef ToolVersion) {
+   // Clear resources associated with a previous run.
+   endRun();
+ 
+@@ -364,7 +364,7 @@
+   Runs.emplace_back(std::move(TheRun));
+ }
+ 
+-json::Object &SarifDocumentWriter::getCurrentRun() {
++json::Object &::llvm::SarifDocumentWriter::getCurrentRun() {
+   assert(!Closed &&
+          "SARIF Document is closed. "
+          "Can only getCurrentRun() if document is opened via createRun(), "
+@@ -376,13 +376,13 @@
+   return *Runs.back().getAsObject();
+ }
+ 
+-size_t SarifDocumentWriter::createRule(const SarifRule &Rule) {
++size_t llvm::SarifDocumentWriter::createRule(const SarifRule &Rule) {
+   size_t Ret = CurrentRules.size();
+   CurrentRules.emplace_back(Rule);
+   return Ret;
+ }
+ 
+-void SarifDocumentWriter::appendResult(const SarifResult &Result) {
++void ::llvm::SarifDocumentWriter::appendResult(const SarifResult &Result) {
+   size_t RuleIdx = Result.RuleIdx;
+   assert(RuleIdx < CurrentRules.size() &&
+          "Trying to reference a rule that doesn't exist");
+@@ -410,7 +410,7 @@
+   Results->emplace_back(std::move(Ret));
+ }
+ 
+-json::Object SarifDocumentWriter::createDocument() {
++json::Object llvm::SarifDocumentWriter::createDocument() {
+   // Flush all temporaries to their destinations if needed.
+   endRun();
+ 
+--- src/clang/lib/Basic/SourceLocation.cpp
++++ src/clang/lib/Basic/SourceLocation.cpp
+@@ -30,7 +30,7 @@
+ // PrettyStackTraceLoc
+ //===----------------------------------------------------------------------===//
+ 
+-void PrettyStackTraceLoc::print(raw_ostream &OS) const {
++void llvm::PrettyStackTraceLoc::print(::clang::raw_ostream &OS) const {
+   if (Loc.isValid()) {
+     Loc.print(OS, SM);
+     OS << ": ";
+--- src/clang/lib/Basic/SourceManager.cpp
++++ src/clang/lib/Basic/SourceManager.cpp
+@@ -211,7 +211,7 @@
+ void LineTableInfo::AddLineNote(FileID FID, unsigned Offset, unsigned LineNo,
+                                 int FilenameID, unsigned EntryExit,
+                                 SrcMgr::CharacteristicKind FileKind) {
+-  std::vector<LineEntry> &Entries = LineEntries[FID];
++  std::vector<::llvm::LineEntry> &Entries = LineEntries[FID];
+ 
+   assert((Entries.empty() || Entries.back().FileOffset < Offset) &&
+          "Adding line entries out of order!");
+@@ -239,15 +239,15 @@
+     }
+   }
+ 
+-  Entries.push_back(LineEntry::get(Offset, LineNo, FilenameID, FileKind,
++  Entries.push_back(::llvm::LineEntry::get(Offset, LineNo, FilenameID, FileKind,
+                                    IncludeOffset));
+ }
+ 
+ /// FindNearestLineEntry - Find the line entry nearest to FID that is before
+ /// it.  If there is no line entry before Offset in FID, return null.
+-const LineEntry *LineTableInfo::FindNearestLineEntry(FileID FID,
++const ::llvm::LineEntry *LineTableInfo::FindNearestLineEntry(FileID FID,
+                                                      unsigned Offset) {
+-  const std::vector<LineEntry> &Entries = LineEntries[FID];
++  const std::vector<::llvm::LineEntry> &Entries = LineEntries[FID];
+   assert(!Entries.empty() && "No #line entries for this FID after all!");
+ 
+   // It is very common for the query to be after the last #line, check this
+@@ -256,7 +256,7 @@
+     return &Entries.back();
+ 
+   // Do a binary search to find the maximal element that is still before Offset.
+-  std::vector<LineEntry>::const_iterator I = llvm::upper_bound(Entries, Offset);
++  std::vector<::llvm::LineEntry>::const_iterator I = llvm::upper_bound(Entries, Offset);
+   if (I == Entries.begin())
+     return nullptr;
+   return &*--I;
+@@ -265,7 +265,7 @@
+ /// Add a new line entry that has already been encoded into
+ /// the internal representation of the line table.
+ void LineTableInfo::AddEntry(FileID FID,
+-                             const std::vector<LineEntry> &Entries) {
++                             const std::vector<::llvm::LineEntry> &Entries) {
+   LineEntries[FID] = Entries;
+ }
+ 
+@@ -1438,7 +1438,7 @@
+ 
+   assert(LineTable && "Can't have linetable entries without a LineTable!");
+   // See if there is a #line directive before the location.
+-  const LineEntry *Entry =
++  const ::llvm::LineEntry *Entry =
+     LineTable->FindNearestLineEntry(LocInfo.first, LocInfo.second);
+ 
+   // If this is before the first line marker, use the file characteristic.
+@@ -1507,7 +1507,7 @@
+   if (UseLineDirectives && FI.hasLineDirectives()) {
+     assert(LineTable && "Can't have linetable entries without a LineTable!");
+     // See if there is a #line directive before this.  If so, get it.
+-    if (const LineEntry *Entry =
++    if (const ::llvm::LineEntry *Entry =
+           LineTable->FindNearestLineEntry(LocInfo.first, LocInfo.second)) {
+       // If the LineEntry indicates a filename, use it.
+       if (Entry->FilenameID != -1) {
+@@ -1558,7 +1558,7 @@
+ 
+   // Check if there is a line directive for this location.
+   if (FI.hasLineDirectives())
+-    if (const LineEntry *Entry =
++    if (const ::llvm::LineEntry *Entry =
+             LineTable->FindNearestLineEntry(LocInfo.first, LocInfo.second))
+       if (Entry->IncludeOffset)
+         return false;
+--- src/clang/lib/Basic/SourceMgrAdapter.cpp
++++ src/clang/lib/Basic/SourceMgrAdapter.cpp
+@@ -16,47 +16,47 @@
+ 
+ using namespace clang;
+ 
+-void SourceMgrAdapter::handleDiag(const llvm::SMDiagnostic &Diag,
++void ::llvm::SourceMgrAdapter::handleDiag(const llvm::SMDiagnostic &Diag,
+                                   void *Context) {
+   static_cast<SourceMgrAdapter *>(Context)->handleDiag(Diag);
+ }
+ 
+-SourceMgrAdapter::SourceMgrAdapter(SourceManager &SM,
+-                                   DiagnosticsEngine &Diagnostics,
++::llvm::SourceMgrAdapter::SourceMgrAdapter(::clang::SourceManager &SM,
++                                   ::clang::DiagnosticsEngine &Diagnostics,
+                                    unsigned ErrorDiagID, unsigned WarningDiagID,
+                                    unsigned NoteDiagID,
+-                                   OptionalFileEntryRef DefaultFile)
++                                   ::clang::OptionalFileEntryRef DefaultFile)
+     : SrcMgr(SM), Diagnostics(Diagnostics), ErrorDiagID(ErrorDiagID),
+       WarningDiagID(WarningDiagID), NoteDiagID(NoteDiagID),
+       DefaultFile(DefaultFile) {}
+ 
+-SourceMgrAdapter::~SourceMgrAdapter() {}
++::llvm::SourceMgrAdapter::~SourceMgrAdapter() {}
+ 
+-SourceLocation SourceMgrAdapter::mapLocation(const llvm::SourceMgr &LLVMSrcMgr,
++SourceLocation llvm::SourceMgrAdapter::mapLocation(const llvm::SourceMgr &LLVMSrcMgr,
+                                              llvm::SMLoc Loc) {
+   // Map invalid locations.
+   if (!Loc.isValid())
+-    return SourceLocation();
++    return ::clang::SourceLocation();
+ 
+   // Find the buffer containing the location.
+   unsigned BufferID = LLVMSrcMgr.FindBufferContainingLoc(Loc);
+   if (!BufferID)
+-    return SourceLocation();
++    return ::clang::SourceLocation();
+ 
+   // If we haven't seen this buffer before, copy it over.
+   auto Buffer = LLVMSrcMgr.getMemoryBuffer(BufferID);
+   auto KnownBuffer = FileIDMapping.find(std::make_pair(&LLVMSrcMgr, BufferID));
+   if (KnownBuffer == FileIDMapping.end()) {
+-    FileID FileID;
++    ::clang::FileID FileID;
+     if (DefaultFile) {
+       // Map to the default file.
+-      FileID = SrcMgr.getOrCreateFileID(*DefaultFile, SrcMgr::C_User);
++      FileID = SrcMgr.getOrCreateFileID(*DefaultFile, ::clang::SrcMgr::C_User);
+ 
+       // Only do this once.
+       DefaultFile = std::nullopt;
+     } else {
+       // Make a copy of the memory buffer.
+-      StringRef bufferName = Buffer->getBufferIdentifier();
++      ::clang::StringRef bufferName = Buffer->getBufferIdentifier();
+       auto bufferCopy = std::unique_ptr<llvm::MemoryBuffer>(
+           llvm::MemoryBuffer::getMemBufferCopy(Buffer->getBuffer(),
+                                                bufferName));
+@@ -78,24 +78,24 @@
+       .getLocWithOffset(Offset);
+ }
+ 
+-SourceRange SourceMgrAdapter::mapRange(const llvm::SourceMgr &LLVMSrcMgr,
++SourceRange llvm::SourceMgrAdapter::mapRange(const llvm::SourceMgr &LLVMSrcMgr,
+                                        llvm::SMRange Range) {
+   if (!Range.isValid())
+-    return SourceRange();
++    return ::clang::SourceRange();
+ 
+-  SourceLocation Start = mapLocation(LLVMSrcMgr, Range.Start);
+-  SourceLocation End = mapLocation(LLVMSrcMgr, Range.End);
+-  return SourceRange(Start, End);
++  ::clang::SourceLocation Start = mapLocation(LLVMSrcMgr, Range.Start);
++  ::clang::SourceLocation End = mapLocation(LLVMSrcMgr, Range.End);
++  return ::clang::SourceRange(Start, End);
+ }
+ 
+-void SourceMgrAdapter::handleDiag(const llvm::SMDiagnostic &Diag) {
++void llvm::SourceMgrAdapter::handleDiag(const llvm::SMDiagnostic &Diag) {
+   // Map the location.
+-  SourceLocation Loc;
++  ::clang::SourceLocation Loc;
+   if (auto *LLVMSrcMgr = Diag.getSourceMgr())
+     Loc = mapLocation(*LLVMSrcMgr, Diag.getLoc());
+ 
+   // Extract the message.
+-  StringRef Message = Diag.getMessage();
++  ::clang::StringRef Message = Diag.getMessage();
+ 
+   // Map the diagnostic kind.
+   unsigned DiagID;
+@@ -117,20 +117,20 @@
+   }
+ 
+   // Report the diagnostic.
+-  DiagnosticBuilder Builder = Diagnostics.Report(Loc, DiagID) << Message;
++  ::clang::DiagnosticBuilder Builder = Diagnostics.Report(Loc, DiagID) << Message;
+ 
+   if (auto *LLVMSrcMgr = Diag.getSourceMgr()) {
+     // Translate ranges.
+-    SourceLocation StartOfLine = Loc.getLocWithOffset(-Diag.getColumnNo());
++    ::clang::SourceLocation StartOfLine = Loc.getLocWithOffset(-Diag.getColumnNo());
+     for (auto Range : Diag.getRanges()) {
+-      Builder << SourceRange(StartOfLine.getLocWithOffset(Range.first),
++      Builder << ::clang::SourceRange(StartOfLine.getLocWithOffset(Range.first),
+                              StartOfLine.getLocWithOffset(Range.second));
+     }
+ 
+     // Translate Fix-Its.
+     for (const llvm::SMFixIt &FixIt : Diag.getFixIts()) {
+-      CharSourceRange Range(mapRange(*LLVMSrcMgr, FixIt.getRange()), false);
+-      Builder << FixItHint::CreateReplacement(Range, FixIt.getText());
++      ::clang::CharSourceRange Range(mapRange(*LLVMSrcMgr, FixIt.getRange()), false);
++      Builder << ::clang::FixItHint::CreateReplacement(Range, FixIt.getText());
+     }
+   }
+ }
+--- src/clang/lib/Basic/Stack.cpp
++++ src/clang/lib/Basic/Stack.cpp
+@@ -37,12 +37,12 @@
+ #endif
+ }
+ 
+-void clang::noteBottomOfStack() {
++void llvm::noteBottomOfStack() {
+   if (!BottomOfStack)
+     BottomOfStack = getStackPointer();
+ }
+ 
+-bool clang::isStackNearlyExhausted() {
++bool llvm::isStackNearlyExhausted() {
+   // We consider 256 KiB to be sufficient for any code that runs between checks
+   // for stack size.
+   constexpr size_t SufficientStack = 256 << 10;
+@@ -63,7 +63,7 @@
+   return StackUsage >= DesiredStackSize - SufficientStack;
+ }
+ 
+-void clang::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
++void llvm::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
+                                             llvm::function_ref<void()> Fn) {
+   llvm::CrashRecoveryContext CRC;
+   CRC.RunSafelyOnThread([&] {
+--- src/clang/lib/Basic/TargetID.cpp
++++ src/clang/lib/Basic/TargetID.cpp
+@@ -14,7 +14,7 @@
+ #include <map>
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ static llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleAMDGPUTargetIDFeatures(const llvm::Triple &T,
+@@ -34,14 +34,14 @@
+   return Ret;
+ }
+ 
+-llvm::SmallVector<llvm::StringRef, 4>
++} namespace clang { llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleTargetIDFeatures(const llvm::Triple &T,
+                                llvm::StringRef Processor) {
+   llvm::SmallVector<llvm::StringRef, 4> Ret;
+   if (T.isAMDGPU())
+-    return getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
++    return ::llvm::getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
+   return Ret;
+-}
++} } namespace llvm {
+ 
+ /// Returns canonical processor name or empty string if \p Processor is invalid.
+ static llvm::StringRef getCanonicalProcessorName(const llvm::Triple &T,
+@@ -51,11 +51,11 @@
+   return Processor;
+ }
+ 
+-llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
++} namespace clang { llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
+                                          llvm::StringRef TargetID) {
+   auto Split = TargetID.split(':');
+-  return getCanonicalProcessorName(T, Split.first);
+-}
++  return ::llvm::getCanonicalProcessorName(T, Split.first);
++} } namespace llvm {
+ 
+ // Parse a target ID with format checking only. Do not check whether processor
+ // name or features are valid for the processor.
+@@ -101,16 +101,16 @@
+   return Processor;
+ }
+ 
+-std::optional<llvm::StringRef>
++} namespace clang { std::optional<llvm::StringRef>
+ parseTargetID(const llvm::Triple &T, llvm::StringRef TargetID,
+               llvm::StringMap<bool> *FeatureMap) {
+   auto OptionalProcessor =
+-      parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
++      ::llvm::parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
+ 
+   if (!OptionalProcessor)
+     return std::nullopt;
+ 
+-  llvm::StringRef Processor = getCanonicalProcessorName(T, *OptionalProcessor);
++  llvm::StringRef Processor = ::llvm::getCanonicalProcessorName(T, *OptionalProcessor);
+   if (Processor.empty())
+     return std::nullopt;
+ 
+@@ -150,7 +150,7 @@
+   llvm::StringMap<Info> FeatureMap;
+   for (auto &&ID : TargetIDs) {
+     llvm::StringMap<bool> Features;
+-    llvm::StringRef Proc = *parseTargetIDWithFormatCheckingOnly(ID, &Features);
++    llvm::StringRef Proc = *::llvm::parseTargetIDWithFormatCheckingOnly(ID, &Features);
+     auto Loc = FeatureMap.find(Proc);
+     if (Loc == FeatureMap.end())
+       FeatureMap[Proc] = Info{ID, Features};
+@@ -168,9 +168,9 @@
+ bool isCompatibleTargetID(llvm::StringRef Provided, llvm::StringRef Requested) {
+   llvm::StringMap<bool> ProvidedFeatures, RequestedFeatures;
+   llvm::StringRef ProvidedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
+   llvm::StringRef RequestedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
+   if (ProvidedProc != RequestedProc)
+     return false;
+   for (const auto &F : ProvidedFeatures) {
+@@ -184,6 +184,6 @@
+       return false;
+   }
+   return true;
+-}
++} } namespace llvm {
+ 
+ } // namespace clang
+--- src/clang/lib/Basic/TypeTraits.cpp
++++ src/clang/lib/Basic/TypeTraits.cpp
+@@ -14,7 +14,7 @@
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+ #include <cstring>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *TypeTraitNames[] = {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) #Name,
+@@ -65,22 +65,22 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(TypeTrait T) {
++const char *llvm::getTraitName(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(ArrayTypeTrait T) {
++const char *llvm::getTraitName(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitName(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(TypeTrait T) {
++const char *llvm::getTraitSpelling(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   if (T == BTT_IsDeducible) {
+     // The __is_deducible is an internal-only type trait. To hide it from
+@@ -94,17 +94,17 @@
+   return TypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ArrayTypeTrait T) {
++const char *llvm::getTraitSpelling(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitSpelling(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitSpellings[T];
+ }
+ 
+-unsigned clang::getTypeTraitArity(TypeTrait T) {
++unsigned llvm::getTypeTraitArity(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitArities[T];
+ }
+--- src/clang/lib/Basic/Version.cpp
++++ src/clang/lib/Basic/Version.cpp
+@@ -19,7 +19,7 @@
+ 
+ #include "VCSVersion.inc"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ std::string getClangRepositoryPath() {
+ #if defined(CLANG_REPOSITORY_STRING)
+@@ -97,7 +97,7 @@
+   return getClangToolFullVersion("clang");
+ }
+ 
+-std::string getClangToolFullVersion(StringRef ToolName) {
++std::string getClangToolFullVersion(::clang::StringRef ToolName) {
+   std::string buf;
+   llvm::raw_string_ostream OS(buf);
+   OS << getClangVendor() << ToolName << " version " CLANG_VERSION_STRING;
+--- src/clang/lib/Basic/XRayLists.cpp
++++ src/clang/lib/Basic/XRayLists.cpp
+@@ -17,10 +17,10 @@
+ 
+ using namespace clang;
+ 
+-XRayFunctionFilter::XRayFunctionFilter(
+-    ArrayRef<std::string> AlwaysInstrumentPaths,
+-    ArrayRef<std::string> NeverInstrumentPaths,
+-    ArrayRef<std::string> AttrListPaths, SourceManager &SM)
++llvm::XRayFunctionFilter::XRayFunctionFilter(
++    ::clang::ArrayRef<std::string> AlwaysInstrumentPaths,
++    ::clang::ArrayRef<std::string> NeverInstrumentPaths,
++    ::clang::ArrayRef<std::string> AttrListPaths, ::clang::SourceManager &SM)
+     : AlwaysInstrument(llvm::SpecialCaseList::createOrDie(
+           AlwaysInstrumentPaths, SM.getFileManager().getVirtualFileSystem())),
+       NeverInstrument(llvm::SpecialCaseList::createOrDie(
+@@ -29,10 +29,10 @@
+           AttrListPaths, SM.getFileManager().getVirtualFileSystem())),
+       SM(SM) {}
+ 
+-XRayFunctionFilter::~XRayFunctionFilter() = default;
++::llvm::XRayFunctionFilter::~XRayFunctionFilter() = default;
+ 
+-XRayFunctionFilter::ImbueAttribute
+-XRayFunctionFilter::shouldImbueFunction(StringRef FunctionName) const {
++::llvm::XRayFunctionFilter::ImbueAttribute
++llvm::XRayFunctionFilter::shouldImbueFunction(::clang::StringRef FunctionName) const {
+   // First apply the always instrument list, than if it isn't an "always" see
+   // whether it's treated as a "never" instrument function.
+   // TODO: Remove these as they're deprecated; use the AttrList exclusively.
+@@ -53,9 +53,9 @@
+   return ImbueAttribute::NONE;
+ }
+ 
+-XRayFunctionFilter::ImbueAttribute
+-XRayFunctionFilter::shouldImbueFunctionsInFile(StringRef Filename,
+-                                               StringRef Category) const {
++::llvm::XRayFunctionFilter::ImbueAttribute
++llvm::XRayFunctionFilter::shouldImbueFunctionsInFile(::clang::StringRef Filename,
++                                               ::clang::StringRef Category) const {
+   if (AlwaysInstrument->inSection("xray_always_instrument", "src", Filename,
+                                   Category) ||
+       AttrList->inSection("always", "src", Filename, Category))
+@@ -67,9 +67,9 @@
+   return ImbueAttribute::NONE;
+ }
+ 
+-XRayFunctionFilter::ImbueAttribute
+-XRayFunctionFilter::shouldImbueLocation(SourceLocation Loc,
+-                                        StringRef Category) const {
++::llvm::XRayFunctionFilter::ImbueAttribute
++llvm::XRayFunctionFilter::shouldImbueLocation(::clang::SourceLocation Loc,
++                                        ::clang::StringRef Category) const {
+   if (!Loc.isValid())
+     return ImbueAttribute::NONE;
+   return this->shouldImbueFunctionsInFile(SM.getFilename(SM.getFileLoc(Loc)),
+--- src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp
++++ src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp
+@@ -15,13 +15,13 @@
+ 
+ using namespace clang;
+ 
+-PPConditionalDirectiveRecord::PPConditionalDirectiveRecord(SourceManager &SM)
++::llvm::PPConditionalDirectiveRecord::PPConditionalDirectiveRecord(::clang::SourceManager &SM)
+   : SourceMgr(SM) {
+-  CondDirectiveStack.push_back(SourceLocation());
++  CondDirectiveStack.push_back(::clang::SourceLocation());
+ }
+ 
+-bool PPConditionalDirectiveRecord::rangeIntersectsConditionalDirective(
+-                                                      SourceRange Range) const {
++bool llvm::PPConditionalDirectiveRecord::rangeIntersectsConditionalDirective(
++                                                      ::clang::SourceRange Range) const {
+   if (Range.isInvalid())
+     return false;
+ 
+@@ -36,19 +36,19 @@
+   CondDirectiveLocsTy::const_iterator
+     upp = std::upper_bound(low, CondDirectiveLocs.end(),
+                            Range.getEnd(), CondDirectiveLoc::Comp(SourceMgr));
+-  SourceLocation uppRegion;
++  ::clang::SourceLocation uppRegion;
+   if (upp != CondDirectiveLocs.end())
+     uppRegion = upp->getRegionLoc();
+ 
+   return low->getRegionLoc() != uppRegion;
+ }
+ 
+-SourceLocation PPConditionalDirectiveRecord::findConditionalDirectiveRegionLoc(
+-                                                     SourceLocation Loc) const {
++SourceLocation llvm::PPConditionalDirectiveRecord::findConditionalDirectiveRegionLoc(
++                                                     ::clang::SourceLocation Loc) const {
+   if (Loc.isInvalid())
+-    return SourceLocation();
++    return ::clang::SourceLocation();
+   if (CondDirectiveLocs.empty())
+-    return SourceLocation();
++    return ::clang::SourceLocation();
+ 
+   if (SourceMgr.isBeforeInTranslationUnit(CondDirectiveLocs.back().getLoc(),
+                                           Loc))
+@@ -60,7 +60,7 @@
+   return low->getRegionLoc();
+ }
+ 
+-void PPConditionalDirectiveRecord::addCondDirectiveLoc(
++void ::llvm::PPConditionalDirectiveRecord::addCondDirectiveLoc(
+                                                       CondDirectiveLoc DirLoc) {
+   // Ignore directives in system headers.
+   if (SourceMgr.isInSystemHeader(DirLoc.getLoc()))
+@@ -72,70 +72,70 @@
+   CondDirectiveLocs.push_back(DirLoc);
+ }
+ 
+-void PPConditionalDirectiveRecord::If(SourceLocation Loc,
+-                                      SourceRange ConditionRange,
++void ::llvm::PPConditionalDirectiveRecord::If(::clang::SourceLocation Loc,
++                                      ::clang::SourceRange ConditionRange,
+                                       ConditionValueKind ConditionValue) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.push_back(Loc);
+ }
+ 
+-void PPConditionalDirectiveRecord::Ifdef(SourceLocation Loc,
+-                                         const Token &MacroNameTok,
+-                                         const MacroDefinition &MD) {
++void ::llvm::PPConditionalDirectiveRecord::Ifdef(::clang::SourceLocation Loc,
++                                         const ::clang::Token &MacroNameTok,
++                                         const ::clang::MacroDefinition &MD) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.push_back(Loc);
+ }
+ 
+-void PPConditionalDirectiveRecord::Ifndef(SourceLocation Loc,
+-                                          const Token &MacroNameTok,
+-                                          const MacroDefinition &MD) {
++void ::llvm::PPConditionalDirectiveRecord::Ifndef(::clang::SourceLocation Loc,
++                                          const ::clang::Token &MacroNameTok,
++                                          const ::clang::MacroDefinition &MD) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.push_back(Loc);
+ }
+ 
+-void PPConditionalDirectiveRecord::Elif(SourceLocation Loc,
+-                                        SourceRange ConditionRange,
++void ::llvm::PPConditionalDirectiveRecord::Elif(::clang::SourceLocation Loc,
++                                        ::clang::SourceRange ConditionRange,
+                                         ConditionValueKind ConditionValue,
+-                                        SourceLocation IfLoc) {
++                                        ::clang::SourceLocation IfLoc) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+ 
+-void PPConditionalDirectiveRecord::Elifdef(SourceLocation Loc, const Token &,
+-                                           const MacroDefinition &) {
++void ::llvm::PPConditionalDirectiveRecord::Elifdef(::clang::SourceLocation Loc, const ::clang::Token &,
++                                           const ::clang::MacroDefinition &) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+-void PPConditionalDirectiveRecord::Elifdef(SourceLocation Loc, SourceRange,
+-                                           SourceLocation) {
++void ::llvm::PPConditionalDirectiveRecord::Elifdef(::clang::SourceLocation Loc, ::clang::SourceRange,
++                                           ::clang::SourceLocation) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+ 
+-void PPConditionalDirectiveRecord::Elifndef(SourceLocation Loc, const Token &,
+-                                            const MacroDefinition &) {
++void ::llvm::PPConditionalDirectiveRecord::Elifndef(::clang::SourceLocation Loc, const ::clang::Token &,
++                                            const ::clang::MacroDefinition &) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+-void PPConditionalDirectiveRecord::Elifndef(SourceLocation Loc, SourceRange,
+-                                            SourceLocation) {
++void ::llvm::PPConditionalDirectiveRecord::Elifndef(::clang::SourceLocation Loc, ::clang::SourceRange,
++                                            ::clang::SourceLocation) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+ 
+-void PPConditionalDirectiveRecord::Else(SourceLocation Loc,
+-                                        SourceLocation IfLoc) {
++void ::llvm::PPConditionalDirectiveRecord::Else(::clang::SourceLocation Loc,
++                                        ::clang::SourceLocation IfLoc) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   CondDirectiveStack.back() = Loc;
+ }
+ 
+-void PPConditionalDirectiveRecord::Endif(SourceLocation Loc,
+-                                         SourceLocation IfLoc) {
++void ::llvm::PPConditionalDirectiveRecord::Endif(::clang::SourceLocation Loc,
++                                         ::clang::SourceLocation IfLoc) {
+   addCondDirectiveLoc(CondDirectiveLoc(Loc, CondDirectiveStack.back()));
+   assert(!CondDirectiveStack.empty());
+   CondDirectiveStack.pop_back();
+ }
+ 
+-size_t PPConditionalDirectiveRecord::getTotalMemory() const {
++size_t llvm::PPConditionalDirectiveRecord::getTotalMemory() const {
+   return llvm::capacity_in_bytes(CondDirectiveLocs);
+ }
+--- src/clang/lib/Lex/Pragma.cpp
++++ src/clang/lib/Lex/Pragma.cpp
+@@ -1493,7 +1493,7 @@
+           SV = diag::Severity::Ignored;
+         if (SV != diag::Severity())
+           for (int Id : Ids) {
+-            if (auto Group = diagGroupFromCLWarningID(Id)) {
++            if (auto Group = ::llvm::diagGroupFromCLWarningID(Id)) {
+               bool unknownDiag = PP.getDiagnostics().setSeverityForGroup(
+                   diag::Flavor::WarningOrError, *Group, SV, DiagLoc);
+               assert(!unknownDiag &&
+--- src/clang/lib/Lex/TokenConcatenation.cpp
++++ src/clang/lib/Lex/TokenConcatenation.cpp
+@@ -44,15 +44,15 @@
+ 
+ /// IsIdentifierStringPrefix - Return true if the spelling of the token
+ /// is literally 'L', 'u', 'U', or 'u8'. Including raw versions.
+-bool TokenConcatenation::IsIdentifierStringPrefix(const Token &Tok) const {
+-  const LangOptions &LangOpts = PP.getLangOpts();
++bool llvm::TokenConcatenation::IsIdentifierStringPrefix(const ::clang::Token &Tok) const {
++  const ::clang::LangOptions &LangOpts = PP.getLangOpts();
+ 
+   if (!Tok.needsCleaning()) {
+     if (Tok.getLength() < 1 || Tok.getLength() > 3)
+       return false;
+-    SourceManager &SM = PP.getSourceManager();
++    ::clang::SourceManager &SM = PP.getSourceManager();
+     const char *Ptr = SM.getCharacterData(SM.getSpellingLoc(Tok.getLocation()));
+-    return IsStringPrefix(StringRef(Ptr, Tok.getLength()),
++    return IsStringPrefix(::clang::StringRef(Ptr, Tok.getLength()),
+                           LangOpts.CPlusPlus11);
+   }
+ 
+@@ -60,67 +60,67 @@
+     char Buffer[256];
+     const char *TokPtr = Buffer;
+     unsigned length = PP.getSpelling(Tok, TokPtr);
+-    return IsStringPrefix(StringRef(TokPtr, length), LangOpts.CPlusPlus11);
++    return IsStringPrefix(::clang::StringRef(TokPtr, length), LangOpts.CPlusPlus11);
+   }
+ 
+-  return IsStringPrefix(StringRef(PP.getSpelling(Tok)), LangOpts.CPlusPlus11);
++  return IsStringPrefix(::clang::StringRef(PP.getSpelling(Tok)), LangOpts.CPlusPlus11);
+ }
+ 
+-TokenConcatenation::TokenConcatenation(const Preprocessor &pp) : PP(pp) {
++::llvm::TokenConcatenation::TokenConcatenation(const ::clang::Preprocessor &pp) : PP(pp) {
+   memset(TokenInfo, 0, sizeof(TokenInfo));
+ 
+   // These tokens have custom code in AvoidConcat.
+-  TokenInfo[tok::identifier      ] |= aci_custom;
+-  TokenInfo[tok::numeric_constant] |= aci_custom_firstchar;
+-  TokenInfo[tok::period          ] |= aci_custom_firstchar;
+-  TokenInfo[tok::amp             ] |= aci_custom_firstchar;
+-  TokenInfo[tok::plus            ] |= aci_custom_firstchar;
+-  TokenInfo[tok::minus           ] |= aci_custom_firstchar;
+-  TokenInfo[tok::slash           ] |= aci_custom_firstchar;
+-  TokenInfo[tok::less            ] |= aci_custom_firstchar;
+-  TokenInfo[tok::greater         ] |= aci_custom_firstchar;
+-  TokenInfo[tok::pipe            ] |= aci_custom_firstchar;
+-  TokenInfo[tok::percent         ] |= aci_custom_firstchar;
+-  TokenInfo[tok::colon           ] |= aci_custom_firstchar;
+-  TokenInfo[tok::hash            ] |= aci_custom_firstchar;
+-  TokenInfo[tok::arrow           ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::identifier      ] |= aci_custom;
++  TokenInfo[::clang::tok::numeric_constant] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::period          ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::amp             ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::plus            ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::minus           ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::slash           ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::less            ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::greater         ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::pipe            ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::percent         ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::colon           ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::hash            ] |= aci_custom_firstchar;
++  TokenInfo[::clang::tok::arrow           ] |= aci_custom_firstchar;
+ 
+   // These tokens have custom code in C++11 mode.
+   if (PP.getLangOpts().CPlusPlus11) {
+-    TokenInfo[tok::string_literal      ] |= aci_custom;
+-    TokenInfo[tok::wide_string_literal ] |= aci_custom;
+-    TokenInfo[tok::utf8_string_literal ] |= aci_custom;
+-    TokenInfo[tok::utf16_string_literal] |= aci_custom;
+-    TokenInfo[tok::utf32_string_literal] |= aci_custom;
+-    TokenInfo[tok::char_constant       ] |= aci_custom;
+-    TokenInfo[tok::wide_char_constant  ] |= aci_custom;
+-    TokenInfo[tok::utf16_char_constant ] |= aci_custom;
+-    TokenInfo[tok::utf32_char_constant ] |= aci_custom;
++    TokenInfo[::clang::tok::string_literal      ] |= aci_custom;
++    TokenInfo[::clang::tok::wide_string_literal ] |= aci_custom;
++    TokenInfo[::clang::tok::utf8_string_literal ] |= aci_custom;
++    TokenInfo[::clang::tok::utf16_string_literal] |= aci_custom;
++    TokenInfo[::clang::tok::utf32_string_literal] |= aci_custom;
++    TokenInfo[::clang::tok::char_constant       ] |= aci_custom;
++    TokenInfo[::clang::tok::wide_char_constant  ] |= aci_custom;
++    TokenInfo[::clang::tok::utf16_char_constant ] |= aci_custom;
++    TokenInfo[::clang::tok::utf32_char_constant ] |= aci_custom;
+   }
+ 
+   // These tokens have custom code in C++17 mode.
+   if (PP.getLangOpts().CPlusPlus17)
+-    TokenInfo[tok::utf8_char_constant] |= aci_custom;
++    TokenInfo[::clang::tok::utf8_char_constant] |= aci_custom;
+ 
+   // These tokens have custom code in C++2a mode.
+   if (PP.getLangOpts().CPlusPlus20)
+-    TokenInfo[tok::lessequal ] |= aci_custom_firstchar;
++    TokenInfo[::clang::tok::lessequal ] |= aci_custom_firstchar;
+ 
+   // These tokens change behavior if followed by an '='.
+-  TokenInfo[tok::amp         ] |= aci_avoid_equal;           // &=
+-  TokenInfo[tok::plus        ] |= aci_avoid_equal;           // +=
+-  TokenInfo[tok::minus       ] |= aci_avoid_equal;           // -=
+-  TokenInfo[tok::slash       ] |= aci_avoid_equal;           // /=
+-  TokenInfo[tok::less        ] |= aci_avoid_equal;           // <=
+-  TokenInfo[tok::greater     ] |= aci_avoid_equal;           // >=
+-  TokenInfo[tok::pipe        ] |= aci_avoid_equal;           // |=
+-  TokenInfo[tok::percent     ] |= aci_avoid_equal;           // %=
+-  TokenInfo[tok::star        ] |= aci_avoid_equal;           // *=
+-  TokenInfo[tok::exclaim     ] |= aci_avoid_equal;           // !=
+-  TokenInfo[tok::lessless    ] |= aci_avoid_equal;           // <<=
+-  TokenInfo[tok::greatergreater] |= aci_avoid_equal;         // >>=
+-  TokenInfo[tok::caret       ] |= aci_avoid_equal;           // ^=
+-  TokenInfo[tok::equal       ] |= aci_avoid_equal;           // ==
++  TokenInfo[::clang::tok::amp         ] |= aci_avoid_equal;           // &=
++  TokenInfo[::clang::tok::plus        ] |= aci_avoid_equal;           // +=
++  TokenInfo[::clang::tok::minus       ] |= aci_avoid_equal;           // -=
++  TokenInfo[::clang::tok::slash       ] |= aci_avoid_equal;           // /=
++  TokenInfo[::clang::tok::less        ] |= aci_avoid_equal;           // <=
++  TokenInfo[::clang::tok::greater     ] |= aci_avoid_equal;           // >=
++  TokenInfo[::clang::tok::pipe        ] |= aci_avoid_equal;           // |=
++  TokenInfo[::clang::tok::percent     ] |= aci_avoid_equal;           // %=
++  TokenInfo[::clang::tok::star        ] |= aci_avoid_equal;           // *=
++  TokenInfo[::clang::tok::exclaim     ] |= aci_avoid_equal;           // !=
++  TokenInfo[::clang::tok::lessless    ] |= aci_avoid_equal;           // <<=
++  TokenInfo[::clang::tok::greatergreater] |= aci_avoid_equal;         // >>=
++  TokenInfo[::clang::tok::caret       ] |= aci_avoid_equal;           // ^=
++  TokenInfo[::clang::tok::equal       ] |= aci_avoid_equal;           // ==
+ }
+ 
+ /// GetFirstChar - Get the first character of the token \arg Tok,
+@@ -157,9 +157,9 @@
+ /// but the resulting output won't have incorrect concatenations going on.
+ /// Examples include "..", which we print with a space between, because we
+ /// don't want to track enough to tell "x.." from "...".
+-bool TokenConcatenation::AvoidConcat(const Token &PrevPrevTok,
+-                                     const Token &PrevTok,
+-                                     const Token &Tok) const {
++bool llvm::TokenConcatenation::AvoidConcat(const ::clang::Token &PrevPrevTok,
++                                     const ::clang::Token &PrevTok,
++                                     const ::clang::Token &Tok) const {
+   // Conservatively assume that every annotation token that has a printable
+   // form requires whitespace.
+   if (PrevTok.isAnnotation())
+@@ -168,15 +168,15 @@
+   // First, check to see if the tokens were directly adjacent in the original
+   // source.  If they were, it must be okay to stick them together: if there
+   // were an issue, the tokens would have been lexed differently.
+-  SourceManager &SM = PP.getSourceManager();
+-  SourceLocation PrevSpellLoc = SM.getSpellingLoc(PrevTok.getLocation());
+-  SourceLocation SpellLoc = SM.getSpellingLoc(Tok.getLocation());
++  ::clang::SourceManager &SM = PP.getSourceManager();
++  ::clang::SourceLocation PrevSpellLoc = SM.getSpellingLoc(PrevTok.getLocation());
++  ::clang::SourceLocation SpellLoc = SM.getSpellingLoc(Tok.getLocation());
+   if (PrevSpellLoc.getLocWithOffset(PrevTok.getLength()) == SpellLoc)
+     return false;
+ 
+-  tok::TokenKind PrevKind = PrevTok.getKind();
++  ::clang::tok::TokenKind PrevKind = PrevTok.getKind();
+   if (!PrevTok.isAnnotation() && PrevTok.getIdentifierInfo())
+-    PrevKind = tok::identifier; // Language keyword or named operator.
++    PrevKind = ::clang::tok::identifier; // Language keyword or named operator.
+ 
+   // Look up information on when we should avoid concatenation with prevtok.
+   unsigned ConcatInfo = TokenInfo[PrevKind];
+@@ -186,7 +186,7 @@
+ 
+   if (ConcatInfo & aci_avoid_equal) {
+     // If the next token is '=' or '==', avoid concatenation.
+-    if (Tok.isOneOf(tok::equal, tok::equalequal))
++    if (Tok.isOneOf(::clang::tok::equal, ::clang::tok::equalequal))
+       return true;
+     ConcatInfo &= ~aci_avoid_equal;
+   }
+@@ -197,7 +197,7 @@
+            "unexpected annotation in AvoidConcat");
+ 
+     ConcatInfo = 0;
+-    if (Tok.is(tok::annot_embed))
++    if (Tok.is(::clang::tok::annot_embed))
+       return true;
+   }
+ 
+@@ -218,19 +218,19 @@
+   default:
+     llvm_unreachable("InitAvoidConcatTokenInfo built wrong");
+ 
+-  case tok::raw_identifier:
++  case ::clang::tok::raw_identifier:
+     llvm_unreachable("tok::raw_identifier in non-raw lexing mode!");
+ 
+-  case tok::string_literal:
+-  case tok::wide_string_literal:
+-  case tok::utf8_string_literal:
+-  case tok::utf16_string_literal:
+-  case tok::utf32_string_literal:
+-  case tok::char_constant:
+-  case tok::wide_char_constant:
+-  case tok::utf8_char_constant:
+-  case tok::utf16_char_constant:
+-  case tok::utf32_char_constant:
++  case ::clang::tok::string_literal:
++  case ::clang::tok::wide_string_literal:
++  case ::clang::tok::utf8_string_literal:
++  case ::clang::tok::utf16_string_literal:
++  case ::clang::tok::utf32_string_literal:
++  case ::clang::tok::char_constant:
++  case ::clang::tok::wide_char_constant:
++  case ::clang::tok::utf8_char_constant:
++  case ::clang::tok::utf16_char_constant:
++  case ::clang::tok::utf32_char_constant:
+     if (!PP.getLangOpts().CPlusPlus11)
+       return false;
+ 
+@@ -244,57 +244,57 @@
+     if (!PrevTok.hasUDSuffix())
+       return false;
+     [[fallthrough]];
+-  case tok::identifier:   // id+id or id+number or id+L"foo".
++  case ::clang::tok::identifier:   // id+id or id+number or id+L"foo".
+     // id+'.'... will not append.
+-    if (Tok.is(tok::numeric_constant))
++    if (Tok.is(::clang::tok::numeric_constant))
+       return GetFirstChar(PP, Tok) != '.';
+ 
+     if (Tok.getIdentifierInfo() ||
+-        Tok.isOneOf(tok::wide_string_literal, tok::utf8_string_literal,
+-                    tok::utf16_string_literal, tok::utf32_string_literal,
+-                    tok::wide_char_constant, tok::utf8_char_constant,
+-                    tok::utf16_char_constant, tok::utf32_char_constant))
++        Tok.isOneOf(::clang::tok::wide_string_literal, ::clang::tok::utf8_string_literal,
++                    ::clang::tok::utf16_string_literal, ::clang::tok::utf32_string_literal,
++                    ::clang::tok::wide_char_constant, ::clang::tok::utf8_char_constant,
++                    ::clang::tok::utf16_char_constant, ::clang::tok::utf32_char_constant))
+       return true;
+ 
+     // If this isn't identifier + string, we're done.
+-    if (Tok.isNot(tok::char_constant) && Tok.isNot(tok::string_literal))
++    if (Tok.isNot(::clang::tok::char_constant) && Tok.isNot(::clang::tok::string_literal))
+       return false;
+ 
+     // Otherwise, this is a narrow character or string.  If the *identifier*
+     // is a literal 'L', 'u8', 'u' or 'U', avoid pasting L "foo" -> L"foo".
+     return IsIdentifierStringPrefix(PrevTok);
+ 
+-  case tok::numeric_constant:
+-    return isPreprocessingNumberBody(FirstChar) ||
++  case ::clang::tok::numeric_constant:
++    return ::clang::isPreprocessingNumberBody(FirstChar) ||
+            FirstChar == '+' || FirstChar == '-';
+-  case tok::period:          // ..., .*, .1234
+-    return (FirstChar == '.' && PrevPrevTok.is(tok::period)) ||
+-           isDigit(FirstChar) ||
++  case ::clang::tok::period:          // ..., .*, .1234
++    return (FirstChar == '.' && PrevPrevTok.is(::clang::tok::period)) ||
++           ::clang::isDigit(FirstChar) ||
+            (PP.getLangOpts().CPlusPlus && FirstChar == '*');
+-  case tok::amp:             // &&
++  case ::clang::tok::amp:             // &&
+     return FirstChar == '&';
+-  case tok::plus:            // ++
++  case ::clang::tok::plus:            // ++
+     return FirstChar == '+';
+-  case tok::minus:           // --, ->, ->*
++  case ::clang::tok::minus:           // --, ->, ->*
+     return FirstChar == '-' || FirstChar == '>';
+-  case tok::slash:           //, /*, //
++  case ::clang::tok::slash:           //, /*, //
+     return FirstChar == '*' || FirstChar == '/';
+-  case tok::less:            // <<, <<=, <:, <%
++  case ::clang::tok::less:            // <<, <<=, <:, <%
+     return FirstChar == '<' || FirstChar == ':' || FirstChar == '%';
+-  case tok::greater:         // >>, >>=
++  case ::clang::tok::greater:         // >>, >>=
+     return FirstChar == '>';
+-  case tok::pipe:            // ||
++  case ::clang::tok::pipe:            // ||
+     return FirstChar == '|';
+-  case tok::percent:         // %>, %:
++  case ::clang::tok::percent:         // %>, %:
+     return FirstChar == '>' || FirstChar == ':';
+-  case tok::colon:           // ::, :>
++  case ::clang::tok::colon:           // ::, :>
+     return FirstChar == '>' ||
+     (PP.getLangOpts().CPlusPlus && FirstChar == ':');
+-  case tok::hash:            // ##, #@, %:%:
++  case ::clang::tok::hash:            // ##, #@, %:%:
+     return FirstChar == '#' || FirstChar == '@' || FirstChar == '%';
+-  case tok::arrow:           // ->*
++  case ::clang::tok::arrow:           // ->*
+     return PP.getLangOpts().CPlusPlus && FirstChar == '*';
+-  case tok::lessequal:       // <=> (C++2a)
++  case ::clang::tok::lessequal:       // <=> (C++2a)
+     return PP.getLangOpts().CPlusPlus20 && FirstChar == '>';
+   }
+ }
+--- src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
++++ src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
+@@ -19,7 +19,7 @@
+ 
+ using namespace llvm;
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ const PrototypeDescriptor PrototypeDescriptor::Mask = PrototypeDescriptor(
+--- src/clang/unittests/Basic/DarwinSDKInfoTest.cpp
++++ src/clang/unittests/Basic/DarwinSDKInfoTest.cpp
+@@ -17,8 +17,8 @@
+ // Check the version mapping logic in DarwinSDKInfo.
+ TEST(DarwinSDKInfo, VersionMapping) {
+   llvm::json::Object Obj({{"3.0", "1.0"}, {"3.1", "1.2"}});
+-  std::optional<DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
++  std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
+                                                             VersionTuple());
+   EXPECT_TRUE(Mapping);
+   EXPECT_EQ(Mapping->getMinimumValue(), VersionTuple(1));
+@@ -55,8 +55,8 @@
+ // Check the version mapping logic in DarwinSDKInfo.
+ TEST(DarwinSDKInfo, VersionMappingMissingKey) {
+   llvm::json::Object Obj({{"3.0", "1.0"}, {"5.0", "1.2"}});
+-  std::optional<DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
++  std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
+                                                             VersionTuple());
+   EXPECT_TRUE(Mapping);
+   EXPECT_EQ(
+@@ -67,14 +67,14 @@
+ TEST(DarwinSDKInfo, VersionMappingParseEmpty) {
+   llvm::json::Object Obj({});
+   EXPECT_FALSE(
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
+           .has_value());
+ }
+ 
+ TEST(DarwinSDKInfo, VersionMappingParseError) {
+   llvm::json::Object Obj({{"test", "1.2"}});
+   EXPECT_FALSE(
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
+           .has_value());
+ }
+ 
+@@ -90,12 +90,12 @@
+   MacOS2iOSMac["macOS_iOSMac"] = std::move(VersionMap);
+   Obj["VersionMap"] = std::move(MacOS2iOSMac);
+ 
+-  auto SDKInfo = DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
++  auto SDKInfo = ::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
+   ASSERT_TRUE(SDKInfo);
+   EXPECT_EQ(SDKInfo->getVersion(), VersionTuple(11, 0));
+ 
+   auto Mapping = SDKInfo->getVersionMapping(
+-      DarwinSDKInfo::OSEnvPair::macOStoMacCatalystPair());
++      ::llvm::DarwinSDKInfo::OSEnvPair::macOStoMacCatalystPair());
+   ASSERT_TRUE(Mapping);
+   // Verify that the macOS versions that are present in the map are translated
+   // directly to their corresponding Mac Catalyst versions.
+@@ -136,12 +136,12 @@
+   IOSToTvOS["iOS_tvOS"] = std::move(VersionMap);
+   Obj["VersionMap"] = std::move(IOSToTvOS);
+ 
+-  auto SDKInfo = DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
++  auto SDKInfo = ::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
+   ASSERT_TRUE(SDKInfo);
+   EXPECT_EQ(SDKInfo->getVersion(), VersionTuple(15, 0));
+ 
+   // Verify that mapping is present for platforms that derive from iOS.
+-  const auto *Mapping = SDKInfo->getVersionMapping(DarwinSDKInfo::OSEnvPair(
++  const auto *Mapping = SDKInfo->getVersionMapping(::llvm::DarwinSDKInfo::OSEnvPair(
+       llvm::Triple::IOS, llvm::Triple::UnknownEnvironment, llvm::Triple::TvOS,
+       llvm::Triple::UnknownEnvironment));
+   ASSERT_TRUE(Mapping);
+@@ -182,7 +182,7 @@
+ 
+ TEST(DarwinSDKInfoTest, MissingKeys) {
+   llvm::json::Object Obj;
+-  ASSERT_FALSE(DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
++  ASSERT_FALSE(::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
+   Obj["Version"] = "11.0";
+-  ASSERT_FALSE(DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
++  ASSERT_FALSE(::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
+ }
+--- src/clang/unittests/Basic/DiagnosticTest.cpp
++++ src/clang/unittests/Basic/DiagnosticTest.cpp
+@@ -112,13 +112,13 @@
+   DiagnosticsEngine Diags(new DiagnosticIDs(), new DiagnosticOptions,
+                           new IgnoringDiagConsumer());
+   PartialDiagnostic::DiagStorageAllocator Alloc;
+-  llvm::Expected<std::pair<int, int>> Value = DiagnosticError::create(
++  llvm::Expected<std::pair<int, int>> Value = ::llvm::DiagnosticError::create(
+       SourceLocation(), PartialDiagnostic(diag::err_cannot_open_file, Alloc)
+                             << "file"
+                             << "error");
+   ASSERT_TRUE(!Value);
+   llvm::Error Err = Value.takeError();
+-  std::optional<PartialDiagnosticAt> ErrDiag = DiagnosticError::take(Err);
++  std::optional<::llvm::PartialDiagnosticAt> ErrDiag = ::llvm::DiagnosticError::take(Err);
+   llvm::cantFail(std::move(Err));
+   ASSERT_FALSE(!ErrDiag);
+   EXPECT_EQ(ErrDiag->first, SourceLocation());
+--- src/clang/unittests/Basic/FileEntryTest.cpp
++++ src/clang/unittests/Basic/FileEntryTest.cpp
+@@ -14,9 +14,9 @@
+ 
+ using namespace llvm;
+ 
+-namespace clang {
++namespace llvm {
+ 
+-class FileEntryTestHelper {
++} namespace clang { class FileEntryTestHelper {
+   StringMap<llvm::ErrorOr<FileEntryRef::MapValue>> Files;
+   StringMap<llvm::ErrorOr<DirectoryEntry &>> Dirs;
+ 
+@@ -62,16 +62,16 @@
+                                 Dir)})
+              .first);
+   }
+-};
++}; } namespace llvm {
+ 
+ namespace {
+ TEST(FileEntryTest, FileEntryRef) {
+-  FileEntryTestHelper Refs;
+-  FileEntryRef R1 = Refs.addFile("1");
+-  FileEntryRef R2 = Refs.addFile("2");
+-  FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
+-  FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
+-  FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::FileEntryRef R1 = Refs.addFile("1");
++  ::clang::FileEntryRef R2 = Refs.addFile("2");
++  ::clang::FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
++  ::clang::FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
++  ::clang::FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
+ 
+   EXPECT_EQ("1", R1.getName());
+   EXPECT_EQ("2", R2.getName());
+@@ -88,17 +88,17 @@
+   EXPECT_EQ(&R1.getFileEntry(), &R1Redirect.getFileEntry());
+   EXPECT_EQ(&R1Redirect.getFileEntry(), &R1Redirect2.getFileEntry());
+ 
+-  const FileEntry *CE1 = R1;
++  const ::clang::FileEntry *CE1 = R1;
+   EXPECT_EQ(CE1, &R1.getFileEntry());
+ }
+ 
+ TEST(FileEntryTest, equals) {
+-  FileEntryTestHelper Refs;
+-  FileEntryRef R1 = Refs.addFile("1");
+-  FileEntryRef R2 = Refs.addFile("2");
+-  FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
+-  FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
+-  FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::FileEntryRef R1 = Refs.addFile("1");
++  ::clang::FileEntryRef R2 = Refs.addFile("2");
++  ::clang::FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
++  ::clang::FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
++  ::clang::FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
+ 
+   EXPECT_EQ(R1, &R1.getFileEntry());
+   EXPECT_EQ(&R1.getFileEntry(), R1);
+@@ -111,15 +111,15 @@
+ }
+ 
+ TEST(FileEntryTest, isSameRef) {
+-  FileEntryTestHelper Refs;
+-  FileEntryRef R1 = Refs.addFile("1");
+-  FileEntryRef R2 = Refs.addFile("2");
+-  FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
+-  FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
+-  FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::FileEntryRef R1 = Refs.addFile("1");
++  ::clang::FileEntryRef R2 = Refs.addFile("2");
++  ::clang::FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
++  ::clang::FileEntryRef R1Redirect = Refs.addFileRedirect("1-redirect", R1);
++  ::clang::FileEntryRef R1Redirect2 = Refs.addFileRedirect("1-redirect2", R1Redirect);
+ 
+-  EXPECT_TRUE(R1.isSameRef(FileEntryRef(R1)));
+-  EXPECT_TRUE(R1.isSameRef(FileEntryRef(R1.getMapEntry())));
++  EXPECT_TRUE(R1.isSameRef(::clang::FileEntryRef(R1)));
++  EXPECT_TRUE(R1.isSameRef(::clang::FileEntryRef(R1.getMapEntry())));
+   EXPECT_FALSE(R1.isSameRef(R2));
+   EXPECT_FALSE(R1.isSameRef(R1Also));
+   EXPECT_FALSE(R1.isSameRef(R1Redirect));
+@@ -128,14 +128,14 @@
+ }
+ 
+ TEST(FileEntryTest, DenseMapInfo) {
+-  FileEntryTestHelper Refs;
+-  FileEntryRef R1 = Refs.addFile("1");
+-  FileEntryRef R2 = Refs.addFile("2");
+-  FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::FileEntryRef R1 = Refs.addFile("1");
++  ::clang::FileEntryRef R2 = Refs.addFile("2");
++  ::clang::FileEntryRef R1Also = Refs.addFileAlias("1-also", R1);
+ 
+   // Insert R1Also first and confirm it "wins".
+   {
+-    SmallDenseSet<FileEntryRef, 8> Set;
++    SmallDenseSet<::clang::FileEntryRef, 8> Set;
+     Set.insert(R1Also);
+     Set.insert(R1);
+     Set.insert(R2);
+@@ -146,7 +146,7 @@
+ 
+   // Insert R1Also second and confirm R1 "wins".
+   {
+-    SmallDenseSet<FileEntryRef, 8> Set;
++    SmallDenseSet<::clang::FileEntryRef, 8> Set;
+     Set.insert(R1);
+     Set.insert(R1Also);
+     Set.insert(R2);
+@@ -157,7 +157,7 @@
+ 
+   // Insert R1Also first and confirm it "wins" when looked up as FileEntry.
+   {
+-    SmallDenseSet<FileEntryRef, 8> Set;
++    SmallDenseSet<::clang::FileEntryRef, 8> Set;
+     Set.insert(R1Also);
+     Set.insert(R1);
+     Set.insert(R2);
+@@ -177,7 +177,7 @@
+ 
+   // Insert R1Also second and confirm R1 "wins" when looked up as FileEntry.
+   {
+-    SmallDenseSet<FileEntryRef, 8> Set;
++    SmallDenseSet<::clang::FileEntryRef, 8> Set;
+     Set.insert(R1);
+     Set.insert(R1Also);
+     Set.insert(R2);
+@@ -197,26 +197,26 @@
+ }
+ 
+ TEST(DirectoryEntryTest, isSameRef) {
+-  FileEntryTestHelper Refs;
+-  DirectoryEntryRef R1 = Refs.addDirectory("1");
+-  DirectoryEntryRef R2 = Refs.addDirectory("2");
+-  DirectoryEntryRef R1Also = Refs.addDirectoryAlias("1-also", R1);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::DirectoryEntryRef R1 = Refs.addDirectory("1");
++  ::clang::DirectoryEntryRef R2 = Refs.addDirectory("2");
++  ::clang::DirectoryEntryRef R1Also = Refs.addDirectoryAlias("1-also", R1);
+ 
+-  EXPECT_TRUE(R1.isSameRef(DirectoryEntryRef(R1)));
+-  EXPECT_TRUE(R1.isSameRef(DirectoryEntryRef(R1.getMapEntry())));
++  EXPECT_TRUE(R1.isSameRef(::clang::DirectoryEntryRef(R1)));
++  EXPECT_TRUE(R1.isSameRef(::clang::DirectoryEntryRef(R1.getMapEntry())));
+   EXPECT_FALSE(R1.isSameRef(R2));
+   EXPECT_FALSE(R1.isSameRef(R1Also));
+ }
+ 
+ TEST(DirectoryEntryTest, DenseMapInfo) {
+-  FileEntryTestHelper Refs;
+-  DirectoryEntryRef R1 = Refs.addDirectory("1");
+-  DirectoryEntryRef R2 = Refs.addDirectory("2");
+-  DirectoryEntryRef R1Also = Refs.addDirectoryAlias("1-also", R1);
++  ::clang::FileEntryTestHelper Refs;
++  ::clang::DirectoryEntryRef R1 = Refs.addDirectory("1");
++  ::clang::DirectoryEntryRef R2 = Refs.addDirectory("2");
++  ::clang::DirectoryEntryRef R1Also = Refs.addDirectoryAlias("1-also", R1);
+ 
+   // Insert R1Also first and confirm it "wins".
+   {
+-    SmallDenseSet<DirectoryEntryRef, 8> Set;
++    SmallDenseSet<::clang::DirectoryEntryRef, 8> Set;
+     Set.insert(R1Also);
+     Set.insert(R1);
+     Set.insert(R2);
+@@ -227,7 +227,7 @@
+ 
+   // Insert R1Also second and confirm R1 "wins".
+   {
+-    SmallDenseSet<DirectoryEntryRef, 8> Set;
++    SmallDenseSet<::clang::DirectoryEntryRef, 8> Set;
+     Set.insert(R1);
+     Set.insert(R1Also);
+     Set.insert(R2);
+--- src/clang/unittests/Basic/SarifTest.cpp
++++ src/clang/unittests/Basic/SarifTest.cpp
+@@ -79,7 +79,7 @@
+ 
+ TEST_F(SarifDocumentWriterTest, canCreateEmptyDocument) {
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
+ 
+   // WHEN:
+   const llvm::json::Object &EmptyDoc = Writer.createDocument();
+@@ -94,7 +94,7 @@
+ // Test that a newly inserted run will associate correct tool names
+ TEST_F(SarifDocumentWriterTest, canCreateDocumentWithOneRun) {
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
+   const char *ShortName = "sariftest";
+   const char *LongName = "sarif writer test";
+ 
+@@ -130,14 +130,14 @@
+   GTEST_SKIP() << "This death test is only available for debug builds.";
+ #endif
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
+ 
+   // WHEN:
+   //  A SarifDocumentWriter::createRun(...) was not called prior to
+   //  SarifDocumentWriter::appendResult(...)
+   // But a rule exists
+-  auto RuleIdx = Writer.createRule(SarifRule::create());
+-  const SarifResult &EmptyResult = SarifResult::create(RuleIdx);
++  auto RuleIdx = Writer.createRule(::llvm::SarifRule::create());
++  const ::llvm::SarifResult &EmptyResult = ::llvm::SarifResult::create(RuleIdx);
+ 
+   // THEN:
+   auto Matcher = ::testing::AnyOf(
+@@ -151,7 +151,7 @@
+   GTEST_SKIP() << "This death test is only available for debug builds.";
+ #endif
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
+ 
+   // WHEN:
+   // A SarifReportingConfiguration is created with an invalid "rank"
+@@ -159,9 +159,9 @@
+   // * Ranks above 100.0 are invalid
+ 
+   // THEN: The builder will crash in either case
+-  EXPECT_DEATH(SarifReportingConfiguration::create().setRank(-1.0),
++  EXPECT_DEATH(::llvm::SarifReportingConfiguration::create().setRank(-1.0),
+                ::testing::HasSubstr("Rule rank cannot be smaller than 0.0"));
+-  EXPECT_DEATH(SarifReportingConfiguration::create().setRank(101.0),
++  EXPECT_DEATH(::llvm::SarifReportingConfiguration::create().setRank(101.0),
+                ::testing::HasSubstr("Rule rank cannot be larger than 100.0"));
+ }
+ 
+@@ -171,14 +171,14 @@
+ #endif
+ 
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
+ 
+   // WHEN:
+   // A disabled Rule is created, and a result is create referencing this rule
+-  const auto &Config = SarifReportingConfiguration::create().disable();
++  const auto &Config = ::llvm::SarifReportingConfiguration::create().disable();
+   auto RuleIdx =
+-      Writer.createRule(SarifRule::create().setDefaultConfiguration(Config));
+-  const SarifResult &Result = SarifResult::create(RuleIdx);
++      Writer.createRule(::llvm::SarifRule::create().setDefaultConfiguration(Config));
++  const ::llvm::SarifResult &Result = ::llvm::SarifResult::create(RuleIdx);
+ 
+   // THEN:
+   // SarifResult::create(...) will produce a crash
+@@ -190,9 +190,9 @@
+ // Test adding rule and result shows up in the final document
+ TEST_F(SarifDocumentWriterTest, addingResultWithValidRuleAndRunIsOk) {
+   // GIVEN:
+-  SarifDocumentWriter Writer{SourceMgr};
+-  const SarifRule &Rule =
+-      SarifRule::create()
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
++  const ::llvm::SarifRule &Rule =
++      ::llvm::SarifRule::create()
+           .setRuleId("clang.unittest")
+           .setDescription("Example rule created during unit tests")
+           .setName("clang unit test");
+@@ -200,7 +200,7 @@
+   // WHEN:
+   Writer.createRun("sarif test", "sarif test runner");
+   unsigned RuleIdx = Writer.createRule(Rule);
+-  const SarifResult &Result = SarifResult::create(RuleIdx);
++  const ::llvm::SarifResult &Result = ::llvm::SarifResult::create(RuleIdx);
+ 
+   Writer.appendResult(Result);
+   const llvm::json::Object &Doc = Writer.createDocument();
+@@ -244,9 +244,9 @@
+   const std::string ExpectedOutput =
+       R"({"$schema":"https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json","runs":[{"artifacts":[],"columnKind":"unicodeCodePoints","results":[{"level":"warning","message":{"text":""},"ruleId":"clang.unittest","ruleIndex":0}],"tool":{"driver":{"fullName":"sarif test runner","informationUri":"https://clang.llvm.org/docs/UsersManual.html","language":"en-US","name":"sarif test","rules":[{"defaultConfiguration":{"enabled":true,"level":"warning","rank":-1},"fullDescription":{"text":"Example rule created during unit tests"},"id":"clang.unittest","name":"clang unit test"}],"version":"1.0.0"}}}],"version":"2.1.0"})";
+ 
+-  SarifDocumentWriter Writer{SourceMgr};
+-  const SarifRule &Rule =
+-      SarifRule::create()
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
++  const ::llvm::SarifRule &Rule =
++      ::llvm::SarifRule::create()
+           .setRuleId("clang.unittest")
+           .setDescription("Example rule created during unit tests")
+           .setName("clang unit test");
+@@ -254,7 +254,7 @@
+   // WHEN: A run contains a result
+   Writer.createRun("sarif test", "sarif test runner", "1.0.0");
+   unsigned RuleIdx = Writer.createRule(Rule);
+-  const SarifResult &Result = SarifResult::create(RuleIdx);
++  const ::llvm::SarifResult &Result = ::llvm::SarifResult::create(RuleIdx);
+   Writer.appendResult(Result);
+   std::string Output = serializeSarifDocument(Writer.createDocument());
+ 
+@@ -267,20 +267,20 @@
+   const std::string ExpectedOutput =
+       R"({"$schema":"https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json","runs":[{"artifacts":[],"columnKind":"unicodeCodePoints","results":[{"level":"error","message":{"text":""},"ruleId":"clang.unittest","ruleIndex":0}],"tool":{"driver":{"fullName":"sarif test runner","informationUri":"https://clang.llvm.org/docs/UsersManual.html","language":"en-US","name":"sarif test","rules":[{"defaultConfiguration":{"enabled":true,"level":"error","rank":35.5},"fullDescription":{"text":"Example rule created during unit tests"},"id":"clang.unittest","name":"clang unit test"}],"version":"1.0.0"}}}],"version":"2.1.0"})";
+ 
+-  SarifDocumentWriter Writer{SourceMgr};
+-  const SarifRule &Rule =
+-      SarifRule::create()
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
++  const ::llvm::SarifRule &Rule =
++      ::llvm::SarifRule::create()
+           .setRuleId("clang.unittest")
+           .setDescription("Example rule created during unit tests")
+           .setName("clang unit test")
+-          .setDefaultConfiguration(SarifReportingConfiguration::create()
+-                                       .setLevel(SarifResultLevel::Error)
++          .setDefaultConfiguration(::llvm::SarifReportingConfiguration::create()
++                                       .setLevel(::llvm::SarifResultLevel::Error)
+                                        .setRank(35.5));
+ 
+   // WHEN: A run contains a result
+   Writer.createRun("sarif test", "sarif test runner", "1.0.0");
+   unsigned RuleIdx = Writer.createRule(Rule);
+-  const SarifResult &Result = SarifResult::create(RuleIdx);
++  const ::llvm::SarifResult &Result = ::llvm::SarifResult::create(RuleIdx);
+   Writer.appendResult(Result);
+   std::string Output = serializeSarifDocument(Writer.createDocument());
+ 
+@@ -294,9 +294,9 @@
+   const std::string ExpectedOutput =
+       R"({"$schema":"https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json","runs":[{"artifacts":[{"length":40,"location":{"index":0,"uri":"file:///main.cpp"},"mimeType":"text/plain","roles":["resultFile"]}],"columnKind":"unicodeCodePoints","results":[{"level":"error","locations":[{"physicalLocation":{"artifactLocation":{"index":0,"uri":"file:///main.cpp"},"region":{"endColumn":14,"startColumn":14,"startLine":3}}}],"message":{"text":"expected ';' after top level declarator"},"ruleId":"clang.unittest","ruleIndex":0}],"tool":{"driver":{"fullName":"sarif test runner","informationUri":"https://clang.llvm.org/docs/UsersManual.html","language":"en-US","name":"sarif test","rules":[{"defaultConfiguration":{"enabled":true,"level":"warning","rank":-1},"fullDescription":{"text":"Example rule created during unit tests"},"id":"clang.unittest","name":"clang unit test"}],"version":"1.0.0"}}}],"version":"2.1.0"})";
+ 
+-  SarifDocumentWriter Writer{SourceMgr};
+-  const SarifRule &Rule =
+-      SarifRule::create()
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
++  const ::llvm::SarifRule &Rule =
++      ::llvm::SarifRule::create()
+           .setRuleId("clang.unittest")
+           .setDescription("Example rule created during unit tests")
+           .setName("clang unit test");
+@@ -317,11 +317,11 @@
+ 
+   DiagLocs.push_back(SourceCSR);
+ 
+-  const SarifResult &Result =
+-      SarifResult::create(RuleIdx)
++  const ::llvm::SarifResult &Result =
++      ::llvm::SarifResult::create(RuleIdx)
+           .setLocations(DiagLocs)
+           .setDiagnosticMessage("expected ';' after top level declarator")
+-          .setDiagnosticLevel(SarifResultLevel::Error);
++          .setDiagnosticLevel(::llvm::SarifResultLevel::Error);
+   Writer.appendResult(Result);
+   std::string Output = serializeSarifDocument(Writer.createDocument());
+ 
+@@ -341,15 +341,15 @@
+       registerSource("/main.cpp", SourceText, /* IsMainFile = */ true);
+   CharSourceRange DiagLoc{getFakeCharSourceRange(MainFileID, {2, 5}, {2, 8})};
+ 
+-  SarifDocumentWriter Writer{SourceMgr};
+-  const SarifRule &Rule =
+-      SarifRule::create()
++  ::llvm::SarifDocumentWriter Writer{SourceMgr};
++  const ::llvm::SarifRule &Rule =
++      ::llvm::SarifRule::create()
+           .setRuleId("clang.unittest")
+           .setDescription("Example rule created during unit tests")
+           .setName("clang unit test");
+ 
+   constexpr unsigned int NumCases = 3;
+-  llvm::SmallVector<ThreadFlow, NumCases> Threadflows;
++  llvm::SmallVector<::llvm::ThreadFlow, NumCases> Threadflows;
+   const char *HeaderTexts[NumCases]{("#pragma once\n"
+                                      "#include <foo>"),
+                                     ("#ifndef FOO\n"
+@@ -360,14 +360,14 @@
+                                      "#endif")};
+   const char *HeaderNames[NumCases]{"/test-header-1.h", "/test-header-2.h",
+                                     "/test-header-3.h"};
+-  ThreadFlowImportance Importances[NumCases]{ThreadFlowImportance::Essential,
+-                                             ThreadFlowImportance::Important,
+-                                             ThreadFlowImportance::Unimportant};
++  ::llvm::ThreadFlowImportance Importances[NumCases]{::llvm::ThreadFlowImportance::Essential,
++                                             ::llvm::ThreadFlowImportance::Important,
++                                             ::llvm::ThreadFlowImportance::Unimportant};
+   for (size_t Idx = 0; Idx != NumCases; ++Idx) {
+     FileID FID = registerSource(HeaderNames[Idx], HeaderTexts[Idx]);
+     CharSourceRange &&CSR = getFakeCharSourceRange(FID, {1, 1}, {2, 8});
+     std::string Message = llvm::formatv("Message #{0}", Idx + 1);
+-    ThreadFlow Item = ThreadFlow::create()
++    ::llvm::ThreadFlow Item = ::llvm::ThreadFlow::create()
+                           .setRange(CSR)
+                           .setImportance(Importances[Idx])
+                           .setMessage(Message);
+@@ -377,12 +377,12 @@
+   // WHEN: A result containing code flows and diagnostic locations is added
+   Writer.createRun("sarif test", "sarif test runner", "1.0.0");
+   unsigned RuleIdx = Writer.createRule(Rule);
+-  const SarifResult &Result =
+-      SarifResult::create(RuleIdx)
++  const ::llvm::SarifResult &Result =
++      ::llvm::SarifResult::create(RuleIdx)
+           .setLocations({DiagLoc})
+           .setDiagnosticMessage("Redefinition of 'foo'")
+           .setThreadFlows(Threadflows)
+-          .setDiagnosticLevel(SarifResultLevel::Warning);
++          .setDiagnosticLevel(::llvm::SarifResultLevel::Warning);
+   Writer.appendResult(Result);
+   std::string Output = serializeSarifDocument(Writer.createDocument());
+ 
