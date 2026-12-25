@@ -624,7 +624,7 @@ int main() { return __start_regset[0]; }
     let modes = [&[][..], LADDERS[0], LADDERS[1]];
     wrong_value("start-up-section", &dep, &main, 7, &modes, true);
     if let Some(gcc) = gcc("the section's order in a database of GCC") {
-        let names = &["regset", "St<int>::v", "St<long>::v"];
+        let names = &["regset", "_ZN2StIiE1vE", "_ZN2StIlE1vE"];
         for standard in ["c++20", "c++23"] {
             refused_after_a_compile("section", &dep, &main, standard, Some(&gcc), names);
         }

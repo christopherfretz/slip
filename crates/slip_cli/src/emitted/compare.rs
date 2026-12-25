@@ -273,7 +273,10 @@ fn differs(
     out: &mut Comparison,
 ) -> Option<(String, String)> {
     let mut rest = Rest::default();
-    for (entity, a, b) in entities(p, q) {
+    // What both emit says more than what one of them lacks.
+    let (both, alone): (Vec<_>, Vec<_>) =
+        entities(p, q).partition(|(_, a, b)| a.is_some() && b.is_some());
+    for (entity, a, b) in both.into_iter().chain(alone) {
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }

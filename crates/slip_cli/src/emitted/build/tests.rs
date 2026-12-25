@@ -156,3 +156,26 @@ fn wp713_a_relative_program_belongs_to_its_directory() {
     assert_eq!(find_program("tools/c++".as_ref(), Path::new("/")), None);
     assert_eq!(find_program("no-such-program".as_ref(), &dir), None);
 }
+
+/// WP-713 §5: a compile has the environment of its command and none of ours,
+/// and one time for both sides.
+#[test]
+fn wp713_a_compile_has_the_environment_of_its_command() {
+    let dir = scratch("environment");
+    write(&dir, "a.cpp", "one\n");
+    // `env` lists what it was given; a shell would add to it.
+    let writes = r##"[ "$1" = --version ] && { echo "a compiler 1.2.3"; exit; }
+while [ "$1" != -MF ]; do shift; done
+env | grep -v -e '^PWD=' -e '^SHLVL=' -e '^_=' -e '^OLDPWD=' | sort > "$4"
+echo "a.o: a.cpp" > "$2""##;
+    let compiler = Compiler::ask(script(&dir, "c++", writes)).unwrap();
+    let builder = Builder::new(dir.to_path_buf(), Limits::default());
+    let mut command = command(&dir, &["c++", "a.cpp"]);
+    let own = slip_model::EnvVar { name: b"OWN".to_vec(), value: b"x".to_vec() };
+    command.env = vec![own];
+    let text = builder.side(&command, &compiler, None, &[]).unwrap().text;
+    let names: Vec<&str> = text.lines().filter_map(|l| l.split('=').next()).collect();
+    assert_eq!(names, ["CCACHE_DISABLE", "LC_ALL", "OWN", "PATH", "SOURCE_DATE_EPOCH"]);
+    assert!(text.contains("SOURCE_DATE_EPOCH=0\n") && text.contains("OWN=x\n"), "{text}");
+    assert!(std::env::vars_os().count() > names.len());
+}

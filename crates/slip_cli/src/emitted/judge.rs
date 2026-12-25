@@ -414,10 +414,17 @@ impl Judge {
             }
         }
         let read_too = source.read.keys().chain(after.read.keys());
-        let more = read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
+        let more: BTreeSet<PathBuf> =
+            read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let moved = moved(observer, &more)?;
         let known = known(observer)?;
         let mut found = compare(&source.text, &after.text, known.symbols.both(), &moved);
+        // The front end names nothing in a file that it did not read.
+        if let Verdict::NoAnswer { why, .. } = &mut found.verdict
+            && let Some(file) = more.iter().find(|f| image.changed.contains_key(*f))
+        {
+            *why = format!("only the compiler reads `{}`, and {why}", file.display());
+        }
         let pairs = std::mem::take(&mut found.pairs);
         let same = Same {
             compiler: compiler.program.display().to_string(),

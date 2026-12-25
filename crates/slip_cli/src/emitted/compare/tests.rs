@@ -712,3 +712,183 @@ fn wp713_objects_without_a_name_keep_their_places() {
     let found = said(&source, &text(["1", "1"], [".Ly", ".Lx"]), &map);
     differs(&found, "regset", "another local object");
 }
+
+/// §3: what each condition of the comparison is for. The two texts of a line
+/// differ in one thing and have the same names; with its first text on both
+/// sides the program is equal. `|` is the end of a line.
+#[test]
+fn wp713_each_condition_sees_its_own_difference() {
+    let table = [
+        // An entry of the start-up code with another number.
+        (".section .init_array,\"aw\"|.quad 13", ".section .init_array,\"aw\"|.quad 11"),
+        // A string with its final zero, and without.
+        (".rodata|a:|.string \"x\"", ".rodata|a:|.ascii \"x\""),
+        (
+            "f:|lea .LC0, %rax|.rodata|.LC0:|.string \"x\"",
+            "f:|lea .LC0, %rax|.rodata|.LC0:|.ascii \"x\"",
+        ),
+        // Alignment between two values of one object.
+        (".data|a:|.byte 1|.align 8|.quad 2", ".data|a:|.byte 1|.align 4|.quad 2"),
+        (
+            ".section .gcc_except_table,\"a\"|a:|.byte 1|.align 4|.long 2",
+            ".section .gcc_except_table,\"a\"|a:|.byte 1|.long 2",
+        ),
+        // A jump into another function, to another place of it.
+        ("f:|jmp .L2|g:|nop|.L1:|incl %eax|.L2:|ret", "f:|jmp .L1|g:|nop|.L1:|incl %eax|.L2:|ret"),
+        ("f:|jmp .L1|g:|.L1:|ret|h:|.L2:|ret", "f:|jmp .L2|g:|.L1:|ret|h:|.L2:|ret"),
+        // An object without a name that nothing uses.
+        (".rodata|.L5:|.long 1", ".rodata|.L5:|.long 2"),
+        // The pool of a constant that is no string.
+        (
+            "f:|lea .LC0, %rax|.section .rodata.cst8,\"aM\",@progbits,8|.LC0:|.long 1|.long 0",
+            "f:|lea .LC0, %rax|.section .rodata.cst4,\"aM\",@progbits,4|.LC0:|.long 1|.long 0",
+        ),
+        // What follows a section that was entered for a moment.
+        (
+            ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.popsection|.long 3",
+            ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.long 3|.popsection",
+        ),
+        (
+            ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.previous|.long 3",
+            ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.long 3|.previous",
+        ),
+        // Objects that point back to one of those they are reached from.
+        (
+            ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L1",
+            ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L2",
+        ),
+        // Which of two objects that can be written to is used: here both uses
+        // take one, there each has its own.
+        (
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
+        ),
+        (
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+        ),
+        // The same between a function and the start-up code.
+        (
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|.section .init_array,\"aw\"|.quad .L1",
+            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L2|.section .init_array,\"aw\"|.quad .L1",
+        ),
+        // The function that sets up one variable, by its number.
+        (
+            ".section .init_array,\"aw\"|.quad __cxx_global_var_init.1|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
+            ".section .init_array,\"aw\"|.quad __cxx_global_var_init.2|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
+        ),
+    ];
+    let map = map(&[], &[]);
+    let text = |lines: &str| {
+        let line = |l: &str| match l {
+            l if l.ends_with(':') => format!("{l}\n"),
+            ".rodata" => "\t.section\t.rodata\n".to_owned(),
+            l => format!("\t{l}\n"),
+        };
+        format!("\t.text\n{}", lines.split('|').map(line).collect::<String>())
+    };
+    for (before, after) in table {
+        let (source, image) = (text(before), text(after));
+        for (a, b) in [(&source, &image), (&image, &source)] {
+            assert_eq!(said(a, a, &map).verdict, Verdict::Equal, "{a}");
+            let found = said(a, b, &map);
+            assert!(matches!(found.verdict, Verdict::Differs { .. }), "{a}\n{b}\n{found:?}");
+        }
+    }
+    // What the compiler counts may be counted otherwise.
+    let numbers = [
+        ("f:|jmp .L2|g:|nop|.L2:|ret", "f:|jmp .L9|g:|nop|.L9:|ret"),
+        (table[15].0, &table[15].0.replace(".1", ".7")),
+        (
+            "f:|lea .LC0, %rax|.section .rodata.str1.1,\"aMS\",@progbits,1|.LC0:|.string \"x\"",
+            "f:|lea .LC3, %rax|.section .rodata.str1.8,\"aMS\",@progbits,1|.align 8|.LC3:|.string \"x\"",
+        ),
+    ];
+    for (before, after) in numbers {
+        let found = said(&text(before), &text(after), &map);
+        assert_eq!(found.verdict, Verdict::Equal, "{before}\n{after}");
+    }
+}
+
+/// §3: a label of the compiler that nothing defines is no answer, on either
+/// side and also where both have it.
+#[test]
+fn wp713_a_label_that_nothing_defines_is_no_answer() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str, label: &str| {
+        let jump = format!("jmp\t{label}");
+        function(&format!("_ZN{space}1fEv"), &[&jump, ".L2:", "ret"])
+    };
+    for (before, after) in [(".L9", ".L9"), (".L9", ".L2"), (".L2", ".L9")] {
+        let found = said(&program("6legacy", before), &program("4acme", after), &map);
+        open(&found, ".L9");
+    }
+    let found = said(&program("6legacy", ".L2"), &program("4acme", ".L2"), &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+}
+
+/// §2: two functions or objects for which a demangler prints one name are two.
+/// `f` uses the one before and the other now, and the answer has their bytes.
+/// Whether the text defines them, and whether they hold the same, is nothing
+/// to it. With a new root and the front end's names each program is equal.
+#[test]
+fn wp713_symbols_that_read_alike_are_two() {
+    let pairs = [
+        // `f(T)` and `f(int)` for `int`.
+        ("_ZNR1fIiEEiT_", "_ZNR1fIiEEii"),
+        // `p(T...)` and `p(T, U...)`.
+        ("_ZNR1pIJiiEEEiDpT_", "_ZNR1pIiJiEEEiT_DpT0_"),
+        // An inherited constructor, complete and base.
+        ("_ZNR1DCI1NS_1BEEi", "_ZNR1DCI2NS_1BEEi"),
+        // The same of one with an ABI tag.
+        ("_ZNR1SC1B1xEv", "_ZNR1SC2B1xEv"),
+        // Two thunks.
+        ("_ZThn8_NR1S1gEv", "_ZThn16_NR1S1gEv"),
+        // Two static locals of one name.
+        ("_ZZNR1gEvE1a", "_ZZNR1gEvE1a_0"),
+    ];
+    let define = |name: &str, how: &str, value: &str| match how {
+        "nowhere" => String::new(),
+        "local" => format!("\t.data\n{name}:\n\t.long\t{value}\n"),
+        _ => format!(
+            "\t.section\t.text.{name},\"axG\",@progbits,{name},comdat\n\t.weak\t{name}\n{name}:\n\
+             \tmovl\t${value}, %eax\n\tret\n"
+        ),
+    };
+    for (one, other) in pairs {
+        for how in ["nowhere", "weak", "local"] {
+            for values in [["1", "2"], ["1", "1"]] {
+                let program = |root: &str, used: [&str; 2]| {
+                    let own = |name: &str| name.replace('R', root);
+                    let calls = used.map(|name| format!("call\t{}", own(name)));
+                    let f = function("_Z1fv", &[&calls[0], &calls[1], "ret"]);
+                    let defined =
+                        [define(&own(one), how, values[0]), define(&own(other), how, values[1])];
+                    f + &defined.concat()
+                };
+                let at = format!("{one} {how} {values:?}");
+                let rows = [one, other].map(|n| ["6legacy", "4acme"].map(|r| n.replace('R', r)));
+                let named =
+                    map(&[], &[]).row(&rows[0][0], &rows[0][1]).row(&rows[1][0], &rows[1][1]);
+                let source = program("6legacy", [one, other]);
+                let right = said(&source, &program("4acme", [one, other]), &named);
+                assert_eq!(right.verdict, Verdict::Equal, "{at}");
+                for used in [[other, one], [one, one], [other, other]] {
+                    let nobody = map(&[], &[]);
+                    for (root, map) in [("4acme", &named), ("6legacy", &nobody)] {
+                        let found = said(&source, &program(root, used), map);
+                        let (Verdict::Differs { first, why, .. }
+                        | Verdict::NoAnswer { first, why, .. }) = &found.verdict
+                        else {
+                            panic!("{at} {used:?} {root}: {found:?}");
+                        };
+                        // Two calls exchanged are the same lines in another order.
+                        let bytes = used == [other, one]
+                            || rows.iter().flatten().any(|n| first == n || why.contains(&**n));
+                        assert!(bytes, "{at} {used:?} {root}: {first}: {why}");
+                    }
+                }
+            }
+        }
+    }
+}

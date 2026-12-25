@@ -535,3 +535,230 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
         }
     }
 }
+
+/// The answer for `a.cpp`, compiled as `argv`, whose text is `source` and in
+/// the image `image`.
+fn by_hand(
+    dir: &Path,
+    argv: &[&str],
+    options: &Compilers,
+    [source, image]: [&str; 2],
+    symbols: &[(&str, &str)],
+) -> Answer {
+    let main = write(dir, "a.cpp", source);
+    let reader = observer(1, dir, argv);
+    let run = dir.join("run");
+    let _ = fs::remove_dir_all(&run);
+    let readers = std::slice::from_ref(&reader);
+    let judge =
+        Judge::new(run, readers, options, Pool::none(), Limits::default(), 0, &mut |_| {}).unwrap();
+    let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
+    let changed = [(main, image.as_bytes().to_vec())].into();
+    let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+    let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &[]));
+    let said = judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(symbols))).unwrap();
+    said[&reader.id].clone()
+}
+
+/// WP-713 §7: a compiler that reads another C++ library than the front end is
+/// refused, whichever of the two texts has the library's header.
+#[test]
+fn wp713_another_library_is_refused_on_either_side() {
+    let without = "int f() { return 7; }\n".to_owned();
+    let with = format!("#include <cstddef>\n{without}");
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("library-{compiler}{standard}"));
+            let other = dir.join("include/c++/1");
+            fs::create_dir_all(&other).unwrap();
+            write(&other, "cstddef", "#pragma once\n");
+            let line = format!("exec {compiler} -nostdinc++ -isystem {} \"$@\"", other.display());
+            let own = script(&dir, "other", &line);
+            let same = script(&dir, "same", &format!("exec {compiler} \"$@\""));
+            let answer = |program: &Path, source: &str, image: &str| {
+                let options = Compilers {
+                    named: [(compiler.as_bytes().to_vec(), program.to_owned())].into(),
+                    ..Compilers::default()
+                };
+                let image = format!("{image}// changed\n");
+                by_hand(&dir, &[compiler, standard, "a.cpp"], &options, [source, &image], &[])
+            };
+            for (source, image) in [(&with, &with), (&with, &without), (&without, &with)] {
+                let said = answer(&own, source, image);
+                let why = why(&said);
+                assert!(why.starts_with("library mismatch: "), "{at}: {why}");
+                assert!(why.ends_with("include/c++/1"), "{at}: {why}");
+                let said = answer(&same, source, image);
+                assert!(matches!(said, Answer::Same(_)), "{at}: {said:?}");
+            }
+            // Without a header of a library there is nothing to tell apart.
+            let said = answer(&own, &without, &without);
+            assert!(matches!(said, Answer::Same(_)), "{at}: {said:?}");
+        }
+    }
+}
+
+/// WP-713 §7: the front end does not know what a script stands for, so its
+/// command has no answer.
+#[test]
+fn wp713_a_command_that_is_not_known_to_be_a_compiler_is_refused() {
+    let dir = scratch("unknown");
+    let own = script(&dir, "wrapper", "exec g++ \"$@\"").display().to_string();
+    let text = "int f() { return 7; }\n";
+    let image = format!("{text}// changed\n");
+    for standard in ["-std=c++20", "-std=c++23"] {
+        let answer = |program: &str| {
+            let argv = [program, standard, "a.cpp"];
+            by_hand(&dir, &argv, &Compilers::default(), [text, &image], &[])
+        };
+        assert_eq!(why(&answer(&own)), format!("`{own}` is not known to be a compiler"));
+        assert!(matches!(answer("g++"), Answer::Same(_)));
+    }
+}
+
+/// WP-713 §2: `h` moves, and its name holds the lambda in `k`, for which the
+/// front end gives no name. In the wrong image `k` moves too, and `g` is there
+/// another function: 1 and not 7. Neither image has an answer.
+#[test]
+fn wp713_a_name_that_holds_a_lambda_has_no_place() {
+    let source = "constexpr int g(int) { return 7; }
+namespace acme { constexpr int g(int) { return 1; } }
+namespace legacy { template <auto F> int h() { return F(); } }
+namespace legacy { inline int k() { return legacy::h<[] { return g(0); }>(); } }
+int main() { return legacy::k(); }
+";
+    let right = source
+        .replacen("namespace legacy { template", "namespace acme { template", 1)
+        .replace("legacy::h<", "acme::h<");
+    let wrong = right
+        .replace("namespace legacy { inline", "namespace acme { inline")
+        .replace("legacy::k()", "acme::k()");
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("lambda-{compiler}{standard}"));
+            let g = [("_Z1gi", "_Z1gi"), ("_ZN4acme1gEi", "_ZN4acme1gEi")];
+            let k = [g[0], g[1], ("_ZN6legacy1kEv", "_ZN4acme1kEv")];
+            for (image, symbols) in [(&right, &g[..]), (&wrong, &k)] {
+                let argv = [compiler, standard, "a.cpp"];
+                let said = by_hand(&dir, &argv, &Compilers::default(), [source, image], symbols);
+                let Answer::Refused { why, first, .. } = &said else { panic!("{at}: {said:?}") };
+                let first = first.as_deref().unwrap();
+                // Without inlining the wrong image also lacks the `g` of the source.
+                if image == &wrong && first == "_Z1gi" {
+                    let other = "the front end's name is not the compiler's";
+                    assert!(why.ends_with(other), "{at}: {why}");
+                    continue;
+                }
+                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
+                assert!(first.starts_with("_ZN4acme1hI"), "{at}: {first}");
+            }
+        }
+    }
+}
+
+/// WP-713 §2: a vtable, a VTT, the typeinfo and the name of a class that moves
+/// have the front end's names, and are compared like any other object. A class
+/// that is another one in the image differs in one of them. A thunk
+/// has no name.
+#[test]
+fn wp713_the_tables_of_a_class_are_compared() {
+    let bases = "struct A { virtual int a() { return 1; } virtual ~A() {} };
+struct B { virtual int b() { return 2; } };
+";
+    let class = "struct S : A, B { int a() override { return 7; } int s = 3; };";
+    let changed = [
+        (
+            "one more virtual function",
+            class.replace("int s", "virtual int c() { return 4; } int s"),
+        ),
+        ("an override that is gone", class.replace("int a() override", "int a(long)")),
+        ("the other order of the bases", class.replace("A, B", "B, A")),
+        ("a base that is not public", class.replace("A, B", "A, protected B")),
+        ("a base that is gone", class.replace("A, B", "A")),
+        ("a virtual base", class.replace("A, B", "A, virtual B")),
+    ];
+    // Nothing but the class itself changes, so every other name is written out.
+    let program = |space: &str, class: &str| {
+        format!(
+            "#include <typeinfo>\n{bases}namespace {space} {{ {class} }}\n\
+             A *make() {{ return new {space}::S; }}\n\
+             const std::type_info &type() {{ return typeid({space}::S); }}\n"
+        )
+    };
+    let pairs: Vec<(String, String)> = [
+        "_ZTVNXE", "_ZTTNXE", "_ZTINXE", "_ZTSNXE", "_ZNXC2Ev", "_ZNXC1Ev", "_ZNXC5Ev", "_ZNXD0Ev",
+        "_ZNXD1Ev", "_ZNXD2Ev", "_ZNXD5Ev", "_ZNX1aEv", "_ZNX1cEv", "_ZNX1bEv", "_ZNX1aEl",
+    ]
+    .iter()
+    .map(|name| (name.replace('X', "6legacy1S"), name.replace('X', "4acme1S")))
+    .collect();
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(a, b)| (&**a, &**b)).collect();
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            for level in ["-O0", "-O2"] {
+                let at = format!("{compiler} {standard} {level}");
+                let dir = scratch(&format!("tables-{compiler}{standard}{level}"));
+                let argv = [compiler, standard, level, "a.cpp"];
+                let answer = |before: &str, after: &str| {
+                    let texts = [&*program("legacy", before), &*program("acme", after)];
+                    by_hand(&dir, &argv, &Compilers::default(), texts, &pairs)
+                };
+                let (_, virtual_base) = &changed[5];
+                for right in [class, virtual_base] {
+                    let same = answer(right, right);
+                    assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+                }
+                for (what, other) in &changed {
+                    for said in [answer(class, other), answer(other, class)] {
+                        assert!(matches!(said, Answer::Refused { .. }), "{at}, {what}: {said:?}");
+                    }
+                }
+                // KNOWN LOSS: the image is right.
+                let thunk = class.replace("int s", "int b() override { return 5; } int s");
+                let held = answer(&thunk, &thunk);
+                assert!(why(&held).ends_with("has no name for the symbol"), "{at}: {held:?}");
+            }
+        }
+    }
+}
+
+/// WP-713 §2: `dep::r` stays, and only the image has a row for it, because a
+/// rule is about the old namespace. Its name is the same on both sides, which
+/// places it. Once `legacy::g` moves to that very name, the text no longer
+/// tells which of the two is called.
+#[test]
+fn wp713_a_name_that_stays_needs_no_row_on_both_sides() {
+    let program = |space: &str, other: &str| {
+        format!(
+            "namespace dep {{ int r() asm(\"{other}\"); }}
+namespace {space} {{ int g(); }}
+int main() {{ return {space}::g() + 2 * dep::r(); }}
+"
+        )
+    };
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("stays-{compiler}{standard}"));
+            let answer = |other: &str| {
+                let texts = [&*program("legacy", other), &*program("acme", other)];
+                let symbols = [("_ZN6legacy1gEv", "_ZN4acme1gEv"), ("", other)];
+                by_hand(
+                    &dir,
+                    &[compiler, standard, "a.cpp"],
+                    &Compilers::default(),
+                    texts,
+                    &symbols,
+                )
+            };
+            let right = answer("_ZN3dep1rEv");
+            assert!(matches!(right, Answer::Same(_)), "{at}: {right:?}");
+            let taken = answer("_ZN4acme1gEv");
+            let Answer::Refused { why, first, .. } = &taken else { panic!("{at}: {taken:?}") };
+            assert_eq!(first.as_deref(), Some("_ZN4acme1gEv"), "{at}: {why}");
+            assert!(why.contains("one entity in the source and another"), "{at}: {why}");
+        }
+    }
+}

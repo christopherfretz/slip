@@ -74,6 +74,7 @@ pub(super) fn functions(moved: &[&'static str], stayed: &[&'static str]) -> Move
 }
 
 /// Rows of one entity for each pair of symbols, before and now.
+/// A side with an empty name has no row.
 pub(super) fn rows(pairs: &[(&str, &str)]) -> Sides {
     let of = |side: fn(&(&str, &str)) -> String| {
         let row = |(n, pair)| SymbolRow {
@@ -81,7 +82,7 @@ pub(super) fn rows(pairs: &[(&str, &str)]) -> Sides {
             role: SymbolRole::Declaration,
             symbol: side(pair).into(),
         };
-        (1..).zip(pairs).map(row).collect()
+        (1..).zip(pairs).filter(|(_, pair)| !side(pair).is_empty()).map(row).collect()
     };
     Sides { source: of(|pair| pair.0.to_owned()), image: of(|pair| pair.1.to_owned()) }
 }
