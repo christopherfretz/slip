@@ -1,9 +1,10 @@
 //! WP-610. More programs with one macro text for several readers. Each of
 //! them runs at C++17, C++20 and C++23, and returns the same value before and
 //! after ([`migrate_at`]).
-use super::wp438_judge::run_configured;
+use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, steps_change_files};
+use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
+use super::wp584_compilers::code_at;
 use super::wp636_stays::answered;
 use super::*;
 use std::collections::BTreeSet;
@@ -297,20 +298,71 @@ int c() {{ return legacy::q::in(); }}\n",
 }
 
 /// `SHOW` puts the text in a string and calls nothing.
+const SHOW: &str = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::detail::Take(E))\n";
+
+/// The two texts are in two functions, see the test after this one.
 #[test]
 fn wp610_a_string_of_another_macro_without_the_call() {
-    let show = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::detail::Take(E))\n";
     Program {
         name: "show",
-        header: &format!("{STR}{TWO}{show}"),
+        header: &format!("{STR}{TWO}{SHOW}"),
         units: [
             MAIN,
-            "int b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n",
+            "int d() { return SHOW(1L); }\nint b() { return d() + EXPECT_TAKE(1L); }\n",
             "int c() { return EXPECT_TAKE(1L); }\n",
         ],
         outcome: TAKE_MOVES,
     }
     .check();
+}
+
+/// WP-713 §3, a limit: the program above with both texts in one function. Only
+/// `EXPECT_TAKE` calls the function and gets the new name. In the source the
+/// texts are one constant, whose address the compiler loads once, and in the
+/// image they are two. So the image has other instructions, and is refused. It
+/// is right: the option publishes it, and it returns the same.
+#[test]
+fn wp713_known_loss_one_text_that_becomes_two() {
+    let header = format!("{STR}{TWO}{SHOW}");
+    let extra = [
+        ("t.h", &*header),
+        ("lib.cpp", LIB),
+        ("b.cpp", "#include \"t.h\"\nint b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n"),
+        ("c.cpp", "#include \"t.h\"\nint c() { return EXPECT_TAKE(1L); }\n"),
+    ];
+    let main = format!("#include \"t.h\"\n{MAIN}");
+    for standard in STANDARDS {
+        let flags = [&*format!("-std={standard}"), "-O2"];
+        for (mode, stop) in
+            [("--judged-control", "base_verified"), ("--site-ladders", "reader_not_accepted")]
+        {
+            let tag = format!("wp713-one-text-{standard}{mode}");
+            let run = migrate_flags(&flags, &tag, &main, &extra, "", &[mode]);
+            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            let [reader] = rows(&run.summary, "unconfirmed") else { panic!("{:?}", run.summary) };
+            assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{tag}: {reader:?}");
+            assert_eq!(get_str(reader, "verify"), Some("verified"), "{tag}: {reader:?}");
+            let why = get_str(reader, "reason").unwrap();
+            assert!(why.starts_with("the compiler emits something else: "), "{tag}: {why}");
+        }
+        let root = test_root(&format!("wp713-one-text-released-{standard}"));
+        let src = root.join("src");
+        let release = format!("--publish-unconfirmed={}", src.join("b.cpp").display());
+        let options = ["--judged-control", &release];
+        let (code, said) = run_text(&root, "5", &main, "", &extra, (&options, standard), |db| {
+            let raw = fs::read_to_string(db).unwrap();
+            fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-c\"")).unwrap();
+        });
+        assert_eq!(code, 5, "{said}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+#define EXPECT_TAKE(") && !patch.contains("+#define SHOW("));
+        for image in [&[][..], &["-ivfsoverlay".into(), root.join("vfs.json").into_os_string()]] {
+            let mut clang = oracle::oracle().link();
+            clang.args(flags).args(image).args(["lib.cpp", "b.cpp", "c.cpp"].map(|f| src.join(f)));
+            assert_eq!(code_at(standard, &root, clang, &src.join("m.cpp")), Some(40), "{patch}");
+        }
+    }
 }
 
 /// The call is in a template and its overload is known at the instantiation,
