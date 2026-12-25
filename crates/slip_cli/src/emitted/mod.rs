@@ -11,7 +11,7 @@ mod texts;
 mod tree;
 
 pub(crate) use compare::Text;
-pub(crate) use judge::{Answer, Compilers, Judge, Reader, Same};
+pub(crate) use judge::{Answer, Compilers, Judge, Known, Reader, Same};
 pub(crate) use names::{Entity, Moved};
 pub(crate) use texts::Recorded;
 

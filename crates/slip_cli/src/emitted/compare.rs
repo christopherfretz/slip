@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::asm::{self, Demangled, Emitted, Name, Names, Part, unnumbered};
+use slip_model::Digest;
+
+use super::asm::{self, Emitted, Part};
+use super::identity::{Sides, Symbols, identity};
 use super::names::Moved;
 
 /// A string constant whose text changed, without its directive.
@@ -26,17 +29,18 @@ pub(crate) enum Verdict {
     Equal,
     /// Equal apart from the texts of string constants, [`Comparison::texts`].
     Strings,
-    /// The first entity that differs, and how; `movers` are the paths of
-    /// the moved entities that the names of all that differ are written with.
+    /// The first entity that differs, and how; `movers` are all that differ,
+    /// moved or not.
     Differs {
         first: String,
         why: String,
-        movers: BTreeSet<String>,
+        movers: BTreeSet<Digest>,
     },
     /// What the texts do not settle.
     NoAnswer {
         first: String,
         why: String,
+        movers: BTreeSet<Digest>,
     },
 }
 
@@ -50,6 +54,8 @@ pub(crate) struct Comparison {
     pub texts: Uses,
     /// The names of types that a program can read and that follow the rename.
     pub type_names: BTreeSet<(String, String)>,
+    /// The symbols that changed and that other files see: before and now.
+    pub pairs: BTreeMap<String, String>,
 }
 
 /// The texts in which two definitions of an entity differ, by the symbol that
@@ -157,83 +163,41 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
     (from(a), from(b))
 }
 
-/// Compares what `source` and `image` emit. `demangle` is asked once for
-/// each text.
-pub(crate) fn compare(
-    source: &str,
-    image: &str,
-    moved: &Moved,
-    mut demangle: impl FnMut(&[&str]) -> Result<Vec<String>, String>,
-) -> Result<Comparison, String> {
-    let before = Demangled::of(source, &mut demangle)?;
-    let after = Demangled::of(image, &mut demangle)?;
-    let mut unknown = BTreeSet::new();
-    let mut names = Names::new();
-    let mut taken: BTreeSet<String> = BTreeSet::new();
-    let (mut two, mut doubtful) = (None, Vec::new());
-    for (symbol, read) in &before.0 {
-        let mut here = BTreeSet::new();
-        let renamed = moved.rename(read, &mut here);
-        if !here.is_empty() {
-            doubtful.push((symbol, read, renamed));
-            continue;
-        }
-        if !taken.insert(renamed.clone()) {
-            two.get_or_insert_with(|| renamed.clone());
-        }
-        let name = if renamed == *read { Name::Kept(renamed) } else { Name::Changed(renamed) };
-        names.insert(symbol.clone(), name);
-    }
-    let mut of_image: Names =
-        after.0.iter().map(|(symbol, read)| (symbol.clone(), Name::Kept(read.clone()))).collect();
-    if !doubtful.is_empty() {
-        let (here, there) = (asm::locals(source), asm::locals(image));
-        for (symbol, read, stayed) in doubtful {
-            // What the image calls it, if what the map cannot tell stayed and
-            // if it moved. What the map knows is as it says in both.
-            let can_be = [stayed, moved.rename_doubtful(read)];
-            let mut now = after.0.iter().filter(|(_, other)| {
-                can_be.iter().any(|name| unnumbered(name) == unnumbered(other))
-            });
-            if read.starts_with("_Z")
-                || !here.contains(symbol.as_str())
-                || !now.clone().all(|(symbol, _)| there.contains(symbol.as_str()))
-            {
-                unknown.insert(read.clone());
-                continue;
-            }
-            names.insert(symbol.clone(), Name::Local);
-            of_image.extend(now.by_ref().map(|(symbol, _)| (symbol.clone(), Name::Local)));
-        }
-    }
-    let p = asm::emitted(source, &names);
-    let q = asm::emitted(image, &of_image);
+/// Compares what `source` and `image` emit, with the front end's symbols of
+/// both. `moved` is for the texts that a compiler makes of the names of
+/// functions.
+pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>, moved: &Moved) -> Comparison {
+    let names = identity(&Symbols::of(source), &Symbols::of(image), rows);
+    let p = asm::emitted(source, &names.source);
+    let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
         verdict: Verdict::Equal,
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         texts: Uses::new(),
         type_names: BTreeSet::new(),
+        pairs: names.pairs,
     };
-    let first = |set: &BTreeSet<String>| set.first().cloned();
-    if let Some(first) = first(&p.lost).or_else(|| first(&q.lost)) {
+    let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
+    if let Some(first) = p.lost.first().or_else(|| q.lost.first()) {
         let why = "a label of the compiler that nothing defines".to_owned();
-        out.verdict = Verdict::NoAnswer { first, why };
-    } else if let Some(first) = first(&unknown) {
-        let why = "the entity map does not tell whether it moved".to_owned();
-        out.verdict = Verdict::NoAnswer { first, why };
-    } else if let Some(first) = two {
-        let why = "two entities of the source have this name in the image".to_owned();
-        let movers = moved.named(&first);
-        out.verdict = Verdict::Differs { first, why, movers };
+        out.verdict = Verdict::NoAnswer { first: first.clone(), why, movers: BTreeSet::new() };
+    } else if let Some((first, why)) = names.unplaced.first_key_value() {
+        // What has no entity is of those that use it.
+        let (alone, named): (BTreeSet<&str>, BTreeSet<&str>) =
+            names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
+        let users = [&p, &q].into_iter().flat_map(|e| e.users(&alone));
+        let movers = named.iter().copied().chain(users).flat_map(keys).collect();
+        let (first, why) = (first.clone(), why.why().to_owned());
+        out.verdict = Verdict::NoAnswer { first, why, movers };
     } else if let Some((first, why)) = differs(&p, &q, moved, &mut out) {
-        let mut movers = moved.named(&first);
-        movers.extend(differing(&p, &q).into_iter().flat_map(|name| moved.named(name)));
+        let all = differing(&p, &q).into_iter().chain([first.as_str()]);
+        let movers = all.flat_map(keys).collect();
         out.verdict = Verdict::Differs { first, why, movers };
     } else if !out.texts.is_empty() {
         out.verdict = Verdict::Strings;
     }
-    Ok(out)
+    out
 }
 
 /// The first entity that uses another local object or function than before,

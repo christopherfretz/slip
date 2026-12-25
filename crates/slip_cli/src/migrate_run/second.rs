@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
-use slip_model::container::Container;
+use slip_model::formats::content_id;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     FACT_KIND_OWNERSHIP, FactBlob, MigrateRule, OwnershipFact, local_unit_key,
@@ -22,7 +22,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Entity, Judge, Moved, Reader, Recorded, Same, Text};
+use super::super::emitted::{Answer, Entity, Judge, Known, Moved, Reader, Recorded, Same, Text};
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::publication::Verdict;
@@ -64,6 +64,7 @@ struct Doubt {
 /// One entity under `--from` in one file.
 #[derive(Debug)]
 struct Row {
+    key: Digest,
     /// What moves it: its own unit, or the one it is part of.
     unit: Digest,
     kind: KeyKind,
@@ -113,20 +114,20 @@ impl Entities {
         ids.filter_map(|id| self.files.get(id)).flat_map(|rows| rows.iter())
     }
 
-    /// The units of `movers` that `names` name for `reader`: by its own
-    /// parse, and by all of the run for a name that moves nothing there.
+    /// The units of `moving` that `keys` are or are part of: by the parse of
+    /// `reader`, and by all of the run for one that moves nothing there.
     fn named(
         &self,
         reader: Digest,
-        names: &BTreeSet<String>,
+        keys: &BTreeSet<Digest>,
         moving: &BTreeSet<Digest>,
     ) -> BTreeSet<Digest> {
-        let moves = |row: &&Row| names.contains(&row.path) && moving.contains(&row.unit);
+        let moves = |row: &&Row| keys.contains(&row.key) && moving.contains(&row.unit);
         let own = self.observers.get(&reader).into_iter().flatten();
         let own: Vec<&Row> = own.flat_map(|rows| rows.iter()).filter(moves).collect();
-        let found: BTreeSet<&str> = own.iter().map(|row| row.path.as_str()).collect();
+        let found: BTreeSet<Digest> = own.iter().map(|row| row.key).collect();
         let all = self.files.values().flat_map(|rows| rows.iter()).filter(moves);
-        let others = all.filter(|row| !found.contains(row.path.as_str()));
+        let others = all.filter(|row| !found.contains(&row.key));
         own.iter().copied().chain(others).map(|row| row.unit).collect()
     }
 }
@@ -146,7 +147,7 @@ fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
                 None => (KeyKind::Field, e.name.clone()),
             };
             let unit = if e.is_unit { key } else { e.unit.unwrap_or(key) };
-            out.push(Row { unit, kind, path, display: e.name.clone() });
+            out.push(Row { key: e.key, unit, kind, path, display: e.name.clone() });
         }
     }
     Ok((blob.file, out))
@@ -240,8 +241,7 @@ fn shard(
     };
     let bytes = store.read_shard(plan, phase, round, &observer.id).map_err(|e| at(&e))?;
     let bytes = bytes.ok_or_else(|| at(&"there is none"))?;
-    let id = Container::open(&bytes, Shard::KIND, Shard::VERSION).map_err(|e| at(&e))?;
-    let id = id.content_id();
+    let id = content_id(&bytes).map_err(|e| at(&e))?;
     Ok((Shard::from_bytes(&bytes).map_err(|e| at(&e))?, id))
 }
 
@@ -345,31 +345,32 @@ impl Second {
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
-        let recorded = |observer: &Observer| {
+        let known = |observer: &Observer| {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
             let sides = crate::symbols::sides(store, (&source, id), &image)?;
             let sides = sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })?;
-            Ok(Recorded::new(image.relaxed.as_deref().unwrap_or_default(), &sides.source))
+            let accepted = image.relaxed.as_deref().unwrap_or_default();
+            Ok(Known { texts: Recorded::new(accepted, &sides.source), symbols: sides })
         };
         let answers = self
             .judge
-            .compare(&readers, &changed, &near, &moved, &recorded)
+            .compare(&readers, &changed, &near, &moved, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
         let said = images.said.entry(id).or_default();
         for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers: names } = answer else { continue };
+            let Answer::Refused { why, first, movers: keys } = answer else { continue };
             if self.released.contains(observer) {
                 said.released.insert(*observer);
                 continue;
             }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
-            let movers = self.entities.named(*observer, names, movers);
+            let movers = self.entities.named(*observer, keys, movers);
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());

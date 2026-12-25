@@ -9,16 +9,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
-use super::asm::{Name, Names};
+use super::asm::{self, Name, Names};
+
+/// The symbols of a unit's source and image, by the keys of the source.
+pub(super) type Sides<'a> = (&'a [SymbolRow], &'a [SymbolRow]);
 
 /// One entity's symbol, by the keys of the source.
-type Id = (Digest, SymbolRole);
+type Id<'a> = (Digest, &'a SymbolRole);
 
 /// The rows of one side, both ways.
 #[derive(Debug, Default)]
 struct Rows<'a> {
-    ids: BTreeMap<&'a str, BTreeSet<Id>>,
-    symbols: BTreeMap<Id, BTreeSet<&'a str>>,
+    ids: BTreeMap<&'a str, BTreeSet<Id<'a>>>,
+    symbols: BTreeMap<Id<'a>, BTreeSet<&'a str>>,
 }
 
 impl<'a> Rows<'a> {
@@ -27,25 +30,25 @@ impl<'a> Rows<'a> {
         for row in rows {
             // What is no text stands in no text.
             let Ok(symbol) = std::str::from_utf8(&row.symbol) else { continue };
-            let id = (row.key, row.role);
+            let id = (row.key, &row.role);
             out.ids.entry(symbol).or_default().insert(id);
             out.symbols.entry(id).or_default().insert(symbol);
         }
         out
     }
 
-    fn ids(&self, symbol: &str) -> impl Iterator<Item = &Id> {
+    fn ids(&self, symbol: &str) -> impl Iterator<Item = &Id<'a>> {
         self.ids.get(symbol).into_iter().flatten()
     }
 
     /// The entity of `symbol`, if there is exactly one.
-    fn id(&self, symbol: &str) -> Option<Id> {
+    fn id(&self, symbol: &str) -> Option<Id<'a>> {
         let mut ids = self.ids(symbol);
         ids.next().copied().filter(|_| ids.next().is_none())
     }
 
     /// The one symbol of `id` that is among `free`.
-    fn only(&self, id: &Id, free: &BTreeSet<&'a str>) -> Option<&'a str> {
+    fn only(&self, id: &Id<'_>, free: &BTreeSet<&'a str>) -> Option<&'a str> {
         let mut here = self.symbols.get(id)?.intersection(free);
         here.next().copied().filter(|_| here.next().is_none())
     }
@@ -87,24 +90,38 @@ pub(super) struct Symbols<'a> {
     pub local: BTreeSet<&'a str>,
 }
 
+impl<'a> Symbols<'a> {
+    pub fn of(text: &'a str) -> Self {
+        let local = asm::locals(text);
+        let words: BTreeSet<&str> = asm::words(text).filter(|w| w.contains("_Z")).collect();
+        let own = |w: &&str| w.starts_with("_Z") || !w.starts_with('.') && local.contains(w);
+        let (mut all, made): (BTreeSet<&str>, BTreeSet<&str>) = words.into_iter().partition(own);
+        // A name that the compiler makes of a symbol, like that of the section
+        // of a function, follows the symbol. One without is a symbol itself.
+        let alone: Vec<&str> =
+            made.into_iter().filter(|w| asm::inside(w, |s| all.contains(s)).is_none()).collect();
+        all.extend(alone);
+        let local = all.intersection(&local).copied().collect();
+        Self { all, local }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Identity {
     /// The symbols of the source as the image writes them.
     pub source: Names,
     pub image: Names,
-    /// Those that changed: before and now.
+    /// Those that changed and that other files see: before and now.
     pub pairs: BTreeMap<String, String>,
     pub unplaced: BTreeMap<String, Unplaced>,
+    /// The entities of each symbol of either side, as the image writes it.
+    pub keys: BTreeMap<String, BTreeSet<Digest>>,
 }
 
-/// Places the symbols of `source` in `image`. Without `rows` nothing is
-/// known of the names, and only what is the same on both sides has a place.
-pub(super) fn identity(
-    source: &Symbols<'_>,
-    image: &Symbols<'_>,
-    rows: Option<(&[SymbolRow], &[SymbolRow])>,
-) -> Identity {
-    let (before, after) = rows.map(|(a, b)| (Rows::of(a), Rows::of(b))).unwrap_or_default();
+/// Places the symbols of `source` in `image`. Without rows only what is the
+/// same on both sides has a place.
+pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_>) -> Identity {
+    let (before, after) = (Rows::of(rows.0), Rows::of(rows.1));
     let mut out = Identity::default();
     for &symbol in source.all.intersection(&image.all) {
         if after.denies(symbol, &before) || before.denies(symbol, &after) {
@@ -124,7 +141,9 @@ pub(super) fn identity(
         if let Some(now) = now {
             out.source.insert(symbol.to_owned(), Name::Changed(now.to_owned()));
             out.image.insert(now.to_owned(), Name::Kept(now.to_owned()));
-            out.pairs.insert(symbol.to_owned(), now.to_owned());
+            if !source.local.contains(symbol) || !image.local.contains(now) {
+                out.pairs.insert(symbol.to_owned(), now.to_owned());
+            }
         }
     }
     let sides = [
@@ -145,6 +164,13 @@ pub(super) fn identity(
                 Name::Kept(symbol.to_owned())
             };
             names.insert(symbol.to_owned(), name);
+        }
+    }
+    for (names, rows) in [(&out.source, &before), (&out.image, &after)] {
+        for (symbol, name) in names {
+            let (Name::Kept(now) | Name::Changed(now)) = name else { continue };
+            let keys = rows.ids(symbol).map(|(key, _)| *key);
+            out.keys.entry(now.clone()).or_default().extend(keys);
         }
     }
     out

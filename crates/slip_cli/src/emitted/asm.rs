@@ -75,20 +75,44 @@ fn is_made(s: &str) -> bool {
     made(s) == Some(s.len())
 }
 
-/// The mangled names in `s`.
-fn symbols(s: &str) -> impl Iterator<Item = (usize, &str)> {
+/// The names in a line that is no string constant, each a whole word. `$` in
+/// front of one is of the instruction.
+fn names(s: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut from = 0;
     std::iter::from_fn(move || {
         loop {
-            let at = from + s[from..].find("_Z")?;
-            let rest = &s[at + 2..];
-            let n = rest.find(|c| !symbol_char(c)).unwrap_or(rest.len());
-            from = at + 2 + n;
-            if n > 0 {
+            let at = from + s[from..].find(|c| symbol_char(c) && c != '$')?;
+            let n = s[at..].find(|c| !symbol_char(c)).unwrap_or(s.len() - at);
+            from = at + n;
+            if s[at..from].contains("_Z") {
                 return Some((at, &s[at..from]));
             }
         }
     })
+}
+
+/// The names in `text` that hold a symbol, apart from the labels of the
+/// compiler.
+pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
+    let lines = text.lines().map(|line| uncommented(line).trim());
+    let read = lines.filter(|line| {
+        !line.starts_with('#') && !is_string(line) && !LEFT_OUT.contains(&directive(line))
+    });
+    read.flat_map(names).map(|(_, name)| name).filter(|name| made(name).is_none())
+}
+
+/// Where in the made name `word` a symbol stands of which `known` says yes:
+/// `.text._Zf`, or `.rodata._Zf.str1.1`, with what the compiler puts behind
+/// it.
+pub(super) fn inside(word: &str, known: impl Fn(&str) -> bool) -> Option<(usize, usize)> {
+    let at = word.find("_Z")?;
+    let mut end = word.len();
+    loop {
+        if known(&word[at..end]) {
+            return Some((at, end));
+        }
+        end = at + word[at..end].rfind(['.', '$'])?;
+    }
 }
 
 /// The symbols that `text` defines and does not show to other files. One
@@ -110,73 +134,14 @@ pub(super) fn locals(text: &str) -> BTreeSet<&str> {
     defined.difference(&shown).copied().chain(local).collect()
 }
 
-/// Every mangled name of a text and what a demangler makes of it.
-#[derive(Debug, Default)]
-pub(super) struct Demangled(pub BTreeMap<String, String>);
-
-/// A name without its number among those a demangler gives one text.
-pub(super) fn unnumbered(name: &str) -> &str {
-    let number = name.strip_suffix('}').and_then(|n| n.rsplit_once('{'));
-    match number.and_then(|(name, n)| Some((name, n.split_once(" of ")?))) {
-        Some((name, (i, n))) if i.parse::<u32>().is_ok() && n.parse::<u32>().is_ok() => name,
-        _ => name,
-    }
-}
-
-impl Demangled {
-    /// `demangle` answers one line for each name. It is given the names
-    /// without clang's mark of a second label.
-    pub(super) fn of(
-        text: &str,
-        demangle: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
-    ) -> Result<Self, String> {
-        let names: BTreeSet<&str> = symbols(text).map(|(_, s)| s).collect();
-        let names: Vec<&str> = names.into_iter().collect();
-        let plain: Vec<&str> =
-            names.iter().map(|n| n.strip_suffix("$local").unwrap_or(n)).collect();
-        if names.is_empty() {
-            return Ok(Self::default());
-        }
-        let read = demangle(&plain)?;
-        if read.len() != names.len() {
-            return Err("the demangler left out a name".to_owned());
-        }
-        let mut same: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for ((name, plain), mut read) in names.iter().zip(&plain).zip(read) {
-            read.push_str(&name[plain.len()..]);
-            // Two constructors or destructors of one class print the same.
-            for pair in name.as_bytes().windows(3) {
-                if let [kind @ (b'C' | b'D'), number @ b'0'..=b'5', b'E' | b'I'] = pair {
-                    read.extend(['{', char::from(*kind), char::from(*number), '}']);
-                }
-            }
-            same.entry(read).or_default().push(name);
-        }
-        let mut out = BTreeMap::new();
-        for (read, mut names) in same {
-            if let [one] = names[..] {
-                out.insert(one.to_owned(), read);
-                continue;
-            }
-            // Two local variables of one name in one function, for example:
-            // told apart by the order of their symbols.
-            names.sort_by_key(|n| (n.len(), *n));
-            for (i, name) in names.iter().enumerate() {
-                out.insert((*name).to_owned(), format!("{read}{{{} of {}}}", i + 1, names.len()));
-            }
-        }
-        Ok(Self(out))
-    }
-}
-
 /// A symbol of a text as the image writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Name {
     Kept(String),
     /// Another name than the source has.
     Changed(String),
-    /// A local symbol whose name does not say what it is: compared by what
-    /// it points to, like a label of the compiler.
+    /// A local symbol that has no place by its name: compared by what it
+    /// points to, like a label of the compiler.
     Local,
 }
 
@@ -503,6 +468,18 @@ pub(super) struct Emitted {
     pub lost: BTreeSet<String>,
 }
 
+impl Emitted {
+    /// The entities whose lines hold one of `symbols`.
+    pub(super) fn users(&self, symbols: &BTreeSet<&str>) -> impl Iterator<Item = &str> {
+        let uses = |line: &String| names(line).any(|(_, name)| symbols.contains(name));
+        let entities = self.entities.iter();
+        let using = entities.filter(move |(_, parts)| {
+            !symbols.is_empty() && parts.iter().any(|part| part.lines.iter().any(uses))
+        });
+        using.map(|(name, _)| name.as_str())
+    }
+}
+
 struct Writer<'t> {
     blocks: Vec<Block<'t>>,
     /// The block of a label of the compiler that begins one.
@@ -532,11 +509,18 @@ impl Writer<'_> {
     /// `s` with its symbols as `names` gives them. A local one is written
     /// as what it points to, inside an entity (`places`).
     fn named(&mut self, s: &str, mut places: Option<&mut Places>) -> String {
-        let names = self.names;
+        let known = self.names;
         let (mut out, mut done) = (String::with_capacity(s.len()), 0);
-        for (at, symbol) in symbols(s) {
+        for (from, word) in names(s) {
+            let whole = (from, from + word.len());
+            let (at, end) = if known.contains_key(word) || word.starts_with("_Z") {
+                whole
+            } else {
+                inside(word, |s| known.contains_key(s)).map_or(whole, |(a, b)| (from + a, from + b))
+            };
+            let symbol = &s[at..end];
             out.push_str(&s[done..at]);
-            match (names.get(symbol), &mut places) {
+            match (known.get(symbol), &mut places) {
                 (Some(Name::Kept(name)), _) => out.push_str(name),
                 (Some(Name::Changed(name)), _) => {
                     self.changed = true;
@@ -546,7 +530,7 @@ impl Writer<'_> {
                 (Some(Name::Local), None) => out.push_str(LOCAL),
                 (None, _) => out.push_str(symbol),
             }
-            done = at + symbol.len();
+            done = end;
         }
         out + &s[done..]
     }
@@ -627,9 +611,20 @@ impl Writer<'_> {
             if let Some(at) = places.open.iter().position(|&b| b == block) {
                 return format!("<the one {} up>", places.open.len() - at);
             }
+            // A local function is written once, so that functions that call
+            // each other do not grow with each call.
+            let mut text = "<".to_owned();
+            if self.names.get(label) == Some(&Name::Local) {
+                if let Some(n) = places.numbers.get(label) {
+                    return format!(".L{n}");
+                }
+                let n = places.numbers.len();
+                places.numbers.insert(label.to_owned(), n);
+                text = format!("<.L{n} ");
+            }
             places.open.push(block);
             self.used.insert(block);
-            let mut text = format!("<{}", self.section(self.blocks[block].section));
+            text.push_str(&self.section(self.blocks[block].section));
             for line in self.contents(block) {
                 text.push_str(" ; ");
                 text.push_str(&self.constant(&line, block, places));

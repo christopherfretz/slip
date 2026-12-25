@@ -20,6 +20,12 @@ pub(crate) struct Sides {
     pub image: Vec<SymbolRow>,
 }
 
+impl Sides {
+    pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {
+        (&self.source, &self.image)
+    }
+}
+
 /// The rows of `image`, a verify shard, and of `source`, the map shard with
 /// the content id `source_id`. `None` when a side has no rows or the two
 /// do not belong together: then nothing is known of the unit's symbols, and
