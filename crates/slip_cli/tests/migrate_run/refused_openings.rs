@@ -301,15 +301,6 @@ const ALL_STAY_WITH_THE_TABLE: Stay = Stay {
     ],
     ..ALL_STAY
 };
-const ALL_STAY_WITH_THE_FRIEND: Stay = Stay {
-    units: &[
-        "legacy::Ghost",
-        "legacy::Mask",
-        "legacy::read(const legacy::Mask &)",
-        "legacy::size(const legacy::Mask &)",
-    ],
-    ..ALL_STAY
-};
 
 impl Stay {
     /// `engine` made this stay alone. It publishes the rest, or nothing.
@@ -462,20 +453,22 @@ fn limit_a_directive_with_a_mover_and_a_stayer_ends_the_search() {
     }
 }
 
-/// No declaration but a friend's names `Ghost`. Its class stays and `Ghost`
-/// moves, although one text writes both, so no cut can part them. With a
-/// declaration of its own `Ghost` stays too, and the opening is split.
+/// No declaration but a friend's names `Ghost`, so one text writes the class
+/// that stays and the name. `Ghost` stays with its class, as it does with a
+/// declaration of its own, and the opening is split after them.
 #[test]
-fn limit_a_class_that_only_a_friend_declaration_names_ends_the_search() {
+fn a_class_that_only_a_friend_declaration_names_stays_with_its_class() {
     let tied = TIED.replace("  friend", "  friend class Ghost;\n  friend");
-    let files = used(&[&tied, FN, MASK].concat(), false);
-    for (tag, extra) in [("friend-only", &[][..]), ("friend-only-assumed", &[ASSUME])] {
-        refused(tag, &files, extra, NAMED, &ALL_STAY_WITH_THE_FRIEND, ("refusal_free", &[]));
+    let only = [&tied, FN].concat();
+    let declared = ["class Ghost;\n", &only].concat();
+    for (tag, stays, extra) in [
+        ("friend-only", &only, &[][..]),
+        ("friend-only-assumed", &only, &[ASSUME]),
+        ("friend-declared", &declared, &[]),
+    ] {
+        let files = used(&[stays, MASK].concat(), false);
+        published(tag, &files, extra, &ALL, Some(&split(false, ["", stays, MASK])));
     }
-    let stays = ["class Ghost;\n", &tied, FN].concat();
-    let declared = used(&[&stays, MASK].concat(), false);
-    let a = split(false, ["", &stays, MASK]);
-    published("friend-declared", &declared, &[], &ALL, Some(&a));
 }
 
 /// The opening of `m.cpp` holds no stayer and is renamed, while the class whose
