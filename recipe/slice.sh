@@ -8,7 +8,8 @@
 # It prints the result line, the kept run directory and the patch's size and
 # checksum. The checkout stays clean: the history line goes to the work area.
 set -euo pipefail
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
+# RECIPE_DIR may name the recipe directory when this file is run as a copy.
+. "${RECIPE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/env.sh"
 
 top="$(git rev-parse --show-toplevel)"
 cd "$top"

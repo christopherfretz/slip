@@ -4,8 +4,15 @@
 #   /build/fixed/slip/corpus-<hash>    LLVM 19.1.7, sources and compile database
 #   /build/fixed/slip/corpus-current   names the corpus copy to use
 #   /build/fixed/slip/corpus-facts     what the corpus was configured with
-# Runs once per machine as the agents' user (not root), after image.sh. Public
-# downloads only; writes only below /build/fixed/slip.
+# Runs once per machine or build volume as the agent's user, after image.sh.
+# In a container that user is root, so nothing here may depend on permission
+# bits holding: the read-only bits set below guard a reader who is not root
+# against accidents, no more. Public downloads only; writes only below
+# /build/fixed/slip (and /tmp, /dev).
+#
+# The layer belongs to the user who made it. A run as another user stops and
+# names the owner, so that no file inside ends up owned by someone the owner
+# cannot overwrite. Everything is made readable for every user (umask 022).
 #
 # Safe to run again at any time: each step leaves a marker named after the hash
 # of its own text and inputs, so only changed steps run. A changed corpus copy
@@ -21,8 +28,9 @@ RUSTUP_VERSION=1.29.3
 
 FIXED=/build/fixed/slip
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ "$(id -u)" = 0 ]; then
-  echo "fixed.sh: run it as the agents' user, not as root" >&2
+umask 022
+if [ -e "$FIXED" ] && [ "$(stat -c %u "$FIXED")" != "$(id -u)" ]; then
+  echo "fixed.sh: $FIXED belongs to uid $(stat -c %u "$FIXED"), you are uid $(id -u): run it as that user" >&2
   exit 1
 fi
 mkdir -p "$FIXED/done" "$FIXED/tmp" "$FIXED/home"
@@ -145,6 +153,7 @@ step_copy() {
   } >"$FIXED/corpus-facts.new"
   # Not src/: a run copies it with its modes (cp -a) and then patches the copy,
   # which fails for a user who is not root when the directories are read-only.
+  # Root is not held by these bits; they stop a non-root reader's accident.
   chmod -R a-w "$copy/llvm/build"
   chmod a-w "$copy/llvm" "$copy/llvm/migrate" "$copy/llvm"/*.stamp
   mv "$FIXED/corpus-facts.new" "$FIXED/corpus-facts"
