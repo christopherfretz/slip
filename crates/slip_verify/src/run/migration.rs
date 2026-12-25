@@ -1129,7 +1129,9 @@ impl<'a> CheckedSites<'a> {
                 }) {
                     additional.push(id);
                     answer = SiteAnswer::Refuted;
-                } else if row.saw_spelling(slots) {
+                } else if row.saw_spelling(slots) && !row.at_base(overlay) {
+                    // WP-798: a reader that no edit reaches reads the base
+                    // program, where every kept name means what it meant.
                     additional.push(id);
                     if answer == SiteAnswer::Confirmed {
                         answer = SiteAnswer::Unobserved;
