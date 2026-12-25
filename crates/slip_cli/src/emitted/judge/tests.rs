@@ -219,8 +219,9 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
     let stay = ["legacy::S", "which(legacy::S*)", "which(void*)", "f()"];
     for standard in ["-std=c++17", "-std=c++20", "-std=c++23"] {
         for (compiler, expected) in [
-            ("g++", "`call which(legacy::S*)` became `call which(void*)`"),
-            ("clang++-19", "image: does not compile: "),
+            // The instruction before the name is another on each machine.
+            ("g++", [" which(legacy::S*)` became `", " which(void*)`"]),
+            ("clang++-19", ["image: does not compile: "; 2]),
         ] {
             let dir = scratch(&format!("only-gcc-{compiler}{standard}"));
             let main = write(&dir, "a.cpp", text);
@@ -244,7 +245,8 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
                 said[&reader.id].clone()
             };
             let said = answer(&image);
-            assert!(why(&said).contains(expected), "{compiler} {standard}: {said:?}");
+            let refused = expected.iter().all(|text| why(&said).contains(text));
+            assert!(refused, "{compiler} {standard}: {said:?}");
             let same = answer(&format!("{text}// changed\n"));
             assert!(matches!(same, Answer::Same(_)), "{compiler} {standard}: {same:?}");
         }
