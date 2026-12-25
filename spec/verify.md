@@ -62,11 +62,16 @@ everywhere and never summed; `verified` keeps its meaning.
 
 A closed-world plan declares that its observers include every translation
 unit that can include or import the run's owned files (`migrate.md` §1.1).
+A plan built from a database declares it unless `--open-world` is given.
 Verify uses that declaration only if the full stored observer set is
 selected and can participate in comparison. A plan exclusion for a
 compilation, an omitted observer or an observer that cannot be compared
 withholds the closed-world exemptions for the run. The report gives the
-declared premise and its availability.
+declared premise and its availability, and the `world` line names a command
+that was not selected or was left out of the plan (§9.4). In the closed
+world a run in which a selected observer could not be compared is `not
+verified` (status 1); in the open world it is `incomplete` (status 4), if
+nothing else is wrong with it (§7).
 
 The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
@@ -79,7 +84,8 @@ the premise as ineffective.
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
 what that unit does, with no error from a compiler and no finding here.
-Two forms are known, both tested
+Neither `--open-world` nor the judging engine sees it: the change is
+published with every combination of them. Two forms are known, both tested
 (`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
 `known_limit`):
 
@@ -640,6 +646,21 @@ is a **dependency entity** if
   locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
   The digests are unchanged (the empty table's, `tests/inert`); only
   the run's verdict reads the section.
+  **The closed world does not lift this cause** (`migrate.md` §1.1): it
+  refuses in both worlds. The macro is owned, so the run's own edit can turn
+  the group, and then a reader of the run changes although every build is
+  shown (`skipped_includes/flipped.rs`, WP-710).
+  *Owned text* is not asked, in either world, and was not before WP-710: a
+  conditional or a computed `#include` in an owned file that the run's own edit
+  of a macro turns, with `__has_include` over the macro's text for example,
+  stops no reader. The value can change where the two branches give code whose
+  digests are equal: a `#line`, or the same function on other lines, behind
+  `__builtin_LINE()` in a default argument. 5 becomes 94
+  (`known_wrong_an_edit_that_turns_an_owned_group_over_owned_text_is_published`
+  has both, the tests beside it the other ways to turn a group). The value is a
+  constant in the compiled unit, at `-O0` and at `-O2`, so a comparison of the
+  code that a compiler makes of both images shows the difference; no check of
+  this section makes one.
   At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
   narrows both checks: for a read-only file (`is_ro_file`), rule (2)
   (`ownership/skipped-group-reads-owned-macro`) refuses only skipped
@@ -679,14 +700,14 @@ is a **dependency entity** if
   bring in owned code. What a skipped inclusion directive there would name
   decides, not what skipped the group: a group that holds one (an `#embed`
   too) of an owned or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
-  the run declares its closed world (`spec/landed/verify/WP-242.md`). A
+  the closed world holds (`migrate.md` §1.1, `spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
   group is **not refused**; the answer is wrong where the dependency's
   own build uses different flags and the group hides declarations itself
   (`wp180_fr3_command_line_macros_are_a_named_limit`,
   `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). WA-1
+  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes_open_world`). WA-1
   of WP-216's review, a `-D` that reaches an inclusion's condition
   through a `#define` made in a group it governs (`#ifdef CMD_A` /
   `#define DEP_NO_OWN 1` / `#endif` / `#ifndef DEP_NO_OWN` / `#include
@@ -6573,7 +6594,7 @@ whose condition (or an earlier branch) reads one may be taken in the
 dependency's build (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
+`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes_open_world`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
 command-line macro hit (`SF-F1`, `f01`, `f01b`; a read of an evented
 name or of `__COUNTER__` in a judged group, `WA-g1`, `g06a`, `g06c`,
 `h01`–`h03b`, `h08`, is refused by §2.1 (d), (f); excluding
@@ -6954,7 +6975,27 @@ difference in a selection row remains a finding.
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`. Every report gives the
-booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
+booleans `closed_world`, `closed_world_effective` and `strict_patterns`, and
+then `world`: `"closed"` when the plan declares the closed world, left no
+command out and the run selected every observer, otherwise `"open"`. Where the
+declared world does not hold, the members say why:
+
+```
+"world_not_selected": { "count": <n>, "of": <n observers of the plan>, "first": <main file> }
+"world_left_out": { "file": <path>, "why": <reason> }      the first one, in the order of the plan
+```
+
+A plan with commands of another language (`migrate.md` §1.1) adds, in either
+world:
+
+```
+"other_languages": [ { "language": "Fortran", "count": <n>, "first": <file>,
+                       "preprocessed": <how many of them>,
+                       "first_preprocessed": <file, when there is one> } ]
+```
+
+The text has the line `world: …` of `migrate.md` §1.1 after the line
+`closed_world …`. `slip rename` and `slip check` print it after `tier …`.
 When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue,
 whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.

@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
-    DEFAULT_WORKER_STACK, Db, DeclareArgs, ImageArgs, Invocation, ParseArgs, PlanArgs, PlanSource,
-    RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
+    DEFAULT_WORKER_STACK, Db, DeclareArgs, ImageArgs, Invocation, MapArgs, MigrateRunArgs,
+    MigrateSurveyArgs, ParseArgs, PlanArgs, PlanSource, RenameArgs, RunArgs, UnitsArgs, UsageError,
+    VerifyArgs, WorkerArgs, parse_size,
 };
 
 fn os(words: &[&str]) -> Vec<OsString> {
@@ -77,9 +78,64 @@ fn s8_commands() {
             dbs: vec![db(None, "c.json")],
             store: DEFAULT_STORE.into(),
             jobs: None,
-            closed_world: false
+            closed_world: true
         }
     );
+}
+
+/// The commands that build a plan from `--db`, with what else each needs.
+const FROM_DB: [&[&str]; 6] = [
+    &["plan"],
+    &["parse"],
+    &["map", "--from", "a::f", "--to", "g", "--owned", "s"],
+    &["rename", "--from", "a::f", "--to", "g", "--owned", "s"],
+    &["migrate", "survey", "--from", "a", "--to", "b", "--owned", "s"],
+    &["migrate", "run", "--from", "a", "--to", "b", "--owned", "s"],
+];
+
+// §8, `spec/migrate.md` §1.1: a plan built from `--db` declares the closed
+// world unless `--open-world` is given. `--closed-world` says what holds
+// without it, and the two together are an error. A stored plan carries its
+// own premise.
+#[test]
+fn s8_the_world_of_a_plan_built_from_a_database() {
+    for command in FROM_DB {
+        let world = |options: &[&str]| {
+            let all = [command, &["--db", "c.json"], options].concat();
+            match parse(&all).unwrap() {
+                Invocation::Plan(a) => a.closed_world,
+                Invocation::Parse(ParseArgs { source, .. })
+                | Invocation::Map(MapArgs { source, .. })
+                | Invocation::Rename(RenameArgs { source, .. })
+                | Invocation::MigrateSurvey(MigrateSurveyArgs { source, .. })
+                | Invocation::MigrateRun(MigrateRunArgs { source, .. }) => match source {
+                    PlanSource::Db { closed_world, .. } => closed_world,
+                    PlanSource::Plan(x) => panic!("{x:?}"),
+                },
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(world(&[]), "{command:?}");
+        assert!(world(&["--closed-world"]), "{command:?}");
+        assert!(!world(&["--open-world"]), "{command:?}");
+        let both = [command, &["--db", "c.json", "--closed-world", "--open-world"]].concat();
+        assert!(
+            usage_error(&both).contains("`--closed-world` and `--open-world` cannot both be given"),
+            "{command:?}"
+        );
+        if command[0] == "plan" {
+            continue;
+        }
+        for flag in ["--closed-world", "--open-world"] {
+            let stored = [command, &["--plan", "abcd", flag]].concat();
+            assert!(
+                usage_error(&stored).contains(&format!(
+                    "`{flag}` requires `--db`; `--plan` carries its own premise"
+                )),
+                "{command:?}"
+            );
+        }
+    }
 }
 
 // §8: every option of `plan` and `parse` in each of its spellings.
@@ -164,7 +220,7 @@ fn s8_option_spellings() {
     assert_eq!(
         defaults,
         ParseArgs {
-            source: PlanSource::Db(vec![db(None, "c.json")]),
+            source: PlanSource::Db { dbs: vec![db(None, "c.json")], closed_world: true },
             owned: vec![],
             readonly: vec![],
             rebuilt: vec![],
@@ -510,10 +566,10 @@ fn s8_byte_strings() {
     let Invocation::Parse(a) = a else { panic!("{a:?}") };
     assert_eq!(
         a.source,
-        PlanSource::Db(vec![Db {
-            name: Some("n".into()),
-            path: PathBuf::from(raw(b"caf\xe9.json"))
-        }])
+        PlanSource::Db {
+            dbs: vec![Db { name: Some("n".into()), path: PathBuf::from(raw(b"caf\xe9.json")) }],
+            closed_world: true
+        }
     );
     assert_eq!(a.run.store, PathBuf::from(raw(b"st\xff")));
     assert_eq!(a.run.only, vec![b"\xfe".to_vec()]);

@@ -16,6 +16,7 @@
 //! Never takes `--write`, never appears in `--help`, and refuses to start unless
 //! `SLIP_HARNESS=1` is set (naming N-D2). Contains zero new planning logic.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -53,6 +54,7 @@ use slip_refactor::relocate::harness::{
     require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
+use slip_verify::run::world::World;
 
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
@@ -60,7 +62,6 @@ use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
     selected_indices, write_store_file_atomic, write_store_file_streamed,
 };
-use crate::skipped_includes::closed_world_holds;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
@@ -380,10 +381,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
     let (plan, plan_id) = match &a.source {
-        PlanSource::Db(dbs) => {
+        PlanSource::Db { dbs, closed_world } => {
             let mut sink = std::io::sink();
             let (plan, id, _) =
-                commands::build_and_publish(dbs, a.closed_world, a.run.jobs, &store, &mut sink)?;
+                commands::build_and_publish(dbs, *closed_world, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -392,6 +393,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
+    let world = World::of(&plan, selected.iter().map(|o| o.id));
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -500,10 +502,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    // Only a placement assumption asks what a command of another language
+    // reads; without one it is counted in the report and not preprocessed.
+    let mut evidence = Cow::Borrowed(&plan);
+    if !a.placement_assumptions && plan.beside().next().is_some() {
+        evidence.to_mut().excluded.retain(|x| !plan.is_beside(x));
+    }
     let (excluded, peaks) = placement::excluded::survey(
         &store,
         &key,
-        &plan,
+        &evidence,
         &ownership,
         definitions.as_ref(),
         &a.run,
@@ -512,7 +520,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     survey_peaks.max = survey_peaks.max.max(peaks.max);
     survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
     let population =
-        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |row| {
+        placement::evaluate_population(&evidence, selected.len(), &round0_statuses, |row| {
             excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
@@ -669,7 +677,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut fold_opts =
                 FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
-            fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
+            fold_opts.closed_world = world.holds();
             fold_opts.physical_only = a.site_ladders;
             fold_opts.judged_pins = judged;
             fold_opts.policy = policy.clone();
@@ -2349,7 +2357,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let mut doc = render_summary_json(
             &plan_id,
-            plan.closed_world,
+            &world,
             &placement_report,
             &tool,
             &rule,
@@ -2428,9 +2436,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    let _ = write!(out, "{}", world.lines());
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
-        gate.skipped_includes.text(&mut lines);
+        gate.skipped_includes.text(&world, &mut lines);
         let _ = out.write_all(lines.as_bytes());
     }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
@@ -3210,6 +3219,8 @@ fn check_owned_closure(
         u64,
         Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
     > = BTreeMap::new();
+    // The sources of the commands of another language (`spec/cdb.md` §6.3).
+    let mut beside: BTreeSet<Vec<u8>> = BTreeSet::new();
     for excl in &plan.excluded {
         if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
             continue;
@@ -3231,11 +3242,14 @@ fn check_owned_closure(
                 .map(|entry| Path::new(&entry.directory));
             dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
         };
-        db_mains.insert(candidate.as_os_str().as_bytes().to_vec());
+        let names = if plan.is_beside(excl) { &mut beside } else { &mut db_mains };
+        names.insert(candidate.as_os_str().as_bytes().to_vec());
         if let Ok(canon) = slip_spelling::real_path(&candidate) {
-            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+            names.insert(canon.as_os_str().as_bytes().to_vec());
         }
     }
+    // Nothing is missing there, unless another command compiles the file too.
+    read_files.extend(beside.into_iter().filter(|file| !db_mains.contains(file)));
     let store_canon = slip_spelling::real_path(store_root).ok();
     let store_bytes = store_canon.as_ref().map(|p| p.as_os_str().as_bytes());
     let mut sets = ClosureSets::default();
@@ -4194,7 +4208,7 @@ fn phase_val(m: &PhaseMetrics) -> Value {
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
-    closed_world: bool,
+    world: &World,
     placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
@@ -4234,7 +4248,10 @@ fn render_summary_json(
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
-        ("closed_world", Value::Bool(closed_world)),
+        ("closed_world", Value::Bool(world.declared)),
+    ]);
+    fields.extend(world.members());
+    fields.extend([
         ("assumptions", pending::assumptions(placement.json())),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),

@@ -18,6 +18,7 @@ use std::process::Command;
 const MODES: [&[&str]; 3] = [&["--judged-control"], &["--site-ladders"], &[]];
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const CLOSED: &[&str] = &["--closed-world"];
+const OPEN: &[&str] = &["--open-world"];
 
 /// The two functions that place, and the two that no unit of the run defines.
 const PLACING: &str = "public: void *operator new(std::size_t, Rec &) noexcept; \
@@ -390,7 +391,7 @@ fn a_class_that_is_only_placed_moves_in_a_closed_world() {
 /// functions. So the class stays, as it did in both worlds.
 #[test]
 fn a_class_that_is_only_placed_stays_in_an_open_world() {
-    each_mode("open", idioms, &[], |ran, tag, standard| {
+    each_mode("open", idioms, OPEN, |ran, tag, standard| {
         let all: Vec<_> = ran.programs.iter().map(|p| p.name).collect();
         assert_eq!(ran.stay(), all, "{tag}: {}", ran.patch);
         ran.give_seven(tag, standard, false);
@@ -568,7 +569,7 @@ void *legacy::Ent::create() { return new Ent(5); }
         assert_eq!(ran.stay(), [""; 0], "{tag}: {:?}", ran.summary);
         ran.give_seven(tag, standard, true);
     });
-    each_mode("library-open", library, &[], |ran, tag, standard| {
+    each_mode("library-open", library, OPEN, |ran, tag, standard| {
         assert_eq!(ran.stay(), ["library"], "{tag}: {}", ran.patch);
         ran.give_seven(tag, standard, true);
     });

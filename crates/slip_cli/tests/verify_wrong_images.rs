@@ -457,7 +457,8 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .and_then(Value::as_object)
         .expect("observers")
         .iter()
-        .filter(|(k, v)| k != "plan" && k != "selected" && v.as_u64().is_some_and(|n| n > 0))
+        .filter(|(k, _)| !["plan", "selected", "strict_verified"].contains(&k.as_str()))
+        .filter(|(_, v)| v.as_u64().is_some_and(|n| n > 0))
         .map(|(k, _)| k.clone())
         .collect();
     states.sort();

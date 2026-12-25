@@ -4,7 +4,7 @@
 //! something of the shape and not of one cause.
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::rows;
-use super::wp636_stays::{answered, causes, control, same_value};
+use super::wp636_stays::{answered, causes, control, gccs, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -146,12 +146,34 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
     }
 }
 
-/// The skipped include names an owned file. What `q()` calls stays, so the file
-/// holds no moved name, and the judge would accept an image in which `g` moves. A
-/// build with `LIB_OWN` would then return 45 and not 12: `lib` finds the function
-/// of the library and not that of `b.h`. Before WP-242 that image was published,
-/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays.
-fn a_skipped_include_publishes_nothing(name: &str, include: &str, call: &str, stays: &[&str]) {
+/// Which commands of the database have `-DLIB_OWN=1` and not `-DLIB_OWN=0`.
+#[derive(Clone, Copy, PartialEq)]
+enum LibOwn {
+    None,
+    /// A second one of `t.cpp`.
+    TestTwice,
+    All,
+    /// One of a file outside the owned tree, which the run does not select.
+    /// An owned file that no selected command reads stops the run before,
+    /// with `closure_gap`.
+    NotSelected,
+}
+
+const ENGINE: &[&str] = &["--judged-control"];
+const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
+const LIB_STANDARDS: [&str; 2] = ["c++20", "c++23"];
+
+/// A program whose read-only library has an optional part, behind an include of
+/// an owned file: `include` is what `t.cpp` reads besides, and `q()` returns
+/// `call`. With the part, `lib` finds the function of the library while `b.h`
+/// opens the old namespace, and another one when it does not.
+fn optional_part(
+    tag: &str,
+    (include, call): (&str, &str),
+    lib_own: LibOwn,
+    options: &[&str],
+    standard: &str,
+) -> (case_scratch::Scratch, Value) {
     let lib = "#pragma once\nnamespace legacy { inline int g(...) { return 40; } }
 #if LIB_OWN\n#include \"../b.h\"\nnamespace legacy { inline int lib() { return g(1) - 2; } }
 #else\nnamespace legacy { inline int lib() { return 5; } }\n#endif\n";
@@ -168,14 +190,89 @@ int t() {{ return legacy::q(); }}\n"
         ("t.cpp", &test),
     ];
     let main = "#include \"b.h\"\nint t();\nint main() { return legacy::g(1) + t(); }\n";
-    for standard in ["c++20", "c++23"] {
-        let root = test_root(&format!("wp636-library-{name}-{standard}"));
-        let options = ["--judged-control"];
-        let summary = run_configured(&root, "", main, "", &files, &options, |db| {
-            let raw = fs::read_to_string(db).unwrap();
-            let flags = format!("\"-std={standard}\", \"-DLIB_OWN=0\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &flags)).unwrap();
-        });
+    let root = test_root(&format!("wp636-library-{tag}-{standard}"));
+    let other = root.join("ext/t2.cpp");
+    if lib_own == LibOwn::NotSelected {
+        fs::create_dir(other.parent().unwrap()).unwrap();
+        let other_text = "#include \"../src/dep/lib.h\"\nint t2() { return legacy::lib(); }\n";
+        fs::write(&other, other_text).unwrap();
+    }
+    let summary = run_configured(&root, "", main, "", &files, options, |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let with = |entry: &str, value: u8| {
+            let flags = format!("\"-std={standard}\", \"-DLIB_OWN={value}\"");
+            entry.replace("\"-std=c++20\"", &flags)
+        };
+        let entries = raw.lines().filter(|line| line.contains("\"file\""));
+        let entries: Vec<_> = entries.map(|line| line.trim_end_matches(',')).collect();
+        let first = u8::from(lib_own == LibOwn::All);
+        let mut all: Vec<_> = entries.iter().map(|entry| with(entry, first)).collect();
+        let test = entries.iter().find(|entry| entry.contains("/t.cpp\"")).unwrap();
+        match lib_own {
+            LibOwn::None | LibOwn::All => {}
+            LibOwn::TestTwice => all.push(with(test, 1)),
+            LibOwn::NotSelected => {
+                let src = root.join("src/t.cpp");
+                let other = other.to_str().unwrap();
+                all.push(with(&test.replace(src.to_str().unwrap(), other), 1));
+            }
+        }
+        fs::write(db, format!("[\n{}\n]\n", all.join(",\n"))).unwrap();
+    });
+    (root, summary)
+}
+
+/// The program returns `values` from the sources and from the published image
+/// with `-DLIB_OWN=1`, with each compiler. [`same_value`] has written the image.
+fn values_with_the_part(standard: &str, root: &Path, values: [i32; 2]) {
+    let [src, image] = ["src", "image"].map(|dir| root.join(dir));
+    fs::create_dir(image.join("dep")).unwrap();
+    fs::copy(src.join("dep/lib.h"), image.join("dep/lib.h")).unwrap();
+    for (dir, value) in [src, image].iter().zip(values) {
+        for mut compiler in [oracle::oracle().link()].into_iter().chain(gccs()) {
+            compiler.args([&format!("-std={standard}"), "-w", "-DLIB_OWN=1"]);
+            compiler.args(["m.cpp", "a.cpp", "b.cpp", "t.cpp"].map(|unit| dir.join(unit)));
+            let out = compiler.arg("-o").arg(root.join("with")).output().unwrap();
+            assert!(out.status.success(), "{compiler:?}: {out:?}");
+            let code = proc::program(root.join("with")).status().unwrap().code();
+            assert_eq!(code, Some(value), "{compiler:?}");
+        }
+    }
+}
+
+/// Published, with the skipped include as the only one named, if `listed`, and
+/// `stays` as the names that stay.
+fn is_published(what: &str, root: &Path, summary: &Value, listed: bool, stays: &[&str]) {
+    let text = fs::read_to_string(root.join("stdout")).unwrap();
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{what}: {text}");
+    assert!(text.contains("\nworld: closed\n"), "{what}: {text}");
+    let said = "\nclosed world: 1 place(s) rest on the declaration\n";
+    assert_eq!(text.contains(said), listed, "{what}: {text}");
+    let named = summary.get("skipped_includes").map_or(&[][..], |s| rows(s, "named"));
+    assert_eq!(named.len(), usize::from(listed), "{what}: {named:?}");
+    for row in named {
+        let ends = |key: &str, end: &str| get_str(row, key).is_some_and(|s| s.ends_with(end));
+        assert!(ends("file", "/dep/lib.h") && ends("target", "/src/b.h"), "{what}: {row:?}");
+        assert_eq!(get_u64(row, "line"), Some(4), "{what}: {row:?}");
+        assert_eq!(get_str(row, "answer"), Some("closed world"), "{what}: {row:?}");
+    }
+    let census = get_field(summary, "stayer_census").unwrap();
+    let kept: Vec<_> = rows(census, "rows").iter().map(|r| get_str(r, "name").unwrap()).collect();
+    assert_eq!(kept, stays, "{what}");
+    assert_eq!(get_u64(census, "movers"), Some(3 - stays.len() as u64), "{what}: {census:?}");
+}
+
+/// The skipped include names an owned file. What `q()` calls stays, so the file
+/// holds no moved name, and the judge would accept an image in which `g` moves. A
+/// build with `LIB_OWN` would then return 45 and not 12: `lib` finds the function
+/// of the library and not that of `b.h`. WP-242 cured it in the open world only:
+/// there the include refuses the run whatever stays. In the closed world, the
+/// default since WP-710, the image is published and the include is listed:
+/// `wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part`.
+fn a_skipped_include_publishes_nothing(name: &str, reader: (&str, &str), stays: &[&str]) {
+    for standard in LIB_STANDARDS {
+        let options = [ENGINE, &["--open-world"]].concat();
+        let (root, summary) = optional_part(name, reader, LibOwn::None, &options, standard);
         let first = ["t.cpp: unverified: Indeterminate"];
         answered(&root, &summary, &first, "gate_rejected", stays);
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -185,25 +282,91 @@ int t() {{ return legacy::q(); }}\n"
     }
 }
 
+const OWN_READER: (&str, &str) = ("", "lib()");
+/// It also calls a function of a shared header.
+const SHARED_READER: (&str, &str) = ("#include \"a.h\"\n", "lib() + f()");
+
 #[test]
 fn wp636_a_skipped_include_of_an_owned_file_publishes_nothing() {
     let stays = ["unverified: Indeterminate: all of t.cpp: legacy::q()"];
-    a_skipped_include_publishes_nothing("owned", "", "lib()", &stays);
+    a_skipped_include_publishes_nothing("owned", OWN_READER, &stays);
 }
 
-/// The file also calls a function of a shared header, which stays too.
+/// The function of the shared header stays too.
 #[test]
 fn wp636_a_skipped_include_beside_a_shared_header_publishes_nothing() {
     let stays = [
         "unverified: Indeterminate: all of t.cpp: legacy::q()",
         "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
     ];
-    a_skipped_include_publishes_nothing(
-        "owned-shared",
-        "#include \"a.h\"\n",
-        "lib() + f()",
-        &stays,
-    );
+    a_skipped_include_publishes_nothing("owned-shared", SHARED_READER, &stays);
+}
+
+/// KNOWN LIMIT of the closed world (`spec/migrate.md` §1.1): no command of the
+/// database has `LIB_OWN`, so the image is published, and the build that nobody
+/// showed returns another value. The run names the include as a place that rests
+/// on the declaration.
+#[test]
+fn wp636_known_limit_a_build_the_database_does_not_show_reads_the_librarys_part() {
+    for (name, reader) in [("own", OWN_READER), ("shared", SHARED_READER)] {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            for standard in LIB_STANDARDS {
+                let tag = format!("limit-{name}-{mode}");
+                let (root, summary) = optional_part(&tag, reader, LibOwn::None, options, standard);
+                is_published(&format!("{tag} {standard}"), &root, &summary, true, &[]);
+                same_value(standard, &root, &summary, 12);
+                values_with_the_part(standard, &root, [12, 45]);
+            }
+        }
+    }
+}
+
+/// The twins of the limit: with the build in the database, beside the other or
+/// alone, `g` stays and both builds keep their value.
+#[test]
+fn wp636_a_build_in_the_database_that_reads_the_librarys_part_keeps_its_value() {
+    let builds = [("twice", LibOwn::TestTwice), ("all", LibOwn::All)];
+    for (name, lib_own) in builds {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            for standard in LIB_STANDARDS {
+                let tag = format!("shown-{name}-{mode}");
+                let (root, summary) = optional_part(&tag, OWN_READER, lib_own, options, standard);
+                let listed = lib_own == LibOwn::TestTwice;
+                let what = format!("{tag} {standard}");
+                is_published(&what, &root, &summary, listed, &["legacy::g(int)"]);
+                same_value(standard, &root, &summary, 12);
+                values_with_the_part(standard, &root, [12, 12]);
+            }
+        }
+    }
+}
+
+/// The build is in the database and the run does not select it: the world is
+/// open, also where the closed one is asked for, and nothing is published.
+#[test]
+fn wp636_a_build_of_the_librarys_part_that_is_not_selected_publishes_nothing() {
+    let modes =
+        [("engine", ENGINE, "incomplete_verification"), ("ladders", LADDERS, "verify_rejected")];
+    for (mode, options, stop) in modes {
+        for (world, asked) in [("default", &[][..]), ("closed", &["--closed-world"])] {
+            for standard in LIB_STANDARDS {
+                let tag = format!("not-selected-{mode}-{world}");
+                let options = [options, &["--only", "/src/"], asked].concat();
+                let (root, summary) =
+                    optional_part(&tag, OWN_READER, LibOwn::NotSelected, &options, standard);
+                let what = format!("{tag} {standard}");
+                let text = fs::read_to_string(root.join("stdout")).unwrap();
+                let said = "\nworld: open; 1 of 5 command(s) of the database not selected, ";
+                assert!(text.contains(said), "{what}: {text}");
+                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{what}: {text}");
+                let census = get_field(&summary, "stayer_census").unwrap();
+                assert_eq!(get_u64(census, "movers"), Some(0), "{what}: {census:?}");
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                assert!(patch.is_empty() && rows(&summary, "changed_files").is_empty(), "{what}");
+                same_value(standard, &root, &summary, 12);
+            }
+        }
+    }
 }
 
 const STREAM_H: &str = "#ifndef DEP_D_H

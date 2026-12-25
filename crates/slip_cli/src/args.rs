@@ -6,7 +6,7 @@
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
 //! `--match`, `--name`). `--` ends the options. Paths and `--only` values are
 //! byte strings. `--post-image`, `--key-fields`, `--fields`, `--strict-names`,
-//! `--strict-strings`, `--strict-patterns`, `--closed-world` and
+//! `--strict-strings`, `--strict-patterns`, `--closed-world`, `--open-world` and
 //! `--members-only` are the options without a value.
 
 use std::ffi::{OsStr, OsString};
@@ -16,8 +16,8 @@ use std::path::PathBuf;
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
 /// `__panic` are not listed.
 pub const USAGE: &str = "\
-usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
-       slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+usage: slip plan [--open-world] --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
+       slip parse (--plan <id or file> | [--open-world] --db [<name>=]<compile_commands.json>...)
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
@@ -38,7 +38,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--name <target>]...
        slip units --plan <id> --fields --diff <KeyId> --round <verify round>
                   [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
-       slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+       slip map   (--plan <id or file> | [--open-world] --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
                    [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
@@ -46,7 +46,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [the store, selection, memory, timeout and worker options of parse]
        slip rename --from <qualified name> --to <identifier> [--kind function|variable]
                   [--dependent offer|refuse|leave] (default: offer)
-                  (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+                  (--plan <id or file> | [--open-world] --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
                   [--report <file>]
@@ -61,7 +61,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
                   [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
        slip apply --recover [--store <dir>]
-       slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+       slip migrate survey (--plan <id or file> | [--open-world] --db [<name>=]<compile_commands.json>...)
                   --from <namespace> --to <namespace>
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--unlisted-readonly]
@@ -74,6 +74,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip toolchain [--json]
        slip --version
        slip --help
+--db describes every build there is (the closed world) unless --open-world is given.
 <size> is a decimal number with an optional suffix K, M, G or T (powers of 1024).
 ";
 
@@ -179,8 +180,9 @@ pub struct PlanArgs {
 pub enum PlanSource {
     /// `--plan <id prefix or file>`, as given.
     Plan(OsString),
-    /// `--db …`, with the rules of [`PlanArgs::dbs`].
-    Db(Vec<Db>),
+    /// `--db …`, with the rules of [`PlanArgs::dbs`]; the plan built from
+    /// them declares the closed world unless `--open-world` is given.
+    Db { dbs: Vec<Db>, closed_world: bool },
 }
 
 /// `slip parse`.
@@ -515,7 +517,6 @@ pub struct MigrateSurveyArgs {
 #[allow(clippy::struct_excessive_bools, reason = "independent harness switches")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
-    pub closed_world: bool,
     pub placement_assumptions: bool,
     /// `--assert-flatten-i4`: assert Invariant I4 (`spec/edits.md` §8, M4) on
     /// the run's accepted edit set against its built overlay.
@@ -680,6 +681,7 @@ const FLAGS: &[&str] = &[
     "--strict-strings",
     "--strict-patterns",
     "--closed-world",
+    "--open-world",
     "--closed-world-declared",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
@@ -694,6 +696,8 @@ const FLAGS: &[&str] = &[
 /// The options of the commands of a transform that take no value (§8):
 /// `--write` is one here, where `resource --write` takes a directory.
 const TRANSFORM_FLAGS: &[&str] = &[
+    "--closed-world",
+    "--open-world",
     "--write",
     "--recover",
     "--allow-residue",
@@ -992,7 +996,11 @@ fn split_db(value: &OsStr) -> Db {
 // ----- the commands -----------------------------------------------------------
 
 fn parse_plan(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values = options_only(args, &["--db", "--store", "-j", "--closed-world"], &["--db"])?;
+    let values = options_only(
+        args,
+        &["--db", "--store", "-j", "--closed-world", "--open-world"],
+        &["--db"],
+    )?;
     let dbs = values.dbs()?;
     if dbs.is_empty() {
         return usage("`plan` needs `--db`");
@@ -1001,8 +1009,17 @@ fn parse_plan(args: &[OsString]) -> Result<Invocation, UsageError> {
         dbs,
         store: values.store(),
         jobs: values.jobs()?,
-        closed_world: values.flag("--closed-world"),
+        closed_world: closed_world(&values)?,
     }))
+}
+
+/// Whether a plan built from `--db` declares the closed world
+/// (`spec/migrate.md` §1.1): unless `--open-world` is given.
+fn closed_world(values: &Values) -> Result<bool, UsageError> {
+    if values.flag("--closed-world") && values.flag("--open-world") {
+        return usage("`--closed-world` and `--open-world` cannot both be given");
+    }
+    Ok(!values.flag("--open-world"))
 }
 
 /// The options of [`RunArgs`].
@@ -1028,16 +1045,18 @@ fn with_run_options(options: &[&'static str]) -> Vec<&'static str> {
 fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
-        &with_run_options(&["--plan", "--db", "--owned", "--readonly", "--rebuilt"]),
+        &with_run_options(&[
+            "--plan",
+            "--db",
+            "--closed-world",
+            "--open-world",
+            "--owned",
+            "--readonly",
+            "--rebuilt",
+        ]),
         &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
-    let dbs = values.dbs()?;
-    let source = match (values.one("--plan"), dbs.is_empty()) {
-        (Some(_), false) => return usage("`--plan` and `--db` cannot both be given"),
-        (None, true) => return usage("`parse` needs `--plan` or `--db`"),
-        (Some(plan), true) => PlanSource::Plan(plan.clone()),
-        (None, false) => PlanSource::Db(dbs),
-    };
+    let source = plan_or_db(&values, "parse")?;
     let (owned, readonly, rebuilt) =
         (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
     needs_owned_for(&owned, &readonly, &rebuilt)?;
@@ -1289,14 +1308,22 @@ fn parse_reduce(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
-/// `--plan` or `--db`, exactly one (§8.2).
+/// `--plan` or `--db`, exactly one (§8.2). `--closed-world` and
+/// `--open-world` are about the plan that `--db` builds.
 fn plan_or_db(values: &Values, command: &str) -> Result<PlanSource, UsageError> {
     let dbs = values.dbs()?;
     match (values.one("--plan"), dbs.is_empty()) {
         (Some(_), false) => usage("`--plan` and `--db` cannot both be given"),
         (None, true) => usage(format!("`{command}` needs `--plan` or `--db`")),
-        (Some(plan), true) => Ok(PlanSource::Plan(plan.clone())),
-        (None, false) => Ok(PlanSource::Db(dbs)),
+        (Some(plan), true) => {
+            match ["--closed-world", "--open-world"].into_iter().find(|o| values.flag(o)) {
+                Some(o) => {
+                    usage(format!("`{o}` requires `--db`; `--plan` carries its own premise"))
+                }
+                None => Ok(PlanSource::Plan(plan.clone())),
+            }
+        }
+        (None, false) => Ok(PlanSource::Db { dbs, closed_world: closed_world(values)? }),
     }
 }
 
@@ -1349,6 +1376,8 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
         "--db",
+        "--closed-world",
+        "--open-world",
         "--from",
         "--to",
         "--kind",
@@ -1408,6 +1437,8 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--dependent",
         "--plan",
         "--db",
+        "--closed-world",
+        "--open-world",
         "--owned",
         "--readonly",
         "--rebuilt",
@@ -1618,10 +1649,11 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     let own = [
         "--plan",
-        "--closed-world",
         "--placement-assumptions",
         "--assert-flatten-i4",
         "--db",
+        "--closed-world",
+        "--open-world",
         "--from",
         "--to",
         "--owned",
@@ -1652,10 +1684,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
-    let closed_world = values.flag("--closed-world");
-    if closed_world && matches!(source, PlanSource::Plan(_)) {
-        return usage("`--closed-world` requires `--db`; `--plan` carries its own premise");
-    }
     let from = values
         .one("--from")
         .ok_or_else(|| UsageError("`migrate run` needs `--from`".to_owned()))?
@@ -1702,7 +1730,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let relative_to = values.one("--relative-to").map(PathBuf::from);
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
-        closed_world,
         placement_assumptions: values.flag("--placement-assumptions"),
         assert_flatten_i4: values.flag("--assert-flatten-i4"),
         from,
@@ -1735,6 +1762,8 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
         "--db",
+        "--closed-world",
+        "--open-world",
         "--from",
         "--to",
         "--owned",

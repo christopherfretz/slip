@@ -2168,9 +2168,9 @@ fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_pla
     for (world, only, seeds) in [
         (&["--closed-world"][..], &[][..], 0),
         (&["--closed-world"], &["--only", "u.cpp"], 1),
-        (&[], &[], 1),
+        (&["--open-world"], &[], 1),
     ] {
-        let store = root.join(format!("store{}{}", world.len(), only.len()));
+        let store = root.join(format!("store{}{}", world.concat(), only.len()));
         let mut args: Vec<OsString> = vec!["plan".into(), "--db".into(), db.clone().into()];
         args.extend(world.iter().map(OsString::from));
         args.extend(["--store".into(), store.clone().into()]);

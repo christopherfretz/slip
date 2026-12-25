@@ -261,5 +261,6 @@
   "unobserved_count": 0,
   "unobserved_files": [],
   "unread_owned_headers": [],
-  "unread_owned_headers_count": 0
+  "unread_owned_headers_count": 0,
+  "world": "closed"
 }

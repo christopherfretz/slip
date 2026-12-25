@@ -6074,7 +6074,8 @@ fn wp420_llvm_test_target_reports_the_excluded_closure_member() {
     let selection = get_field(&doc, "selection").unwrap();
     assert_eq!(get_field(selection, "closed_world"), Some(&Value::Bool(false)));
     let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
-    assert!(!args.contains("--closed-world"), "{args}");
+    assert!(args.lines().any(|line| line.contains(" --open-world")), "{args}");
+    assert!(!args.contains("--placement-assumptions"), "{args}");
 }
 
 fn tests_doc(fx: &MigrateFixture) -> Value {

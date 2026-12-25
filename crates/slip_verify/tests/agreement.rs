@@ -690,6 +690,7 @@ fn s9_4_member_order() {
             "closed_world",
             "closed_world_effective",
             "strict_patterns",
+            "world",
             "round",
             "declared",
             "rules",

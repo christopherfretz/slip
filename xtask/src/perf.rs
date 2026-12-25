@@ -230,13 +230,14 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
 // Names
 
 /// The reasons of `spec/model.md` §7, in id order.
-pub const REASONS: [Reason; 6] = [
+pub const REASONS: [Reason; 7] = [
     Reason::NotACompile,
     Reason::UnsupportedLanguage,
     Reason::UnsupportedFlag,
     Reason::MissingFile,
     Reason::MalformedEntry,
     Reason::UnsupportedCompiler,
+    Reason::OtherLanguage,
 ];
 
 /// The statuses of `spec/model.md` §8, in id order.
@@ -254,6 +255,7 @@ pub fn reason_name(r: Reason) -> &'static str {
         Reason::MissingFile => "missing_file",
         Reason::MalformedEntry => "malformed_entry",
         Reason::UnsupportedCompiler => "unsupported_compiler",
+        Reason::OtherLanguage => "other_language",
     }
 }
 
@@ -324,6 +326,10 @@ pub fn counters(loaded: &Loaded) -> Result<BTreeMap<String, u64>, String> {
     out.insert("plan.observers".to_owned(), loaded.plan.observers.len() as u64);
     for r in REASONS {
         let n = loaded.plan.excluded.iter().filter(|x| x.reason == r).count();
+        // Newer than the committed baselines, so it is a counter when it counts.
+        if n == 0 && r == Reason::OtherLanguage {
+            continue;
+        }
         out.insert(format!("plan.excluded.{}", reason_name(r)), n as u64);
     }
     out.insert("run.observers".to_owned(), loaded.shards.len() as u64);

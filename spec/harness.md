@@ -2529,7 +2529,11 @@ A whole LLVM target slice declares the closed-world premise on a plan
 over its slice's database. Path targets filter by the observers' real
 main-file paths. Test targets use their link closure's filtered database.
 An explicit target exclusion or a closure unit without a database entry
-withholds the premise. The run summary names each explicit exclusion
+withholds the premise, and the harness then passes `--open-world` to every
+command that takes the database. `corpus migrate` always passes
+`--open-world`, and with `--only` it gives the whole database and selects a
+part, so the judged modes judge nothing there (`spec/migrate.md` §1.1). A
+target in the closed world gets the filtered database. The run summary names each explicit exclusion
 and its reason alongside the premise flag.
 For a closed-world plan the verify judge reads that same plan and
 compares every observer in the slice. Clang judges the same affected
@@ -2939,7 +2943,7 @@ From the record, its plan and its shards:
   | Name | Value |
   |---|---|
   | `plan.observers` | observers in the plan |
-  | `plan.excluded.<reason>` | excluded entries per reason, every reason of `spec/model.md` §7 present, zeros included |
+  | `plan.excluded.<reason>` | excluded entries per reason, every reason of `spec/model.md` §7 present, zeros included (`other_language` only when there are any) |
   | `run.observers` | observers in the record |
   | `shard.<status>` | the record's observers by the status of their shard in the store, the four statuses present, zeros included |
   | every shard counter name | the sum of that counter over those shards |
@@ -3176,7 +3180,7 @@ letters, digits, `-`, `_`). All keys except `expected_unparsed` and
 | `configure` | array of strings, further CMake arguments, in order |
 | `generate` | non-empty array of distinct entries: a build-target name (`[A-Za-z0-9_.+-]`, not starting with `-`), or `<target>:<file>`, one generated file made by a rule of that target's `build.make` (a relative path without `.`, `..` or empty components, without whitespace or `:`, with an extension of §8.6) |
 | `expected_unparsed` | optional array of strings (default empty), each `<outcome>:<path>:<reason>`: `<outcome>` is `diagnosed`, `rejected` or `failed`; `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<reason>` is a non-empty one-line reason. Used by `corpus rename`'s `coverage` check (§6.5) |
-| `expected_excluded` | optional array of strings (default empty), each `<reason>:<path>:<note>`: `<reason>` is a plan exclusion reason (`not_a_compile`, `unsupported_language`, `unsupported_flag`, `missing_file`, `malformed_entry`, or `unsupported_compiler`); `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<note>` is a non-empty one-line note. Used by `corpus rename`'s `coverage` check (§6.5) |
+| `expected_excluded` | optional array of strings (default empty), each `<reason>:<path>:<note>`: `<reason>` is a plan exclusion reason (`not_a_compile`, `unsupported_language`, `unsupported_flag`, `missing_file`, `malformed_entry`, `unsupported_compiler`, or `other_language`); `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<note>` is a non-empty one-line note. Used by `corpus rename`'s `coverage` check (§6.5) |
 
 The pin comes from the Kiln row, so Slip and Kiln measure the same code:
 its `url` (a required string: non-empty, not starting with `-`, no

@@ -5,6 +5,12 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// The run counts with builds that its database does not show
+/// (`spec/migrate.md` §1.1).
+const OPEN: &[&str] = &["--open-world"];
+/// The same on the judged engine.
+const ENGINE_OPEN: [&str; 4] = ["--open-world", "--judged-control", "--judge-rounds", "40"];
+
 const HEADER: &str = "namespace legacy {
 struct S { const char *p; S(const char *q) : p(q) {} };
 }
@@ -53,7 +59,7 @@ fn output_with(
 /// Migrates `files`, verifies the image when there is one, and runs the
 /// program before and after. The two print the same but for the moved name.
 fn migrated(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, Value) {
-    migrated_as(tag, files, tus, "c++20")
+    migrated_as(tag, files, tus, "c++20", &[])
 }
 
 fn migrated_as(
@@ -61,9 +67,10 @@ fn migrated_as(
     files: &[(&str, &str)],
     tus: &[&str],
     standard: &str,
+    options: &[&str],
 ) -> (String, Value, Value) {
     let root = test_root(tag);
-    let run = wp343_run_in(&root, tag, files, tus, false, None, &[], standard, &|_, _| ());
+    let run = wp343_run_in(&root, tag, files, tus, false, None, options, standard, &|_, _| ());
     let before = output(&root, tus, standard, None);
     let after = output(&root, tus, standard, Some(&root.join("vfs.json")));
     let moved = run.0.contains("acme::S(\"123\")");
@@ -82,8 +89,13 @@ fn unwitnessed_names(report: &Value) -> Vec<&str> {
 /// The source moves, and the image is accepted with one changed string for
 /// each name of `names`. `deferred` is the number of those accepted on the
 /// front end's answer for a pattern, and of these without an instantiation.
+/// The closed world does not give the last its strict verdict
+/// ([`wp526_an_unwitnessed_pattern_with_and_without_the_closed_world`]).
 fn moves(tag: &str, source: &str, names: &[&str], deferred: Option<(u64, u64)>) {
-    let (patch, report, summary) = migrated(tag, &[("a.h", HEADER), ("a.cpp", source)], &["a.cpp"]);
+    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    let files = [("a.h", HEADER), ("a.cpp", source)];
+    let options = if never { OPEN } else { &[] };
+    let (patch, report, summary) = migrated_as(tag, &files, &["a.cpp"], "c++20", options);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{patch}");
     assert_eq!(get_u64(rounds_of(&summary).last().unwrap(), "movers"), Some(1));
     assert!(patch.contains("+namespace acme"), "{patch}");
@@ -97,7 +109,6 @@ fn moves(tag: &str, source: &str, names: &[&str], deferred: Option<(u64, u64)>) 
     assert_eq!(listed, names, "{strings:?}");
     // A pattern with no instantiation is listed with the other unwitnessed
     // patterns; one with a proved decay is not.
-    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
     assert_eq!(unwitnessed_names(&report), if never { &names[..1] } else { &[] });
     let Some((count, unwitnessed)) = deferred else {
         assert!(strings.get("deferred").is_none(), "{strings:?}");
@@ -128,7 +139,7 @@ fn wp526_nondependent_call_still_uses_same_stream_decay_twice() {
 }
 
 #[test]
-fn wp526_never_instantiated_is_counted_separately() {
+fn wp526_never_instantiated_is_counted_separately_open_world() {
     moves("wp526-only", &source("return @;", UNUSED), &BOTH[..1], Some((1, 1)));
 }
 
@@ -221,7 +232,7 @@ int main() { HashStdString<Little>().TestBody(); HashStdString<Big>().TestBody()
     ];
     for standard in ["c++20", "c++23"] {
         let tag = format!("wp526-typed-test-{standard}");
-        let (patch, report, summary) = migrated_as(&tag, &files, &["a.cpp"], standard);
+        let (patch, report, summary) = migrated_as(&tag, &files, &["a.cpp"], standard, &[]);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{patch}");
         assert!(patch.contains("hashWithBuilder<HE>(acme::S(\"123\"))"), "{patch}");
         wp343_verified(&tag, &report, &patch);
@@ -293,6 +304,16 @@ fn wp526_only_the_pattern_without_an_instantiation_is_residue() {
     assert_eq!(unwitnessed_names(&report), ["N::run()"]);
 }
 
+/// The run of `a.cpp` in `root` with `options`.
+fn run_with(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    options: &[&str],
+) -> (String, Value, Value) {
+    wp343_run_in(root, tag, files, &["a.cpp"], false, None, options, "c++20", &|_, _| ())
+}
+
 /// The report of the image published under `root`, verified on a plan that
 /// declares the closed world.
 fn closed_world_report(root: &Path) -> Value {
@@ -341,7 +362,8 @@ fn closed_world_report(root: &Path) -> Value {
     json::parse(&fs::read(report).unwrap()).unwrap()
 }
 
-/// A known limit, pinned: the closed-world premise (`spec/verify.md` §1.1).
+/// A known limit, pinned, with `--open-world` too, in the ordinary mode and on
+/// the judged engine: a unit that no database shows (`spec/verify.md` §1.1).
 /// A header has a template that a.cpp includes and does not instantiate.
 /// b.cpp instantiates it with `long`, and there the edit changes what the
 /// program does. With both units in the set b.cpp refuses and nothing is
@@ -350,8 +372,8 @@ fn closed_world_report(root: &Path) -> Value {
 ///
 /// - `string`: the call reads the bound of the stringized argument, so
 ///   b.cpp goes from 24 to 22 (`legacy` is two characters longer than
-///   `acme`). The report names the pattern, and accepts the unit only by
-///   outcome and only under the closed-world premise.
+///   `acme`). The report names the pattern; in the closed world it accepts
+///   the unit only by outcome.
 /// - `lookup`: the same family with no stringized argument, and older than
 ///   it: b.cpp adds an overload that the lookup by the argument's namespace
 ///   finds before the move and not after, so it goes from 50 to 7. No
@@ -386,19 +408,35 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         );
         let files = [("a.h", HEADER), ("t.h", header), ("a.cpp", a)];
         // b.cpp is outside: the set has a.cpp alone.
-        let root = test_root(tag);
-        fs::create_dir_all(root.join("ext")).unwrap();
-        fs::write(root.join("ext/b.cpp"), &b).unwrap();
-        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
-        let tus = ["a.cpp", "../ext/b.cpp"];
-        assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
-        assert_eq!(
-            output(&root, &tus, "c++20", Some(&root.join("vfs.json"))),
-            after,
-            "{tag}\n{patch}"
-        );
-        assert_eq!(unwitnessed_names(&report), listed, "{tag}");
+        let mut last = None;
+        for (i, standard) in ["c++17", "c++20", "c++23"].into_iter().enumerate() {
+            for (j, options) in [OPEN, &ENGINE_OPEN, &ENGINE_OPEN[1..], &[]].iter().enumerate() {
+                let what = format!("{tag}-{i}{j}");
+                let root = test_root(&what);
+                fs::create_dir_all(root.join("ext")).unwrap();
+                fs::write(root.join("ext/b.cpp"), &b).unwrap();
+                let (patch, report, summary) = wp343_run_in(
+                    &root,
+                    &what,
+                    &files,
+                    &["a.cpp"],
+                    false,
+                    None,
+                    options,
+                    standard,
+                    &|_, _| (),
+                );
+                let what = format!("{tag} {standard} {options:?}\n{patch}");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{what}");
+                let tus = ["a.cpp", "../ext/b.cpp"];
+                assert_eq!(output(&root, &tus, standard, None), before, "{what}");
+                let image = root.join("vfs.json");
+                assert_eq!(output(&root, &tus, standard, Some(&image)), after, "{what}");
+                assert_eq!(unwitnessed_names(&report), listed, "{what}");
+                last = Some(root);
+            }
+        }
+        let root = last.unwrap();
         let closed = closed_world_report(&root);
         let tier = if listed.is_empty() { "verified" } else { "verified_by_outcome" };
         assert_eq!(get_str(&closed, "outcome_verdict"), Some(tier), "{tag}: {closed:?}");
@@ -472,12 +510,10 @@ int main() { printf("%d %d\n", a(), P<q::Q>().run()); }
 /// A known limit, pinned: the instantiation stands in a branch of a.cpp that
 /// the only command of the set leaves out. The run reads the file and not
 /// the branch, so the program built with it goes from 24 to 22. No observer
-/// instantiates the pattern, so the site is listed, and without the closed
-/// world the verdict beside the list is `verified`.
+/// instantiates the pattern, so the site is listed. The change is published in
+/// both worlds; the verdict beside the list is `verified` in the open one.
 #[test]
 fn wp526_an_uncompiled_branch_can_change_known_limit() {
-    let tag = "wp526-uncompiled-branch";
-    let root = test_root(tag);
     let header = header_with(
         "template <unsigned long N> int rep(const char (&)[N], long) { return int(N); }\n",
     );
@@ -490,12 +526,18 @@ int main() { printf("%d\n", P<long>().run()); }
 #endif
 "#;
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
-    let vfs = root.join("vfs.json");
-    let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
-    assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
-    assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
-    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+    for (tag, options, verdict) in [
+        ("wp526-uncompiled-branch", OPEN, "verified"),
+        ("wp526-uncompiled-branch-closed", &[], "not_verified"),
+    ] {
+        let root = test_root(tag);
+        let (patch, report, _) = run_with(&root, tag, &files, options);
+        let vfs = root.join("vfs.json");
+        let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
+        assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
+        assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
+        assert_eq!(get_str(&report, "verdict"), Some(verdict), "{patch}");
+    }
 }
 
 /// A pattern without a witness is listed. On a plan without the closed world
@@ -508,7 +550,7 @@ fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return 0; }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = run_with(&root, tag, &files, OPEN);
     assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
     let closed = closed_world_report(&root);
@@ -541,9 +583,11 @@ int main() { printf("%d\n", P<q::Q>().run()); }
         let sub = root.join("src/sub");
         fs::create_dir_all(&sub).unwrap();
         let mut options = vec!["--unobserved", sub.to_str().unwrap()];
-        if closed {
-            options.extend(["--closed-world", "--placement-assumptions"]);
-        }
+        options.extend(if closed {
+            &["--closed-world", "--placement-assumptions"][..]
+        } else {
+            &["--open-world"]
+        });
         let (patch, report, summary) = wp343_run_in(
             &root,
             tag,

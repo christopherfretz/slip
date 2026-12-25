@@ -31,14 +31,19 @@ fn number(scheme: u64, digests: &Digests) -> Vec<u8> {
 
 /// The two images of `before` and `after`, over the map shard that this binary
 /// wrote (`None`), or with the digests of an older one under `scheme`.
-fn over(name: &str, (before, after): (&str, &str), scheme: Option<u64>) -> Out {
-    let f = Fixture::new(&format!("wp611-older-{name}-{}", scheme.unwrap_or(0)));
+fn over(name: &str, images: (&str, &str), scheme: Option<u64>) -> Out {
+    over_in(name, images, scheme, &[])
+}
+
+/// [`over`], with a plan that `world` declares.
+fn over_in(name: &str, (before, after): (&str, &str), scheme: Option<u64>, world: &[&str]) -> Out {
+    let f = Fixture::new(&format!("wp611-older-{name}-{}-{}", scheme.unwrap_or(0), world.len()));
     f.both("a.cpp", HELD);
     f.db(&["a.cpp"]);
     let older = unmarked(&f);
     f.write("s/a.cpp", before);
     f.write("post/a.cpp", after);
-    let plan = f.parse();
+    let plan = f.parse_with(world);
     if let Some(scheme) = scheme {
         let (observer, _) = f.observers(&plan)[0].clone();
         let (mut shard, _) = f.shard(&plan, "map", 0, &observer);
@@ -71,10 +76,14 @@ fn wp611_an_older_store_is_refused() {
         let own = over(name, images, None);
         let verdict = if name == "neither" { "verdict verified" } else { "verdict not verified" };
         assert_eq!(own.last_line(), verdict, "{name}: {own:?}");
-        let older = over(name, images, Some(4));
-        assert_ne!(older.code(), Some(0), "{name}: {older:?}");
-        assert_eq!(older.last_line(), "verdict incomplete", "{name}: {older:?}");
-        assert!(older.stderr.contains("unknown digest scheme"), "{name}: {older:?}");
+        for (world, code, verdict) in
+            [(&[][..], 1, "verdict not verified"), (&["--open-world"], 4, "verdict incomplete")]
+        {
+            let older = over_in(name, images, Some(4), world);
+            assert_eq!(older.code(), Some(code), "{name}: {older:?}");
+            assert_eq!(older.last_line(), verdict, "{name}: {older:?}");
+            assert!(older.stderr.contains("unknown digest scheme"), "{name}: {older:?}");
+        }
     }
     // Why the number is needed: with the older digests under this scheme the
     // change from 7 to 5 is not seen.

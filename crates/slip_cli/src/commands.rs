@@ -24,6 +24,7 @@ use slip_exec::store::{Access, Store, StoreError};
 use slip_kiln::{HostToolchain, KilnCheck};
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, Plan, Reason, Status, formats, json};
+use slip_verify::run::world::OtherLanguage;
 
 use crate::args::{self, Db, Invocation, ParseArgs, PlanArgs, PlanSource, RunArgs};
 use crate::status;
@@ -184,10 +185,17 @@ pub(crate) fn build_and_publish(
     let mut code = status::OK;
     for reason in Reason::ALL {
         let n = plan.excluded.iter().filter(|x| x.reason == reason).count();
+        if n == 0 && reason == Reason::OtherLanguage {
+            continue;
+        }
         let _ = writeln!(out, "excluded {} {n}", reason.name());
-        if n > 0 && reason != Reason::NotACompile {
+        let beside = plan.beside().filter(|x| x.reason == reason).count();
+        if n > beside && reason != Reason::NotACompile {
             code = status::FINDINGS;
         }
+    }
+    if let Some(other) = OtherLanguage::of(&plan) {
+        let _ = write!(out, "{}", other.lines());
     }
     Ok((plan, id, code))
 }
@@ -262,7 +270,9 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
     let (plan, id, plan_code) = match &a.source {
-        PlanSource::Db(dbs) => build_and_publish(dbs, false, a.run.jobs, &store, out)?,
+        PlanSource::Db { dbs, closed_world } => {
+            build_and_publish(dbs, *closed_world, a.run.jobs, &store, out)?
+        }
         PlanSource::Plan(x) => {
             let (plan, id) = load_plan_for_kiln(&store, x)?;
             let _ = writeln!(out, "plan {id}");

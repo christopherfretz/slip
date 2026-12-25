@@ -14,14 +14,15 @@ use std::sync::Mutex;
 use slip_apply::{ApplyError, Recovered, Refused, WriteError};
 use slip_exec::signals;
 use slip_exec::store::{self as exec_store, Object, Store};
-use slip_model::Digest;
 use slip_model::editset::EditSet;
 use slip_model::overlay::Overlay;
 use slip_model::result::{State, TransformResult};
 use slip_model::transform::{Ownership, Transform};
+use slip_model::{Digest, Plan};
 use slip_verify::conclude::{Allow, permits};
+use slip_verify::run::world::World;
 
-use super::store::{DiskFiles, StoreBlobs, StoreJournal, lossy};
+use super::store::{DiskFiles, StoreBlobs, StoreJournal, lossy, selected_of_round};
 use super::{CommandError, failure, read_checked};
 use crate::args::{self, ApplyAction, ApplyArgs, DEFAULT_STORE};
 use crate::commands::{self, Failure, store_failure};
@@ -481,7 +482,19 @@ pub(crate) fn main(
     let (result, _) = load_result(&store, result_id).map_err(failure)?;
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
-    limit_lines(&store, &result, out);
+    let plan = plan_of(&store, &result);
+    match world_of(&store, &result, plan.as_ref()) {
+        Some(world) => {
+            let _ = write!(out, "{}", world.lines());
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "world: not known; the store no longer has the run's plan or its selection"
+            );
+        }
+    }
+    limit_lines(plan.as_ref(), &result, out);
     let allow =
         Allow { residue: a.allow_residue, errors: a.allow_errors, partial: a.allow_partial };
     let applied = apply_result(&store, result_id, &a.action, a.relative_to.as_deref(), allow, out)
@@ -517,23 +530,29 @@ pub(crate) fn main(
     }
 }
 
+/// The result's plan, when it is in the store.
+fn plan_of(store: &Store, result: &TransformResult) -> Option<Plan> {
+    let bytes = store.read_plan(&result.plan).ok().flatten()?;
+    Plan::from_bytes(&bytes).ok()
+}
+
+/// The world the stored result answers for (`spec/migrate.md` §1.1): of its
+/// plan and the observers its round selected. `None` when the store no longer
+/// has both.
+fn world_of(store: &Store, result: &TransformResult, plan: Option<&Plan>) -> Option<World> {
+    let plan = plan?;
+    let selected = selected_of_round(store, result.plan, plan, result.round).ok()?;
+    Some(World::of(plan, selected.into_iter().map(|i| plan.observers[i].id)))
+}
+
 /// The `limit` lines of the stored result (`spec/verify.md` §9.4,
 /// `spec/edits.md` §10.5; WP-290), one per limit in the result's order,
 /// each naming the observer's main file when the result's plan is in the
 /// store (its id otherwise): `apply` has no report, and the result is
 /// where the limits are kept.
-fn limit_lines(store: &Store, result: &TransformResult, out: &mut dyn Write) {
-    if result.limits.is_empty() {
-        return;
-    }
-    let plan = store
-        .read_plan(&result.plan)
-        .ok()
-        .flatten()
-        .and_then(|b| slip_model::Plan::from_bytes(&b).ok());
+fn limit_lines(plan: Option<&Plan>, result: &TransformResult, out: &mut dyn Write) {
     for l in &result.limits {
         let main = plan
-            .as_ref()
             .and_then(|p| p.observers.iter().find(|o| o.id == l.observer))
             .map_or_else(|| l.observer.to_string().into_bytes(), |o| o.main.path.clone());
         let _ = writeln!(out, "{}", slip_verify::run::open_configuration_line(&l.pending, &main));

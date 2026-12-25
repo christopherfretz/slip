@@ -1,7 +1,7 @@
 == slip
-migrate run --db <work>/compile_commands.json --from legacy --to acme --store <work>/migrate-store --max-rounds 8 --patch <work>/final.patch --vfs <work>/vfs.json --declared <work>/declared.decl --rounds-dir <work>/rounds --summary <work>/summary.json --relative-to <root>/corpora/mini/src --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1 --policy <root>/repo/bench/policies/keep.policy
+migrate run --db <work>/compile_commands.json --from legacy --to acme --store <work>/migrate-store --max-rounds 8 --patch <work>/final.patch --vfs <work>/vfs.json --declared <work>/declared.decl --rounds-dir <work>/rounds --summary <work>/summary.json --relative-to <root>/corpora/mini/src --open-world --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1 --policy <root>/repo/bench/policies/keep.policy
 toolchain --json
-parse --store <work>/verify-store --db <work>/compile_commands.json --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1
+parse --store <work>/verify-store --open-world --db <work>/compile_commands.json --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --rebuilt <root>/corpora/mini/build -j 1
 verify --plan <id> --store <work>/verify-store --declared <work>/declared.decl --overlay <id> --findings 100000 --locate 16 --report <work>/verify-report.json --harness-selection <work>/verify-observers -j 1 --round 1
 == tools
 cp -a <root>/corpora/mini/src/clang_rejected_tu.cpp <root>/corpora/mini/src/dep <root>/corpora/mini/src/indeterminate_tu.cpp <root>/corpora/mini/src/ok_tu.cpp <root>/corpora/mini/src/refused_tu.cpp <root>/corpora/mini/src/tests_T1.txt <root>/corpora/mini/src/tests_T2.txt <root>/corpora/mini/src/unchanged_tu.cpp <root>/corpora/mini/src/verify_rejected_tu.cpp <root>/repo/target/corpus-targets/mini-tests/baseline/src

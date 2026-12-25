@@ -764,7 +764,7 @@ fn pin_does_not_hide_an_ownership_conflict() {
 /// not verified writes it.
 fn report(extra_top: &str, findings: &str, agreement: &str) -> json::Value {
     let text = format!(
-        r#"{{"report":"slip.verify.v1","plan":"01","round":1,"declared":"02","rules":"03","image":[],"limit":64,"locate":16,"verdict":"not_verified","observers":{{"plan":1,"selected":1,"verified":0,"mismatch":1,"indeterminate_only":0}},"findings":{findings},"not_verified":[],"exemptions":[],"agreement":{agreement}{extra_top},"run":"/s/r"}}"#
+        r#"{{"report":"slip.verify.v1","plan":"01","round":1,"declared":"02","rules":"03","image":[],"limit":64,"locate":16,"closed_world":true,"world":"closed","verdict":"not_verified","observers":{{"plan":1,"selected":1,"verified":0,"mismatch":1,"indeterminate_only":0}},"findings":{findings},"not_verified":[],"exemptions":[],"agreement":{agreement}{extra_top},"run":"/s/r"}}"#
     );
     json::parse(text.as_bytes()).unwrap()
 }
@@ -820,6 +820,18 @@ fn signature_refuses_an_unknown_report_member() {
         report("", FINDINGS, &AGREEMENT.replace(r#""direct":1"#, r#""direct":2"#)),
         "lists 1 entities of 2",
     );
+    // The world is required: these fixtures run in the closed one.
+    let text = json::write_compact(&report("", FINDINGS, AGREEMENT)).unwrap();
+    for (said, other) in [
+        (r#""closed_world":true,"#, ""),
+        (r#""closed_world":true,"#, r#""closed_world":false,"#),
+        (r#""world":"closed","#, ""),
+        (r#""world":"closed","#, r#""world":"open","#),
+    ] {
+        assert!(text.contains(said), "{text}");
+        let other = json::parse(text.replace(said, other).as_bytes()).unwrap();
+        refused(other, "requires the closed world");
+    }
 }
 
 /// The `agreement.skipped_includes` member (WP-242): a listing alone adds no line, a
@@ -828,7 +840,7 @@ fn signature_refuses_an_unknown_report_member() {
 fn signature_reads_the_skipped_includes() {
     let with = |refused: u32, extra: &str| {
         let member = format!(
-            r#""unused":[],"skipped_includes":{{"named":[{{"file":"/r/d.h","line":2,"column":1,"directive":"include","written":"X","target":null,"found":false,"answer":"macro","observers":1,"first":"/r/a.cpp"{extra}}}],"refused_observers":{refused},"unread_files":[]}}"#
+            r#""unused":[],"skipped_includes":{{"named":[{{"file":"/r/d.h","line":2,"column":1,"directive":"include","written":"X","target":null,"found":false,"answer":"macro","observers":1,"first":"/r/a.cpp"{extra}}}],"closed_world_places":1,"refused_observers":{refused},"unread_files":[]}}"#
         );
         report("", FINDINGS, &AGREEMENT.replace(r#""unused":[]"#, &member))
     };

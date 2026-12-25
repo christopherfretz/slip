@@ -9,7 +9,7 @@
 //! goes. No result depends on the standard. Each program runs at C++20, and
 //! one of each family at C++17 and C++23 too.
 
-use super::failed_lookup_programs::{self as programs, Program, ROW, VERIFIED};
+use super::failed_lookup_programs::{self as programs, BY_OUTCOME, Program, ROW, VERIFIED};
 use super::{Fixture, declare, get, image, oracle, proc, run_bounded, str_at, u64_at};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -83,9 +83,9 @@ fn write(f: &Fixture, programs: &[Program], standard: &str) {
 
 /// What `slip verify` says of each program of one plan: `verified`,
 /// `by outcome`, or its reasons with the number of keys.
-fn verdicts(f: &Fixture, programs: &[Program], rule: &str) -> Vec<String> {
+fn verdicts(f: &Fixture, programs: &[Program], rule: &str, options: &[&str]) -> Vec<String> {
     f.write("rule.txt", rule);
-    let plan = f.parse_with(&["--owned", "s", "--readonly", "s/dep"]);
+    let plan = f.parse_with(&[&["--owned", "s", "--readonly", "s/dep"][..], options].concat());
     let mut paths = Vec::new();
     let mut args = image(f, &mut paths);
     let mut declaration = args.clone();
@@ -110,7 +110,7 @@ fn verdicts(f: &Fixture, programs: &[Program], rule: &str) -> Vec<String> {
         said.insert(main(&reader), why.join(", "));
     }
     for reader in list(&report, "verified_by_outcome") {
-        said.insert(main(&reader), programs::BY_OUTCOME.to_owned());
+        said.insert(main(&reader), BY_OUTCOME.to_owned());
     }
     let verdict = |p: &Program| said.get(&format!("{}.cpp", p.name)).cloned();
     programs.iter().map(|p| verdict(p).unwrap_or_else(|| VERIFIED.to_owned())).collect()
@@ -122,11 +122,15 @@ fn check(name: &str, programs: &[Program], rule: &str) {
 }
 
 fn check_at(standard: &str, name: &str, programs: &[Program], rule: &str) {
+    check_with(&[], standard, name, programs, rule);
+}
+
+fn check_with(options: &[&str], standard: &str, name: &str, programs: &[Program], rule: &str) {
     // `slip declare` reads at most 64 units.
     assert!(programs.len() <= 64);
     let f = Fixture::new(&format!("failed-lookup-{name}-{standard}"));
     write(&f, programs, standard);
-    let verdicts = verdicts(&f, programs, rule);
+    let verdicts = verdicts(&f, programs, rule, options);
     let said: Vec<_> = programs.iter().zip(&verdicts).map(|(p, v)| (&*p.name, &**v)).collect();
     let expected: Vec<_> = programs.iter().map(|p| (&*p.name, p.said)).collect();
     assert_eq!(said, expected, "{name}, {standard}");
@@ -215,10 +219,31 @@ fn a_function_in_the_namespace_the_class_leaves_is_refused_beside_the_destinatio
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4). Clang 19 keeps 7. GCC 13
-/// and GCC 14 change the value.
+/// and GCC 14 change the value. In `ordinary_lookup` the set that ordinary
+/// lookup found differs in a pattern of the class that moves, and no selection
+/// of the run shows which function is taken. The closed world waives that
+/// (§9.3), so the reader is accepted by its outcome.
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not() {
-    check("known-wrong", &programs::known_wrong(), MOVE);
+    known_wrong("known-wrong", &[], BY_OUTCOME);
+}
+
+/// The open world only notes that pattern.
+#[test]
+fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_open_world() {
+    known_wrong("known-wrong-open", &["--open-world"], VERIFIED);
+}
+
+/// Every program at C++20, and `ordinary_lookup` at C++17 and C++23 too.
+fn known_wrong(name: &str, options: &[&str], ordinary_lookup: &'static str) {
+    let mut programs = programs::known_wrong();
+    let row = programs.iter_mut().find(|p| p.name == "ordinary_lookup").unwrap();
+    row.said = ordinary_lookup;
+    let row = [row.clone()];
+    check_with(options, "c++20", name, &programs, MOVE);
+    for standard in ["c++17", "c++23"] {
+        check_with(options, standard, name, &row, MOVE);
+    }
 }
 
 /// Wrong images with every compiler. No mode publishes them

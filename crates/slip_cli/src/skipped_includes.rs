@@ -1,6 +1,6 @@
 //! What a verify job tells the walk of the skipped `#include`s of read-only
-//! files (`spec/verify.md` §2.1 limit (iii); WP-242): whether the run
-//! declares its closed world, and which owned files on disk a header name
+//! files (`spec/verify.md` §2.1 limit (iii); WP-242): whether the
+//! run's closed world holds, and which owned files on disk a header name
 //! the front end found no file for could mean.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,14 +19,13 @@ use crate::image::Image;
 /// `Declared` and image, shared by the jobs a worker runs for them.
 #[derive(Clone, Debug, Default)]
 pub struct SkippedIncludes {
-    /// The plan declares its closed world and lacks no compile of its
-    /// databases, whichever observers this run selected.
+    /// The run's closed world holds ([`slip_verify::run::world::World::holds`]).
     pub closed_world: bool,
     names: Arc<OnceLock<OwnedNames>>,
 }
 
 impl SkippedIncludes {
-    /// Under the plan's own `closed_world` or not.
+    /// Under a `closed_world` that holds or not.
     pub fn new(closed_world: bool) -> SkippedIncludes {
         SkippedIncludes { closed_world, names: Arc::default() }
     }
@@ -51,33 +50,6 @@ impl SkippedIncludes {
         owned_named: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
     ) -> SkippedIncludePolicy<'a> {
         SkippedIncludePolicy { closed_world: self.closed_world, owned_named }
-    }
-}
-
-/// Whether `plan` declares a closed world that holds for the verify walks:
-/// no compile of its databases was left out of it.
-pub(crate) fn declares_closed_world(plan: &slip_model::Plan) -> bool {
-    plan.closed_world && left_out(plan).is_none()
-}
-
-/// Whether the closed world that `plan` declares holds for a run over `selected`
-/// of its observers: none of its compiles is missing.
-pub(crate) fn closed_world_holds(plan: &slip_model::Plan, selected: usize) -> bool {
-    declares_closed_world(plan) && selected == plan.observers.len()
-}
-
-/// The first compile of its databases that `plan` left out.
-fn left_out(plan: &slip_model::Plan) -> Option<&slip_model::Excluded> {
-    plan.excluded.iter().find(|x| x.reason != slip_model::Reason::NotACompile)
-}
-
-/// Names in `report` the compile that keeps the plan's closed world from
-/// holding.
-pub(crate) fn tell_left_out(report: &mut slip_verify::run::Report, plan: &slip_model::Plan) {
-    if let Some(x) = left_out(plan).filter(|_| plan.closed_world) {
-        let colon = if x.detail.is_empty() { "" } else { ": " };
-        let why = format!("{}{colon}{}", x.reason.name(), x.detail);
-        report.closed_world_lacks(x.file.clone(), why);
     }
 }
 

@@ -28,10 +28,10 @@ use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
+use slip_verify::run::world::World;
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
-use crate::skipped_includes::closed_world_holds;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards, MapGateError, Memo, Stale};
 
@@ -72,10 +72,10 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Build or load the plan quietly (stdout is reserved for the survey report).
     let (plan, plan_id) = match &a.source {
-        PlanSource::Db(dbs) => {
+        PlanSource::Db { dbs, closed_world } => {
             let mut sink = std::io::sink();
             let (plan, id, _) =
-                commands::build_and_publish(dbs, false, a.run.jobs, &store, &mut sink)?;
+                commands::build_and_publish(dbs, *closed_world, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -117,7 +117,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let mut fold_opts =
         FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
-    fold_opts.closed_world = closed_world_holds(&plan, selected.len());
+    fold_opts.closed_world = World::of(&plan, selected.iter().map(|o| o.id)).holds();
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 

@@ -441,11 +441,12 @@ fn record_disagreeing_with_its_path() {
 
 // --------------------------------------------------------------- counters
 
-/// §7.1: every row of the counter table, zeros included.
+/// §7.1: every row of the counter table, zeros included; `other_language` is
+/// one only when a command has it.
 #[test]
 fn counters_every_row() {
     let r = runs("perf-counters");
-    let loaded = perf::load(&r.full).unwrap();
+    let mut loaded = perf::load(&r.full).unwrap();
     let got = perf::counters(&loaded).unwrap();
     let want: BTreeMap<String, u64> = [
         ("inputs.bytes", 1500),
@@ -468,6 +469,11 @@ fn counters_every_row() {
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
     assert_eq!(got, want);
+
+    loaded.plan.excluded.push(excluded(8, Reason::OtherLanguage));
+    let got = perf::counters(&loaded).unwrap();
+    assert_eq!(got.get("plan.excluded.other_language"), Some(&1));
+    assert_eq!(got.len(), want.len() + 1);
 }
 
 /// §7.1: an observer of the record with no shard in the store is an error

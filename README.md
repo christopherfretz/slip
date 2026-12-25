@@ -58,6 +58,7 @@ $ slip rename --db compile_commands.json --from f --to increment \
       --owned src --store .slip --write
 plan ebcb39cd…
 observers 2
+closed_world true
 excluded not_a_compile 0
 excluded unsupported_language 0
 excluded unsupported_flag 0
@@ -74,6 +75,8 @@ kept 0; unresolved 0
 declared 058fc90e…: rules 1, exempt 0
 overlay d264a05f…: files 3, spellings 1
 verify: verified 2, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
+tier strict: strict 2, by_outcome 0, not_accepted 0
+world: closed
 agreement: stale 0, unused rules 0
 spellings: passed 1, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
@@ -96,3 +99,8 @@ but `verified` writes nothing unless an `--allow-…` option says what may
 be accepted, and the lines after `state` say why. The same run as
 separate stages is `slip map`, `slip reduce`, `slip check` and `slip
 apply` (`spec/edits.md` §10).
+
+`world: closed` says which builds the answer is for. Slip answers for the
+builds your compilation database shows. A build it does not show (another
+`-D`, another include order) is outside the answer unless you run with
+`--open-world`, which holds back what such a build could change.

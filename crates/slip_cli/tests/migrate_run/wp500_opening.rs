@@ -33,7 +33,16 @@ CLOSE
 const READER: &str =
     "#include \"lib.h\"\nusing namespace legacy;\nusing namespace legacy::detail;\n";
 
+/// The summary and the patch with `--open-world`; the default publishes the
+/// same patch.
 fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
+    let closed = fixture_in(&format!("{name}-closed"), lib, flags, true);
+    let open = fixture_in(name, lib, &[flags, &["--open-world"]].concat(), false);
+    assert_eq!(closed.1, open.1);
+    open
+}
+
+fn fixture_in(name: &str, lib: &str, flags: &[&str], closed: bool) -> (Value, String) {
     let root = test_root(name);
     let result = run_with_options(
         &root,
@@ -43,7 +52,7 @@ fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
         &[("config.h", CONFIG), ("utility.h", UTILITY), ("lib.h", lib)],
         flags,
     );
-    assert_eq!(result.get("closed_world"), Some(&Value::Bool(false)));
+    assert_eq!(result.get("closed_world"), Some(&Value::Bool(closed)));
     let a5 = result.get("assumptions").unwrap().get("a5").unwrap();
     assert_eq!(a5.get("enabled"), Some(&Value::Bool(false)));
     assert!(rows(a5, "allowed").is_empty());

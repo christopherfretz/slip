@@ -13,10 +13,12 @@ use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::text_escape::escape;
 use slip_model::{Digest, FileRef, Observer, Phase, RunRecord, Shard, Status};
+use slip_verify::run::world::World;
 
 use crate::args::{UnitDiff, UnitsArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Side;
+use crate::skipped_includes::SkippedIncludes;
 use crate::verify_cmd::{MapRead, last_shards, read_map_shard, this_runs_shard};
 use crate::worker::post::{Loaded, reads};
 use crate::{status, verify_job, worker};
@@ -30,7 +32,7 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
     // Only the id form of load_plan_for_kiln is read-only.
     let id = a.plan.to_str().and_then(Digest::from_hex).ok_or_else(|| input("need a plan id"))?;
     let (plan, _) = commands::load_plan_for_kiln(&store, &id.to_string().into())?;
-    let declared_world = crate::skipped_includes::declares_closed_world(&plan);
+    let may_hold = World::of(&plan, plan.observers.iter().map(|o| o.id)).holds();
     let selected = match diff.observer {
         None => commands::select(&plan.observers, &a.only, a.limit),
         Some(o) => plan.observers.into_iter().filter(|x| x.id == o).collect(),
@@ -45,7 +47,7 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
         .ok_or_else(|| input(format!("no verify run for plan {id} round {round}")))?;
     let run = RunRecord::from_bytes(&bytes).map_err(input)?;
     let (overlay, left, right) =
-        replay(&store, &run, id, diff, observer, declared_world).map_err(|e| {
+        replay(&store, &run, id, diff, observer, may_hold).map_err(|e| {
             let Failure::Input(message) = e else { return e };
             let tool = commands::tool();
             Failure::Input(format!(
@@ -84,7 +86,7 @@ fn replay(
     id: Digest,
     diff: UnitDiff,
     observer: &Observer,
-    declared_world: bool,
+    may_hold: bool,
 ) -> Result<(Digest, Fields, Fields)> {
     let UnitDiff { round, key, .. } = diff;
     if (run.run.plan, run.run.phase, run.run.round) != (id, Phase::Verify, round) {
@@ -112,8 +114,8 @@ fn replay(
     }
     let job =
         Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
-    let (_, _, params, _) =
-        worker::make_params(store, &job, 0, 0, (false, declared_world), None).map_err(input)?;
+    let (_, _, mut params, _) =
+        worker::make_params(store, &job, 0, 0, (false, may_hold), None).map_err(input)?;
     let declared = &params.declared;
     if declared.rules_id() != verdict.rules {
         return Err(input(format!(
@@ -136,11 +138,32 @@ fn replay(
         })
         .map_err(input)?;
     let left = checked("pre", &pre, &before, fields)?;
-    let right = post_fields(store, &params, observer, &post, &openings, key)?;
+    let right = match post_fields(store, &params, observer, &post, &openings, key) {
+        // The store does not say whether the run selected every command, so
+        // whether its closed world held. The stored TU digest tells: a walk
+        // that does not have it is never printed.
+        Err(closed) if may_hold => {
+            params.skipped_includes = SkippedIncludes::new(false);
+            post_fields(store, &params, observer, &post, &openings, key)
+                .map_err(|open| neither_world(closed, open))?
+        }
+        right => right?,
+    };
     if left.units.is_empty() && right.units.is_empty() {
         return Err(input(format!("no unit with KeyId {key} on either side")));
     }
     Ok((overlay, left, right))
+}
+
+/// The replays in the closed and in the open world have both failed.
+fn neither_world(closed: Failure, open: Failure) -> Failure {
+    match (closed, open) {
+        (Failure::Input(closed), Failure::Input(open)) => {
+            let open = open.strip_prefix("units: ").unwrap_or(&open);
+            Failure::Input(format!("{closed} (closed world); {open} (open world)"))
+        }
+        (_, open) => open,
+    }
 }
 
 fn post_fields(

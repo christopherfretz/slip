@@ -595,7 +595,7 @@ Excluded := configuration: uv
             entry:         uv
             file:          bytes            the entry's file, as spelled
             reason:        Reason
-            detail:        str              human-readable; for `unsupported_flag`, the flag
+            detail:        str              human-readable; for `unsupported_flag`, the flag; for `other_language`, the language
 
 Language := c = 1 | cxx = 2 | objc = 3 | objcxx = 4
 Reason   := not_a_compile = 1        the command does not compile a source file (link, assemble, preprocess-only output, …)
@@ -604,7 +604,12 @@ Reason   := not_a_compile = 1        the command does not compile a source file 
           | missing_file = 4         the main file does not exist
           | malformed_entry = 5      the entry could not be turned into a command
           | unsupported_compiler = 6 the command line is not in the GCC/clang style (for example `cl`)
+          | other_language = 7       every source is in a language that is no C, C++ or Objective-C(++) (`spec/cdb.md` §6.3)
 ```
+
+`other_language` was added by WP-710 without a new version of the format: a
+plan stored before it reads as it did, and a reader that does not know the
+value fails with `unlisted Reason value`.
 
 **Plan order.** Observers are ordered by `cost_hint` descending, then by `id`
 ascending. Largest first keeps the tail of a parallel run short; the tie-break

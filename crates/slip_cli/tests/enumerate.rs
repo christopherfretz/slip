@@ -5695,22 +5695,23 @@ fn wp223_tampered_section_43_inert_or_err() {
             });
         }
     };
-    let cases: Vec<(&str, i32, Tamper)> = vec![
+    // Whether the observer is compared; the job fails otherwise.
+    let cases: Vec<(&str, bool, Tamper)> = vec![
         (
             "wrong-digest",
-            1,
+            true,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
                     sh.owned_lists.as_mut().unwrap().files = Digest([7; 32]);
                 });
             }),
         ),
-        ("incomplete", 1, Box::new(counter("map.owned.incomplete"))),
-        ("unkeyed", 1, Box::new(counter("map.owned.unkeyed"))),
-        ("cause", 1, Box::new(counter("map.owned.cause.unaccounted.typeview.extqual_k9_tu"))),
+        ("incomplete", true, Box::new(counter("map.owned.incomplete"))),
+        ("unkeyed", true, Box::new(counter("map.owned.unkeyed"))),
+        ("cause", true, Box::new(counter("map.owned.cause.unaccounted.typeview.extqual_k9_tu"))),
         (
             "no-43",
-            1,
+            true,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
                     sh.owned_lists = None;
@@ -5719,7 +5720,7 @@ fn wp223_tampered_section_43_inert_or_err() {
         ),
         (
             "empty-lists",
-            1,
+            true,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
                     sh.owned_lists.as_mut().unwrap().lists.clear();
@@ -5728,7 +5729,7 @@ fn wp223_tampered_section_43_inert_or_err() {
         ),
         (
             "graft-b",
-            1,
+            true,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 let ob = wp223_observer(plan, "b.cpp");
                 let bytes = st.read_shard(pid, Phase::Map, 0, &ob.id).unwrap().unwrap();
@@ -5745,7 +5746,7 @@ fn wp223_tampered_section_43_inert_or_err() {
         ),
         (
             "missing-blob",
-            4,
+            false,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 for b in wp223_list_ids(st, pid, wp223_observer(plan, "a.cpp")) {
                     std::fs::remove_file(st.blob_path(&b)).unwrap();
@@ -5754,7 +5755,7 @@ fn wp223_tampered_section_43_inert_or_err() {
         ),
         (
             "truncated-blob",
-            4,
+            false,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 for b in wp223_list_ids(st, pid, wp223_observer(plan, "a.cpp")) {
                     let p = st.blob_path(&b);
@@ -5765,7 +5766,7 @@ fn wp223_tampered_section_43_inert_or_err() {
         ),
         (
             "undecodable-blob",
-            4,
+            false,
             Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
                 let g = st.publish_blob(b"garbage").unwrap();
                 wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
@@ -5774,13 +5775,14 @@ fn wp223_tampered_section_43_inert_or_err() {
             }),
         ),
     ];
-    for (tag, code, tamper) in &cases {
+    for (tag, compared, tamper) in &cases {
         let (v, f) = wp223_tampered_run(&fx, tag, &db, &pre, &post, &hand, tamper.as_ref());
-        assert_code(&v, *code, &format!("MF2 {tag}"));
-        if *code == 1 {
+        assert_code(&v, 1, &format!("MF2 {tag}"));
+        if *compared {
             assert_eq!(f, removed_acme, "MF2 {tag}: inert, the entry does not apply");
         } else {
             let err = String::from_utf8_lossy(&v.stderr);
+            assert!(f.is_empty(), "MF2 {tag}: nothing was compared: {f:?}");
             assert!(err.contains("owned list"), "MF2 {tag}: the job failure names the list: {err}");
         }
     }

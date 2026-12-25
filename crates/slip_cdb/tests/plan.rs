@@ -132,6 +132,7 @@ fn mixed() -> (Tree, Vec<Source>) {
     t.sized("src/mid.c", 200);
     t.sized("src/small.cc", 100);
     t.sized("src/f.f90", 10);
+    t.sized("src/g.cu", 10);
     t.sized("src/dup.cpp", 10);
     t.sized("src/a.cpp", 10);
     std::fs::create_dir_all(t.abs("build/debug")).unwrap();
@@ -152,6 +153,7 @@ fn mixed() -> (Tree, Vec<Source>) {
                 "../../src/big.cpp",
                 &["ccache", "clang++", "-c", "../../src/big.cpp", "-o", "other.o", "-MD"],
             ),
+            (debug, "../../src/g.cu", &["nvcc", "-c", "../../src/g.cu"]),
         ])
         .replacen("[\n", "[\n  42,\n", 1),
     );
@@ -179,27 +181,28 @@ fn mixed() -> (Tree, Vec<Source>) {
 fn s7_accounting_invariant_with_every_reason() {
     let (_t, sources) = mixed();
     let plan = plan_of(&sources, &RejectsFbad);
-    assert_accounted(&plan, &[9, 3]);
+    assert_accounted(&plan, &[10, 3]);
     // Debug entry 0 is the inserted `42`; the rest shift by one.
     assert_eq!(
         reasons(&plan),
         vec![
             (0, 0, Reason::MalformedEntry),
             (0, 3, Reason::NotACompile),
-            (0, 4, Reason::UnsupportedLanguage),
+            (0, 4, Reason::OtherLanguage),
             (0, 5, Reason::UnsupportedFlag),
             (0, 6, Reason::MissingFile),
             (0, 7, Reason::UnsupportedCompiler),
+            (0, 9, Reason::UnsupportedLanguage),
             (1, 2, Reason::MalformedEntry),
         ]
     );
     let flag = plan.excluded.iter().find(|x| x.reason == Reason::UnsupportedFlag).unwrap();
     assert_eq!(flag.detail, "-fbad", "the rejection's text is the detail");
     let language = plan.excluded.iter().find(|x| x.reason == Reason::UnsupportedLanguage).unwrap();
-    assert_eq!(language.detail, ".f90");
-    assert_eq!(language.file, b"../../src/f.f90", "file as spelled");
+    assert_eq!(language.detail, ".cu");
+    assert_eq!(language.file, b"../../src/g.cu", "file as spelled");
     assert_eq!(plan.excluded[0].file, b"", "a defect with no file");
-    assert!(plan.excluded[6].detail.contains("several inputs"));
+    assert!(plan.excluded[7].detail.contains("several inputs"));
     assert_eq!(plan.observers.len(), 3);
 }
 

@@ -32,8 +32,8 @@ inline int f(int) { return 1; }
 
 fn install_plan(f: &Fixture, closed_world: bool) -> String {
     let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
-    if closed_world {
-        args.push("--closed-world");
+    if !closed_world {
+        args.push("--open-world");
     }
     let out = f.slip(&args);
     assert_eq!(out.code(), Some(0), "{out:?}");
@@ -102,6 +102,8 @@ fn wp420_unwitnessed_pattern_with_a_separate_configuration() {
     let (out, report) = f.verify_report(&closed, &args);
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(true));
+    assert_eq!(get(&report, "world").as_str(), Some("closed"));
+    assert!(out.stdout.lines().any(|l| l == "world: closed"), "{}", out.stdout);
     assert_eq!(u64_at(&report, "observers.strict_verified"), 1);
     assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 1);
     assert_eq!(get(&report, "outcome_verdict").as_str(), Some("verified_by_outcome"));
@@ -126,6 +128,14 @@ fn wp420_unwitnessed_pattern_with_a_separate_configuration() {
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 0);
     assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(false));
+    // §1.1: that the closed world does not hold is said, with the command.
+    assert_eq!(get(&report, "world").as_str(), Some("open"));
+    let left = get(&report, "world_not_selected");
+    assert_eq!((u64_at(left, "count"), u64_at(left, "of")), (1, 2));
+    let b = get(left, "first").as_str().unwrap();
+    assert!(b.ends_with("/b.cpp"), "{b}");
+    let line = format!("open; 1 of 2 command(s) of the database not selected, the first {b}");
+    assert!(out.stdout.lines().any(|l| l == format!("world: {line}")), "{}", out.stdout);
 
     // B's same definition-time set still needs its own comparison: changing
     // the argument selects the other overload in the instantiated pattern.
@@ -197,7 +207,7 @@ fn wp420_compile_exclusion_withholds_the_premise() {
     f.write("s/h.h", PRE);
     f.write("post/h.h", POST);
     f.db(&["a.cpp", "gone.cpp"]);
-    let out = f.slip(&["plan", "--closed-world", "--db", "cdb.json", "--store", "store"]);
+    let out = f.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(out.code(), Some(1), "{out:?}");
     let closed = out.value("plan").unwrap().to_owned();
     let plan = f.plan(&closed);
@@ -220,6 +230,12 @@ fn wp420_compile_exclusion_withholds_the_premise() {
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(false));
     assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 0);
+    assert_eq!(get(&report, "world").as_str(), Some("open"));
+    let line = out.stdout.lines().find(|l| l.starts_with("world: ")).unwrap();
+    assert!(
+        line.starts_with("world: open; the command of ") && line.contains("gone.cpp left out ("),
+        "{line}"
+    );
 }
 
 /// Actual G-pat output for a gained mover, a lost non-moving source member,

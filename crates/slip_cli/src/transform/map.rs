@@ -287,9 +287,9 @@ pub(crate) fn plan_of(
     out: &mut dyn Write,
 ) -> commands::Result<(Plan, Digest, u8)> {
     match source {
-        PlanSource::Db(dbs) => {
+        PlanSource::Db { dbs, closed_world } => {
             let clock = Clock::start(StepName::Plan);
-            let built = commands::build_and_publish(dbs, false, run.jobs, store, out)?;
+            let built = commands::build_and_publish(dbs, *closed_world, run.jobs, store, out)?;
             steps.push(clock.end(None));
             Ok(built)
         }

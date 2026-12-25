@@ -1,6 +1,7 @@
 ## namespace
 plan 0101010101010101010101010101010101010101010101010101010101010101
 closed_world false effective false, strict_patterns false
+world: open
 round 3
 declared 0202020202020202020202020202020202020202020202020202020202020202 rules 64fab8eff99dfedb3dc2518673c0ed5527ad5f3271215570cd4b9492f8d9b120
 image overlay 0707070707070707070707070707070707070707070707070707070707070707
@@ -26,6 +27,7 @@ ownership pending unsupported ownership/skipped-group-reads-owned-macro at /s/de
   "closed_world": false,
   "closed_world_effective": false,
   "strict_patterns": false,
+  "world": "open",
   "round": 3,
   "declared": "0202020202020202020202020202020202020202020202020202020202020202",
   "rules": "64fab8eff99dfedb3dc2518673c0ed5527ad5f3271215570cd4b9492f8d9b120",
@@ -123,6 +125,7 @@ result 3a693f484cbc2ad1be95f54d57cb06ae18edea4c350d654b6d8e30dc5c5460e8
 ## namespace_beside_rename
 plan 0101010101010101010101010101010101010101010101010101010101010101
 closed_world false effective false, strict_patterns false
+world: open
 round 3
 declared 0202020202020202020202020202020202020202020202020202020202020202 rules 64c39a1817b8878fa09437e70e983ac934fa1ae7c1d4af074a83566adcf2cb33
 image overlay 0707070707070707070707070707070707070707070707070707070707070707
@@ -149,6 +152,7 @@ ownership pending unsupported ownership/skipped-group-reads-owned-macro at /s/de
   "closed_world": false,
   "closed_world_effective": false,
   "strict_patterns": false,
+  "world": "open",
   "round": 3,
   "declared": "0202020202020202020202020202020202020202020202020202020202020202",
   "rules": "64c39a1817b8878fa09437e70e983ac934fa1ae7c1d4af074a83566adcf2cb33",
