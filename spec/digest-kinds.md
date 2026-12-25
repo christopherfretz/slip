@@ -6847,17 +6847,14 @@ of the named local types around it and its own. A specialization of a function
 or of a variable template is its own declaration, and its key says which
 template it is of.
 
-For an entity that is keyed under `c_linkage`, which has no namespace in its
-key, the namespace that declares it follows: `uv` 0 for the global namespace, or
-1 and the namespace's `Ref` in the view of the declaration ([digest](digest.md)
-§3.4). Its declarations in two namespaces are one entity ([dcl.link]/6), and
-Kiln's reflection holds the first declaration, not the one that was named. g++
-16.1, the reference for the value of a reflection, keeps one for each namespace:
-`^^::cv` and `^^acme::cv` select two specializations. So where two namespaces
-declare the entity, or two views of one, the reflection is `unsupported`
-(`kiln/reflected-c-linkage`). The namespaces are told apart as entities, not by
-their keys: after a move the new one and what stays of the old one have one key.
-A class member has C++ language linkage in an `extern "C"` block too.
+The reflection of an entity that is keyed under `c_linkage` is `unsupported`
+(`kiln/reflected-c-linkage`), whether one namespace declares the entity or two.
+The key has no namespace ([digest](digest.md) §3). Declarations in two
+namespaces are one entity ([dcl.link]/6), and Kiln's reflection holds the first
+declaration, not the one that was named. g++ 16.1, the reference for the value
+of a reflection, keeps one for each namespace: `^^::cv` and `^^acme::cv` select
+two specializations. A class member has C++ language linkage in an `extern "C"`
+block too, and its reflection is written.
 
 ### `kiln_ast::reflect::Reflectee`
 

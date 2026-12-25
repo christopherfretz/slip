@@ -1,11 +1,10 @@
 // std: c++26
 #include "side.h"
-// §10.8: a reflection of a function or variable with C language linkage that
-// two namespaces declare. Kiln has one entity and one reflection for both, g++
-// 16.1 a reflection of each. With one namespace, also through a redeclaration,
-// a friend or a block-scope declaration in it, the reflection is written. A
+// §10.8: a reflection of a function or variable with C language linkage,
+// whether one namespace declares it or two. Kiln has one entity and one
+// reflection for all declarations, g++ 16.1 a reflection for each namespace. A
 // member of a class has C++ language linkage in an `extern "C"` block too, and
-// an internal variable has none.
+// an internal variable has none: their reflections are written.
 template <auto V> constexpr int q = 0;
 template <auto V> struct Key;
 extern "C" {

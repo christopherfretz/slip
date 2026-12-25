@@ -3033,20 +3033,24 @@ part that is not recorded does not hide the rest
 (`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
 
 **Limit: what the recorded parts cannot show.** Without site ladders the image
-is published although the program means something else in two cases, each
-pinned in `wp609_gate` as known wrong:
+is published although the program means something else in three cases, each
+pinned in `wp609_gate`:
 
 - a unit of both images is indeterminate in one of them only. The other has no
   recorded part to compare with, so the whole unit can have changed (WP-667);
 - the changed name is inside the part that is not recorded, as the element type
-  of an array of variable length (WP-644 records it).
+  of an array of variable length (WP-644 records it);
+- a reflection (`^^e`) of a function or a variable with C language linkage is
+  recorded in neither image, and two namespaces declare the entity. The image
+  can use the other one of g++ 16.1's two reflections (WP-772, below).
 
-A reflection of a type or of an entity (`^^e`) as a template argument is
-recorded (`digest-kinds.md` §10.8, WP-772), so no mode publishes an image in
-which it makes another specialisation
-(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`). The
-engine leaves the reader in the old namespace and publishes the rest, if
-anything is left.
+A reflection of a type or of another entity as a template argument is recorded
+(`digest-kinds.md` §10.8, WP-772). So no mode publishes an image in which it
+makes another specialisation
+(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`), except
+where the reflected type holds the address of a function with C language linkage
+(the last limit below). The engine leaves the reader in the old namespace and
+publishes the rest, if anything is left.
 
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
@@ -3065,13 +3069,13 @@ anything is left.
   (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
   namespace, with a reflection and without: the engine does not offer the
   spelling `::dep::Class` for a name that has a qualifier already;
-- a reflection of a function or a variable with C language linkage that two
-  namespaces declare is undecided, whether the image is right or wrong: the
-  front end has one reflection for both declarations, g++ 16.1 one for each. The
-  engine and the ladders publish no image that moves the declaration that has
-  it. The ordinary mode publishes it, also when it is wrong, and names the file
-  as not verified. With declarations in one namespace, as those of a system
-  function, it is decided;
+- a reflection of a function or a variable with C language linkage is undecided,
+  whether the image is right or wrong and in however many namespaces the entity
+  is declared: the front end has one reflection for all declarations, g++ 16.1
+  one for each namespace. The engine and the ladders publish no image that moves
+  the declaration that has it. So a declaration that reflects a system function
+  does not move with them. The ordinary mode publishes the image, also when it
+  is wrong, and names the file as not verified;
 - a reflection of a name that a using-declaration introduces is rejected by the
   front end, and the run ends. That is right where the using-declarator is not
   reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
@@ -3080,7 +3084,15 @@ anything is left.
   specialisation has no account of the substitution, which the front end gives
   for a value. Such a file is accepted by its outcome: every mode publishes the
   right image, and `slip verify` alone answers `not_verified`
-  (`verify_wrong_images/reflections.rs`).
+  (`verify_wrong_images/reflections.rs`);
+- declarations of a function or a variable with C language linkage in two
+  namespaces declare one entity ([dcl.link]). Clang and the front end follow
+  that, g++ 16.1 tells them apart. Where no reflection of the entity is in the
+  recorded part, every mode publishes the image, and with g++ it can mean
+  something else: 50 for 7 in the array bound `a[^^cv == ^^::cv ? 7 : 50]`, in
+  `Q<^^X<&cv>>` and, without any reflection, in `Q<&cv>`, where `Q<^^X<&::cv>>`
+  and `Q<&::cv>` are specialised and the destination declares a `cv` too
+  (`known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart`).
 
 The summary never leaves such a reader out. `publication.unverified` counts
 them, also in a round whose image is not published. In the last round
