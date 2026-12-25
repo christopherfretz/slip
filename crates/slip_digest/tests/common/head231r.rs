@@ -179,6 +179,7 @@ pub fn run(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: false,
         };
         f(&input, &opts, p.ast);
     })

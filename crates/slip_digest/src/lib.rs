@@ -266,6 +266,7 @@ pub mod start_up;
 mod stmt;
 mod stream;
 mod subst;
+mod symbols;
 mod templ;
 mod tokens;
 pub mod trace;
@@ -387,6 +388,9 @@ pub struct Options<'a> {
     /// `read_only` is the run's files; inert (`false` reads nothing and
     /// changes no byte).
     pub owned_lists: bool,
+    /// Fill `Output::symbols` and count what has none (`symbols.rs`, WP-713).
+    /// Reads the keys the walk formed and forms none, so no digest moves.
+    pub symbols: bool,
     /// The dependent name tokens a rename respelled (`Declared.tokens`,
     /// `spec/verify.md` §2): the walk of the post-image writes such a name
     /// as its old spelling where the rows of its entry say each instantiated
@@ -425,6 +429,9 @@ pub struct DirectiveOccurrence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     pub digests: slip_model::digests::Digests,
+    /// The symbols of the functions and variables by the keys of this walk,
+    /// ascending (`Options::symbols`).
+    pub symbols: Vec<slip_model::migrate::symbols::SymbolRow>,
     /// digest §12, sorted by name; plus `digest.indeterminate.<cause>`.
     pub counters: Vec<slip_model::Counter>,
     /// Why each indeterminate unit is one (the first cause met), sorted

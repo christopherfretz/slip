@@ -3592,7 +3592,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  8; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                 19; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4104,6 +4104,12 @@ the digests of such a store are those of the image after under this scheme, and
 verify accepted a changed value over them. It parses the image before again
 only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
 see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
+
+WP-713 moves `scheme` to **19** (the numbers between are taken by changes
+made beside it). No stream, key or table row changes, and no digest: a
+shard now names the front end's symbols of its image (`spec/model.md` §8,
+section 57), and a store without them must not be read as one in which no
+symbol changed.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

@@ -41,6 +41,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        symbols: None,
         facts: facts.then(|| Facts {
             rule: MigrateRule::parse("legacy", "acme").unwrap(),
             pp_complete: true,

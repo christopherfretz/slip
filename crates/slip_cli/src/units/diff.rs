@@ -272,6 +272,7 @@ fn walk(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
+        symbols: false,
     };
     trace::fields(input, &options, key)
 }

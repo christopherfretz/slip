@@ -761,6 +761,7 @@ int v = h(1);
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: false,
         }
     }
 

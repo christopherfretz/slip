@@ -3448,6 +3448,7 @@ mod tests {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: false,
                             };
                             let out = crate::digest(&input, &options);
                             out.counters.iter().map(|c| (c.name.clone(), c.value)).collect()
@@ -3564,6 +3565,7 @@ G<n::R> gr;
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: false,
                             };
                             crate::walk::run_with(&input, &options, |w, written, _| {
                                 let ledger = w.ledger.as_ref().expect("ledger built");
@@ -3653,6 +3655,7 @@ G<n::R> gr;
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: false,
                             };
                             crate::walk::run_with(&input, &options, |w, _, _| f(w));
                         })
@@ -3876,6 +3879,7 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: false,
                             };
                             let out = crate::digest(&input, &options);
                             let mut all = slip_model::hash::Hasher::new();
@@ -3999,6 +4003,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: false,
                             };
                             crate::walk::run_kept(&input, &options, &[], |w, written, _| {
                                 assert!(
