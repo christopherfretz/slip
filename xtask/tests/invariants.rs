@@ -23,6 +23,7 @@ use slip_model::{
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use xtask::corpus::{self, Layout, rows};
 use xtask::invariants::{self, A, Env, Failure, Side, check_identity, compare_runs};
@@ -428,6 +429,121 @@ fn s9_remove_tree() {
     assert!(e.starts_with("refusing to remove"), "{e}");
 }
 
+/// The permission bits of `path`, which is not a link.
+fn mode(path: &Path) -> u32 {
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+fn chmod(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// `corpus/kept/src`, sealed as a kept run leaves it: no write bit anywhere.
+/// `shut` in it has no bit at all.
+fn sealed_tree(f: &Fixture) -> PathBuf {
+    for file in ["top.h", "a/one.h", "a/b/two.h", "shut/three.h"] {
+        f.write(&format!("corpus/kept/src/{file}"), "1");
+    }
+    std::fs::create_dir(f.path("corpus/kept/src/empty")).unwrap();
+    for file in ["top.h", "a/one.h", "a/b/two.h", "shut/three.h"] {
+        chmod(&f.path(&format!("corpus/kept/src/{file}")), 0o444);
+    }
+    for dir in ["a/b", "a", "empty"] {
+        chmod(&f.path(&format!("corpus/kept/src/{dir}")), 0o555);
+    }
+    chmod(&f.path("corpus/kept/src/shut"), 0);
+    chmod(&f.path("corpus/kept/src"), 0o555);
+    f.path("corpus/kept/src")
+}
+
+// spec/landed/harness/WP-789.md: `remove_tree` removes a tree without write
+// permission. Root removes it anyway, so as root this proves nothing.
+#[test]
+fn wp789_remove_tree_removes_a_read_only_tree() {
+    let f = Fixture::empty("inv-rm-ro");
+    let corpus = f.path("corpus");
+    let src = sealed_tree(&f);
+    if std::fs::write(src.join("probe"), "").is_ok() {
+        println!("SKIP: permission bits do not bind this user (uid 0)");
+        chmod(&src, 0o755);
+        return;
+    }
+    // The kept directory, not the sealed one itself, is what a run removes.
+    slip_run::remove_tree(&corpus, &corpus.join("kept")).unwrap();
+    assert!(!corpus.join("kept").exists());
+    let src = sealed_tree(&f);
+    slip_run::remove_tree(&corpus, &src).unwrap();
+    assert!(!src.exists());
+    assert!(corpus.join("kept").is_dir());
+
+    // The limit: a top directory that may not be searched is left as it is.
+    let src = sealed_tree(&f);
+    chmod(&src, 0o600);
+    let e = slip_run::remove_tree(&corpus, &src).unwrap_err();
+    let left = mode(&src);
+    chmod(&src, 0o755);
+    assert!(e.starts_with("cannot open ") && e.contains(slip_run::LOCK_FILE), "{e}");
+    assert_eq!(left, 0o600);
+    // So that the scratch directory can go.
+    slip_run::remove_tree(&corpus, &src).unwrap();
+}
+
+// spec/landed/harness/WP-789.md: only directories of the tree change their
+// mode, by the owner's bits alone. A directory opened before the removal
+// still tells its mode after it, so this test holds as root too.
+#[test]
+fn wp789_remove_tree_changes_no_mode_outside() {
+    let f = Fixture::empty("inv-rm-out");
+    let corpus = f.path("corpus");
+    f.write("outside/dir/keep", "3");
+    f.write("outside/linked", "4");
+    f.write("corpus/beside/keep", "5");
+    let src = sealed_tree(&f);
+    chmod(&src, 0o755);
+    std::os::unix::fs::symlink(f.path("outside/dir"), src.join("to-dir")).unwrap();
+    std::os::unix::fs::symlink("../../../outside/linked", src.join("to-file")).unwrap();
+    std::fs::hard_link(f.path("outside/linked"), src.join("hard")).unwrap();
+    chmod(&src, 0o555);
+    let outside = [
+        ("outside/dir/keep", 0o444),
+        ("outside/dir", 0o555),
+        ("outside/linked", 0o444),
+        ("outside", 0o555),
+        ("corpus/beside/keep", 0o444),
+        ("corpus/beside", 0o555),
+    ];
+    for (path, bits) in outside {
+        chmod(&f.path(path), bits);
+    }
+    chmod(&corpus.join("kept"), 0o355);
+    let kept = mode(&corpus.join("kept"));
+    let inside = std::fs::File::open(src.join("a/b")).unwrap();
+    let shut = src.join("shut");
+    chmod(&shut, 0o700);
+    let shut_open = std::fs::File::open(&shut).unwrap();
+    chmod(&shut, 0o1000);
+
+    let removed = slip_run::remove_tree(&corpus, &src);
+    let modes = outside.map(|(path, _)| (path, mode(&f.path(path))));
+    let texts = ["outside/dir/keep", "outside/linked", "corpus/beside/keep"]
+        .map(|path| std::fs::read_to_string(f.path(path)).unwrap());
+    let above = mode(&corpus.join("kept"));
+    chmod(&corpus.join("kept"), 0o755);
+    // So that the scratch directory can go.
+    for path in ["outside", "outside/dir", "corpus/beside"] {
+        chmod(&f.path(path), 0o755);
+    }
+    assert_eq!(removed, Ok(()));
+    assert!(!src.exists());
+    assert_eq!(modes, outside, "a mode outside the tree changed");
+    assert_eq!(texts, ["3", "4", "5"]);
+    assert_eq!(above, kept);
+    let bits = inside.metadata().unwrap().permissions().mode() & 0o7777;
+    assert_eq!(bits, 0o755, "a directory of the tree gets its owner's bits only");
+    let bits = shut_open.metadata().unwrap().permissions().mode() & 0o7777;
+    assert_eq!(bits, 0o1700, "all three owner's bits, and the sticky bit stays");
+}
+
 /// A store directory with a lock file, and that file opened, as another
 /// process would hold it.
 fn store_with_lock(f: &Fixture, rel: &str) -> (PathBuf, std::fs::File) {
@@ -462,7 +578,9 @@ fn s6_6_remove_tree_skips_a_locked_store() {
     let (live, lock) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-1");
     lock.try_lock().unwrap();
     assert_eq!(slip_run::in_use(&live), Ok(true));
+    chmod(&live, 0o555);
     slip_run::remove_tree(&corpus, &live).unwrap();
+    assert_eq!(mode(&live), 0o555, "a held store keeps its mode");
     assert!(live.join("migrate-store/VERSION").is_file(), "a held store is not removed");
     drop(lock);
     assert!(unlocked_soon(&live));

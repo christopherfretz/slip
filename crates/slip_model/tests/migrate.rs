@@ -18,16 +18,16 @@ use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
     FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts,
     FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
-    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
-    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature, policy_name,
+    MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OdrUsed, OdrUsesFact,
+    OpeningRole, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::unit_ref::{self, Resolution};
-use slip_model::wire::{Encoder, ErrorKind};
+use slip_model::wire::{Decoder, Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 
 fn d(n: u8) -> Digest {
@@ -2000,7 +2000,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
     };
     let mut enc = Encoder::new();
     d_using.encode(&mut enc);
-    let mut dec = slip_model::wire::Decoder::new(enc.as_bytes());
+    let mut dec = Decoder::new(enc.as_bytes());
     assert_eq!(Designator::decode(&mut dec).unwrap(), d_using);
     assert_eq!(DesignatorHow::from_code(3), Some(DesignatorHow::UsingDecl));
     assert_eq!(DesignatorHow::from_code(4), None);
@@ -2847,5 +2847,60 @@ fn wp468_token_outside_replacement_list_is_malformed() {
         let err = BodyUse::read(&fact.payload).expect_err("token outside replacement list");
         assert_eq!(err.kind, ErrorKind::Malformed);
         assert_eq!(err.what, "token outside replacement list");
+    }
+}
+
+/// A row of kind 37 with the third list of WP-780, and the same row in the layout
+/// before it. Neither reader takes the other's row for its own.
+#[test]
+fn odr_uses_rows_with_and_without_the_class_allocation_list_refuse_each_other() {
+    let used = |n: u8| OdrUsed { key: d(n), name: format!("legacy::M::m{n}") };
+    for (uses, unknown, class_allocation) in [
+        (vec![used(1), used(2)], vec![d(3)], vec![d(2)]),
+        (vec![used(1), used(2)], vec![], vec![d(1), d(2)]),
+        (vec![used(1)], vec![], vec![]),
+        (vec![], vec![d(3)], vec![]),
+        (vec![], vec![], vec![]),
+    ] {
+        let mut before = Encoder::new();
+        before.count(uses.len());
+        for entry in &uses {
+            before.digest(&entry.key).str(&entry.name);
+        }
+        before.count(unknown.len());
+        for key in &unknown {
+            before.digest(key);
+        }
+        let before = before.into_bytes();
+        let fact = OdrUsesFact { used: uses, unknown, class_allocation };
+        let row = fact.into_row();
+        assert_eq!(OdrUsesFact::from_bytes(&row.payload).unwrap(), fact);
+        assert!(row.payload.starts_with(&before));
+
+        // The row of before, read now.
+        assert_eq!(OdrUsesFact::from_bytes(&before).unwrap_err().kind, ErrorKind::Truncated);
+
+        // The row of now, read as before: two lists and the end.
+        let mut reader = Decoder::new(&row.payload);
+        for _ in 0..reader.count().unwrap() {
+            reader.digest().unwrap();
+            reader.str().unwrap();
+        }
+        for _ in 0..reader.count().unwrap() {
+            reader.digest().unwrap();
+        }
+        assert_eq!(reader.finish().unwrap_err().kind, ErrorKind::Malformed);
+    }
+}
+
+/// The third list names used keys only, each once and in order.
+#[test]
+fn odr_uses_class_allocation_keys_are_used_keys_in_order() {
+    let used: Vec<_> =
+        [1, 2].map(|n| OdrUsed { key: d(n), name: format!("legacy::M::m{n}") }).into();
+    for bad in [vec![d(3)], vec![d(4)], vec![d(2), d(1)], vec![d(1), d(1)]] {
+        let fact = OdrUsesFact { used: used.clone(), unknown: vec![d(3)], class_allocation: bad };
+        let read = OdrUsesFact::from_bytes(&fact.into_row().payload);
+        assert_eq!(read.unwrap_err().kind, ErrorKind::Malformed);
     }
 }

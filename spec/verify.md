@@ -418,7 +418,14 @@ is a **dependency entity** if
   an implicit declaration and one with no name have none) is spelled in
   a read-only file: a dependency macro's body that spells the name. A
   name token spelled in no file (made by `##`, in scratch space) is
-  decided by the expansion location alone. A declaration with
+  decided by the expansion location alone. So is a **using-declaration
+  at namespace scope**, whoever spells its name (WP-783; the shadows it
+  introduces are implicit): it declares no entity and has no linkage, so no
+  binary holds that name, and the namespace it is written in is the
+  only one that has it. Linkage specifications and `export` are no
+  scopes here. Every other declaration keeps the rule, one that also
+  declares no entity (a namespace alias, a using-enum-declaration, a
+  using-declaration of a class) included. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -993,6 +1000,25 @@ came from, and nothing about the rest:
   dependency's body and passed on through an owned macro's argument
   (`dependency-macro-name-through-owned-macro`): the token is still the
   dependency's text.
+- A using-declaration that a dependency macro writes in an owned
+  namespace (`#define ENABLE_BITS() using ::lib::operator|;`, and
+  `namespace legacy { ENABLE_BITS(); }` in an owned file) is owned
+  (WP-783, `dependency-macro-using`, `-using-repeated`,
+  `-using-nested`, `-using-in-linkage-block`): after the move it is a
+  member of `acme` as it was one of `legacy`. This says where it
+  belongs, not that the image is right: what the name stands for and
+  each use of it are compared as before. If the body names something
+  relative to where it stands (`using bits::q;`) and `acme::bits` is
+  another namespace, the declaration differs
+  (`dependency-macro-using-relative`), and if `acme` has an overload
+  that a call then selects, the caller differs
+  (`dependency-macro-using-other-overload`). With `#define ALIAS_L()
+  namespace l = ::lib;` in the place of the macro the declaration stays
+  the dependency's (`dependency-macro-namespace-alias`, and
+  `dependency-macro-using-enum` for `using enum`). In a class or a
+  block a using-declaration is part of the class or of the function,
+  which decide as before (`dependency-macro-using-class-scope`,
+  `dependency-macro-using-block-scope`).
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and
