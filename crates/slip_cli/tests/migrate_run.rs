@@ -3500,6 +3500,8 @@ mod emitted_outside;
 mod emitted_texts;
 #[path = "migrate_run/emitted_unlisted.rs"]
 mod emitted_unlisted;
+#[path = "migrate_run/kept_callee.rs"]
+mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
