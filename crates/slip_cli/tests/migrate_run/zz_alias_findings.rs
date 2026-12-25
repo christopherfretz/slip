@@ -107,3 +107,32 @@ fn zz_an_alias_declared_again_in_another_file_moves_with_its_uses() {
         assert_eq!(run.code, 7);
     }
 }
+
+/// The target leaves out an inline namespace on its path. The site ladders publish
+/// `legacy::out` for this program before the change, and nothing after it
+/// (`route_pins_empty`).
+#[test]
+fn zz_an_alias_target_below_an_inline_namespace_does_not_reject_the_run() {
+    let header = "#pragma once\nnamespace legacy::in { inline namespace v1 { namespace w { \
+                  inline int f() { return 7; } } } }\n";
+    let main = "#include \"h.h\"\nnamespace L = legacy::in::w;\nint main() { return L::f(); }\n";
+    for options in [JUDGED, &[], LADDERS] {
+        let run = go("inline", main, &[("h.h", header)], "", options);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{options:?}");
+        assert!(moved(&run) >= Some(3), "{options:?}");
+    }
+}
+
+/// A using-directive through an alias that is declared in a moved opening. Its two edits
+/// overlap (`buried`), and the run ends without an image.
+#[test]
+fn zz_a_directive_through_an_alias_in_a_moved_opening_does_not_end_the_run() {
+    let header = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
+    let main = "#include \"h.h\"\nnamespace legacy { namespace L = in; }\n\
+                int main() { using namespace legacy::L; return f(); }\n";
+    for options in [&[][..], LADDERS, JUDGED] {
+        let run = go("buried", main, &[("h.h", header)], "", options);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{options:?}");
+        assert!(moved(&run) >= Some(3), "{options:?}");
+    }
+}
