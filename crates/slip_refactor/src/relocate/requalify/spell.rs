@@ -36,7 +36,9 @@
 //! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
-use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+use slip_digest::spelling::{
+    Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
+};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -696,11 +698,16 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
+    let (from, to) = namespace_paths(ask.rule)?;
+    let rename = NamespaceRename { from: &from, to: &to };
     let key = if ask.world.whole_namespace_renamed() {
-        let (from, to) = namespace_paths(ask.rule)?;
-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+        definition_set_key(ask.unit, ask.terminal, rename)?
     } else {
-        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+        // Without a movement this reader still knows what the name finds
+        // when no candidate is the rule's.
+        ask.partial_move
+            .and_then(|movement| definition_set_key_after_move(movement, ask.terminal))
+            .or_else(|| unmoved_definition_set_key(ask.unit, ask.terminal, rename))?
     };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }

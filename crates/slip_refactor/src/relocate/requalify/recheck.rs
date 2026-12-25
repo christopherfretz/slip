@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::map::with_input;
 use slip_digest::query::Keys;
-use slip_digest::spelling::definition_set_key_after_move;
+use slip_digest::spelling::{definition_set_key_after_move, unmoved_definition_set_key};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::written_refs::RefRole;
@@ -92,7 +92,7 @@ pub fn recheck_definitions(
                     keys.unit_id(holder).ok()
                 })
                 .map_or(Failure::Unavailable, Failure::Unit)
-        })?;
+        });
         let mut result = BTreeMap::new();
         for (id, row) in ast.written_refs.iter() {
             if row.role != RefRole::Expr {
@@ -108,14 +108,24 @@ pub fn recheck_definitions(
             }
             let at = ((input.subject_path)(range.file), range.lo, range.hi);
             if sites.contains(&at) {
-                let key =
-                    definition_set_key_after_move(&movement, id).ok_or(Failure::Unavailable)?;
+                let moved = match &movement {
+                    Ok(movement) => {
+                        definition_set_key_after_move(movement, id).ok_or(Failure::Unavailable)
+                    }
+                    Err(failure) => Err(*failure),
+                };
+                let key = moved
+                    .or_else(|why| unmoved_definition_set_key(unit, id, rename).ok_or(why))?;
                 if result.insert(at, key).is_some() {
                     return Err(Failure::Unavailable);
                 }
             }
         }
-        Ok(result)
+        // Without a movement, a site with no key gets the reason for that.
+        match movement {
+            Err(failure) if sites.is_empty() || result.len() < sites.len() => Err(failure),
+            _ => Ok(result),
+        }
     })
     .map_err(|_| Failure::Unavailable)?
 }
