@@ -1,7 +1,7 @@
-//! The `relaxed` section of a verify shard (section 45, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 54, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
-//! Plain data for accepted relaxed-pair differences and the four tagged
+//! Plain data for accepted relaxed-pair differences and the tagged
 //! hashes that define a unit's relaxed digest, frame digest, site payload
 //! digest and pattern digest. The binary and JSON forms are implemented in
 //! `formats::relaxed`.
@@ -22,6 +22,9 @@ pub const RELAXED_FRAME_TAG: &str = "slip.relaxed.frame.v1";
 /// Tag of a site's strict payload digest:
 /// `H("slip.relaxed.payload.v1", strict_payload)`.
 pub const RELAXED_PAYLOAD_TAG: &str = "slip.relaxed.payload.v1";
+
+/// Tag of a literal's text digest: `H("slip.relaxed.text.v1", bytes)`.
+pub const RELAXED_TEXT_TAG: &str = "slip.relaxed.text.v1";
 
 /// Tag of an accepted pair's pattern digest:
 /// `H("slip.relaxed.pattern.v1", class, key, frame, count, per set site: pre payload, post payload)`.
@@ -132,6 +135,9 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
+    /// digest.
+    pub text: Option<Digest>,
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run
@@ -165,6 +171,8 @@ pub struct RelaxedUnit {
     pub frame: Digest,
     /// Sites in the order of `stream'`, then `list'`.
     pub sites: Vec<RelaxedSite>,
+    /// See [`Accepted::entity`].
+    pub entity: Option<Digest>,
     /// Display name of the unit (`spec/verify.md` §6.1), copied into
     /// [`Accepted::name`] (clipped to 4096 bytes) when step 2r accepts the pair.
     pub name: String,
@@ -237,6 +245,14 @@ pub struct Accepted {
     /// Number of string sites whose strict payloads differed, those in
     /// `changed` included.
     pub strings: u64,
+    /// [`text_digest`] of those literals in the source and in the image, in
+    /// ascending order of the pairs: at most `strings`. One without a recorded
+    /// text is not among them, so nothing may rest on its text.
+    pub texts: Vec<(Digest, Digest)>,
+    /// The mapped `KeyId` of the entity whose definition or value the unit
+    /// holds. `None` for any other part, as a default argument: the code of
+    /// its caller holds that.
+    pub entity: Option<Digest>,
     /// The file of the unit's differing group, as a finding's `file`
     /// (`spec/verify.md` §6.1).
     pub file: Vec<u8>,
@@ -264,6 +280,12 @@ pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
 pub fn payload_digest(strict_payload: &[u8]) -> Digest {
     tagged_digest(RELAXED_PAYLOAD_TAG, strict_payload)
+}
+
+/// `H("slip.relaxed.text.v1", bytes)`: the value of a string literal without
+/// its terminator (`spec/model.md` §8.11).
+pub fn text_digest(bytes: &[u8]) -> Digest {
+    tagged_digest(RELAXED_TEXT_TAG, bytes)
 }
 
 /// Recomputes a set site's [`payload_digest`] from its elements:

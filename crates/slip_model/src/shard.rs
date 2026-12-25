@@ -152,7 +152,7 @@ pub struct Shard {
     /// migration basis (`spec/migrate.md` §6, work package WP-175); only
     /// for phase `Map` and status `Ok`.
     pub consulted: Option<Consulted>,
-    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 54: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,

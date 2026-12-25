@@ -69,6 +69,8 @@ fn with_pattern(mut s: Shard, rows: u64, flags: u64) -> Shard {
         pattern: d(8),
         changed: vec![ChangedSite { index: 0, rows, flags }],
         strings: 0,
+        texts: Vec::new(),
+        entity: None,
         file: b"/s/shared.h".to_vec(),
         name: "pattern".into(),
     }]);

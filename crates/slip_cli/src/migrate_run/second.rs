@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
+use slip_model::container::Container;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     FACT_KIND_OWNERSHIP, FactBlob, MigrateRule, OwnershipFact, local_unit_key,
@@ -21,9 +22,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Changed, Entity, Judge, Moved, Reader, Same};
+use super::super::emitted::{Answer, Entity, Judge, Moved, Reader, Recorded, Same, Text};
 use super::MigrateRunArgs;
-use super::judge::Basis;
+use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::publication::Verdict;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 
@@ -228,6 +229,22 @@ fn path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsString::from_vec(bytes.to_vec()))
 }
 
+/// A shard of the run and its content id. An error names the shard.
+fn shard(
+    store: &Store,
+    (plan, phase, round): (&Digest, Phase, u64),
+    observer: &Observer,
+) -> std::result::Result<(Shard, Digest), String> {
+    let at = |e: &dyn std::fmt::Display| {
+        format!("the {phase:?} shard of {} in round {round}: {e}", observer.id)
+    };
+    let bytes = store.read_shard(plan, phase, round, &observer.id).map_err(|e| at(&e))?;
+    let bytes = bytes.ok_or_else(|| at(&"there is none"))?;
+    let id = Container::open(&bytes, Shard::KIND, Shard::VERSION).map_err(|e| at(&e))?;
+    let id = id.content_id();
+    Ok((Shard::from_bytes(&bytes).map_err(|e| at(&e))?, id))
+}
+
 /// Looks up the compiler of every command, before the run does any work.
 pub(super) fn judge(
     args: &MigrateRunArgs,
@@ -326,15 +343,20 @@ impl Second {
             Ok(Moved::new(&self.from, &self.to, entities))
         };
         let (store, plan) = (basis.store, basis.plan_id);
-        let stringized = |observer: &Observer| {
-            let bytes = store.read_shard(&plan, Phase::Verify, round, &observer.id).ok();
-            let shard = bytes.flatten().and_then(|b| Shard::from_bytes(&b).ok());
-            let accepted = shard.and_then(|s| s.relaxed).unwrap_or_default();
-            accepted.iter().map(|a| a.strings).sum()
+        // The walk of the source that verify compared the image with.
+        let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
+        let recorded = |observer: &Observer| {
+            let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
+            let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
+            let sides = crate::symbols::sides(store, (&source, id), &image)?;
+            let sides = sides.ok_or_else(|| {
+                "the front end's symbols of the source and of the image are not there".to_owned()
+            })?;
+            Ok(Recorded::new(image.relaxed.as_deref().unwrap_or_default(), &sides.source))
         };
         let answers = self
             .judge
-            .compare(&readers, &changed, &near, &moved, &stringized)
+            .compare(&readers, &changed, &near, &moved, &recorded)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -594,26 +616,20 @@ impl Images {
 }
 
 fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
-    let text = |((a, b), changed): (&(String, String), &Changed), paired: bool| {
-        let mut fields = vec![
-            ("before", Value::Str(a.clone())),
-            ("after", Value::Str(b.clone())),
-            ("uses", json_u64(changed.uses)),
-        ];
-        let lengths = changed.lengths.iter();
-        let lengths: Vec<_> =
-            lengths.map(|&(a, b)| Value::Array(vec![json_u64(a), json_u64(b)])).collect();
-        if !lengths.is_empty() {
-            fields.push(("lengths", Value::Array(lengths)));
-        }
-        if !paired {
-            let how = "accepted by verify's stringization rule, pairing not checked";
-            fields.push(("note", Value::Str(how.into())));
-        }
-        json_obj(fields)
+    let text = |(text, uses): (&Text, &u64)| {
+        let of = if text.of_function { "function name" } else { "literal" };
+        json_obj(vec![
+            ("before", Value::Str(text.before.clone())),
+            ("after", Value::Str(text.after.clone())),
+            ("uses", json_u64(*uses)),
+            ("of", Value::Str(of.into())),
+        ])
     };
-    let texts = same.texts.iter().map(|t| text(t, true));
-    let texts = texts.chain(same.unpaired.iter().map(|t| text(t, false))).collect();
+    let texts = same.texts.iter().map(text).collect();
+    let type_name = |(a, b): &(String, String)| {
+        json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
+    };
+    let type_names = same.type_names.iter().map(type_name).collect();
     let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
     vec![
         ("result", Value::Str("equal".into())),
@@ -623,6 +639,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("texts", Value::Array(texts)),
+        ("type_names", Value::Array(type_names)),
     ]
 }
 

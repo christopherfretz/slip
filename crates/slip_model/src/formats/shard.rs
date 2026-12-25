@@ -320,7 +320,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
+    // `relaxed`, id 54 (WP-187; 42 and 45 are retired).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -480,8 +480,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
         (
             CMDLINE_SKIPPED,
@@ -512,6 +510,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (
             SYMBOLS,
             section(s.symbols.as_ref(), |e, d| {
@@ -1175,7 +1174,6 @@ const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
@@ -1183,6 +1181,7 @@ const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: SYMBOLS, name: "symbols", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
@@ -1287,9 +1286,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.pins {
         sections.push(("pins", pins::render(x)));
     }
@@ -1310,6 +1306,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
     }
     if let Some(id) = &s.symbols {
         sections.push(("symbols", json_digest(id)));
@@ -1367,7 +1366,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -1375,6 +1373,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        relaxed,
         symbols_sec,
         read_only_cuts,
         made_by,
