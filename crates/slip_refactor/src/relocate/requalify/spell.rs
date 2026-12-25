@@ -36,7 +36,9 @@
 //! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
-use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+use slip_digest::spelling::{
+    Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
+};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -289,13 +291,24 @@ fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), W
     Err(R::QualifierTooDeep.into())
 }
 
+/// Which declarations move, for the definition set of a dependent name when not
+/// the whole namespace is renamed.
+#[derive(Clone, Copy)]
+pub(super) enum Movement<'a> {
+    /// The set is not asked for.
+    Unasked,
+    /// The declarations of this reader give no selective move.
+    Unplanned,
+    Selected(&'a DeclIdentityMove<'a>),
+}
+
 /// The inputs of one spelling.
 pub(super) struct Ask<'a> {
     pub(super) unit: &'a Unit<'a>,
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
-    pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
+    pub(super) partial_move: Movement<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     /// The plan's projection with its certified directive retargets, which
@@ -696,11 +709,18 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
+    let (from, to) = namespace_paths(ask.rule)?;
+    let rename = NamespaceRename { from: &from, to: &to };
     let key = if ask.world.whole_namespace_renamed() {
-        let (from, to) = namespace_paths(ask.rule)?;
-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+        definition_set_key(ask.unit, ask.terminal, rename)?
     } else {
-        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+        match ask.partial_move {
+            Movement::Unasked => return None,
+            // The reader still knows the set when no candidate depends on
+            // what moves.
+            Movement::Unplanned => unmoved_definition_set_key(ask.unit, ask.terminal, rename)?,
+            Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
+        }
     };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
@@ -2247,7 +2267,7 @@ mod judge_tests {
                     rule: &rule,
                     sites: &sites,
                     world: &world,
-                    partial_move: None,
+                    partial_move: Movement::Unasked,
                     requal: Some(&session),
                     retained: None,
                     keep_verdict: None,
@@ -2911,7 +2931,7 @@ mod wp404_tests {
             rule,
             sites: &sites,
             world: &world,
-            partial_move: None,
+            partial_move: Movement::Unasked,
             requal: Some(&session),
             retained: None,
             keep_verdict: None,
@@ -3359,7 +3379,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,
@@ -3545,7 +3565,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,

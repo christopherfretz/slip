@@ -1118,61 +1118,91 @@ fn wp465_ladder_findings_retain_definite_keys_and_both_locations_only_on_request
     }
 }
 
+/// Readers 1 and 2 read one kept name of an unedited file. Reader 1 finds
+/// what the image expects and reader 2 something else. Reader 2 reads a
+/// second file too, which is `extra` in the image and, unless it is `known`,
+/// has no identity, as if the image created it.
+fn shared_kept_name(extra: Content, known: bool, second_reads_it: bool) -> Report {
+    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    report.enable_migration_verdicts();
+    report.migration_edits(false);
+    let content = Content { size: 10, content: CONTENT };
+    let shared = OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
+    let extra = OverlayFile { path: b"/s/z.h".to_vec(), pre: content, post: extra, spans: vec![] };
+    report.overlay(
+        IMAGE,
+        &Overlay {
+            edits: d(0xaa),
+            files: vec![shared.clone(), extra.clone()],
+            spellings: vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        },
+    );
+    let mut identities = BTreeMap::from([(FILE.to_vec(), (1, 1))]);
+    if known {
+        identities.insert(extra.path.clone(), (1, 2));
+    }
+    report.identities(identities);
+    let input_file = |f: &OverlayFile| FileRef {
+        path: f.path.clone(),
+        size: f.post.size,
+        content: f.post.content,
+    };
+    let mut first = with_spellings(verified(1), 1, &[0], &[]);
+    first.inputs = Some(vec![input_file(&shared)]);
+    add_from(&mut report, 0, first, &[&shared]);
+    let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
+    let read = if second_reads_it { vec![&shared, &extra] } else { vec![&shared] };
+    second.inputs = Some(read.iter().map(|file| input_file(file)).collect());
+    add_from(&mut report, 1, second, &read);
+    report
+}
+
 #[test]
 fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
     for changed in [false, true] {
-        let mut report = Report::new(header(vec![], 2), &Declared::none());
-        report.enable_migration_verdicts();
-        report.migration_edits(false);
-        let content = Content { size: 10, content: CONTENT };
-        let shared =
-            OverlayFile { path: FILE.to_vec(), pre: content, post: content, spans: vec![] };
-        let extra = OverlayFile {
-            path: b"/s/z.h".to_vec(),
-            pre: content,
-            post: if changed { Content { size: 10, content: d(0xcd) } } else { content },
-            spans: vec![],
-        };
-        report.overlay(
-            IMAGE,
-            &Overlay {
-                edits: d(0xaa),
-                files: vec![shared.clone(), extra.clone()],
-                spellings: vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }],
-                heads: vec![],
-                spelling_roles: vec![],
-                residue: vec![],
-            },
-        );
-        report.identities(BTreeMap::from([(FILE.to_vec(), (1, 1)), (extra.path.clone(), (1, 2))]));
-        let input_file = |f: &OverlayFile| FileRef {
-            path: f.path.clone(),
-            size: f.post.size,
-            content: f.post.content,
-        };
-        let mut first = with_spellings(verified(1), 1, &[0], &[]);
-        first.inputs = Some(vec![input_file(&shared)]);
-        add_from(&mut report, 0, first, &[&shared]);
-        let mut second = with_spellings(verified(2), 1, &[], &[(0, Some(d(6)))]);
-        second.inputs = Some(vec![input_file(&shared), input_file(&extra)]);
-        add_from(&mut report, 1, second, &[&shared, &extra]);
+        let content = Content { size: 10, content: if changed { d(0xcd) } else { CONTENT } };
+        let report = shared_kept_name(content, true, true);
         let mut trial = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
         trial.location.lo = 5;
         trial.location.hi = 7;
         let judge = |site: &CandidateSite| {
             report.migration_verdicts(input(std::slice::from_ref(site))).unwrap().sites[0]
         };
-        // Omitting a known reader would turn its answer into an unjoined
-        // observation. Keep it in scope with this image's base proof.
-        assert_eq!(judge(&trial), SiteAnswer::Unobserved);
+        // Omitting a known reader turns its answer into an unjoined
+        // observation if an edit reaches it. This image's base proof says
+        // that none does, whether the reader is in scope or not (WP-798).
+        let expected = if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed };
+        assert_eq!(judge(&trial), expected);
         trial.readers.as_mut().unwrap().insert(d(2), CandidateReading::BaseInputs);
         assert_eq!(report.migration_base_readers().contains(&d(2)), !changed);
-        assert_eq!(
-            judge(&trial),
-            if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed }
-        );
+        assert_eq!(judge(&trial), expected);
         trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
+    }
+}
+
+/// A reader that offered no key for a kept name is not asked about it when no
+/// edit reaches the reader. A file that the image would create reaches every
+/// reader, also one that never read it: an `#include` or `__has_include`
+/// that found nothing before could find it now.
+#[test]
+fn wp798_a_reader_without_a_key_is_asked_only_where_an_edit_reaches_it() {
+    let same = Content { size: 10, content: CONTENT };
+    let edited = Content { size: 10, content: d(0xcd) };
+    for (case, extra, known, reads, expected) in [
+        ("nothing it reads is edited", same, true, true, SiteAnswer::Confirmed),
+        ("another file is edited", edited, true, false, SiteAnswer::Confirmed),
+        ("a file it reads is edited", edited, true, true, SiteAnswer::Unobserved),
+        ("the image creates a file", edited, false, false, SiteAnswer::Unobserved),
+    ] {
+        let report = shared_kept_name(extra, known, reads);
+        let mut site = ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)]);
+        (site.location.lo, site.location.hi) = (5, 7);
+        let judged = report.migration_verdicts(input(std::slice::from_ref(&site))).unwrap();
+        assert_eq!(judged.sites, [expected], "{case}");
     }
 }
 

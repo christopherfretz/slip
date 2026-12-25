@@ -1,0 +1,580 @@
+//! WP-798: a reader whose declarations give no selective move still says what
+//! a kept dependent call finds, when nothing that moves is among it. Before,
+//! that reader was not asked, and one such call kept the whole patch back.
+//!
+//! In every program `two.cpp` has no movement: `using acme::Dep;` in the old
+//! root collides with the class it names, and `only` has to stay beside the
+//! destination's own `only`. Each program runs in the engine and with the site
+//! ladders, at C++17 and C++23, with `g++-13` as the command. The values are
+//! those of clang++ and g++ 13.
+
+use std::collections::BTreeSet;
+
+use super::wp438_judge::run_configured;
+use super::wp631_friend::exit;
+use super::*;
+
+const MODES: [(&str, &[&str]); 2] = [
+    ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
+    ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
+];
+const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+
+/// `std::move`, without the rest of `<utility>`.
+const STD: &str = "#pragma once
+namespace std {
+template <class T> struct rr { typedef T type; };
+template <class T> struct rr<T &> { typedef T type; };
+template <class T> constexpr typename rr<T>::type &&move(T &&t) noexcept {
+  return static_cast<typename rr<T>::type &&>(t);
+}
+}
+";
+
+const DEP: &str = "#pragma once
+namespace acme { struct Dep { int n; }; }
+namespace acme { inline int only(char) { return 2; } }
+";
+
+/// Leaves the reader without a movement.
+const COLLISION: &str = "#pragma once
+#include \"dep/dep.h\"
+#include \"opt.h\"
+namespace legacy { using acme::Dep; }
+namespace legacy { inline int only(char) { return 1; } }
+";
+
+/// 4 in every image.
+const SUM: &str = "legacy::Dep{3}.n + legacy::only('a')";
+
+const USE: &str = "legacy::S s{3}; legacy::Opt<legacy::S> o(static_cast<legacy::S &&>(s));";
+
+struct Program {
+    name: &'static str,
+    files: Vec<(&'static str, String)>,
+    /// How a run with the site ladders ends.
+    ladders: &'static str,
+    /// What the patch writes beside the class template.
+    writes: &'static str,
+}
+
+const REST: &str = "namespace acme { struct S";
+
+/// The class template whose constructor keeps `call`, and the class `S`.
+fn opt(include: &str, before: &str, call: &str) -> String {
+    format!(
+        "#pragma once\n{include}\n{before}namespace legacy {{\ntemplate <class T> struct Opt {{\n  \
+         T v;\n  Opt(T &&y) : v({call}) {{}}\n  int get() const {{ return v.n; }}\n}};\n}}\n\
+         namespace legacy {{ struct S {{ int n; }}; }}\n"
+    )
+}
+
+/// `main` makes the object, and `two` only reads the text. 7 as written.
+fn planned_reader_uses_it(name: &'static str, opt: String) -> Program {
+    Program {
+        name,
+        ladders: "refusal_free",
+        writes: REST,
+        files: vec![
+            ("dep/std.h", STD.to_owned()),
+            ("dep/dep.h", DEP.to_owned()),
+            ("opt.h", opt),
+            ("c.h", COLLISION.to_owned()),
+            (
+                "m.cpp",
+                format!(
+                    "#include \"opt.h\"\nint two();\nint main() {{ {USE} return o.get() + two(); }}\n"
+                ),
+            ),
+            ("two.cpp", format!("#include \"c.h\"\nint two() {{ return {SUM}; }}\n")),
+        ],
+    }
+}
+
+/// Only `two` makes the object, and it reads `other` first. 7 as written; 93
+/// if the class moves and the call finds the function in `other`.
+fn unplanned_reader_uses_it(
+    name: &'static str,
+    (path, other): (&'static str, &str),
+    opt: String,
+    uses: bool,
+) -> Program {
+    let std = if path.starts_with("dep/") { "std.h" } else { "dep/std.h" };
+    let object = if uses { format!("{USE} if (o.get() != 3) return 90; ") } else { String::new() };
+    Program {
+        name,
+        ladders: "refusal_free",
+        writes: REST,
+        files: vec![
+            ("dep/std.h", STD.to_owned()),
+            ("dep/dep.h", DEP.to_owned()),
+            (path, format!("#pragma once\n#include \"{std}\"\n{other}")),
+            ("opt.h", opt),
+            ("c.h", COLLISION.to_owned()),
+            (
+                "m.cpp",
+                "#include \"opt.h\"\nint two();\nint main() { return legacy::S{3}.n + two(); }\n"
+                    .to_owned(),
+            ),
+            (
+                "two.cpp",
+                format!(
+                    "#include \"{path}\"\n#include \"c.h\"\nint two() {{ {object}return {SUM}; }}\n"
+                ),
+            ),
+        ],
+    }
+}
+
+fn migrate(
+    program: &Program,
+    mode: (&str, &[&str]),
+    std: &str,
+) -> (case_scratch::Scratch, Value, String) {
+    let root = test_root(&format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]));
+    let main = &program.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+    let files: Vec<_> = program
+        .files
+        .iter()
+        .filter(|(path, _)| *path != "m.cpp")
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
+    let summary = run_configured(&root, "20", main, "", &files, mode.1, |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let clang = oracle::oracle().as_command_word().to_str().unwrap();
+        let raw = raw.replace(clang, gcc.path().to_str().unwrap());
+        fs::write(db, raw.replace("\"-std=c++20\"", &format!("\"-std={std}\""))).unwrap();
+    });
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    (root, summary, patch)
+}
+
+/// The exit of the program in `dir` with each compiler. They have to agree.
+fn value(root: &Path, dir: &str, std: &str) -> i32 {
+    let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
+    let exits: BTreeSet<_> = [oracle::oracle().link(), gcc.command()]
+        .into_iter()
+        .map(|compiler| exit(root, dir, &["m.cpp", "two.cpp"], compiler, std))
+        .collect();
+    assert_eq!(exits.len(), 1, "{dir} {std}: {exits:?}");
+    *exits.first().unwrap()
+}
+
+fn apply(root: &Path) {
+    let mut patch = proc::tool("patch");
+    patch.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+    assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
+}
+
+/// The namespace that `Opt` is in.
+fn holder(root: &Path) -> String {
+    let text = fs::read_to_string(root.join("src/opt.h")).unwrap();
+    let before = &text[..text.find("template <class T> struct Opt").unwrap()];
+    let open = before.rfind("namespace ").unwrap();
+    before[open + "namespace ".len()..].split_whitespace().next().unwrap().to_owned()
+}
+
+/// The text of every place that no reader or not every reader answered for.
+fn unobserved(summary: &Value) -> Vec<String> {
+    let round = get_field(summary, "rounds").and_then(Value::as_array).unwrap().last().unwrap();
+    let sites = get_field(round, "site_ladders").and_then(|ladders| get_field(ladders, "sites"));
+    sites
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter(|site| get_str(site, "comparison") == Some("unobserved"))
+        .map(|site| {
+            let [lo, hi] = ["lo", "hi"].map(|end| get_u64(site, end).unwrap() as usize);
+            fs::read_to_string(get_str(site, "path").unwrap()).unwrap()[lo..hi].to_owned()
+        })
+        .collect()
+}
+
+/// Runs the program once. It has to end as `stop`, with every place answered.
+/// What is published has the value it had. `None` if nothing is.
+fn published(
+    program: &Program,
+    mode: (&str, &[&str]),
+    stop: &str,
+    std: &str,
+) -> Option<case_scratch::Scratch> {
+    let (root, summary, patch) = migrate(program, mode, std);
+    let tag = format!("{} {} {std}", program.name, mode.0);
+    assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+    assert_eq!(unobserved(&summary), [""; 0], "{tag}");
+    if stop == "base_verified" {
+        assert!(patch.is_empty(), "{tag}\n{patch}");
+        return None;
+    }
+    assert!(patch.contains(program.writes), "{tag}\n{patch}");
+    let before = value(&root, "src", std);
+    apply(&root);
+    assert_eq!((before, value(&root, "src", std)), (7, 7), "{tag}\n{patch}");
+    Some(root)
+}
+
+/// Runs the program everywhere. It is published with the value it had, and
+/// `Opt` ends in `namespace`. A run with the site ladders can publish nothing.
+fn publishes(program: &Program, namespace: &str) {
+    for std in STANDARDS {
+        for mode in MODES {
+            let stop = if mode.0 == "ladders" { program.ladders } else { "refusal_free" };
+            if let Some(root) = published(program, mode, stop, std) {
+                assert_eq!(holder(&root), namespace, "{} {} {std}", program.name, mode.0);
+            }
+        }
+    }
+}
+
+/// The run ends as `stop` with nothing published, and names only `place`.
+fn kept_back(program: &Program, mode: (&str, &[&str]), stop: &str, std: &str, place: &str) {
+    let (_root, summary, patch) = migrate(program, mode, std);
+    let tag = format!("{} {} {std}", program.name, mode.0);
+    assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+    assert!(patch.is_empty(), "{tag}\n{patch}");
+    assert_eq!(unobserved(&summary), [place], "{tag}");
+}
+
+/// The patch is kept back everywhere, and `place` is the only place named.
+fn keeps_back(program: &Program, place: &str) {
+    for std in STANDARDS {
+        kept_back(program, MODES[0], "gate_rejected", std, place);
+        kept_back(program, MODES[1], "verify_rejected", std, place);
+    }
+}
+
+/// Only the engine keeps the patch back. The ladders publish.
+fn engine_keeps_back(program: &Program, place: &str) {
+    for std in STANDARDS {
+        kept_back(program, MODES[0], "gate_rejected", std, place);
+        assert!(published(program, MODES[1], "refusal_free", std).is_some());
+    }
+}
+
+/// What a refused image does: the sources with `edit` made by hand.
+fn by_hand(program: &Program, std: &str, edit: fn(&str, &str) -> String) -> case_scratch::Scratch {
+    let root = test_root(&format!("unplanned-{}-hand-{}", program.name, &std[3..]));
+    for (path, text) in &program.files {
+        let to = root.join("hand").join(path);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, edit(path, text)).unwrap();
+    }
+    root
+}
+
+/// `Opt` and `S` move, and the call stays as it was.
+fn class_moves(path: &str, text: &str) -> String {
+    match path {
+        "opt.h" => text.replace("legacy", "acme"),
+        "m.cpp" | "two.cpp" => {
+            text.replace("legacy::Opt", "acme::Opt").replace("legacy::S", "acme::S")
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// `X` moves with the function beside it.
+fn function_moves(path: &str, text: &str) -> String {
+    match path {
+        "x.h" => text
+            .replace("namespace legacy {", "namespace acme { using Own = legacy::S;")
+            .replace("S take(S &", "Own take(Own &")
+            .replace("return S{", "return Own{"),
+        "two.cpp" => text.replace("legacy::X", "acme::X"),
+        _ => text.to_owned(),
+    }
+}
+
+/// A nested `std` that has `move` too, which adds 40.
+const NESTED: &str =
+    "namespace std { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }";
+
+const INCLUDE: &str = "#include \"dep/std.h\"";
+const MOVE: &str = "std::move(y)";
+
+/// The constructor and a member function keep a call each, with the real
+/// header. Both readers confirm them, and the class moves.
+#[test]
+fn wp798_a_reader_without_a_movement_confirms_a_call_that_nothing_moves_under() {
+    let forward = "std::forward<T>(std::move(y))";
+    publishes(&planned_reader_uses_it("right", opt("#include <utility>", "", forward)), "acme");
+}
+
+/// Only the reader without a movement sees the other `move`, before it reads
+/// the class. It is asked, its own check on the image refuses, and the class
+/// stays. Everything else is published.
+fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
+    let program = unplanned_reader_uses_it(name, (file, other), opt(INCLUDE, "", MOVE), true);
+    publishes(&program, "legacy");
+    for std in STANDARDS {
+        let moved = by_hand(&program, std, class_moves);
+        assert_eq!(value(&moved, "hand", std), 93, "{name} {std}");
+    }
+}
+
+#[test]
+fn wp798_the_class_stays_where_that_reader_finds_another_function() {
+    let other = format!("namespace acme {{ {NESTED} }}\n");
+    finds_another_function("read-only", "dep/other.h", &other);
+    finds_another_function("owned", "other.h", &other);
+}
+
+#[test]
+fn wp798_the_class_stays_where_std_is_an_inline_or_an_alias_member() {
+    let inline = format!("namespace acme {{ inline namespace v1 {{ {NESTED} }} }}\n");
+    finds_another_function("inline", "dep/other.h", &inline);
+    let alias =
+        format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
+    finds_another_function("alias", "dep/other.h", &alias);
+}
+
+/// The call still finds the function it found, and one more.
+#[test]
+fn wp798_the_class_stays_where_the_set_grows() {
+    let grown = "namespace acme { namespace std { using ::std::move; \
+                 template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
+    finds_another_function("grown", "dep/other.h", grown);
+    // Nobody makes an object, so nothing but the definition is there to check.
+    let class = opt(INCLUDE, "", MOVE);
+    let unused = unplanned_reader_uses_it("grown-unused", ("dep/other.h", grown), class, false);
+    publishes(&unused, "legacy");
+}
+
+/// The image would not compile in that reader: `acme::std` has no `move`, or
+/// `std` is ambiguous between the real one and the one of a using-directive.
+/// The engine keeps the class and publishes the rest. The ladders have no
+/// repair for a kept name that the front end rejects. They take back what the
+/// reader writes until nothing is left, and publish nothing.
+#[test]
+fn wp798_the_class_stays_where_that_reader_could_not_parse_it() {
+    let directive =
+        format!("namespace ext {{ {NESTED} }}\nnamespace acme {{ using namespace ext; }}\n");
+    for (name, other) in [
+        ("no-function", "namespace acme { namespace std { struct none; } }\n"),
+        ("directive", &directive),
+    ] {
+        let file = ("dep/other.h", other);
+        let mut program = unplanned_reader_uses_it(name, file, opt(INCLUDE, "", MOVE), true);
+        program.ladders = "base_verified";
+        publishes(&program, "legacy");
+    }
+}
+
+/// The kept call finds the same function in both images, and that function
+/// calls another one: `hook` of the destination, once `S` is there. The place
+/// alone does not say so, and the class stays all the same.
+#[test]
+fn wp798_the_class_stays_where_the_same_function_does_something_else() {
+    let other = "namespace ext { template <class T> T pick(T &t) { return hook(t); } }
+namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r; } }
+";
+    let class = opt("#include \"dep/dep.h\"", "", "ext::pick(y)").replace(
+        "struct S { int n; };",
+        "struct S { int n; }; inline S hook(const S &s) { return s; }",
+    );
+    let mut program = planned_reader_uses_it("callee", class);
+    program.files.iter_mut().find(|(path, _)| *path == "dep/dep.h").unwrap().1 += other;
+    // `S` stays with the class.
+    program.writes = "namespace acme { using acme::Dep; }";
+    for std in STANDARDS {
+        assert_eq!(value(&by_hand(&program, std, class_moves), "hand", std), 47, "{std}");
+    }
+    publishes(&program, "legacy");
+}
+
+/// The same program without the collision, so every reader has a movement.
+fn with_a_movement(mut program: Program, name: &'static str) -> Program {
+    program.name = name;
+    for (_, text) in &mut program.files {
+        *text = text
+            .replace("namespace legacy { using acme::Dep; }\n", "")
+            .replace("legacy::Dep", "acme::Dep");
+    }
+    program
+}
+
+/// The candidates are under the old root. Without a movement nothing says
+/// where they go, so this reader has no answer and the patch is kept back.
+#[test]
+fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
+    let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
+    let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
+    keeps_back(&program, "detail::twist");
+    publishes(&with_a_movement(program, "under-planned"), "acme");
+}
+
+/// A limit. The call finds `std::move` through a using-declaration of the old
+/// root. The function stays where it is, but the using-declaration moves, and
+/// it is part of the set. The cause is not here: the front end counts
+/// `using acme::Dep;` as a collision with `acme::Dep`, the class it names.
+/// With a movement the reader knows the set, and the patch is published.
+#[test]
+fn wp798_known_limit_a_using_declaration_in_the_old_root_keeps_the_patch_back() {
+    let ut = "namespace legacy { namespace ut { using std::move; } }\n";
+    let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
+    keeps_back(&program, "ut::move");
+    publishes(&with_a_movement(program, "using-planned"), "acme");
+}
+
+/// `Opt` and `S` stay, as the destination has its own. `X` moves, and only
+/// `two` reads it: no edit reaches `main`. `opt.h` keeps its bytes. With
+/// `fixed` it has a second call into the destination, which is not dependent.
+fn unedited_reader_shares_it(name: &'static str, own: &str, take: &str, fixed: bool) -> Program {
+    let (fix, get) = if fixed {
+        ("namespace acme { inline int fix(bool) { return 0; } }\n", "v.n + acme::fix(false)")
+    } else {
+        ("", "v.n")
+    };
+    Program {
+        name,
+        ladders: "refusal_free",
+        writes: "",
+        files: vec![
+            (
+                "dep/dep.h",
+                format!(
+                    "#pragma once\nnamespace acme {{ struct S {{ int q; }}; \
+                     template <class T> struct Opt {{ int q; }}; }}\n{fix}{take}"
+                ),
+            ),
+            ("s.h", "#pragma once\nnamespace legacy { struct S { int n; }; }\n".to_owned()),
+            (
+                "x.h",
+                format!(
+                    "#pragma once\n#include \"s.h\"\nnamespace legacy {{ struct X {{ int n; }}; {own} }}\n"
+                ),
+            ),
+            (
+                "opt.h",
+                format!(
+                    "#pragma once\n#include \"dep/dep.h\"\n#include \"s.h\"\nnamespace legacy {{\n\
+                     template <class T> struct Opt {{\n  T v;\n  Opt(T &&y) : v(acme::take(y)) {{}}\n  \
+                     int get() const {{ return {get}; }}\n}};\n}}\n"
+                ),
+            ),
+            (
+                "m.cpp",
+                "#include \"opt.h\"\nint two();\nint main() { return legacy::S{0}.n + two(); }\n"
+                    .to_owned(),
+            ),
+            (
+                "two.cpp",
+                "#include \"x.h\"\n#include \"opt.h\"\nint two() { legacy::S s{7}; \
+                 legacy::Opt<legacy::S> o(static_cast<legacy::S &&>(s)); \
+                 return o.get() + legacy::X{0}.n; }\n"
+                    .to_owned(),
+            ),
+        ],
+    }
+}
+
+const TAKE: &str = "namespace acme { template <class T> T take(T &t) { return t; } }\n";
+
+/// `two` states a key for the kept call and confirms it. `main` states none,
+/// and it reads nothing that is edited. It reads the base program, so it is
+/// not asked, and `X` moves.
+#[test]
+fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
+    let mut program = unedited_reader_shares_it("unedited", "", TAKE, true);
+    program.writes = "namespace acme { struct X";
+    publishes(&program, "legacy");
+}
+
+/// `X` brings a function that the kept call would find: a better overload, or
+/// one that hides what a using-directive gave. Only `two` can say so. It finds
+/// the other function in the same `opt.h`, and `X` stays.
+#[test]
+fn wp798_a_reader_that_an_edit_reaches_still_refuses_what_it_finds() {
+    let better = "inline S take(S &s) { return S{s.n + 40}; }";
+    let hides = "template <class T> T take(T &t) { return T{t.n + 40}; }";
+    let nominated = TAKE.replace("acme", "ext") + "namespace acme { using namespace ext; }\n";
+    for (name, own, take) in [("overload", better, TAKE), ("hides", hides, nominated.as_str())] {
+        let program = unedited_reader_shares_it(name, own, take, true);
+        for std in STANDARDS {
+            assert_eq!(
+                value(&by_hand(&program, std, function_moves), "hand", std),
+                47,
+                "{name} {std}"
+            );
+            let (_root, summary, patch) = migrate(&program, MODES[0], std);
+            assert!(patch.is_empty(), "{name} {std}\n{patch}");
+            assert!(finds_another(&summary), "{name} {std}: {summary:?}");
+            // The ladders leave both where they are and publish the rest.
+            published(&program, MODES[1], "refusal_free", std);
+        }
+    }
+}
+
+/// Whether a judgment refused an image because a name in `opt.h` changed.
+fn finds_another(summary: &Value) -> bool {
+    let list = |value: &Value, key: &str| {
+        get_field(value, key).and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default()
+    };
+    let round = list(summary, "rounds").pop().unwrap();
+    let judged = get_field(&round, "site_ladders").and_then(|l| get_field(l, "judged_control"));
+    list(judged.unwrap(), "stays").iter().any(|stay| {
+        let readers = list(get_field(stay, "unpublished").unwrap(), "readers");
+        readers.iter().flat_map(|reader| list(reader, "rows")).any(|row| {
+            get_field(&row, "evidence").is_some_and(|evidence| {
+                get_str(evidence, "kind") == Some("Changed")
+                    && get_str(evidence, "file").is_some_and(|file| file.ends_with("/opt.h"))
+            })
+        })
+    })
+}
+
+/// A limit. The same program without the second call: `opt.h` has no edit and
+/// no place that the plan asks about, so the image does not list it. A place
+/// in a file that the image does not list is confirmed by nobody.
+#[test]
+fn wp798_known_limit_a_kept_call_in_a_file_the_image_does_not_list_keeps_the_patch_back() {
+    let mut program = unedited_reader_shares_it("unlisted", "", TAKE, false);
+    program.writes = "namespace acme { struct X";
+    engine_keeps_back(&program, "acme::take");
+}
+
+/// A limit, which WP-801 is to turn. The kept call names a function that the
+/// destination has already. A reader in which everything moves has no key for
+/// it, and neither has one without a movement. `two` has a movement and a key,
+/// as its own `Opt` stays, so the others count as missing. 7 stays 7 if the
+/// rest is moved by hand, and the ladders do so.
+#[test]
+fn wp798_known_limit_a_kept_call_into_the_destination_keeps_the_patch_back() {
+    let files = |main: &str| {
+        vec![
+            (
+                "dep/dep.h",
+                "#pragma once\nnamespace acme {\n\
+                 template <class To, class From> bool isa(const From &f) { return f.k == To::K; }\n\
+                 struct Opt { int d; };\nstruct Dep { int n; };\n}\n"
+                    .to_owned(),
+            ),
+            (
+                "a.h",
+                "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy {\n\
+                 struct Token { static constexpr int K = 6; int k; };\n\
+                 template <class T> int go(const T &v) { return acme::isa<Token>(v) + 6; }\n}\n"
+                    .to_owned(),
+            ),
+            ("m.cpp", main.to_owned()),
+            (
+                "two.cpp",
+                "#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
+                 int two() { legacy::Opt o{1}; legacy::Token t{6}; return o.x + legacy::go(t); }\n"
+                    .to_owned(),
+            ),
+        ]
+    };
+    let program = |name, main| Program {
+        name,
+        ladders: "refusal_free",
+        writes: "struct Token",
+        files: files(main),
+    };
+    let whole = "#include \"a.h\"\nint main() { return legacy::go(legacy::Token{6}); }\n";
+    engine_keeps_back(&program("destination", whole), "acme::isa");
+    let unplanned = "#include \"a.h\"\nnamespace legacy { using acme::Dep; struct Opt { int x; }; }\n\
+                     int main() { return legacy::go(legacy::Token{6}) + legacy::Dep{0}.n; }\n";
+    keeps_back(&program("destination-unplanned", unplanned), "acme::isa");
+}
