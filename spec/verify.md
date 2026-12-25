@@ -2853,10 +2853,13 @@ specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote, or is a local declaration that such a unit writes in
 place: a variable, a parameter with its default argument, a closure or a
-member of a local class, held by the function, variable or field whose body
-or initialiser it is in (WP-800, digest §4.3). Any other declaration
+member of a local class, held by the declaration whose text it is in: a
+function, a variable, a field, an alias, a concept, a class template or a
+deduction guide (WP-800, digest §4.3). Any other declaration
 without a unit has no holder's unit: the class or the namespace around it
-does not write what a construct in it selected. Then every unit of every
+does not write what a construct in it selected. Neither has a function or
+`extern` variable that a body declares, nor a closure without an owner (in the
+initialiser of an enumerator, in a `static_assert` outside every body). Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
 units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
