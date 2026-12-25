@@ -267,20 +267,20 @@ template <class T> int print(const T &) { return prints<T>::v; }
 #[test]
 fn a_structured_binding_that_moves_is_refused() {
     let outside = "auto [x, y] = legacy::Two();";
-    let moves = "namespace legacy { auto [x, y] = Two(); }";
+    let inside = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
-    let used = "int use() { return can<legacy::K>::v; }";
+    let asks = "int use() { return can<legacy::K>::v; }";
     for compiler in compilers() {
         for standard in ["c++17", "c++23"] {
-            let run = |tag, binding, sum| {
-                let uses = format!("{binding}\n{used}");
+            let run = |tag, pair, sum| {
+                let uses = format!("{pair}\n{asks}");
                 let value = format!("use() - {sum}");
                 let case = asking_with(tag, &own, DROPPED, &uses, &value);
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
             let stays = run("binding-stays", outside, "x - y");
             moved(&stays, &compiler, standard, [0, 0]);
-            let refused = run("binding-moves", moves, "legacy::x - legacy::y");
+            let refused = run("binding-moves", inside, "legacy::x - legacy::y");
             left_open(&refused, "the entity map does not tell whether it moved");
         }
     }
