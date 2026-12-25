@@ -161,7 +161,17 @@ impl Projection {
             let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
             all.collect::<BTreeSet<_>>()
         };
-        let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        // What one that verify accepts by itself reads is no reason for
+        // anything. The reader that was not compared is.
+        let cause = |t: &&UnitTrack| {
+            rejected.contains(&t.observer.0) && !m.bystanders.contains(&t.observer)
+        };
+        let alone = !tracks.iter().any(|t| cause(&t));
+        let rejected = || {
+            tracks.iter().filter(move |t| {
+                if alone { rejected.contains(&t.observer.0) } else { cause(t) }
+            })
+        };
         let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();

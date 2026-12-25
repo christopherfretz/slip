@@ -3854,6 +3854,17 @@ impl Report {
         out
     }
 
+    /// Whether verify accepts this reader by outcome, and only another
+    /// reader that was not compared takes that from it: its closed world is
+    /// not complete then ([`Report::outcome_observers`]).
+    pub fn accepted_but_for_the_run(&self, observer: &Digest) -> bool {
+        !self.closed_world_complete()
+            && self.by_outcome.iter().any(|(pos, row)| {
+                row.observer == *observer
+                    && !self.pattern_residue().get(pos).is_some_and(|r| r.cannot_waive)
+            })
+    }
+
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
         if self.pattern_premise.requested && !self.closed_world_complete() {
             return BTreeMap::new();
