@@ -2217,14 +2217,6 @@ fn run_decided<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
-    let symbols = if options.symbols {
-        let (symbols, missed) = crate::symbols::rows(&w);
-        counters.extend(missed);
-        counters.sort_by(|a, b| a.name.cmp(&b.name));
-        symbols
-    } else {
-        Vec::new()
-    };
     let counting = w.rule_use.take();
     let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
@@ -2269,7 +2261,7 @@ fn run_decided<R>(
     let cmdline_once_guard_skips = if options.rules.is_empty() { 0 } else { w.cmdline_skips() };
     let mut output = Output {
         digests,
-        symbols,
+        symbols: Vec::new(),
         counters,
         causes,
         all_causes,
@@ -2327,6 +2319,13 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
+    if options.symbols {
+        crate::symbols::key_implicit_members(&mut w);
+        let (symbols, counters) = crate::symbols::rows(&w);
+        output.symbols = symbols;
+        output.counters.extend(counters);
+        output.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     f(&mut w, &written, output)
 }
 

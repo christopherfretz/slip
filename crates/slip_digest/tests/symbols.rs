@@ -278,15 +278,17 @@ fn the_rows_of_an_image_join_those_of_its_source() {
 fn the_rows_change_nothing_else() {
     // One directory: the output names its files.
     let dir = scratch();
-    for rule in [None, Some(("legacy", "acme"))] {
-        let argv = ["g++", "-std=c++23"];
-        let without = walk_in(&dir, CLASSES, &argv, rule, false);
-        assert!(without.symbols.is_empty());
-        assert_eq!(counter(&without, "rows"), 0);
-        let mut with = walk_in(&dir, CLASSES, &argv, rule, true);
-        with.symbols.clear();
-        with.counters.retain(|c| !c.name.starts_with("digest.symbols."));
-        assert_eq!(with, without);
+    for text in [CLASSES, IMPLICIT] {
+        for rule in [None, Some(("legacy", "acme")), Some(("elsewhere", "acme"))] {
+            let argv = ["g++", "-std=c++23"];
+            let without = walk_in(&dir, text, &argv, rule, false);
+            assert!(without.symbols.is_empty());
+            assert_eq!(counter(&without, "rows"), 0);
+            let mut with = walk_in(&dir, text, &argv, rule, true);
+            with.symbols.clear();
+            with.counters.retain(|c| !c.name.starts_with("digest.symbols."));
+            assert_eq!(with, without);
+        }
     }
 }
 
@@ -296,4 +298,129 @@ fn a_unit_in_c_has_plain_names() {
     let out = walk(text, &["clang", "-std=c17"], None, true);
     let want = [(R::Declaration, "f"), (R::Declaration, "own")];
     assert_eq!(named(&out), want.map(|(r, n)| (r, n.to_owned())));
+}
+
+/// Classes whose special members nobody declares: a plain one, one that a
+/// template makes, and one with a virtual base (`mid`, `below`).
+const IMPLICIT: &str = "\
+namespace legacy {
+struct part {
+    part();
+    part(const part &);
+    part(part &&);
+    ~part();
+    part &operator=(const part &);
+    part &operator=(part &&);
+};
+struct whole { part p; };
+template <class T> struct box { part p; T t; };
+struct root { part p; };
+struct mid : virtual root { part q; };
+struct below : mid {};
+}
+template <class T> void each() {
+    T a, b(a), c(static_cast<T &&>(b));
+    a = b;
+    a = static_cast<T &&>(c);
+}
+void use() {
+    each<legacy::whole>();
+    each<legacy::box<int>>();
+    each<legacy::below>();
+}
+";
+
+/// The names of the special members of `IMPLICIT`'s class `class` after
+/// `_ZN6legacy`; `own` is the class in its own parameters.
+fn special_members(class: &str, own: &str) -> Vec<(R, String)> {
+    let mut names = Vec::new();
+    let variants = [("1", R::CompleteStructor), ("2", R::BaseStructor), ("5", R::StructorComdat)];
+    for (n, role) in variants {
+        for parameters in ["v", &format!("RK{own}"), &format!("O{own}")] {
+            names.push((role, format!("_ZN6legacy{class}C{n}E{parameters}")));
+        }
+        names.push((role, format!("_ZN6legacy{class}D{n}Ev")));
+    }
+    names.push((R::DeletingStructor, format!("_ZN6legacy{class}D0Ev")));
+    for parameters in [format!("RK{own}"), format!("O{own}")] {
+        names.push((R::Declaration, format!("_ZN6legacy{class}aSE{parameters}")));
+    }
+    names
+}
+
+/// clang++ 19 and g++ 13 write no name for these classes that is not here, at
+/// each of the three standards (`nm`). For `whole`, `box<int>` and `root`
+/// clang++ writes the base variants and the assignments, g++ the complete
+/// variants (as aliases) and the comdats besides; for `mid` both write the
+/// base variants and the assignments, for `below` the complete variants and
+/// the assignments, clang++ `D2` besides. The other names join nothing.
+#[test]
+fn an_implicit_special_member_has_its_names() {
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(IMPLICIT, &[compiler, &format!("-std={standard}")], None, true);
+            let rows = named(&out);
+            for (class, own) in [
+                ("5whole", "S0_"),
+                ("3boxIiE", "S1_"),
+                ("4root", "S0_"),
+                ("3mid", "S0_"),
+                ("5below", "S0_"),
+            ] {
+                let prefix = format!("_ZN6legacy{class}");
+                let ours: Vec<_> =
+                    rows.iter().filter(|(_, n)| n.starts_with(&prefix)).cloned().collect();
+                let mut want = special_members(class, own);
+                want.sort();
+                assert_eq!(ours, want, "{compiler} {standard}");
+            }
+            assert_eq!(counter(&out, "unkeyed"), 0, "{:?}", out.counters);
+        }
+    }
+}
+
+/// Both images of a class whose name changes have the same keys and roles.
+#[test]
+fn implicit_special_members_join_by_key_and_role() {
+    let image = IMPLICIT.replace("legacy", "acme");
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let argv = [compiler, &format!("-std={standard}")];
+            let pre = walk(IMPLICIT, &argv, None, true);
+            let post = walk(&image, &argv, Some(("acme", "legacy")), true);
+            assert_eq!(pre.symbols.len(), post.symbols.len());
+            let mut moved = 0;
+            for (a, b) in pre.symbols.iter().zip(&post.symbols) {
+                assert_eq!((a.key, a.role), (b.key, b.role), "{compiler} {standard}");
+                let name = |s: &[u8]| String::from_utf8(s.to_vec()).unwrap();
+                let (a, b) = (name(&a.symbol), name(&b.symbol));
+                assert_eq!(a.replace("6legacy", "4acme"), b);
+                moved += usize::from(a != b);
+            }
+            // 15 rows for each of the five classes, and more for `part`.
+            assert!(moved > 75, "{moved}");
+        }
+    }
+}
+
+/// A closure's conversion to a pointer and the function behind it have no
+/// key. Nor has an inherited constructor: its parameters are another class's.
+#[test]
+fn other_implicit_members_have_no_row() {
+    let text = "\
+struct base { base(int); };
+struct heir : base { using base::base; };
+inline int (*pick())(int) { heir h(1); return [](int a) { return a; }; }
+int use() { return pick()(1); }
+";
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+            let names = named(&out);
+            let holds = |s: &str| names.iter().any(|(_, n)| n.contains(s));
+            assert!(holds("_ZZ4pickvENKUliE_clEi"), "{names:?}");
+            assert!(!holds("UliE_cv") && !holds("8__invoke") && !holds("CI"), "{names:?}");
+            assert!(counter(&out, "unkeyed") >= 3, "{:?}", out.counters);
+        }
+    }
 }

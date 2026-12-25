@@ -1315,7 +1315,7 @@ give:
 
 | counter | the entity has no row because |
 |---|---|
-| `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one |
+| `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one. An implicitly declared constructor (not an inherited one), destructor or assignment of a class with a determinate key gets its key after the walk's output is complete, so it has rows |
 | `static_local` | a static local has no key |
 | `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
 | `unnamed` | the front end cannot write its name |

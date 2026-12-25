@@ -8,8 +8,8 @@
 //!
 //! An entity has no row, and so is paired by no name, when
 //!
-//! - the walk gave it no determinate key ([`rows`] forms none itself, so it
-//!   changes nothing the walk decided);
+//! - it has no determinate key: the walk gave it none, and it is no member
+//!   that [`key_implicit_members`] keys;
 //! - it is a static local: these have no key;
 //! - it has no symbol, or the emission query cannot say so;
 //! - its name has a number that the front end gives in the order in which it
@@ -24,6 +24,7 @@ use slip_kiln::kiln::abi::mangle::{
     AnonIds, Structor, mangle_class_special, mangle_decl, mangle_structor, mangle_structor_comdat,
 };
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_model::Counter;
@@ -42,6 +43,55 @@ struct Missed {
     numbered: u64,
     static_local: u64,
     panicked: u64,
+}
+
+/// Forms the keys of the implicitly declared special members of the classes
+/// that have a key. No unit of the walk is one, so mostly nothing asked for
+/// their keys, but the compiler writes them.
+///
+/// Inert, as the owned lists are (`owned_lists::inert`), and run after them,
+/// when `Output` is complete but for the rows. The parameters of such a member
+/// name its class only, and the class has its key: a rule that matches
+/// anything here has matched before (`Walk::note_match`). An inherited
+/// constructor has the parameters of another class and gets no key. A key
+/// formed with a cause of the walk's is not kept: that entity has no row.
+pub(crate) fn key_implicit_members(w: &mut Walk<'_>) {
+    let ast = w.ast;
+    for d in ast.decls.ids() {
+        let n = ast.decls.get(d);
+        if !n.has(DeclFlags::IMPLICIT)
+            || !is_special_member(ast, d)
+            || w.entity(d) != d
+            || w.known_key(d).is_some()
+            || !has_symbol(ast, d)
+        {
+            continue;
+        }
+        let class = n.ctx().map(|c| w.entity(c)).and_then(|c| w.known_key(c));
+        if !matches!(class, Some(KeyRes::Key { cause: None, .. })) {
+            continue;
+        }
+        let ((), causes) = crate::owned_lists::inert(w, |w| {
+            w.key(d);
+        });
+        if !causes.is_empty() {
+            w.keys.remove(&d);
+        }
+    }
+}
+
+/// Whether the implicit declaration `d` is of a constructor that is not
+/// inherited, a destructor or an assignment.
+fn is_special_member(ast: &Ast, d: DeclId) -> bool {
+    match ast.decls.get(d).kind() {
+        DeclKind::CXXConstructor => ast.decls.inherited_ctor(ast.first(d)).is_none(),
+        DeclKind::CXXDestructor => true,
+        DeclKind::CXXMethod => matches!(
+            ast.names.view(ast.decls.get(d).name()),
+            DeclNameView::Operator(op) if op == OverloadedOperator::Equal
+        ),
+        _ => false,
+    }
 }
 
 /// The rows of the translation unit, ascending, and their counters.

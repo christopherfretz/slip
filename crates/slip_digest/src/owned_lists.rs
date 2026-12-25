@@ -90,7 +90,35 @@ fn lists_with(
     w: &mut Walk<'_>,
     after_collect: impl FnOnce(&mut Walk<'_>),
 ) -> (Vec<OwnedList>, u64, Vec<Cause>) {
-    // Inert: put back everything this pass may touch on `Walk`.
+    let mut ns_keys: HashMap<DeclId, Option<Key>> = HashMap::new();
+    let mut by_file: BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>> = BTreeMap::new();
+    let mut causes: Vec<Cause> = Vec::new();
+
+    let (unkeyed, met) = inert(w, |w| {
+        let opening_unkeyed = collect_openings(w, &mut by_file, &mut ns_keys, &mut causes);
+        let cand_unkeyed = collect_candidates(w, &mut by_file, &mut ns_keys, &mut causes);
+        after_collect(w);
+        // The ownership side (WP-180 fix round 4, M2): inclusion taints pushed
+        // during the main walk, an `Unmatched` state, and the pending
+        // skipped-group causes, which the empty table never applies, each
+        // make the lists incomplete.
+        causes.extend(w.list_causes());
+        opening_unkeyed + cand_unkeyed
+    });
+    causes.extend(met);
+
+    causes.sort();
+    causes.dedup();
+
+    (finish_lists(w, by_file), unkeyed, causes)
+}
+
+/// Runs `f`, which forms keys after `Output` is complete, and puts back what
+/// that may touch on the walk but the memos of the keys. Returns `f`'s result
+/// and the causes met on the way: any taint `f` pushed (e.g. WP-180 missing
+/// inclusions or skipped-group taints), so that none is silently dropped
+/// after `Output` was built, an abort, an ownership cycle.
+pub(crate) fn inert<R>(w: &mut Walk<'_>, f: impl FnOnce(&mut Walk<'_>) -> R) -> (R, Vec<Cause>) {
     let bytes = w.bytes;
     let query = w.owned_state.query;
     let taints_before = w.taints.len();
@@ -100,23 +128,9 @@ fn lists_with(
     let cycles_before = w.owned_state.cycles;
     w.owned_state.query = true;
 
-    let mut ns_keys: HashMap<DeclId, Option<Key>> = HashMap::new();
-    let mut by_file: BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>> = BTreeMap::new();
+    let result = f(w);
+
     let mut causes: Vec<Cause> = Vec::new();
-
-    let opening_unkeyed = collect_openings(w, &mut by_file, &mut ns_keys, &mut causes);
-    let cand_unkeyed = collect_candidates(w, &mut by_file, &mut ns_keys, &mut causes);
-    after_collect(w);
-    let unkeyed = opening_unkeyed + cand_unkeyed;
-
-    // Drain any taint pushed during owned-list formation (e.g. WP-180 missing
-    // inclusions or skipped-group taints) so no cause is silently dropped
-    // after `Output` was built, and restore `w.taints` for inertness.
-    // The ownership side (WP-180 fix round 4, M2): inclusion taints pushed
-    // during the main walk, before `taints_before`, an `Unmatched` state,
-    // and the pending skipped-group causes, which the empty table never
-    // applies, each make the lists incomplete.
-    causes.extend(w.list_causes());
     for (_, cause) in w.taints.drain(taints_before..) {
         causes.push(cause);
     }
@@ -134,10 +148,7 @@ fn lists_with(
     w.owned_state.query = query;
     w.bytes = bytes;
 
-    causes.sort();
-    causes.dedup();
-
-    (finish_lists(w, by_file), unkeyed, causes)
+    (result, causes)
 }
 
 /// Scans `w.ast.decls` for owned namespace openings (`Walk::in_owned_file`)
