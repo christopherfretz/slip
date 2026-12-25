@@ -140,3 +140,28 @@ namespace legacy {\ntemplate <HasBits T> int hb(const T &t) { return t.bits + 5;
         }
     }
 }
+
+/// One macro invocation divides `f`. After that judgment `f` stays, the opening
+/// of `a.h` cannot be cut round it, and `Mask` stays in a second plan of the
+/// rule. The ladders still report the split that they found before that plan.
+#[test]
+fn zz_a_split_found_before_a_plan_of_the_rule_is_still_reported() {
+    let gcc = both_gcc();
+    let mut files = header("int f();\nclass Mask {\npublic:\n  int bits = 0;\n};\n", true);
+    let main = "#include \"c.h\"\n#include \"a.h\"
+#define OPEN namespace legacy
+#define BOTH(M) OPEN { int f(); } namespace M { int f() { return 3; } }
+BOTH(legacy)
+namespace legacy { int g(const Mask &m) { return m.bits; } }
+int main() { return legacy::f() + legacy::g(legacy::Mask()); }\n";
+    let named = "#pragma once\nnamespace legacy {\nclass Mask;\nint g(const Mask &);\n}\n";
+    files.extend([("c.h", named.into()), ("m.cpp", main.into())]);
+    for standard in STANDARDS {
+        let ran = run("zz-late-split", &files, standard, LADDERS, &gcc);
+        assert_eq!(movers(&ran), Some(2), "{standard}");
+        let found = ran.summary.get("refutations").and_then(Value::as_array).unwrap();
+        let found = found.iter().map(|r| (get_str(r, "cause"), get_str(r, "name")));
+        let split = [(Some("split"), Some("legacy::f()"))];
+        assert_eq!(found.collect::<Vec<_>>(), split, "{standard}");
+    }
+}
