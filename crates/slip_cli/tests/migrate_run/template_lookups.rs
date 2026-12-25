@@ -7,8 +7,10 @@ use super::built::{gcc, with_linker};
 use super::skipped_includes::image_tree;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp636_stays::first_search;
 use super::*;
 use std::collections::BTreeSet;
+use std::process::Command;
 
 #[path = "template_lookups/gains.rs"]
 mod gains;
@@ -93,16 +95,24 @@ struct Ran {
 
 /// The exit code of the program in `tree` by each compiler.
 pub(super) fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
-    values_by(root, tree, units, standard, true)
+    values_by(root, tree, units, standard, compilers())
 }
 
-/// [`values`], by clang alone unless `also_gcc`.
-fn values_by(root: &Path, tree: &Path, units: &[&str], standard: &str, also_gcc: bool) -> Vec<i32> {
-    let mut compilers = vec![oracle::oracle().link()];
-    if also_gcc {
-        compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
-    }
-    let value = |mut compiler: std::process::Command| {
+/// Clang and g++, if there is one.
+fn compilers() -> Vec<Command> {
+    let gcc = gcc("the value of a program");
+    [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker)).collect()
+}
+
+/// [`values`], by each of `compilers`.
+fn values_by(
+    root: &Path,
+    tree: &Path,
+    units: &[&str],
+    standard: &str,
+    compilers: Vec<Command>,
+) -> Vec<i32> {
+    let value = |mut compiler: Command| {
         let program = root.join("program");
         compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(tree);
         compiler.args(units.iter().map(|u| tree.join(u))).arg("-o").arg(&program);
@@ -114,10 +124,24 @@ fn values_by(root: &Path, tree: &Path, units: &[&str], standard: &str, also_gcc:
 }
 
 fn migrate(name: &str, standard: &str, files: &Files, options: &[&str]) -> Ran {
+    migrate_within("40", name, standard, files, options)
+}
+
+/// The run `all` again, with the judgments of its first search alone: it ends
+/// with the rejection that `all` went on from.
+fn first_end(name: &str, standard: &str, files: &Files, options: &[&str], all: &Ran) -> Ran {
+    let limit = first_search(&all.summary).to_string();
+    let ran = migrate_within(&limit, &format!("{name}-first"), standard, files, options);
+    ran.withholds("budget_exhausted");
+    assert_eq!(ran.refused(), all.refused());
+    ran
+}
+
+fn migrate_within(limit: &str, name: &str, standard: &str, files: &Files, options: &[&str]) -> Ran {
     let tag = format!("template-lookups-{name}-{standard}{}", options.concat());
     let root = test_root(&tag);
     let [("m.cpp", main), others @ ..] = files else { panic!("{name}") };
-    let summary = run_with_standard(&root, "40", main, "", others, options, standard);
+    let summary = run_with_standard(&root, limit, main, "", others, options, standard);
     let units: Vec<_> =
         files.iter().map(|(file, _)| *file).filter(|f| f.split_once(".cpp").is_some()).collect();
     let src = root.join("src");
@@ -167,13 +191,21 @@ impl Ran {
         assert!(!self.refusing().is_empty(), "{:?}", self.summary);
     }
 
+    /// The engine rejected its first image, left what broke it in the old
+    /// namespace, and published the rest.
+    fn goes_on(&self, value: i32) {
+        self.publishes(value);
+        assert!(!self.refusing().is_empty(), "{:?}", self.summary);
+    }
+
     fn control(&self) -> &Value {
         report(&self.summary).get("judged_control").unwrap()
     }
 
     /// The readers that the first rejected image lost.
     fn lost(&self) -> &[Value] {
-        rows(rows(self.control(), "stays")[0].get("unpublished").unwrap(), "readers")
+        let first = rows(self.control(), "stays").first().unwrap_or(self.control());
+        rows(first.get("unpublished").unwrap(), "readers")
     }
 
     /// The file and the reasons of each reader that the first rejected image lost.
@@ -278,12 +310,12 @@ inline os &operator<<(os &o, int v) { o.n += v; return o; }
     }
 }
 
-/// The reader that breaks cannot be repaired. The engine publishes nothing,
-/// stops for that reader, and names it and the provisional one. The other
-/// modes leave a template in the old namespace, after which every reader
-/// parses. `wp477_worker_loss` has a reader that is lost.
+/// The reader that breaks cannot be repaired. The engine publishes no image
+/// with a provisional reader: it names that reader and the broken one, and
+/// goes on as the other modes do, with a template left in the old namespace,
+/// after which every reader parses. `wp477_worker_loss` has a reader that is lost.
 #[test]
-fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
+fn wp730_an_image_with_provisional_readers_is_not_published() {
     let one = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
     let another = "#include \"b.h\"
 namespace legacy { int title() { return B::name(); } }
@@ -299,10 +331,10 @@ int h() { return legacy::title(); }
                     ran.publishes(14);
                     continue;
                 }
-                ran.rejects();
+                ran.goes_on(14);
+                let ran = first_end(&name, standard, files, mode, &ran);
                 assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
                 let round = rows(&ran.summary, "rounds").last().unwrap();
-                assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
                 let refused = broken.iter();
                 let refused: Vec<_> =
                     refused.map(|b| ((*b).to_owned(), BTreeSet::from(["diagnostic"]))).collect();
@@ -376,7 +408,8 @@ namespace legacy { inline int operator%(other::W, int) { return 11; } }
     .concat();
     for standard in STANDARDS {
         let ran = migrate("wrong", standard, &files, ENGINE);
-        ran.rejects();
+        ran.goes_on(18);
+        let ran = first_end("wrong", standard, &files, ENGINE, &ran);
         let row = |file: &str, reason| (file.to_owned(), BTreeSet::from([reason]));
         assert_eq!(ran.refused(), [row("b.cpp", "diagnostic"), row("m.cpp", "finding")]);
         assert!(ran.provisional().is_none(), "{:?}", ran.summary);
@@ -409,8 +442,9 @@ int main() { return legacy::run() + g(); }
                 ran.publishes(14);
                 continue;
             }
-            ran.rejects();
+            ran.goes_on(14);
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
+            let ran = first_end("main-file", "c++20", &files, &[mode, &[world]].concat(), &ran);
             assert!(ran.provisional().is_none(), "{:?}", ran.summary);
             assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
             assert!(!ran.stdout.contains("rest on the closed world"), "{}", ran.stdout);
@@ -464,11 +498,13 @@ struct P : Mixin<P> { static int name() { return 7; } };
         let run = |name, main| {
             // The text lives as long as the test process, as `Files` asks.
             let main: &'static str = String::leak(main);
-            migrate(name, standard, &[&[("m.cpp", main)], &others[..]].concat(), &options)
+            let files = [&[("m.cpp", main)], &others[..]].concat();
+            (migrate(name, standard, &files, &options), files)
         };
-        run("pre-image", kept.clone()).publishes(14);
-        let ran = run("no-pre-image", lost.clone());
-        ran.rejects();
+        run("pre-image", kept.clone()).0.publishes(14);
+        let (ran, files) = run("no-pre-image", lost.clone());
+        ran.goes_on(14);
+        let ran = first_end("no-pre-image", standard, &files, &options, &ran);
         let changed = BTreeSet::from(["finding/Changed".to_owned()]);
         let mut refusing = ran.refusing();
         refusing.sort();

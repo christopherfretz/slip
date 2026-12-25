@@ -2,77 +2,66 @@
 //! each states what it waits for.
 use super::*;
 
-/// The class template `W` has a defaulted comparison, and the directive of the
-/// file finds the operator that the dependency has in `acme` once it moves.
-struct Defaulted {
-    name: &'static str,
-    files: &'static Files,
-}
-
-const DEFAULTED: [Defaulted; 2] = [
-    Defaulted {
-        name: "friend",
-        files: &[
-            (
-                "m.cpp",
-                "#include \"dep/dep.h\"
-struct E { int v; };
-template <class T> constexpr bool operator==(const T &, const T &) { return true; }
-namespace legacy { inline int other() { return 0; } }
-using namespace legacy;
-template <class T> struct W { E e; friend bool operator==(const W &, const W &) = default; };
-int main() { return W<int>{} == W<int>{} ? 7 : 50; }
-",
-            ),
-            (
-                "dep/dep.h",
-                "#pragma once
-struct E;
-namespace acme { constexpr bool operator==(const E &, const E &) { return false; } }
-",
-            ),
-        ],
-    },
-    Defaulted {
-        name: "three-way",
-        files: &[
-            (
-                "m.cpp",
-                "#include \"dep/dep.h\"
-struct E { int v; };
-template <class T> constexpr std::strong_ordering operator<=>(const T &, const T &) { return std::strong_ordering::equal; }
-namespace legacy { inline int other() { return 0; } }
-using namespace legacy;
-template <class T> struct W { E e; std::strong_ordering operator<=>(const W &) const = default; };
-int main() { return (W<int>{} <=> W<int>{}) == 0 ? 7 : 50; }
-",
-            ),
-            (
-                "dep/dep.h",
-                "#pragma once
-#include <compare>
-struct E;
-namespace acme { constexpr std::strong_ordering operator<=>(const E &, const E &) { return std::strong_ordering::less; } }
-",
-            ),
-        ],
-    },
-];
-
-/// KNOWN WRONG on main too, in every mode (WP-650): the front end selects the
-/// operators of a defaulted comparison by argument-dependent lookup alone, so
-/// both images have the same one. For the member `==`, see
-/// `known_wrong_a_defaulted_comparison_of_a_class_template_is_published`.
+/// A class template with a defaulted comparison. The directive of the file
+/// finds what the dependency has in `acme` once it moves: a better comparison
+/// of the member (7 becomes 50), which every mode refuses, or one of another
+/// class, which every mode publishes.
 #[test]
-fn wp730_a_defaulted_comparison_of_a_class_template_known_wrong() {
-    for Defaulted { name, files } in &DEFAULTED {
-        for standard in ["c++20", "c++23"] {
-            for mode in MODES {
-                let ran = migrate(&format!("defaulted-{name}"), standard, files, mode);
-                assert_eq!(ran.stop(), "refusal_free", "{name} {standard} {mode:?}");
-                assert!(ran.before.iter().all(|v| *v == 7), "{:?}", ran.before);
-                let after = Some(vec![50; ran.before.len()]);
-                assert_eq!(ran.after, after, "{name} {standard} {mode:?}: {}", ran.patch);
+fn wp730_a_better_operator_of_a_defaulted_comparison_is_refused() {
+    let compares = |head: &str, result: &str, op: &str, equal: &str, friend: &str, call: &str| {
+        [("E", 50), ("Q", 7)].map(|(class, after)| {
+            let less = if equal == "true" { "false" } else { "std::strong_ordering::less" };
+            let main = format!(
+                "#include \"dep/dep.h\"
+struct E {{ int v; }}; struct Q {{}};
+template <class T> constexpr {result} operator{op}(const T &, const T &) {{ return {equal}; }}
+namespace $NS {{ inline int other() {{ return 0; }} }}
+using namespace $NS;
+template <class T> struct W {{ E e; {friend} = default; }};
+int main() {{ return {call} ? 7 : 50; }}\n"
+            );
+            let dep = format!(
+                "#pragma once\n{head}struct E; struct Q;
+namespace acme {{ constexpr {result} operator{op}(const {class} &, const {class} &) {{ return {less}; }} }}\n"
+            );
+            (after, programs::program([("m.cpp", main), ("dep/dep.h", dep)]))
+        })
+    };
+    let equal = compares(
+        "",
+        "bool",
+        "==",
+        "true",
+        "friend bool operator==(const W &, const W &)",
+        "W<int>{} == W<int>{}",
+    );
+    let three_way = compares(
+        "#include <compare>\n",
+        "std::strong_ordering",
+        "<=>",
+        "std::strong_ordering::equal",
+        "std::strong_ordering operator<=>(const W &) const",
+        "(W<int>{} <=> W<int>{}) == 0",
+    );
+    for (name, twins) in [("friend", equal), ("three-way", three_way)] {
+        for (after, program) in twins {
+            for standard in ["c++20", "c++23"] {
+                let name = format!("defaulted-{name}-{after}");
+                let moved = program.moved(&name, standard);
+                assert_eq!(moved, vec![after; moved.len()], "{name} {standard}");
+                for mode in MODES {
+                    let ran = program.ran_in(&name, standard, mode);
+                    if after == 7 {
+                        ran.publishes(7);
+                        continue;
+                    }
+                    ran.never_changes(7);
+                    ran.withholds("base_verified");
+                    if mode == ENGINE {
+                        let rows = BTreeSet::from(["finding/DerivedChanged".to_owned()]);
+                        assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name}");
+                    }
+                }
             }
         }
     }

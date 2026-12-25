@@ -9,7 +9,7 @@ use std::io::Write as _;
 const EMPTY_BASE: &str = "template <class T> struct A {};\n";
 
 /// Clang 22, if the host has it. The judge is Clang 19.
-fn clang22() -> Option<oracle::Subject> {
+pub(super) fn clang22() -> Option<oracle::Subject> {
     let found = oracle::find_subject(&["clang++-22"]);
     if found.is_none() {
         // The test harness does not capture a direct write.

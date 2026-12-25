@@ -3,6 +3,7 @@
 //! run publishes it. In its twin one instantiation selected that operator,
 //! and in the image, written here by hand, it selects another or none: the
 //! run refuses it, by a comparison of that instantiation.
+use super::super::wp630_definition_proposals::clang22;
 use super::*;
 
 /// The text of a program. `dep/` is read-only and stays in `legacy`. In owned
@@ -18,10 +19,18 @@ pub(super) struct Program {
     options: Vec<&'static str>,
     /// g++ rejects the program before the change too.
     pub(super) clang_only: bool,
+    /// Clang 22 is asked too, where the host has it.
+    pub(super) clang_22: bool,
 }
 
 pub(super) fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
-    Program { files: files.into(), absent: &[], options: Vec::new(), clang_only: false }
+    Program {
+        files: files.into(),
+        absent: &[],
+        options: Vec::new(),
+        clang_only: false,
+        clang_22: false,
+    }
 }
 
 impl Program {
@@ -40,6 +49,18 @@ impl Program {
             "dep/acme.h",
             "#pragma once\nnamespace acme { struct dep_only { int d = 0; }; }\n".to_owned(),
         )
+    }
+
+    /// What the values of the program are taken with. The last is Clang 22.
+    fn compilers(&self) -> Vec<Command> {
+        let mut all = compilers();
+        if self.clang_only {
+            all.truncate(1);
+        }
+        if self.clang_22 {
+            all.extend(clang22().as_ref().map(with_linker));
+        }
+        all
     }
 
     fn units(&self) -> Vec<&'static str> {
@@ -63,7 +84,7 @@ impl Program {
         let tree = root.join("src");
         fs::create_dir_all(&tree).unwrap();
         self.write(&tree, true);
-        values(&root, &tree, &self.units(), standard)
+        values_by(&root, &tree, &self.units(), standard, self.compilers())
     }
 
     /// [`Self::run_in`] with the engine.
@@ -119,7 +140,7 @@ impl Program {
         let summary = fs::read(root.join("summary.json")).ok();
         let ran = summary.map(|summary| {
             let before = if code == 0 {
-                values_by(root, &src, &units, standard, !self.clang_only)
+                values_by(root, &src, &units, standard, self.compilers())
             } else {
                 vec![]
             };
@@ -127,7 +148,7 @@ impl Program {
             let after = (!patch.is_empty()).then(|| {
                 let image = root.join("image");
                 image_tree(&src, &root.join("vfs.json"), &image);
-                values_by(root, &image, &units, standard, !self.clang_only)
+                values_by(root, &image, &units, standard, self.compilers())
             });
             Ran { summary: json::parse(&summary).unwrap(), stdout, patch, before, after }
         });
@@ -372,7 +393,7 @@ fn range(operators: &[&str]) -> String {
 
 /// The templates that have the loop, each with its call: a class template, a
 /// generic lambda in one, and a generic lambda in no template.
-const LOOPS: [(&str, &str, &str); 3] = [
+pub(super) const LOOPS: [(&str, &str, &str); 3] = [
     (
         "class",
         "template <class T> struct Sum { static int of(const T &r) {
@@ -592,12 +613,10 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
     }
 }
 
-/// A range-for has no token for its operators. Each program loses the one
-/// that its loop selects, and a worse one, `other`'s, is left. In a class
-/// template g++ alone looks in the definition, as the standard says. There
-/// Clang selects `other`'s from the start, so g++ is the one that decides.
-#[test]
-fn wp730_a_range_for_that_selects_another_operator_is_refused() {
+/// The operators of a range-for of which one leaves: its name, the oldest
+/// standard, the sum without it (7 before), its text, and what is left beside
+/// `other::It`, where a worse one takes its place.
+pub(super) fn leaving() -> [(&'static str, &'static str, i32, &'static str, String); 4] {
     let ne = "inline bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }\n";
     let inc = "struct Ref { It &i; Ref(It &x) : i(x) {} };
 inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
@@ -606,32 +625,45 @@ inline void operator++(Ref a) { a.i.p = a.i.p + 1 + (*a.i.p == 1); }\n";
     let equal = "inline bool operator==(other::It a, other::It b) { return a.p == b.p; }";
     let next = "inline other::It &operator++(other::It &a) { ++a.p; return a; }";
     let value = "inline int operator*(other::It a) { return *a.p; }";
-    for (operator, from, after, lost, operators) in [
-        ("ne", "c++17", 3, first, [ne, INC, DEREF]),
+    [
+        ("ne", "c++17", 3, first, range(&[ne, INC, DEREF])),
         // `a != b` as `!(a == b)`.
-        ("eq", "c++20", 3, equal, [ne, INC, DEREF]),
-        ("inc", "c++17", 5, next, [NE, inc, DEREF]),
-        ("deref", "c++17", 10, value, [NE, INC, deref]),
-    ] {
-        let other = range(&operators);
+        ("eq", "c++20", 3, equal, range(&[ne, INC, DEREF])),
+        ("inc", "c++17", 5, next, range(&[NE, inc, DEREF])),
+        ("deref", "c++17", 10, value, range(&[NE, INC, deref])),
+    ]
+}
+
+/// A range-for has no token for its operators. Each program loses the one
+/// that its loop selects, and a worse one, `other`'s, is left. In a class
+/// template g++ alone looks in the definition, as the standard says. There
+/// Clang selects `other`'s from the start, so g++ is the one that decides.
+/// For the owned lambda in no template, see
+/// `wp730_a_range_for_in_an_owned_lambda_changes_with_its_caller_known_wrong`.
+#[test]
+fn wp730_a_range_for_that_selects_another_operator_is_refused() {
+    for (operator, from, after, lost, other) in &leaving() {
         for (kind, template, call) in LOOPS {
-            let form = Form { other: &other, lost, template, call };
-            let mut programs = vec![("owned", form.owned())];
+            let form = Form { other, lost, template, call };
+            let mut programs = vec![];
+            if kind != "lambda" {
+                programs.push(("owned", form.owned()));
+            }
             if kind != "lambda-in-class" {
                 programs.push(("read-only", form.read_only()));
             }
             for (owner, program) in &programs {
-                for standard in STANDARDS.into_iter().filter(|s| *s >= from) {
+                for standard in STANDARDS.into_iter().filter(|s| s >= from) {
                     let name = format!("for-{operator}-{kind}-{owner}");
                     let ran = program.ran(&name, standard, &[]);
                     ran.rejects();
-                    let clang = if kind == "lambda" { 7 } else { after };
+                    let clang = if kind == "lambda" { 7 } else { *after };
                     assert_eq!(ran.before, [clang, 7][..ran.before.len()], "{name} {standard}");
                     // Clang looks from the caller of a generic lambda, which
                     // moves with an owned operator.
                     let moved = program.moved(&name, standard);
-                    let with = if (kind, *owner) == ("lambda", "read-only") { 7 } else { after };
-                    assert_eq!(moved, [with, after][..moved.len()], "{name} {standard}");
+                    let with = if kind == "lambda" { 7 } else { *after };
+                    assert_eq!(moved, [with, *after][..moved.len()], "{name} {standard}");
                     let rows = ["finding/Changed", "finding/DerivedChanged"];
                     let rows = rows.map(ToOwned::to_owned).into();
                     assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
