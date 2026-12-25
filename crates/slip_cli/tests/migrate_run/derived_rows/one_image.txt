@@ -466,7 +466,9 @@ template<class T> int h(T x) { return k(x); }
 int first() { return k(E{}); }
 int g() { return hook(Tag<E>{}); }
 int main() { first(); return g(); }
-//== key_other_tmpl c++17 7 - key_other_tmpl_k.cpp: derived_changed D<llvm::msys::key_other_tmpl::E>::go()::<definition>
+//== key_other_tmpl c++17 7 -/-/-+7 key_other_tmpl_k.cpp: derived_changed D<llvm::msys::key_other_tmpl::E>::go()::<definition>
+//held llvm::sys::key_other_tmpl::f(const llvm::msys::key_other_tmpl::E &)
+//refused 50 derived_changed D<llvm::msys::key_other_tmpl::E>::go()::<definition>
 //-- h.h
 #pragma once
 extern int count;

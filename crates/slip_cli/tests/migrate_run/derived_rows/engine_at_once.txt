@@ -32,7 +32,7 @@ lost-lookup 40 constraint_klass_23_m.cpp control_lost_lookup_records.cpp
 lost-recorded 44 control_call_23_m.cpp control_member_23_m.cpp control_operand_23_m.cpp control_tdefault_23_m.cpp
 lost-string 3 control_lost_string_constant.cpp
 not-recorded 14
-one-image 58 control_one_image.cpp
+one-image 58 control_one_image.cpp key_other_tmpl_k.cpp
 order 2
 other-callee 20 control_other_callee.cpp lambda_never_run_23.cpp
 outside 16 control_outside_same_name.cpp
