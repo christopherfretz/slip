@@ -1176,6 +1176,7 @@ pub(super) mod tests {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
             pins: None,
             cmdline_skipped: None,
             token_homes: None,

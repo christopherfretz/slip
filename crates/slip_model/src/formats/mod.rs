@@ -45,6 +45,7 @@ mod cmdline_skipped;
 mod common;
 mod consulted;
 mod declared;
+mod differing_rows;
 mod digests;
 mod edits;
 mod editset;

@@ -693,6 +693,7 @@ the same bytes.
 | 49 | by_outcome | no | `ByOutcome` (`verify.md` §4 step 5, §7.1; WP-342): `{ keys: uv, waived: list<{ cause: str, kind: str, keys: uv }>, templates: list<{ name: str, keys: uv }>, templates_more: uv, nominations: list<{ removed: digest, added: digest, sites: list<{ file: bytes, line: uv, column: uv }> }> }`: the observer is `verified-by-outcome`; `keys` is the verdict's `total` (so not 0); `waived` not empty, strictly ascending by `(cause, kind)`, each string 1 to 4096 bytes, each `keys` 1 to the section's; `templates` 0 to 16, by `keys` descending then name strictly ascending, names unique and at most 4096 bytes, each `keys` 1 to the section's; `templates_more` 0 unless `templates` has 16; the trailing `nominations` list is omitted in both forms when empty (WP-492), strictly ascending by removed key, all paired keys distinct, two keys per pair under `nomination/clear` of kind `using_directive`; sites nonempty and ascending by file, line, column, each path nonempty and both coordinates positive (exact empty witness lists only); `templates` empty exactly when all keys belong to pairs, in which case there is no other waived row; phase `verify`, status `ok`, verdict `mismatch`. Critical: a reader that predates it refuses the shard |
 | 50 | incomplete | no | `list<uv>` (`spec/landed/verify/WP-385.md` §5): the head obligations' members the observer read and left incomplete, part of `spellings` (26): strictly ascending, none in its `held` or `failed`, and with them at most its `seen`; present only with `spellings` and not empty (an empty one, or one without 26, is `Malformed` at its first payload byte, JSON path `sections.incomplete`); phase `verify`, status `ok`. Critical: a reader that predates it refuses the shard (WP-385) |
 | 52 | pending_sites | no | `digest` of this observer's pending ownership evidence blob, including every skipped-group opener and its causes in the surveyed or verified image (WP-477), and what the walk said of the skipped inclusions of read-only files (`spec/landed/verify/WP-242.md`). Phase `map` or `verify`, status `ok`. Critical. Independent of the verify-only finding in section 44. |
+| 56 | differing_rows | no | `list<DifferingRow>` (§8.15; WP-799): the rows that differ and that `verify` leaves to the comparison of the compiled code, with the functions and classes where each happened; phase `verify`, status `ok`, verdict `mismatch`, non-empty. Critical: a reader that predates it refuses the shard |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -737,14 +738,14 @@ took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
-`pending_sites`; section 64 (ignorable,
+`pending_sites`; WP-799 took section 56 for `differing_rows`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame` and 68 `one_sided_derived`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
-follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 as critical sections, and 64 by the read-only includer diagnostic
+follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 and 56 by WP-799 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
 (`blame`, WP-287) and 68 by the one-sided derived key diagnostic (`one_sided_derived`) as ignorable sections (an older reader skips one without
@@ -768,11 +769,11 @@ cross-section presence semantics such as WP-112's required `names`), and
 shard of the old `digests` payload is already refused by retired id 19).
 An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending` or `cmdline_skipped` section in a shard of phase
+`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending`, `cmdline_skipped` or `differing_rows` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `token_homes`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins`, `cmdline_skipped` and `pending_sites` in a shard whose status is not `ok`,
+`ownership`, `token_use`, `token_homes`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins`, `cmdline_skipped`, `pending_sites` and `differing_rows` in a shard whose status is not `ok`,
 `facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
@@ -782,13 +783,13 @@ before the status. Their own invariants are `edits.md` §4.7,
 `ownership` (35, §8.9), `token_use` (36), `token_homes` (39, §8.14),
 `watched_rows` (37, §8.10), `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
 `consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11),
-`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), `cmdline_skipped` (47, `verify.md` §9.3) and `pending_sites` (52), each section's phase and status first. An
+`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), `cmdline_skipped` (47, `verify.md` §9.3), `pending_sites` (52) and `differing_rows` (56, §8.15), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 46, 47, 48, 49, 50 and 52 (the sections of `formats/shard.rs` above 26; retired 29 and 42 are not), and a version-1 shard, which predates `names`, is
+have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 46, 47, 48, 49, 50, 52 and 56 (the sections of `formats/shard.rs` above 26; retired 29 and 42 are not), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (48) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -1845,6 +1846,41 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
   "complete": <bool>, "homes": [ { "key": <id>, "digest": <id>,
   "ordinal": <n> }, … ] }, … ] }, … ]`.
 
+### 8.15 The `differing_rows` section
+
+Section **56, `differing_rows`** (WP-799): the substitution rows that differ
+between the two images, or stand in one of them only, and that do not refuse the
+observer by themselves. The comparison of the compiled code decides about them
+(`spec/landed/migrate/WP-713.md`). Written by the verify job, in an `ok` shard of
+phase `verify`.
+
+```
+DifferingRow := key: KeyId, kind: FindingKind, file: bytes, name: str
+                pre: opt<RowSites>, post: opt<RowSites>   where the row happened, in each image that has it
+RowSites     := further: bool            it can have happened at places that the front end does not record
+                unknown: str             why its places are not known; empty: they are
+                holders: list<RowHolder>
+RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class = 2
+                units: list<KeyId>       the mapped keys of the function or the class
+                file: bytes, line: uv    the first place in it
+```
+
+- **Kinds.** `compiled`: a function whose code this observer's command emits, or
+  a function template that it uses. `not_compiled`: a function whose code it does
+  not emit. `class`: a class, outside of its functions.
+- **Invariants** (checked after those of `pending_sites`, `Malformed` at the
+  offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
+  phase `verify`, status `ok`, verdict `mismatch`, the list not empty and
+  strictly ascending by `key`; each row in at least one image; `name` and
+  `unknown` at most 4096 bytes; exactly one of `unknown` and `holders` empty;
+  `holders` strictly ascending in field order; `units` not empty and strictly
+  ascending.
+- The section is part of no digest.
+- JSON form: `"differing_rows": [ { "key": <id>, "kind": <kind>, "file":
+  <path>, "name": <s>, "pre": <sites or null>, "post": <sites or null> }, … ]`,
+  `<sites>` being `{ "further": <bool>, "unknown": <s>, "holders": [ { "kind":
+  <kind>, "units": [ <id>, … ], "file": <path>, "line": <n> }, … ] }`.
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -1964,7 +2000,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),
-  `"pending_sites"` (52, a digest string), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
+  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
   ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable),
   `"one_sided_derived"` (68, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,

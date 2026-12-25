@@ -235,15 +235,21 @@ void unused(){ EXPECT_EQ(KnownBits::shl(1,2),2); }
     assert!(!patch.lines().any(|s| s.starts_with('+') && s.contains("EXPECT_EQ(")));
 }
 
-fn shared_paste(tag: &str, plain: &str, reverse: bool) -> Run {
-    let macros = format!(
+/// `#define BAD` makes the reader paste and stringize the argument. The other
+/// reader has `plain`.
+fn paste_macros(plain: &str) -> String {
+    format!(
         r#"#ifdef BAD
 #define DISCARD(...)
 #define EXPECT_EQ(x,y) ((DISCARD(prefix_ ## x) x)==(y)?(void)0:fail(true ? #x : "error"))
 #else
 {plain}#endif
 "#
-    );
+    )
+}
+
+fn shared_paste(tag: &str, plain: &str, reverse: bool) -> Run {
+    let macros = paste_macros(plain);
     Run::ordered(tag, "", &macros, CALL, Some("#define BAD\n#include \"foo.h\"\n"), reverse)
 }
 
@@ -290,6 +296,45 @@ fn paste_diagnostic<'a>(pass: &'a Value, bad: &Value, site: &Value, post: &str) 
     assert_eq!(get_u64(expansion, "lo"), Some(post.rfind("EXPECT_EQ(").unwrap() as u64));
     assert_eq!(get_u64(expansion, "hi"), Some(post.rfind(");}").unwrap() as u64));
     failure
+}
+
+/// File names without the directory.
+type Names = Vec<String>;
+
+/// The image of one judgment, for a place that it keeps: the readers that
+/// state what the name means there, the files that have an edit, and those of
+/// them that `b.cpp` reads. `b.cpp` read the place too and refutes nothing.
+fn kept_place(run: &Run, pass: &Value, site: &Value) -> [Names; 3] {
+    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
+    let digest = |v: &Value, k| Digest::from_hex(get_str(v, k).unwrap()).unwrap();
+    let name = |path: &str| path.rsplit('/').next().unwrap().to_owned();
+    let units: Vec<_> = rows(&run.summary, "units")
+        .iter()
+        .map(|u| (digest(u, "observer"), name(get_str(u, "main_path").unwrap())))
+        .collect();
+    let bytes = store.read_object(Object::Overlay, &digest(pass, "overlay")).unwrap().unwrap();
+    let image = Overlay::from_bytes(&bytes).unwrap();
+    let bad = units.iter().find(|(_, main)| main == "b.cpp").unwrap().0;
+    let plan = digest(&run.summary, "plan");
+    let round = get_u64(pass, "verify_round").unwrap();
+    let bytes = store.read_shard(&plan, Phase::Verify, round, &bad).unwrap().unwrap();
+    let shard = Shard::from_bytes(&bytes).unwrap();
+    let (inputs, spellings) = (shard.inputs.unwrap(), shard.spellings.unwrap());
+    assert!(spellings.failed.is_empty(), "{spellings:?}");
+
+    let place = (get_u64(site, "lo").unwrap(), get_u64(site, "hi").unwrap());
+    let mut stated = Names::new();
+    for role in image.spelling_roles.iter().filter(|r| (r.pre_lo, r.pre_hi) == place) {
+        stated.push(units.iter().find(|(id, _)| *id == role.observer).unwrap().1.clone());
+        let mut held = spellings.held.iter();
+        assert!(held.any(|s| (s.first..s.first + s.count).contains(&role.spelling)));
+    }
+    let edited: Vec<_> = image.files.iter().filter(|f| f.pre != f.post).collect();
+    let names = |read: bool| {
+        let files = edited.iter().filter(|f| !read || inputs.iter().any(|i| i.path == f.path));
+        files.map(|f| name(std::str::from_utf8(&f.path).unwrap())).collect()
+    };
+    [stated, names(false), names(true)]
 }
 
 #[test]
@@ -345,14 +390,55 @@ fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
     assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
     assert_eq!(pin.get("verify_round"), base.get("verify_round"));
     assert!(rows(ladder.get("withdrawal").unwrap(), "events").is_empty());
-    assert_eq!(
-        rows(recheck.get("run_wide").unwrap(), "reasons"),
-        [Value::Str("site_unobserved".into())]
-    );
-    assert_eq!(get_str(&run.summary, "stop_reason"), Some("verify_rejected"));
-    assert_eq!(run.summary.get("overlay"), Some(&Value::Null));
+    // Only the other reader states what the kept name means. The pasting one
+    // reads no edited file, since the last image has none. So the place is
+    // confirmed without it (WP-798), and nothing is published.
+    let [stated, edited, read] = kept_place(&run, recheck, final_site);
+    assert_eq!(stated, ["m.cpp"]);
+    assert!(edited.is_empty() && read.is_empty(), "{edited:?} {read:?}");
+    assert!(rows(recheck, "refutations").is_empty());
+    assert_eq!(recheck.get("run_wide"), Some(&Value::Null));
+    assert_eq!(get_str(final_site, "comparison"), Some("confirmed"));
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(run.summary.get("overlay"), recheck.get("overlay"));
     assert!(rows(run.summary.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty());
+}
+
+/// The same place, but another class moves in a file that the pasting reader
+/// reads: the header of the place, or its own main file. The reader states
+/// nothing for the place and refutes nothing, and that is no confirmation.
+#[test]
+fn wp798_a_pasting_reader_that_an_edit_reaches_leaves_the_place_unobserved() {
+    const MOVES: &str = "namespace legacy { struct Other { int x; }; }\n";
+    let macros = paste_macros("inline void EXPECT_EQ(int,int){}\n");
+    let bad = "#define BAD\n#include \"foo.h\"\n";
+    let own = format!("{bad}{MOVES}");
+    for (tag, extra, other, file) in [
+        ("wp798-paste-header", MOVES, bad, "foo.h"),
+        ("wp798-paste-main", "", own.as_str(), "b.cpp"),
+    ] {
+        let run = Run::map(tag, extra, &macros, CALL, Some(other));
+        let ladder = report(&run.summary);
+        let last = rows(ladder, "blame").last().unwrap();
+        let [site] = run.stringized()[..] else { panic!() };
+        let site = rows(ladder, "sites")
+            .iter()
+            .find(|s| s.get("lo") == site.get("lo") && s.get("path") == site.get("path"))
+            .unwrap();
+        let [stated, edited, read] = kept_place(&run, last, site);
+        assert_eq!(stated, ["m.cpp"], "{tag}");
+        assert_eq!([edited, read], [[file], [file]], "{tag}");
+        assert!(rows(last, "refutations").is_empty(), "{tag}: {last:?}");
+        assert_eq!(get_str(site, "comparison"), Some("unobserved"), "{tag}");
+        assert_eq!(
+            rows(last.get("run_wide").unwrap(), "reasons"),
+            [Value::Str("site_unobserved".into())],
+            "{tag}"
+        );
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("verify_rejected"), "{tag}");
+        assert!(fs::read_to_string(run.root.join("final.patch")).unwrap().is_empty(), "{tag}");
+    }
 }
 
 #[test]

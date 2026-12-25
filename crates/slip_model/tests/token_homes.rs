@@ -48,6 +48,7 @@ fn shard_with(phase: Phase, status: Status, token_homes: Option<Vec<TokenHomes>>
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

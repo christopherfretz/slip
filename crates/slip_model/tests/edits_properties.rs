@@ -52,6 +52,7 @@ fn map_shard(edits: Edits) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
