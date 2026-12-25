@@ -64,7 +64,7 @@ pub(super) struct Driver {
 }
 
 /// The readers that verify does not accept, which the second judge is not
-/// asked about. A stale row of a split mover counts: such an image has the
+/// asked about, apart from those that verify cannot decide (WP-794). A stale row of a split mover counts: such an image has the
 /// mover in both places, and no map of names fits it.
 fn refused_by_verify(
     report: &slip_verify::run::Report,
@@ -73,7 +73,8 @@ fn refused_by_verify(
 ) -> BTreeSet<Digest> {
     let splits = super::issues::split_movers(report, fold, tracks);
     let rejected = verdict.rejected.keys().chain(splits.keys());
-    rejected.chain(&verdict.unaccepted).copied().collect()
+    let refused = verdict.unaccepted.iter().filter(|id| !verdict.undecided.contains_key(id));
+    rejected.chain(refused).copied().collect()
 }
 
 impl Default for Driver {
@@ -119,7 +120,6 @@ impl Driver {
 
     /// Whether the compiler of `reader` emits the same for `image` as for
     /// the source. It is for a rule that accepts more only on that ground.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no rule accepts on this ground yet"))]
     pub fn emits_the_same(&self, image: Digest, reader: Digest) -> bool {
         self.images.same(image, reader)
     }
@@ -137,7 +137,7 @@ impl Driver {
         if accepted {
             self.accepted.insert(image);
         } else {
-            self.unaccepted.insert(image, readers.clone());
+            self.unaccepted.insert(image, readers.bounded());
         }
     }
 
@@ -153,12 +153,17 @@ impl Driver {
     /// the plan too, so those runs publish only an image of which verify
     /// accepts every reader. A set refused in `state` keeps its own stop.
     /// This is the one place that asks whether what is emitted was compared,
-    /// whichever way the image took (WP-713).
+    /// whichever way the image took (WP-713). A reader that verify cannot
+    /// decide is asked about once more, as `accepted` is for the image and may
+    /// come from a comparison of one reader (WP-794).
     pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
         state == SetState::Accepted
             && self.every_reader
             && !image.is_some_and(|id| {
-                self.accepted.contains(&id) && (!self.needs_second || self.images.compared(id))
+                let decided = |(reader, covered)| covered && self.emits_the_same(id, reader);
+                self.accepted.contains(&id)
+                    && (!self.needs_second || self.images.compared(id))
+                    && self.images.undecided(id).all(decided)
             })
     }
 

@@ -20,14 +20,14 @@ struct Row {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Unaccepted {
     count: usize,
-    /// The first by main file, then by observer.
-    listed: Vec<Row>,
+    /// By main file, then by observer.
+    rows: Vec<Row>,
 }
 
 impl Unaccepted {
     pub fn of(acceptance: Acceptance) -> Self {
         let refused = acceptance.observers.into_iter().filter(|o| o.tier == Tier::NotAccepted);
-        let listed: Vec<_> = refused
+        let rows: Vec<_> = refused
             .map(|o| Row {
                 observer: o.observer,
                 state: o.state.name(),
@@ -35,34 +35,50 @@ impl Unaccepted {
                 main: o.main,
             })
             .collect();
-        let mut out = Self { count: listed.len(), listed };
+        let mut out = Self { count: rows.len(), rows };
         out.order();
         out
     }
 
     fn order(&mut self) {
-        self.listed.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
-        self.listed.truncate(LISTED);
+        self.rows.sort_by(|a, b| (&a.main, a.observer).cmp(&(&b.main, b.observer)));
+    }
+
+    /// The same with no more rows than a report lists, to be kept.
+    pub fn bounded(&self) -> Self {
+        let rows = self.rows.iter().take(LISTED).cloned().collect();
+        Self { count: self.count, rows }
+    }
+
+    /// Takes out a reader that verify cannot decide and the comparison of
+    /// what is emitted accepts (WP-794).
+    pub fn remove(&mut self, observer: Digest) {
+        let before = self.rows.len();
+        self.rows.retain(|row| row.observer != observer);
+        self.count -= before - self.rows.len();
+    }
+
+    /// Says why the comparison of what is emitted does not accept a reader
+    /// that verify cannot decide (WP-794).
+    pub fn explain(&mut self, observer: Digest, why: &str, first: Option<&String>) {
+        for row in self.rows.iter_mut().filter(|row| row.observer == observer) {
+            row.reason = emitted("undecided", why, first);
+        }
     }
 
     /// A reader that verify accepts and the comparison of what is emitted
     /// does not (WP-713).
     pub fn add(&mut self, observer: Digest, main: &[u8], refusal: &super::second::Refusal) {
-        let mut reason = vec![
-            ("reason", Value::Str("emitted".into())),
-            ("detail", Value::Str(refusal.why.clone())),
-        ];
-        if let Some(first) = &refusal.first {
-            reason.push(("name", Value::Str(first.clone())));
-        }
-        let (main, reason) = (main.to_vec(), json_obj(reason));
-        self.listed.push(Row { main, observer, state: "accepted", reason });
+        let reason = emitted("emitted", &refusal.why, refusal.first.as_ref());
+        let main = main.to_vec();
+        self.rows.push(Row { main, observer, state: "accepted", reason });
         self.count += 1;
         self.order();
     }
 
     pub fn json(&self) -> Value {
-        let readers = self.listed.iter().map(|o| {
+        let listed = self.rows.len().min(LISTED);
+        let readers = self.rows[..listed].iter().map(|o| {
             json_obj(vec![
                 ("observer", Value::Str(o.observer.to_string())),
                 ("main", Value::Str(String::from_utf8_lossy(&o.main).into_owned())),
@@ -72,18 +88,25 @@ impl Unaccepted {
         });
         json_obj(vec![
             ("count", json_u64(self.count as u64)),
-            ("omitted", json_u64((self.count - self.listed.len()) as u64)),
+            ("omitted", json_u64((self.count - listed) as u64)),
             ("readers", Value::Array(readers.collect())),
         ])
     }
 
     /// What the line printed for the run says.
     pub fn line(&self) -> String {
-        let first = self.listed.first().map(|o| String::from_utf8_lossy(&o.main));
+        let first = self.rows.first().map(|o| String::from_utf8_lossy(&o.main));
         first.map_or_else(String::new, |main| {
             format!(", {} reader(s) not accepted, first {main}", self.count)
         })
     }
+}
+
+fn emitted(reason: &str, why: &str, first: Option<&String>) -> Value {
+    let mut fields =
+        vec![("reason", Value::Str(reason.into())), ("detail", Value::Str(why.into()))];
+    fields.extend(first.map(|first| ("name", Value::Str(first.clone()))));
+    json_obj(fields)
 }
 
 #[cfg(test)]

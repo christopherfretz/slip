@@ -53,6 +53,10 @@ pub(crate) struct Comparison {
     pub texts: BTreeMap<Pair, Changed>,
     /// Those the entity map does not explain.
     pub unexplained: BTreeMap<Pair, Changed>,
+    /// What this comparison takes on trust, the first of it. A reader that
+    /// verify accepts may have it; one that verify cannot decide may not
+    /// (`spec/landed/migrate/WP-794.md` §3).
+    pub trusted: Option<String>,
 }
 
 /// The length of a string constant as the program sees it.
@@ -128,6 +132,8 @@ fn number_differences(a: &str, b: &str) -> Option<Vec<(u64, u64)>> {
 struct Rest {
     strings: Vec<Pair>,
     numbers: Vec<Numbers>,
+    /// Those that do not stand beside a text of that length.
+    alone: Vec<Numbers>,
 }
 
 impl Rest {
@@ -137,8 +143,19 @@ impl Rest {
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines.iter().zip(&b.lines).all(|(a, b)| self.line(a, b))
+                    && self.lines(&a.lines, &b.lines)
             })
+    }
+
+    fn lines(&mut self, a: &[String], b: &[String]) -> bool {
+        let before = self.numbers.len();
+        if !a.iter().zip(b).all(|(a, b)| self.line(a, b)) {
+            return false;
+        }
+        if self.numbers.len() > before {
+            self.alone.extend(numbers_alone(a, b));
+        }
+        true
     }
 
     fn line(&mut self, a: &str, b: &str) -> bool {
@@ -151,6 +168,96 @@ impl Rest {
         }
         number_differences(a, b).map(|n| self.numbers.extend(n)).is_some()
     }
+}
+
+/// Whether control can leave or enter the code at `line`: a label, a call, a
+/// jump or a return. What is not known to do neither counts too.
+fn parts_a_stretch(line: &str) -> bool {
+    let name = line.split_whitespace().next().unwrap_or("");
+    line.ends_with(':')
+        || ["call", "j", "ret", "b", "cb", "tb", "loop", "ud2", "hlt"]
+            .iter()
+            .any(|start| name.starts_with(start))
+}
+
+/// Whether the instruction `line` loads the address of a string constant and
+/// nothing else of it, neither a part nor what it holds. The list of forms is
+/// closed: those of g++ and clang on x86-64 and AArch64.
+fn loads_text(line: &str) -> bool {
+    let Some((name, rest)) = line.split_once(char::is_whitespace) else { return false };
+    let Some((before, text)) = rest.split_once(asm::OPEN) else { return false };
+    let Some((_, after)) = text.split_once(asm::CLOSE) else { return false };
+    let whole = after.strip_prefix('>').is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(',') || rest.starts_with("(%rip)")
+    });
+    let Some((operand, section)) = before.trim_start().split_once('<') else { return false };
+    let form = match name {
+        "leaq" | "leal" => operand.is_empty(),
+        "movl" | "movq" | "movabsq" => operand == "$",
+        "add" => operand.ends_with(":lo12:"),
+        _ => false,
+    };
+    form && whole && !section.contains('<')
+}
+
+/// The numbers that differ between two definitions with the same lines, apart
+/// from those that are the length of a text whose address the same straight
+/// stretch of code loads (WP-794). A length that stands elsewhere could as
+/// well be a value.
+fn numbers_alone(a: &[String], b: &[String]) -> Vec<Numbers> {
+    let (mut out, mut from) = (Vec::new(), 0);
+    let ends = (0..a.len()).filter(|&i| parts_a_stretch(&a[i])).chain([a.len()]);
+    for end in ends {
+        let pairs = || a[from..end].iter().zip(&b[from..end]).filter(|(a, b)| a != b);
+        let texts: Vec<(&str, &str)> = pairs()
+            .filter(|(a, b)| loads_text(a) && loads_text(b))
+            .filter_map(|(a, b)| asm::string_differences(a, b))
+            .flatten()
+            .collect();
+        let numbers = pairs().filter(|(a, b)| asm::string_differences(a, b).is_none());
+        let numbers = numbers.filter_map(|(a, b)| number_differences(a, b)).flatten();
+        out.extend(numbers.filter(|n| !texts.iter().any(|text| is_length(*text, *n))));
+        from = end;
+    }
+    out
+}
+
+/// Whether `n` is the length of the text on both sides, with or without the
+/// zero at its end.
+fn is_length((x, y): (&str, &str), n: Numbers) -> bool {
+    let (x, y) = (length(x), length(y));
+    (x, y) == n || (x + 1, y + 1) == n
+}
+
+/// The first name by which the two sides could mean two different symbols. A
+/// demangler gives some different symbols one text, and the comparison reads
+/// texts. A name that the move leaves alone has the same symbols on both
+/// sides, a changed one has one symbol on each.
+fn doubtful_name(before: &Demangled, after: &Demangled, moved: &Moved) -> Option<String> {
+    let by_text = |names: &'_ Demangled| {
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (symbol, read) in &names.0 {
+            out.entry(unnumbered(read).to_owned()).or_default().insert(symbol.clone());
+        }
+        out
+    };
+    let (before, after) = (by_text(before), by_text(after));
+    before.into_iter().find_map(|(text, own)| {
+        let mut unknown = BTreeSet::new();
+        let mut now = vec![moved.rename(&text, &mut unknown)];
+        if !unknown.is_empty() {
+            now.push(moved.rename_doubtful(&text));
+        }
+        let there: Vec<_> = now.iter().filter_map(|now| Some((now, after.get(now)?))).collect();
+        let same = if there.is_empty() {
+            own.len() == 1 || unknown.is_empty()
+        } else {
+            there.iter().all(|&(now, there)| {
+                if *now == text { *there == own } else { own.len() == 1 && there.len() == 1 }
+            })
+        };
+        (!same).then_some(text)
+    })
 }
 
 /// Whether `line` holds `name` as a whole name.
@@ -293,6 +400,7 @@ pub(crate) fn compare(
         moved: p.moved.len() as u64,
         texts: BTreeMap::new(),
         unexplained: BTreeMap::new(),
+        trusted: None,
     };
     let first = |set: &BTreeSet<String>| set.first().cloned();
     if let Some(first) = first(&p.lost).or_else(|| first(&q.lost)) {
@@ -311,6 +419,11 @@ pub(crate) fn compare(
         out.verdict = Verdict::Differs { first, why, movers };
     } else if !out.unexplained.is_empty() {
         out.verdict = Verdict::Strings;
+    }
+    if matches!(out.verdict, Verdict::Equal | Verdict::Strings)
+        && let Some(name) = doubtful_name(&before, &after, moved)
+    {
+        out.trusted = Some(format!("`{name}` may be the text of two symbols"));
     }
     Ok(out)
 }
@@ -368,10 +481,7 @@ fn lengths(
         .flat_map(|(_, other)| &other.strings)
         .collect();
     let of = |&(a, b): &Numbers| {
-        let is = |(x, y): &&&Pair| {
-            let (x, y) = (length(x), length(y));
-            (x, y) == (a, b) || (x + 1, y + 1) == (a, b)
-        };
+        let is = |(x, y): &&&Pair| is_length((x.as_str(), y.as_str()), (a, b));
         near.iter().find(is).map(|pair| ((*pair).clone(), (a, b))).ok_or((a, b))
     };
     rest.numbers.iter().map(of).collect()
@@ -444,6 +554,14 @@ fn differs(
         let explained = moved.rename_text(&pair.0, &mut unknown) == pair.1 && unknown.is_empty();
         let list = if explained { &mut out.texts } else { &mut out.unexplained };
         list.entry(pair.clone()).or_default().uses += 1;
+        if out.trusted.is_none() && !moved.explains(&pair.0, &pair.1) {
+            out.trusted = Some(format!("the text \"{}\" became \"{}\"", pair.0, pair.1));
+        }
+    }
+    if out.trusted.is_none()
+        && let Some((a, b)) = rests.values().find_map(|rest| rest.alone.first())
+    {
+        out.trusted = Some(format!("the operand {a} became {b}, not beside a text of that length"));
     }
     for (pair, numbers) in found {
         for list in [&mut out.texts, &mut out.unexplained] {

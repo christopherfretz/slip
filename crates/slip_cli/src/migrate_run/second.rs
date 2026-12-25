@@ -37,6 +37,46 @@ struct Said {
     answers: BTreeMap<Digest, Answer>,
     /// The refused readers that the command line publishes all the same.
     released: BTreeSet<Digest>,
+    /// Those of `asked` that verify cannot decide.
+    undecided: BTreeMap<Digest, Undecided>,
+}
+
+/// A reader that only equal undecided rows speak against (WP-794).
+#[derive(Debug)]
+struct Undecided {
+    rows: u64,
+    /// How many of its listed findings have which cause.
+    causes: BTreeMap<String, u64>,
+    /// Why the comparison does not accept it; `None`: it does.
+    open: Option<String>,
+}
+
+/// A reader that verify cannot decide and whose compiler emits the same for
+/// the image. Only [`Covered::of`] makes one, from the answer for this reader
+/// and this image: no option and no other rule accepts such a reader.
+#[derive(Debug)]
+pub(super) struct Covered(Digest);
+
+impl Covered {
+    /// More is asked than of a reader that verify accepts, as nothing else
+    /// speaks for this one. The error says what is missing.
+    fn of(reader: Digest, answer: &Answer) -> std::result::Result<Self, String> {
+        match answer {
+            Answer::Same(Same { trusted: Some(why), .. }) => {
+                Err(format!("what is emitted is the same only on trust: {why}"))
+            }
+            Answer::Same(same) if same.moved == 0 => {
+                Err("the compiler emits nothing that is written with a moved name".to_owned())
+            }
+            Answer::Same(_) => Ok(Self(reader)),
+            Answer::NotCompiled { compiler } => Err(format!("{compiler} is not on this machine")),
+            Answer::Refused { why, .. } => Err(why.clone()),
+        }
+    }
+
+    pub fn reader(&self) -> Digest {
+        self.0
+    }
 }
 
 /// What the comparison said of each image it was asked about.
@@ -162,6 +202,8 @@ pub(super) struct Refusal {
     pub unlisted: BTreeSet<Vec<u8>>,
     /// How verify accepts the reader.
     verify: &'static str,
+    /// Verify cannot decide the reader, so no option releases it (WP-794).
+    undecided: bool,
 }
 
 impl Refusal {
@@ -272,9 +314,10 @@ impl Second {
 
     /// Asks about the readers of an image that moves the units `movers`,
     /// apart from `refused`, those that verify does not accept, and refuses
-    /// in `verdict` those whose comparison does not say `equal`. The level at
-    /// which verify accepts a reader is not asked: a strict answer is
-    /// compared too. A pass that edits the image of an earlier one is not
+    /// in `verdict` those whose comparison does not say `equal`. Of those that
+    /// verify cannot decide it accepts there the ones that are [`Covered`].
+    /// The level at which verify accepts a reader is not asked: a strict
+    /// answer is compared too. A pass that edits the image of an earlier one is not
     /// asked about: the last gate compares the flat image with the original
     /// source.
     pub fn compare(
@@ -339,10 +382,35 @@ impl Second {
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
+        images.forget(id, basis.selected.iter().map(|o| o.id));
         let said = images.said.entry(id).or_default();
+        let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
+        let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
+        for reader in marked {
+            let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
+            let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
+            let open = match covered {
+                Some(Ok(covered)) => {
+                    verdict.accept(&covered);
+                    None
+                }
+                Some(Err(why)) => Some(why),
+                None => Some("it reads no file that the image changes".to_owned()),
+            };
+            if let Some(why) = &open {
+                let first = answers.get(&reader).and_then(|answer| match answer {
+                    Answer::Refused { first, .. } => first.as_ref(),
+                    _ => None,
+                });
+                verdict.held_back_by.explain(reader, why, first);
+            }
+            let (rows, causes) = (verdict.undecided[&reader], causes.unwrap_or_default());
+            said.undecided.insert(reader, Undecided { rows, causes, open });
+        }
         for (observer, answer) in &answers {
             let Answer::Refused { why, first, movers: names } = answer else { continue };
-            if self.released.contains(observer) {
+            let undecided = said.undecided.contains_key(observer);
+            if self.released.contains(observer) && !undecided {
                 said.released.insert(*observer);
                 continue;
             }
@@ -352,13 +420,17 @@ impl Second {
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
-            let refusal = Refusal { why, first, movers, unlisted, verify };
+            let refusal = Refusal { why, first, movers, unlisted, verify, undecided };
             images
                 .doubts
                 .entry(*observer)
                 .or_insert_with(|| Doubt { refusal: refusal.clone(), ..Doubt::default() });
             verdict.unaccepted.insert(*observer);
-            verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
+            // Verify's list has it already where verify does not accept it.
+            if !undecided {
+                let main = main.map_or(&[][..], |m| m.as_slice());
+                verdict.held_back_by.add(*observer, main, &refusal);
+            }
             verdict.emitted.insert(*observer, refusal);
         }
         let asked = readers.iter().map(|r| r.observer.id);
@@ -412,6 +484,25 @@ impl Images {
         said.readers = readers;
         said.asked.extend(asked);
         said.answers.extend(answers);
+    }
+
+    /// Drops what was said of `readers`, which are judged anew: an answer that
+    /// a later comparison does not give again is not to stand for it.
+    fn forget(&mut self, image: Digest, readers: impl IntoIterator<Item = Digest>) {
+        let said = self.said.entry(image).or_default();
+        for reader in readers {
+            said.asked.remove(&reader);
+            said.answers.remove(&reader);
+            said.released.remove(&reader);
+            said.undecided.remove(&reader);
+        }
+    }
+
+    /// The readers of `image` that verify cannot decide, each with whether
+    /// this comparison accepts it.
+    pub fn undecided(&self, image: Digest) -> impl Iterator<Item = (Digest, bool)> {
+        let said = self.said.get(&image).into_iter();
+        said.flat_map(|said| said.undecided.iter().map(|(id, u)| (*id, u.open.is_none())))
     }
 
     /// Whether the comparison was asked about every reader of `image`.
@@ -478,6 +569,7 @@ impl Images {
         let (mut rows, mut lines) = (Vec::new(), Vec::new());
         for (observer, doubt, now) in self.doubtful(image, published, observers) {
             let option = format!("--publish-unconfirmed={}", reader_name(observer, observers));
+            let option = (!doubt.refusal.undecided).then_some(option);
             let (named, held) = (doubt.named.len(), doubt.held.len());
             rows.push(json_obj(vec![
                 ("observer", Value::Str(observer.id.to_string())),
@@ -488,14 +580,25 @@ impl Images {
                 ("named_movers", json_u64(named as u64)),
                 ("held_movers", json_u64(held as u64)),
                 ("now", Value::Str(now.into())),
-                ("release", Value::Str(option.clone())),
+                ("release", option.clone().map_or(Value::Null, Value::Str)),
             ]));
-            let end = if now == "refused" {
-                format!("nothing is published, {option} publishes it as it is")
-            } else if held == 0 {
-                format!("{named} mover(s) that the difference names stay, now {now}")
-            } else {
-                format!("its price: {} mover(s) held back, {option} releases them", named + held)
+            let all = named + held;
+            let end = match option {
+                Some(option) if now == "refused" => {
+                    format!("nothing is published, {option} publishes it as it is")
+                }
+                None if now == "refused" => {
+                    "nothing is published; verify cannot decide it, so no option does".to_owned()
+                }
+                _ if held == 0 => {
+                    format!("{named} mover(s) that the difference names stay, now {now}")
+                }
+                Some(option) => {
+                    format!("its price: {all} mover(s) held back, {option} releases them")
+                }
+                None => format!(
+                    "its price: {all} mover(s) held back; verify cannot decide it, so no option releases them"
+                ),
             };
             let (main, why) = (main_of(observer), doubt.refusal.text());
             lines.push(format!("not confirmed {main}: {why}; {end}"));
@@ -558,13 +661,22 @@ impl Images {
         let line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
         );
-        let fields = counts.map(|(name, n)| (name, json_u64(n as u64)));
-        (json_obj(fields.to_vec()), (unread < readers).then_some(line))
+        let undecided = || image.into_iter().flat_map(|image| self.undecided(image));
+        let accepted = undecided().filter(|(_, covered)| *covered).count();
+        // These are parts of `compared`, or were not compiled.
+        let more = [("undecided", undecided().count()), ("accepted_undecided", accepted)];
+        let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
+        let line = if accepted == 0 {
+            line
+        } else {
+            format!("{line}; it decides {accepted} that verify cannot decide")
+        };
+        (json_obj(fields.collect()), (unread < readers).then_some(line))
     }
 
     /// What the comparison said of `image`, for the summary.
     pub fn json(&self, image: Digest, observers: &[Observer]) -> Value {
-        let Some(Said { answers, released, .. }) = self.said.get(&image) else {
+        let Some(Said { answers, released, undecided, .. }) = self.said.get(&image) else {
             return Value::Null;
         };
         let rows = observers.iter().filter_map(|o| Some((o, answers.get(&o.id)?)));
@@ -587,10 +699,24 @@ impl Images {
                     fields.push(("first", first.clone().map_or(Value::Null, Value::Str)));
                 }
             }
+            fields.extend(undecided.get(&observer.id).map(|u| ("undecided", undecided_json(u))));
             json_obj(fields)
         });
         Value::Array(rows.collect())
     }
+}
+
+/// The equal rows that verify could not decide, and what the comparison lacks
+/// to accept their reader.
+fn undecided_json(undecided: &Undecided) -> Value {
+    let Undecided { rows, causes, open } = undecided;
+    let causes = causes.iter().map(|(cause, n)| (cause.clone(), json_u64(*n)));
+    json_obj(vec![
+        ("rows", json_u64(*rows)),
+        ("causes", Value::Object(causes.collect())),
+        ("accepted", Value::Bool(open.is_none())),
+        ("reason", open.clone().map_or(Value::Null, Value::Str)),
+    ])
 }
 
 fn same_json(same: &Same) -> Vec<(&'static str, Value)> {

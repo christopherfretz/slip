@@ -31,8 +31,8 @@ pub(super) const LEFT_OUT: [&str; 5] = [".file", ".ident", ".size", ".addrsig", 
 const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
 
 /// Marks around the text of a string constant, which no assembly text has.
-const OPEN: char = '\u{1}';
-const CLOSE: char = '\u{2}';
+pub(super) const OPEN: char = '\u{1}';
+pub(super) const CLOSE: char = '\u{2}';
 
 fn label_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')

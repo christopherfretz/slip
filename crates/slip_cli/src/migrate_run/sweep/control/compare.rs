@@ -467,7 +467,8 @@ impl Engine<'_, '_> {
             let refusal = verdict.emitted.get(&id);
             let why =
                 refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
-            // Verify accepts such a reader: its findings are not the reason.
+            // Verify accepts such a reader, or cannot decide it: its findings
+            // are not the reason.
             let found = match refusal {
                 Some(_) => Vec::new(),
                 None => self.basis.findings(image.round, id)?,

@@ -73,6 +73,8 @@ pub(crate) struct Same {
     /// Those accepted by the rule for stringised arguments: verify saw the
     /// change, but not which text it was.
     pub unpaired: BTreeMap<(String, String), Changed>,
+    /// See [`Comparison::trusted`].
+    pub trusted: Option<String>,
 }
 
 /// The answer that `found` is, for a reader of which verify accepted
@@ -94,6 +96,7 @@ pub(super) fn settle(found: Comparison, stringized: u64, same: Same) -> Answer {
             moved: found.moved,
             texts: found.texts,
             unpaired: found.unexplained,
+            trusted: found.trusted,
             ..same
         }),
         Verdict::Differs { first, why, movers } => {

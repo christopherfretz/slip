@@ -14,6 +14,7 @@ fn found(verdict: Verdict, unexplained: &[(&str, &str)]) -> Comparison {
         moved: 2,
         texts: BTreeMap::new(),
         unexplained: pairs.map(|pair| (pair, Changed::default())).collect(),
+        trusted: None,
     }
 }
 
