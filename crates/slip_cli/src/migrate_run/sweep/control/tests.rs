@@ -495,7 +495,7 @@ fn next_plan(
     let again = with_basis("wp636-next-plan", |basis| {
         let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
             *asked.borrow_mut() = Some(pins.clone());
-            Ok(())
+            Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());

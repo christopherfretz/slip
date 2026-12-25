@@ -3243,8 +3243,16 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/refused_opening_reports.rs"]
+mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
 mod refused_openings;
+#[path = "migrate_run/refused_openings_judged.rs"]
+mod refused_openings_judged;
+#[path = "migrate_run/refused_openings_reach.rs"]
+mod refused_openings_reach;
+#[path = "migrate_run/refused_openings_shared.rs"]
+mod refused_openings_shared;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
@@ -3495,6 +3503,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/kept_callee.rs"]
+mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 

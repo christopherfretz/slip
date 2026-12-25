@@ -124,6 +124,8 @@ pub(in crate::migrate_run) struct Census {
     pub findings: BTreeMap<Digest, (usize, usize)>,
     unselected: BTreeMap<(Vec<u8>, u64, u64), BTreeSet<Digest>>,
     pub without_span: BTreeSet<Digest>,
+    /// The movers whose openings the map left as they are for a refusal.
+    pub refused: super::unwritten::Movers,
     pub missing: bool,
 }
 
@@ -482,6 +484,37 @@ mod tests {
             assert_eq!(pass.held[&a].site, at);
             assert_eq!(pass.held[&a].reason, reason);
             assert_eq!(pass.held[&a].pin, via);
+        }
+    }
+
+    /// Spec §9, WP-726. The refusal of its opening replaces the bare `base`,
+    /// and nothing that says more.
+    #[test]
+    fn only_a_bare_base_hold_is_named_with_the_refusal_of_the_opening() {
+        use super::super::{Hold, coordinates};
+
+        let pin = Digest([3; 32]);
+        let (used, opened) = (site(b"/use.cpp", 11, 17), site(b"/a.h", 20, 26));
+        for (reason, via, pinned, proof, expected, at) in [
+            ("base", None, false, false, "stay_not_honoured", &opened),
+            ("base", None, false, true, "rung_zero", &used),
+            ("base", Some(pin), false, false, "base", &used),
+            ("base", None, true, false, "base", &used),
+            ("spell_rejected", None, false, false, "spell_rejected", &used),
+        ] {
+            let (partition, mut pass) = winning_pass();
+            let a = partition.mover_units[0];
+            pass.held.insert(a, Hold { site: used.clone(), pin: via, reason });
+            pass.pins.extend(pinned.then_some(a));
+            pass.census.held.insert(a, "unexplained");
+            pass.census.findings.extend(proof.then_some((a, (1, 0))));
+            pass.census.refused.insert(a, ("stay_not_honoured".into(), opened.clone()));
+            let fold =
+                record_sides(partition, &pass, &mut BTreeMap::new(), &mut Vec::new()).unwrap();
+            let [why] = &fold.stay_why[..] else { unreachable!() };
+            assert_eq!(why.arm, expected);
+            let (path, lo, _, _) = coordinates(at);
+            assert_eq!(why.at, Some((path.to_vec(), lo)), "{expected}");
         }
     }
 

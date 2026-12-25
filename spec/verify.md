@@ -7639,8 +7639,9 @@ range, then query Kiln at the terminal expression-name token. A namespace-wide
 prefix rule covers the all-moved case. A partial move requires Kiln's
 moved-set identity rule (WP-5220) when the key contains entities that
 stay. Without the required identity correspondence, the answer is
-unobserved. Taking a subset or instantiating a template supplies no
-such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
+unobserved. For a call that keeps its text, no reader states a set that is
+in the destination already (`spec/landed/migrate/WP-801.md`). Taking a subset or
+instantiating a template supplies no such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
 this candidate-set check. Its key is the tagged digest
 `definition-candidates-v1` of the length-prefixed, sorted, deduplicated
 candidate tuples (lookup mode byte, declaration key bytes, found key bytes).
