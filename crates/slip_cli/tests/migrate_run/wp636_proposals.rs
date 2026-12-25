@@ -103,6 +103,16 @@ const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
         &["llvm::detail::Take(long)"],
         &["llvm::detail::Q"],
     ),
+    ("limits-body-writes-a-using-declaration", &["llvm::detail::S"], &["llvm::detail::Q"]),
+    ("limits-body-writes-an-operator-name", &["llvm::detail::O"], &["llvm::detail::Q"]),
+    (
+        "limits-body-writes-the-qualifier-of-a-dependent-name",
+        &["llvm::detail::Tr"],
+        &["llvm::detail::Q"],
+    ),
+    // `Q` cannot move with half of the inline namespace. The patch only adds a
+    // using-directive for the new root.
+    ("limits-body-leaves-out-an-inline-namespace", &["llvm::Q", "llvm::Take(long)"], &[]),
 ];
 
 /// What `a.h` and `b.h` of the directive programs declare.
@@ -301,11 +311,7 @@ const ENDS: &[(&str, Then)] = &[
     ),
     (
         "limits-stringized-argument",
-        Then {
-            stop: "base_verified",
-            stays: &["diagnostic: use of undeclared identifier 'llvm': all of m.cpp: llvm::pick"],
-            value: 1,
-        },
+        Then { stop: "base_verified", stays: &["refused_name: llvm::pick"], value: 1 },
     ),
     (
         "argument-taken-rooted-only",
@@ -572,41 +578,21 @@ const ENDS: &[(&str, Then)] = &[
     ),
     (
         "limits-body-writes-a-using-declaration",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Q; llvm::detail::S",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refused_name: llvm::detail::S"], value: 3 },
     ),
     (
         "limits-body-writes-an-operator-name",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::O; llvm::detail::Q",
-            ],
-            value: 10,
-        },
+        Then { stop: "refusal_free", stays: &["refused_name: llvm::detail::O"], value: 10 },
     ),
     (
         "limits-body-writes-the-qualifier-of-a-dependent-name",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: reference to 'detail' is ambiguous: all that m.cpp reads: llvm::detail::Q; llvm::detail::Tr",
-            ],
-            value: 4,
-        },
+        Then { stop: "refusal_free", stays: &["refused_name: llvm::detail::Tr"], value: 4 },
     ),
     (
         "limits-macro-names-the-inner-namespace",
         Then {
             stop: "base_verified",
-            stays: &[
-                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::detail::Take(long)",
-            ],
+            stays: &["refused_name: llvm::detail::Take(long)"],
             value: 3,
         },
     ),
@@ -614,20 +600,12 @@ const ENDS: &[(&str, Then)] = &[
         "limits-macro-opens-the-inner-namespace",
         Then {
             stop: "base_verified",
-            stays: &[
-                "diagnostic: reference to 'detail' is ambiguous: all that m.cpp reads: llvm::detail::Take(long)",
-            ],
+            stays: &["refused_name: llvm::detail::Take(long)"],
             value: 3,
         },
     ),
     (
         "limits-body-leaves-out-an-inline-namespace",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: use of undeclared identifier 'llvm': all that m.cpp reads: llvm::Q; llvm::Take(long)",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refused_name: llvm::Take(long)"], value: 3 },
     ),
 ];

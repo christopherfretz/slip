@@ -2218,7 +2218,7 @@ int main() { return call(3); }
 }
 
 #[test]
-fn wp603_known_limits_publish_nothing() {
+fn wp603_known_limits_reject_the_first_image() {
     check("limits", LIMITS);
 }
 

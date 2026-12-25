@@ -252,6 +252,9 @@ fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
 /// selects `acme::choose(short)` after the edit. The record of the refuted
 /// site has to name that function, for the next person who asks for the cause.
 /// Without the string the comparison names it itself, under the same key.
+/// The control then keeps back all that this reader reads, since the reader's
+/// own plan refuses no name there. With the string it refuses one, and only the
+/// overloads stay (WP-787).
 #[test]
 fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
     let short = "namespace acme { inline int choose(short) { return 9; } }\n";
@@ -271,8 +274,15 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
                 let readers = [FIRST, SECOND, both];
                 let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
                 if loop_ == "--judged-control" {
-                    answered(&root, &summary, &[first], "refusal_free", &[STAYS]);
-                    published_without_the_overloads(&root, &summary, standard, 10);
+                    if both == &one_answer {
+                        let all = "finding: Changed: all that both.cpp reads: \
+                                   legacy::choose(int); legacy::choose(long); legacy::other()";
+                        answered(&root, &summary, &[first], "base_verified", &[all]);
+                        assert!(rows(&summary, "changed_files").is_empty(), "{at}");
+                    } else {
+                        answered(&root, &summary, &[first], "refusal_free", &[STAYS]);
+                        published_without_the_overloads(&root, &summary, standard, 10);
+                    }
                 }
                 selected_by_the_last_reader(&root, &summary)
             });
