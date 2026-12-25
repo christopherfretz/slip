@@ -594,7 +594,6 @@ namespace legacy { int spare(){return 4;} }
 fn read_again(tag: &str, standard: &str, tied: &str) -> (String, Run) {
     let main = format!(
         "#define UE(x) using FE::x;
-struct Gl {{}};
 namespace legacy {{
 inline auto make(int = 0) {{ enum E {{ a = 7 }}; return a; }}
 inline int make(const char *) {{ return 50; }}
@@ -614,22 +613,30 @@ namespace legacy {{ inline int g() {{ return a; }} }}
     (main, run)
 }
 
-/// `F` is a friend of `make(int)`, so it would stay with it, and the fold
-/// refuses each plan in which it does (WP-686). So the image that moves
+/// The openings of `F` and `T` have the same using-directive. If `make(int)`
+/// stays, its friend `F` stays with it, in an opening that is kept with its
+/// copy of the directive, and the other copy moves. The fold refuses a plan in
+/// which only one of them stays (WP-232). So the image that moves
 /// `make(int)` is judged although one of its openings is kept (WP-726). The set
 /// that `legacy::make(t)` may name is read again for that image, so the call is
 /// refuted too. No pin and no withdrawal takes part.
 #[test]
 fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
-    let tied = "namespace legacy { struct F { friend Gl; friend auto make(int); }; }\n";
+    let tied = "namespace ext { struct E {}; }
+namespace legacy { using namespace ::ext; struct F { friend auto make(int); E e; }; }
+namespace legacy { using namespace ::ext; struct T { E e; }; }
+";
     for standard in ["c++17", "c++20", "c++23"] {
         let (main, run) = read_again("read-again", standard, tied);
         assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
         let [step] = rows(report(&run.summary), "unwritten_openings") else {
             panic!("{:?}", run.summary)
         };
-        assert!(get_str(step, "refused").unwrap().starts_with("fold: unit_unknown: "), "{step:?}");
-        assert!(text(&run).contains("\nthey move all the same: fold: unit_unknown: "));
+        assert!(
+            get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "),
+            "{step:?}"
+        );
+        assert!(text(&run).contains("\nthey move all the same: fold: content_key_split: "));
         assert_eq!(get_u64(&run.summary, "pins_added"), Some(0));
         let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
         let call = main.find("legacy::make(t)").unwrap() as u64;
@@ -640,16 +647,23 @@ fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
 }
 
 /// Without `F` the fold has a plan. `make(int)` stays before the first
-/// judgment, and the call, whose set is then divided, keeps the file.
+/// judgment, and the call, whose set is then divided, keeps the file. So it is
+/// with an `F` that has a friend of the global namespace too: that friend gives
+/// no tie (WP-791).
 #[test]
 fn wp726_a_call_of_a_definition_that_stays_before_a_judgment_keeps_its_file() {
-    for standard in ["c++17", "c++20", "c++23"] {
-        let (_, run) = read_again("read-once", standard, "");
-        assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
-        let stays = [
-            "opening: legacy::make(int)",
-            "finding: Changed: all of m.cpp: legacy::make(const char *)",
-        ];
-        assert_eq!(causes(&run.root, &run.summary), stays, "{standard}");
+    let tied = "struct Gl {};
+namespace legacy { struct F { friend Gl; friend auto make(int); }; }
+";
+    for (tag, tied) in [("read-once", ""), ("read-once-friend", tied)] {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let (_, run) = read_again(tag, standard, tied);
+            assert_eq!(run.stop(), "base_verified", "{tag} {standard}: {:?}", run.summary);
+            let stays = [
+                "opening: legacy::make(int)",
+                "finding: Changed: all of m.cpp: legacy::make(const char *)",
+            ];
+            assert_eq!(causes(&run.root, &run.summary), stays, "{tag} {standard}");
+        }
     }
 }

@@ -1,2 +1,0 @@
-indeterminate value
-indeterminate value::<operands>
