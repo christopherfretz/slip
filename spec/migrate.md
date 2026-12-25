@@ -3048,8 +3048,8 @@ A reflection of a type or of another entity as a template argument is recorded
 (`digest-kinds.md` §10.8, WP-772). So no mode publishes an image in which it
 makes another specialisation
 (`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`), except
-where the reflected type holds the address of a function with C language linkage
-(the last limit below). The engine leaves the reader in the old namespace and
+where the reflected type has a function or a variable with C language linkage as
+an argument, by address or by reference (the last limit below). The engine leaves the reader in the old namespace and
 publishes the rest, if anything is left.
 
 **Limits: reflections.** Each is pinned in
@@ -3091,11 +3091,15 @@ publishes the rest, if anything is left.
   namespaces declare one entity ([dcl.link]). Clang and the front end follow
   that, g++ tells them apart. Where no reflection of the entity is in the
   recorded part, every mode publishes the image, and with g++ it can mean
-  something else when the destination declares a `cv` too. With g++ 16.1 the
-  image returns 50 for 7 in the array bound `a[^^cv == ^^::cv ? 7 : 50]` and in
-  `Q<^^X<&cv>>` with a specialisation for `^^X<&::cv>`. Without any reflection,
-  in `Q<&cv>` with one for `&::cv`, it does so with g++ 13.3, 14.2 and 16.1; an
-  image that g++ 13.3 or 14.2 builds without optimisation does not assemble
+  something else when the destination declares a `cv` too: the program returns
+  50 for 7. That is so for the array bound `a[^^cv == ^^::cv ? 7 : 50]` with g++
+  16.1, and without any reflection for `Q<&cv>` with a specialisation for
+  `&::cv`, with g++ 13.3, 14.2 and 16.1 (what g++ 13.3 or 14.2 builds without
+  optimisation does not assemble). Both were published before WP-772 too. Since
+  WP-772 it is also so for a reflected type whose argument is the address of
+  `cv` or a reference to it, as `Q<^^X<&cv>>` with a specialisation for
+  `^^X<&::cv>`, with g++ 16.1: the engine and the ladders refused this image
+  while a reflected type had no digest
   (`known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart`).
 
 The summary never leaves such a reader out. `publication.unverified` counts

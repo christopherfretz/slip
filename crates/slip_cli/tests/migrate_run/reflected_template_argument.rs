@@ -730,7 +730,9 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 3] = [
 /// has one entity, and so has the front end: the array bound is 7, the type and
 /// the specialisation are the same before the move and after it, and every mode
 /// publishes the image. g++ 16.1 tells `::cv` and `acme::cv` apart, and the
-/// image returns 50 for 7 with it. Clang 19 has no `^^`; it returns 7 for the
+/// image returns 50 for 7 with it. The second program is published since the
+/// digest says what a reflected type is (WP-772): before that the engine and the
+/// ladders refused it. The other two were always published. Clang 19 has no `^^`; it returns 7 for the
 /// last program and its image. g++ 13.3 also returns 50 for that image, with
 /// optimisation: without it, the two functions of one symbol do not assemble.
 #[test]
