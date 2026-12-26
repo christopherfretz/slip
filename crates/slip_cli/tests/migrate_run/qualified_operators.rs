@@ -657,7 +657,8 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 
 /// Qualified operators in a stringized macro argument join the accepted G-str
 /// rule (`spec/verify.md` §4.4): a runtime string-reading macro publishes as
-/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses.
+/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses, in
+/// the engine at C++17, C++20 and C++23.
 #[test]
 fn wp766_stringized_macro_arg_operator_follows_g_str() {
     let g_str_src = r"#define T(E) (sum(#E) + (E))
@@ -668,12 +669,6 @@ inline int operator+(C a, C b) { return a.v * 10 + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return T(legacy::operator+(a, b)); }
 ";
-    let root = test_root("wp766-g-str-engine");
-    let summary = run_with_standard(&root, "40", g_str_src, "", &[], JUDGED, "c++20");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    assert!(patch.contains("T(acme::operator+(a, b))"), "{patch}");
-
     // When stringized length affects a type (`sizeof(#E)`), verify refuses.
     let sizeof_src = r"#define S(E) (static_cast<int>(sizeof(#E)) + (E))
 namespace legacy {
@@ -682,10 +677,22 @@ inline int operator+(C a, C b) { return a.v + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
 ";
-    let root2 = test_root("wp766-g-str-sizeof");
-    let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, "c++20");
-    let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
-    assert!(patch2.is_empty(), "sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+    for standard in ["c++17", "c++20", "c++23"] {
+        let root = test_root(&format!("wp766-g-str-engine-{standard}"));
+        let summary = run_with_standard(&root, "40", g_str_src, "", &[], JUDGED, standard);
+        assert_eq!(
+            get_str(&summary, "stop_reason"),
+            Some("refusal_free"),
+            "{standard}: {summary:?}"
+        );
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert!(patch.contains("T(acme::operator+(a, b))"), "{standard}:\n{patch}");
+
+        let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
+        let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
+        let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
+        assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+    }
 }
 
 /// A staying operator declared in a read-only dependency keeps its `legacy::`
@@ -748,7 +755,8 @@ int main() {
 /// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
 /// end is pinned as a known cost, and dropping `RouteKind::Qualified` in
-/// either `anchor_piece` or `qualified_operator_anchor` fails this test.
+/// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
+/// three modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
     let ro_h = "struct Tag { int v; };\n\
@@ -765,69 +773,72 @@ int legacy::go() { return M(operator+(Tag{3}, 4)) + mv(); }
 int main() { return legacy::go(); }
 "#;
 
-    for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
-            let tag = format!("wp766-unqual-op-{variant}-{mode_name}");
-            let root = test_root(&tag);
-            let summary =
-                run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, "c++20");
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            let census = summary.get("stayer_census").expect("stayer_census");
-            let movers = census.get("movers").and_then(Value::as_u64);
-            let pinned_by_class = census.get("pinned_by_class");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
+            for (mode_name, mode) in
+                [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
+            {
+                let tag = format!("wp766-unqual-op-{variant}-{standard}-{mode_name}");
+                let root = test_root(&tag);
+                let summary =
+                    run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, standard);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                let census = summary.get("stayer_census").expect("stayer_census");
+                let movers = census.get("movers").and_then(Value::as_u64);
+                let pinned_by_class = census.get("pinned_by_class");
 
-            check_values_all_compilers(
-                &root,
-                "c++20",
-                &root.join("src/m.cpp"),
-                &root.join("src"),
-                8,
-                &format!("{tag}-pre"),
-            );
+                check_values_all_compilers(
+                    &root,
+                    standard,
+                    &root.join("src/m.cpp"),
+                    &root.join("src"),
+                    8,
+                    &format!("{tag}-pre"),
+                );
 
-            match (variant, mode_name) {
-                ("plain" | "macro", "engine") | ("macro", "ladders") => {
-                    assert_eq!(
-                        get_str(&summary, "stop_reason"),
-                        Some("base_verified"),
-                        "{tag}: {summary:?}"
-                    );
-                    assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
-                    assert_eq!(movers, Some(0), "{tag}: {summary:?}");
-                }
-                ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
-                    assert_eq!(
-                        get_str(&summary, "stop_reason"),
-                        Some("refusal_free"),
-                        "{tag}: {summary:?}"
-                    );
-                    assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
-                    assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
-                    if mode_name == "ordinary" {
-                        let expected_pin = if variant == "plain" {
-                            "spell_rejected:operator_not_qualified_redecl"
-                        } else {
-                            "crossing"
-                        };
+                match (variant, mode_name) {
+                    ("plain" | "macro", "engine") | ("macro", "ladders") => {
                         assert_eq!(
-                            pinned_by_class
-                                .and_then(|m| m.get(expected_pin))
-                                .and_then(Value::as_u64),
-                            Some(1),
-                            "{tag}: expected pin {expected_pin}: {summary:?}"
+                            get_str(&summary, "stop_reason"),
+                            Some("base_verified"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
+                        assert_eq!(movers, Some(0), "{tag}: {summary:?}");
+                    }
+                    ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
+                        assert_eq!(
+                            get_str(&summary, "stop_reason"),
+                            Some("refusal_free"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
+                        assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
+                        if mode_name == "ordinary" {
+                            let expected_pin = if variant == "plain" {
+                                "spell_rejected:operator_not_qualified_redecl"
+                            } else {
+                                "crossing"
+                            };
+                            assert_eq!(
+                                pinned_by_class
+                                    .and_then(|m| m.get(expected_pin))
+                                    .and_then(Value::as_u64),
+                                Some(1),
+                                "{tag}: expected pin {expected_pin}: {summary:?}"
+                            );
+                        }
+                        check_values_all_compilers(
+                            &root,
+                            standard,
+                            &published(&root),
+                            &root.join("src"),
+                            8,
+                            &format!("{tag}-post"),
                         );
                     }
-                    check_values_all_compilers(
-                        &root,
-                        "c++20",
-                        &published(&root),
-                        &root.join("src"),
-                        8,
-                        &format!("{tag}-post"),
-                    );
+                    _ => unreachable!(),
                 }
-                _ => unreachable!(),
             }
         }
     }
