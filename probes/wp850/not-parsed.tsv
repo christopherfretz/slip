@@ -53,3 +53,101 @@ judgment	plan	readers	first error: place	first error: text
 2	1	41	src/clang/include/clang/Basic/TargetOptions.h:26:7	redefinition of 'TargetOptions'
 2	1	2	src/llvm/include/llvm/ADT/StringExtras.h:124:13	redefinition of 'isASCII'
 2	1	1	src/clang/unittests/Basic/DiagnosticTest.cpp:19:6	use of undeclared identifier 'clang'
+3	2	1	src/clang/lib/Basic/Targets/XCore.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Basic/ProfileList.cpp:22:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/ARM.cpp:23:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/AArch64.cpp:27:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/TCE.cpp:18:24	expected namespace name
+3	2	1	build/tools/clang/include/clang/Basic/DiagnosticCommonKinds.inc:6:59	use of undeclared identifier 'diag'
+3	2	1	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24	expected namespace name
+3	2	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Lex/MacroInfo.cpp:29:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/PNaCl.cpp:17:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/SPIR.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/Le64.cpp:20:24	expected namespace name
+3	2	1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/ARC.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/BPF.cpp:20:24	expected namespace name
+3	2	1	src/clang/lib/Lex/TokenLexer.cpp:36:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/Hexagon.cpp:20:24	expected namespace name
+3	2	1	src/clang/lib/Lex/InitHeaderSearch.cpp:31:17	expected namespace name
+3	2	1	src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Sanitizers.cpp:19:17	expected namespace name
+3	2	1	src/clang/lib/Lex/PPCaching.cpp:15:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/Sparc.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/NVPTX.cpp:21:24	expected namespace name
+3	2	1	src/clang/unittests/Basic/DiagnosticTest.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Sarif.cpp:32:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/CSKY.cpp:16:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/OSTargets.cpp:17:24	expected namespace name
+3	2	1	src/clang/lib/Basic/OpenMPKinds.cpp:20:17	expected namespace name
+3	2	1	src/clang/lib/Basic/FileEntry.cpp:18:17	expected namespace name
+3	2	1	src/clang/lib/Basic/LangOptions.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp:16:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/RISCV.cpp:23:24	expected namespace name
+3	2	1	src/clang/lib/Lex/MacroArgs.cpp:21:17	expected namespace name
+3	2	1	src/clang/lib/Lex/HeaderSearch.cpp:50:17	expected namespace name
+3	2	1	src/clang/lib/Basic/FileManager.cpp:38:17	expected namespace name
+3	2	1	src/clang/lib/Lex/ScratchBuffer.cpp:17:17	expected namespace name
+3	2	1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17	expected namespace name
+3	2	1	src/clang/lib/Basic/SourceManager.cpp:46:17	expected namespace name
+3	2	1	src/clang/lib/Lex/PPLexerChange.cpp:27:17	expected namespace name
+3	2	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+3	2	1	src/clang/unittests/Basic/SanitizersTest.cpp:14:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/PPC.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/WebAssembly.cpp:21:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/AVR.cpp:18:24	expected namespace name
+3	2	1	src/clang/unittests/Basic/FileManagerTest.cpp:19:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/Mips.cpp:21:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/LoongArch.cpp:21:24	expected namespace name
+3	2	1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17	expected namespace name
+3	2	1	src/clang/include/clang/Basic/TokenKinds.def:300:1	use of undeclared identifier 'tok'
+3	2	1	src/clang/lib/Basic/SourceLocation.cpp:27:17	expected namespace name
+3	2	1	src/clang/lib/Lex/PPCallbacks.cpp:12:17	expected namespace name
+3	2	1	src/clang/lib/Basic/CharInfo.cpp:11:24	expected namespace name
+3	2	1	src/clang/unittests/Basic/SarifTest.cpp:27:17	expected namespace name
+3	2	1	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17	expected namespace name
+3	2	1	src/clang/lib/Basic/NoSanitizeList.cpp:20:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets.cpp:760:24	expected namespace name
+3	2	1	src/clang/lib/Lex/PreprocessorLexer.cpp:20:17	expected namespace name
+3	2	1	src/clang/include/clang/Basic/TokenKinds.def:469:1	use of undeclared identifier 'tok'
+3	2	1	src/clang/lib/Basic/Targets/X86.cpp:109:24	expected namespace name
+3	2	1	src/clang/unittests/Basic/LineOffsetMappingTest.cpp:12:17	expected namespace name
+3	2	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/Lanai.cpp:18:24	expected namespace name
+3	2	1	src/clang/lib/Basic/XRayLists.cpp:18:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/DirectX.cpp:17:24	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24	expected namespace name
+3	2	1	src/clang/lib/Basic/LangStandards.cpp:14:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/MSP430.cpp:17:24	expected namespace name
+3	2	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	expected namespace name
+3	2	1	src/clang/lib/Lex/PreprocessingRecord.cpp:37:17	expected namespace name
+3	2	1	src/clang/lib/Basic/Targets/VE.cpp:19:24	expected namespace name
+3	2	1	src/clang/lib/Basic/ParsedAttrInfo.cpp:19:17	expected namespace name
+4	2	1	build/tools/clang/include/clang/Basic/DiagnosticCommonKinds.inc:6:59	use of undeclared identifier 'diag'
+4	2	1	src/clang/unittests/Basic/DiagnosticTest.cpp:19:6	use of undeclared identifier 'clang'
+4	2	1	src/clang/include/clang/Basic/TokenKinds.def:300:1	use of undeclared identifier 'tok'
+4	2	1	src/clang/include/clang/Basic/TokenKinds.def:469:1	use of undeclared identifier 'tok'
+5	3	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+5	3	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+5	3	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+5	3	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+5	3	1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	expected namespace name
+5	3	1	src/clang/lib/Basic/Sanitizers.cpp:19:17	expected namespace name
+5	3	1	src/clang/lib/Basic/FileEntry.cpp:18:17	expected namespace name
+5	3	1	src/clang/lib/Basic/LangOptions.cpp:17:17	expected namespace name
+5	3	1	src/clang/lib/Basic/FileManager.cpp:38:17	expected namespace name
+5	3	1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17	expected namespace name
+5	3	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+5	3	1	src/clang/unittests/Basic/SanitizersTest.cpp:14:17	expected namespace name
+5	3	1	src/clang/unittests/Basic/FileManagerTest.cpp:19:17	expected namespace name
+5	3	1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17	expected namespace name
+5	3	1	src/clang/lib/Basic/CharInfo.cpp:11:24	expected namespace name
+5	3	1	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17	expected namespace name
+5	3	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
+5	3	1	src/clang/lib/Basic/LangStandards.cpp:14:17	expected namespace name
+5	3	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	expected namespace name
+6	3	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+6	3	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
