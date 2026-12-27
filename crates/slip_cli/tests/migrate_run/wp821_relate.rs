@@ -339,8 +339,10 @@ int main() { legacy::Holder h{{2}}; return gt::print(h); }
 }
 
 /// The finding is about the call `f(c)`, and names the function that holds the
-/// call. That is not what the call refers to. The plan keeps the text of the
-/// call, and its claim there has no entity, so nothing says what it refers to.
+/// call. That is not what the call refers to. The first plan keeps the text of
+/// the call, and its claim there has no entity, so nothing says what it refers
+/// to. In the second one the holder stays, so the call is to be written anew, and
+/// the claim has the function.
 #[test]
 fn wp821_a_finding_does_not_refer_to_the_function_that_holds_it() {
     let dep = "#pragma once
@@ -369,7 +371,14 @@ int main() { return legacy::caller(); }
         };
         let slot = of(("binding", ""), "legacy::f(const legacy::C &)");
         let finding = of(("finding", "Changed"), "legacy::caller()");
-        assert_eq!(relations(&run), [[slot, finding]], "{standard}");
+        let again = Relation {
+            names: vec![],
+            via: ("ordinary", Some("claim")),
+            found: vec![("legacy::f(const legacy::C &)", true)],
+            context: vec![],
+            ..of(("finding", "Changed"), "")
+        };
+        assert_eq!(relations(&run), [vec![slot, finding], vec![again]], "{standard}");
     }
 }
 

@@ -67,6 +67,7 @@ fn failed(round: u64) -> Shard {
     let edits = shard.edits.as_mut().unwrap();
     edits.files.clear();
     edits.changed.clear();
+    edits.renamed.clear();
     edits.instances.clear();
     edits.failure = Some(slip_model::edits::Failure {
         kind: slip_model::edits::FailureKind::StepBudget,
