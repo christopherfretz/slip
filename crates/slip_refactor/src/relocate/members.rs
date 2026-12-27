@@ -1414,6 +1414,13 @@ pub(super) fn collect(
             recorded.extend(op.members.iter().map(|m| m.key));
         }
     }
+    // WP-827: a class that only soft friend lines declare is on no span, where it would
+    // give the class of the line its side.
+    for (file, key, _) in &ties.soft_tags {
+        if !recorded.contains(key) {
+            outside_by_file.entry(file.clone()).or_default().insert(*key);
+        }
+    }
     for keys_here in outside_by_file.values() {
         recorded.extend(keys_here.iter().copied());
     }

@@ -96,8 +96,23 @@ fn run_to_end(
     source: &str,
     policy: &str,
     additional: &[(&str, &str)],
+    parse: (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> (i32, String, Value) {
+    run_switched(root, limit, source, policy, additional, parse, configure, None)
+}
+
+/// The same with the trial switch of WP-827 set to `friend_lines`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_switched(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
     (options, standard): (&[&str], &str),
     configure: impl FnOnce(&Path),
+    friend_lines: Option<&str>,
 ) -> (i32, String, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
@@ -145,7 +160,7 @@ fn run_to_end(
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
+    let (code, out, err) = run_slip_switched(&args, Some("1"), friend_lines);
     fs::write(root.join("stdout"), &out).unwrap();
     fs::write(root.join("exit"), code.to_string()).unwrap();
     let said = format!("{out}\n{err}");

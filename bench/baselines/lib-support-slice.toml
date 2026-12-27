@@ -1,0 +1,29 @@
+# The reference of the LLVM library slice: what
+# `.github/scripts/corpus-slice.sh` compares its run with
+# (spec/landed/harness/WP-813.md).
+#
+# A pull request that changes the patch or the result line ON PURPOSE updates
+# this file in the same diff and says why in its text. The job prints the
+# values it measured, so they can be copied from its log. A job that differs
+# without such a change has found a regression: do not update the file for it.
+#
+# One table per architecture (`uname -m`) and state of the valgrind header when
+# LLVM was configured: `[<architecture>.valgrind-<absent|present>]`. The header
+# decides which half of an `#if` in llvm/lib/Support/Valgrind.cpp is live, and
+# the patch differs by it. A table nobody has measured is absent, and the job
+# then fails and prints what it measured.
+#
+#   result        the fields of the result line that must be equal; fields it
+#                 does not name (commits, times, memory) are not compared
+#   patch_bytes   the size of the kept run's final.patch
+#   patch_sha256  its sha256, all 64 digits
+
+[aarch64.valgrind-absent]
+result = "units=157 verified=17 vbo=129 unchanged=11 wrong=0 status=ok stop_reason=refusal_free rounds=1 movers=3087->3087 moved_owned=99.9%(3087/3089) build=ok link=ok met=true closed_world=true"
+patch_bytes = 416337
+patch_sha256 = "ed06ea550ef554c9491a461553ee2d86da085c4b20586145fd05cb33153d4cab"
+
+[x86_64.valgrind-absent]
+result = "units=157 verified=17 vbo=129 unchanged=11 wrong=0 status=ok stop_reason=refusal_free rounds=1 movers=3088->3088 moved_owned=99.9%(3088/3090) build=ok link=ok met=true closed_world=true"
+patch_bytes = 417492
+patch_sha256 = "0344d91e390bb05be1b6abbec0f9df55792807ff91d67c096cf7208f4a3bca6e"

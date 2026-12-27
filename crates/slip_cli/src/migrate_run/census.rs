@@ -8,7 +8,7 @@ use slip_model::migrate::{
 };
 use slip_model::{Digest, Shard, Status};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FoldOutput};
+use slip_reduce::fold::{BlobStore, FoldOutput, Physical};
 
 use super::{
     EditSet, Failure, Result, RoundSummary, Value, json_obj, json_u64, map_to_json, moved_pct_json,
@@ -16,9 +16,12 @@ use super::{
 
 /// Subjects on the actual writes, independent of the subject table, votes
 /// and exemptions. Other subjects may legitimately receive writes too. A
-/// write of a later pass has the key that its input gave the mover.
+/// write of a later pass has the key that its input gave the mover. A class that
+/// only friend lines declare has no opening. The write of a class with such a line
+/// covers it, unless the two are tied: then it is in that class's opening (WP-827).
 pub(super) fn check_mover_writes(
     movers: &[Digest],
+    table: Option<&Physical>,
     set: &EditSet,
     frames: &[super::passes::Frame],
 ) -> Result<()> {
@@ -31,7 +34,17 @@ pub(super) fn check_mover_writes(
         .collect();
     let first: BTreeSet<_> =
         frames.iter().flat_map(|f| written.iter().map(|&k| f.first(k))).collect();
-    let covered = movers.iter().filter(|id| written.contains(*id) || first.contains(*id)).count();
+    let direct = |id: &Digest| written.contains(id) || first.contains(id);
+    let by_line = |id: &Digest| {
+        table.is_some_and(|table| {
+            table
+                .friend_writers
+                .get(id)
+                .is_some_and(|w| w.iter().any(|class| direct(class) && !table.tied(id, class)))
+                && !table.roots.values().flatten().any(|root| root.units.contains(id))
+        })
+    };
+    let covered = movers.iter().filter(|id| direct(id) || by_line(id)).count();
     if covered != movers.len() {
         return Err(Failure::Input(format!(
             "migrate run: internal error: {} reported movers, {covered} covered by final writes ({} distinct write subjects)",
@@ -563,10 +576,11 @@ mod tests {
             votes: 1,
             first: vec![],
         }];
-        check_mover_writes(&[insert, replace], &set, &[]).unwrap();
-        check_mover_writes(&[insert], &set, &[]).unwrap();
+        check_mover_writes(&[insert, replace], None, &set, &[]).unwrap();
+        check_mover_writes(&[insert], None, &set, &[]).unwrap();
         set.subjects[0].id = absent;
-        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], &set, &[]) else {
+        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], None, &set, &[])
+        else {
             panic!("the subject table is not a write");
         };
         assert!(message.contains("internal error: 2 reported movers, 1 covered"), "{message}");

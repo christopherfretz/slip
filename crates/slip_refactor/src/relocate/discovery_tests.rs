@@ -303,3 +303,161 @@ fn the_planner_takes_only_what_is_declared_at_block_scope_alone() {
         assert_eq!(tied(friend, "S", standard), [all; 2], "{standard}");
     }
 }
+
+/// What `take` reads from the ties of the friend lines of `a.cpp`, for every line and for
+/// the hard ones only (WP-827). It also gets the name of each unit. `readonly` names the
+/// directories that are not owned.
+fn of_friend_ties<T: Send>(
+    texts: &[(&str, &str)],
+    readonly: &[&str],
+    take: impl Fn(&FriendTies, &BTreeMap<Digest, String>) -> T + Sync,
+) -> [T; 2] {
+    let scratch = Scratch::in_test_root_or_temp("wp827-friend-ties").unwrap();
+    let files: Vec<_> = texts.iter().map(|&(path, text)| (path, text.as_bytes())).collect();
+    let tree = Tree::new(&scratch, "case", &files).unwrap();
+    let bytes = |path: &std::path::Path| path.as_os_str().as_encoded_bytes().to_vec();
+    let own = Ownership {
+        owned: vec![bytes(tree.root())],
+        readonly: readonly.iter().map(|dir| bytes(&tree.root().join(dir))).collect(),
+        rebuilt: vec![],
+    };
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+    let (_, found) = tree
+        .parse(&tree.observer("a.cpp", "c++20", &[]), &options, |parsed| {
+            assert_eq!(parsed.errors(), 0, "{texts:?}");
+            let path = |f| parsed.real_path(f).unwrap_or_default().to_vec();
+            let (ast, sm) = (parsed.ast(), parsed.sm());
+            let input = slip_digest::Input {
+                ast,
+                sm,
+                subject_path: &path,
+                inclusions: parsed.inclusions(),
+            };
+            let mut keys = Keys::new(&input);
+            let (mut ns, mut files) = (NsCache::new(&rule), FileCache::new(&own, &path));
+            let mut names = BTreeMap::new();
+            for d in ast.decls.ids() {
+                let e = keys.entity(d);
+                if let Some(k) = unit_key(ast, sm, &mut keys, &mut files, e) {
+                    names.insert(k, slip_digest::display_name(ast, e).replace("legacy::", ""));
+                }
+            }
+            [FriendLines::Every, FriendLines::HardOnly].map(|lines| {
+                let ties = friend_ties_of(parsed, &mut keys, &mut ns, &mut files, lines).unwrap();
+                take(&ties, &names)
+            })
+        })
+        .unwrap();
+    found.expect("a parse")
+}
+
+/// The ties of each form of a friend line in `legacy::C`, as `friend`-`class` pairs, with
+/// the links themselves.
+fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
+    of_friend_ties(&[("a.cpp", body)], &[], |ties, names| {
+        let link = |(f, c, _): &(Digest, Digest, Vec<u8>)| {
+            (format!("{}-{}", names[f], names[c]), BTreeSet::from([*f, *c]))
+        };
+        ties.links.iter().map(link).collect()
+    })
+}
+
+/// The classes that soft friend lines declare, as `friend`-`class` pairs.
+fn soft_tags(texts: &[(&str, &str)], readonly: &[&str]) -> [Vec<String>; 2] {
+    of_friend_ties(texts, readonly, |ties, names| {
+        ties.soft_tags.iter().map(|(_, f, c)| format!("{}-{}", names[f], names[c])).collect()
+    })
+}
+
+/// WP-827: which friend lines are soft, and that the fold refuses a plan that parts the
+/// two ends of a line that is not.
+#[test]
+fn wp827_only_a_function_that_the_class_declares_is_a_hard_friend() {
+    let class = |before: &str, line: &str| {
+        format!("namespace legacy {{ {before} class C {{ {line} int n; }}; }}\n")
+    };
+    let hard = [
+        ("", "friend int f(C &c) { return c.n; }", "f(C &)-C"),
+        ("", "friend int f(C &);", "f(C &)-C"),
+        ("", "template <class T> friend int f(C &, T);", "f-C"),
+        // The type of the function comes from an alias.
+        ("using F = int(int);", "friend F f;", "f(int)-C"),
+    ];
+    for (before, line, tie) in hard {
+        let [every, only] = friend_links(&class(before, line));
+        assert_eq!(every, only, "{line}");
+        let [(name, ends)] = &only[..] else { panic!("{line}: {only:?}") };
+        assert_eq!(name, tie, "{line}");
+        let ends: Vec<_> = ends.iter().copied().collect();
+        let ties = BTreeMap::from([(ends[0], BTreeSet::from([ends[1]]))]);
+        for held in &ends {
+            let error = slip_reduce::fold::check_ties(&ties, &|k| k == held).unwrap_err();
+            assert!(error.to_string().contains("friend_first_declaration"), "{line}: {error}");
+        }
+        slip_reduce::fold::check_ties(&ties, &|_| true).unwrap();
+        slip_reduce::fold::check_ties(&ties, &|_| false).unwrap();
+    }
+    let soft = [
+        ("", "friend class W;", "W-C"),
+        ("class W;", "friend class W;", "W-C"),
+        ("class W;", "friend W;", "W-C"),
+        ("", "template <class T> friend class W;", "W-C"),
+        ("template <class T> class W;", "template <class T> friend class W;", "W-C"),
+        // Without a specialisation of its own, `W<int>` is the unit of the template.
+        ("template <class T> struct W {};", "friend struct W<int>;", "W-C"),
+        (
+            "template <class T> struct W {}; template <> struct W<int> {};",
+            "friend struct W<int>;",
+            "W<int>-C",
+        ),
+        ("class C; int f(C &);", "friend int f(C &);", "f(C &)-C"),
+    ];
+    for (before, line, tie) in soft {
+        let [every, only] = friend_links(&class(before, line));
+        assert!(every.iter().any(|(name, _)| name == tie), "{before} {line}: {every:?}");
+        assert!(only.is_empty(), "{before} {line}: {only:?}");
+    }
+}
+
+/// WP-827 (`spec/landed/migrate/WP-827.md`, "A class that only friend lines declare"): a
+/// soft line whose friend is declared before it declares no class. The friend has an
+/// opening of its own, or a declaration in a file that is not owned.
+#[test]
+fn wp827_a_line_that_only_finds_its_friend_declares_no_class() {
+    let tags =
+        |body: &str| soft_tags(&[("a.cpp", &format!("namespace legacy {{ {body} }}\n"))], &[]);
+    assert_eq!(tags("class A { friend class W; };"), [vec![], vec!["W-A".to_owned()]]);
+    for body in [
+        "class W; class A { friend class W; };",
+        "class W; class A { friend W; };",
+        "template <class T> class W; class A { template <class T> friend class W; };",
+        "class A; int f(const A &); class A { friend int f(const A &); };",
+    ] {
+        assert_eq!(tags(body), [Vec::<String>::new(), vec![]], "{body}");
+    }
+}
+
+/// WP-827: not only the first line that names a class template declares it. No declaration
+/// at namespace scope comes before the second line either.
+#[test]
+fn wp827_each_line_that_names_a_class_template_declares_it() {
+    let text = "namespace legacy { class A { template <class T> friend class W; };\n\
+                class B { template <class T> friend class W; }; }\n";
+    let [off, mut on] = soft_tags(&[("a.cpp", text)], &[]);
+    on.sort_unstable();
+    assert_eq!([off, on], [vec![], vec!["W-A".to_owned(), "W-B".to_owned()]]);
+}
+
+/// WP-827: a line in a file that is not owned declares no class for the run. No edit
+/// writes that file, so nothing there moves.
+#[test]
+fn wp827_a_line_in_a_file_that_is_not_owned_declares_no_class() {
+    let texts = [
+        ("a.cpp", "#include \"dep/d.h\"\n"),
+        ("dep/d.h", "namespace legacy { class A { friend class W; }; }\n"),
+    ];
+    assert_eq!(soft_tags(&texts, &[]), [vec![], vec!["W-A".to_owned()]]);
+    assert_eq!(soft_tags(&texts, &["dep"]), [Vec::<String>::new(), vec![]]);
+}
