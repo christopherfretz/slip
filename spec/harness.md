@@ -2043,8 +2043,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   a write for that subject supersedes that explanation. A selected mover
   missing from the final writes still fails the check.
 
-  A mover that a written name declares, and that no edit, insertion or refusal
-  of the plan has as a subject, stays with the pin class `unwritten_name`. The
+  A moving explicit or partial specialization has no opening. One that no edit,
+  insertion or refusal of the plan has as a subject, and in ladder mode no macro
+  body that a ladder can write, stays with the pin class `unwritten_name`. The
   run plans again without it and counts no other round. The summary lists it in
   `unwritten_names` with its `site`, and the output has the line
   `stays <name>: unwritten_name at <file>+<lo>..<hi>`.

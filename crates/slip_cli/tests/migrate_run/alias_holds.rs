@@ -219,6 +219,46 @@ fn a_specialization_moves_by_what_respells_its_name() {
     }
 }
 
+/// A specialization whose name is in the body of an owned macro moves with that name: a site
+/// of the ladders writes it, which no edit of the plan does. The ordinary mode has no such
+/// site, and there the template and the specialization stay.
+#[test]
+fn a_specialization_that_a_macro_body_names_moves_with_the_body() {
+    let (_, member, _, _) = SPECIAL[0];
+    let body = "template <> struct legacy::in::B<T> { int v = 7; };";
+    let main = format!(
+        "#include \"h.h\"\n#define DEF(T) {body}\nDEF(char)\n\
+         int main() {{ return legacy::in::B<char>{{}}.v; }}\n"
+    );
+    let program = Program(&main, &[("h.h", &template(member))], "");
+    let end = |movers| ("refusal_free", movers);
+    let [judged, ladders, ordinary] = ends("macro-body", &program, [end(5), end(5), end(3)]);
+    for run in [judged, ladders] {
+        let line = format!("+#define DEF(T) {}", body.replace("legacy", "acme"));
+        assert!(run.patch.contains(&line), "{}", run.patch);
+        assert_eq!(held(&run), [""; 0], "{}", run.patch);
+    }
+    assert!(!ordinary.patch.contains("#define"), "{}", ordinary.patch);
+}
+
+/// The name is the argument of a macro that also makes a string of it, so nothing respells it.
+/// The specialization stays with its template, and the rest moves.
+#[test]
+fn a_specialization_that_a_stringized_argument_names_stays() {
+    let (_, member, _, _) = SPECIAL[0];
+    let main = "#include \"h.h\"\n#define DEF(N) const char *s = #N; \\\n\
+                template <> struct N<char> { int v = 7; };\nDEF(legacy::in::B)\n\
+                int main() { return legacy::in::B<char>{}.v; }\n";
+    let program = Program(main, &[("h.h", &template(member))], "");
+    for (i, run) in ends("macro-string", &program, all(3)).iter().enumerate() {
+        let [name] = rows(&run.summary, "unwritten_names") else { panic!("{:?}", run.summary) };
+        assert_eq!(get_str(name, "name"), Some("legacy::in::B<char>"));
+        if !MODES[i].is_empty() {
+            assert_eq!(held(run), ["legacy::in::B", "legacy::in::B<char>"], "{}", run.patch);
+        }
+    }
+}
+
 /// The same where the name leads through something else that an edit respells: a
 /// using-directive, an alias below one, or an alias of an alias. And a member of a
 /// specialization, which moves with it.

@@ -1752,6 +1752,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     let respelled =
         respelled_specializations(unit, &rows, &mut world, keys, basis, &mut file_cache)?;
+    builder.specializations.extend(respelled.values().flatten().map(|(key, _)| *key));
     let directives = attach_respelled(ast, &classifier, respelled, &mut claims);
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
@@ -4378,6 +4379,7 @@ using namespace legacy::fs;
             holders: vec![DeclId::new(5)],
             paired_fallback: vec![key("c")],
             paired_units: vec![DeclId::new(7)],
+            respelled: vec![key("e")],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
@@ -4387,6 +4389,7 @@ using namespace legacy::fs;
             holders: vec![DeclId::new(6)],
             paired_fallback: vec![key("d")],
             paired_units: vec![DeclId::new(8)],
+            respelled: vec![key("f")],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
@@ -4395,6 +4398,7 @@ using namespace legacy::fs;
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [key("c"), key("d")]);
         assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
+        assert_eq!(pins.respelled, [key("e"), key("f")]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -4413,6 +4417,7 @@ using namespace legacy::fs;
                 holders: vec![DeclId::new(non_unit + 2)],
                 paired_fallback: vec![pin_key(&format!("{mover}f"))],
                 paired_units: vec![DeclId::new(non_unit + 4)],
+                respelled: vec![pin_key(&format!("{mover}r"))],
             },
         }
     }
@@ -4441,6 +4446,7 @@ using namespace legacy::fs;
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [pin_key("af"), pin_key("bf")]);
         assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
+        assert_eq!(pins.respelled, [pin_key("ar"), pin_key("br")]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:

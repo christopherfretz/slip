@@ -109,6 +109,9 @@ pub struct SiteProposal {
     pub proposal: String,
     /// Namespace-scope unit declared at this written name, if any.
     pub declaration: Option<Digest>,
+    /// Whether `declaration` is a moving explicit or partial specialization, which
+    /// has no opening: only an edit that respells its name moves it.
+    pub specialization: bool,
     /// The original binding of an emitted identifier keep.
     pub retained_spelling: Option<Digest>,
     /// Whether a declaration P0 found here breaks H in this observer (its π is
@@ -569,6 +572,7 @@ fn claim_sites(
             unit_key(ast, unit.sm(), keys, file_cache, u)
         });
         sites.push(SiteProposal {
+            specialization: false,
             declaration,
             path,
             lo,
@@ -1144,6 +1148,7 @@ mod tests {
             hi: lo + 1,
             proposal: proposal.to_owned(),
             declaration: None,
+            specialization: false,
             retained_spelling: None,
             found_breaks_h,
             found: Vec::new(),

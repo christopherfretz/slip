@@ -193,6 +193,8 @@ pub struct MigrateClaimBuilder {
     claims: Vec<RawClaim>,
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
+    /// The moving explicit and partial specializations, which have no opening.
+    pub(super) specializations: BTreeSet<Digest>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
     pub(super) site_ladders: bool,
     /// The plan is for the judged search, which judges every written image.
@@ -227,6 +229,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            specializations: BTreeSet::new(),
             site_ladders: false,
             judged: false,
             next_rungs: Vec::new(),

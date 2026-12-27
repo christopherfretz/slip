@@ -966,6 +966,7 @@ mod tests {
             hi: 49,
             proposal: proposal.into(),
             declaration: Some(KEY),
+            specialization: false,
             retained_spelling: None,
             found_breaks_h: false,
             // What lookup sees outside the root: a using-declaration.

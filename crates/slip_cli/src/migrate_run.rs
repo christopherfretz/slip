@@ -1035,7 +1035,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // A unit that nothing in the plan writes stays, and the rest is planned
         // again. They are movers, so this ends.
-        let unwritten = unwritten.movers(&fold_out.mover_units);
+        let bodies =
+            fold_out.physical.as_ref().filter(|_| sweep.is_some()).map(|table| {
+                sweep::Sweep::body_subjects(table, |key| fold_out.stay_set.contains(key))
+            });
+        let unwritten = unwritten.movers(&fold_out.mover_units, &bodies.unwrap_or_default());
         if !unwritten.is_empty() {
             for (key, at) in unwritten {
                 if !pins.adopted.insert(key) {

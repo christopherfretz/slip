@@ -45,8 +45,8 @@ pub(super) fn check_mover_writes(
 /// A file and the bytes of a name in it.
 pub(super) type Place = (Vec<u8>, u64, u64);
 
-/// The units that the readers of a plan declare at a written name, and what its
-/// edits and refusals decide.
+/// The moving specializations that the readers of a plan declare, each at a written
+/// name, and what its edits and refusals decide.
 #[derive(Default)]
 pub(super) struct Unwritten {
     declared: BTreeMap<Digest, Place>,
@@ -62,7 +62,7 @@ impl Unwritten {
         // A reader that failed planned nothing, which says nothing.
         let Some(edits) = edits.filter(|e| e.failure.is_none()) else { return };
         for name in sites {
-            if let Some(key) = name.declaration {
+            if let Some(key) = name.declaration.filter(|_| name.specialization) {
                 let at = (name.path.clone(), name.lo.into(), name.hi.into());
                 let least = self.declared.entry(key).or_insert_with(|| at.clone());
                 *least = at.min(least.clone());
@@ -72,11 +72,18 @@ impl Unwritten {
         self.decided.extend(edits.insertions.iter().flat_map(|c| &c.subjects));
     }
 
-    /// The movers that a name declares and no edit writes, with the first such name.
-    /// A specialization has no opening, and its name can be a using-declaration's,
-    /// which is no write of it.
-    pub(super) fn movers(mut self, movers: &[Digest]) -> BTreeMap<Digest, Place> {
-        self.declared.retain(|key, _| !self.decided.contains(key) && movers.contains(key));
+    /// The movers among them that no edit writes, each with the first such name. A
+    /// specialization has no opening, and its name can be a using-declaration's,
+    /// which is no write of it. `ladder`: the units that a site only the ladders have
+    /// can write, and that they keep if it stays.
+    pub(super) fn movers(
+        mut self,
+        movers: &[Digest],
+        ladder: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, Place> {
+        self.declared.retain(|key, _| {
+            !self.decided.contains(key) && !ladder.contains(key) && movers.contains(key)
+        });
         self.declared
     }
 }
