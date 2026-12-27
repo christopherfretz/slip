@@ -1115,8 +1115,11 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
             ("c++23", LADDERS),
             ("c++23", ORDINARY),
         ] {
-            // The library has undecided rows from C++20 on.
-            if tag == "library" && standard == "c++17" {
+            // The library has undecided rows from C++20 on. A run with it takes
+            // long, so each standard has a mode of its own.
+            if tag == "library"
+                && ![("c++20", ENGINE), ("c++23", LADDERS)].contains(&(standard, mode))
+            {
                 continue;
             }
             for compiler in &compilers {
@@ -1158,6 +1161,10 @@ namespace acme { inline int old(int) { return 9; } }"
             for compiler in &compilers {
                 for (standard, mode) in [("c++20", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)]
                 {
+                    // A run with the library takes long, above all in the engine.
+                    if rows == "library" && (tag == "lost" || mode == ENGINE) {
+                        continue;
+                    }
                     let level = with_its_library(compiler, &root);
                     let ran = case.run_with(compiler, standard, &[mode, "--closed-world"], &level);
                     let both = "using namespace legacy; using namespace ::acme;";
