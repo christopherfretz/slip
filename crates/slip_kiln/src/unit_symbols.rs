@@ -91,7 +91,7 @@ fn release(text: &[u8]) -> Option<u32> {
 #[must_use]
 pub fn rows(ast: &Ast, level: u32, compiler: Option<Compiler>) -> Rows {
     let named = compiler.is_some_and(|c| c.family != Family::Clang || c.version == level);
-    // Which rows there are is the unit's, whoever is asked.
+    // Without a compiler this one says which rows there are, and names none.
     let asked = compiler.unwrap_or_else(|| Compiler::clang(22));
     let mut made = caught(|| unit_symbols(ast, asked));
     if !named {
