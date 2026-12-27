@@ -1791,6 +1791,8 @@ fn fold_from_summary(
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
+                                // WP-805: one file that defines it is enough.
+                                cur.declared_only &= ent.declared_only;
                             })
                             .or_insert(ent);
                     }
@@ -1801,6 +1803,8 @@ fn fold_from_summary(
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
+                                // WP-805: one file that defines it is enough.
+                                cur.declared_only &= ent.declared_only;
                             })
                             .or_insert(ent);
                     }

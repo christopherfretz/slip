@@ -58,9 +58,11 @@
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
-//!   on the nominated namespace, or the destination already holds entities (a
-//!   resident could be found through the image directive: a reach limit, `SF-1` of
-//!   the WP-245 review).
+//!   on the nominated namespace, or an owned file defines an entity in the
+//!   destination (a resident could be found through the image directive: a reach
+//!   limit, `SF-1` of the WP-245 review). An owned declaration of something that no
+//!   owned file defines does not count (WP-805): what the image finds through the
+//!   directive is then judged, as it is for a dependency's entities.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -208,7 +210,7 @@ impl U1Directives {
 pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
-/// (module docs). `residents`: the destination already holds entities.
+/// (module docs). `residents`: an owned file defines an entity in the destination.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -424,7 +426,8 @@ impl FoldRule for U1Directives {
     #[allow(clippy::too_many_lines, reason = "U1 reads the converged fold and emits its decisions")]
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
-        let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
+        let residents =
+            ctx.residents.values().chain(ctx.local_residents.values()).any(|r| !r.declared_only);
         let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
         let stays = |k: &Digest| sides.stays(ctx, k);
         let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);
@@ -997,6 +1000,84 @@ mod tests {
             reasons: vec![DirectiveWitnessGap::UnrecordedCandidates],
         };
         assert_eq!(decide_with(unknown), (RefuseVisibility, vec![k(1)]));
+    }
+
+    /// WP-805: an entity of the destination keeps every directive as written only if an
+    /// owned file defines it, whether it is known program-wide or in its file alone.
+    #[test]
+    fn wp805_only_a_defined_resident_keeps_a_directive() {
+        use crate::fold::EntityInfo;
+        use slip_model::keys::KeyKind;
+        use slip_model::migrate::{DirectiveEntry, ExistingEntry, MigrateRule, Policy};
+
+        let file = b"/src/a.cpp";
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mover = EntityInfo {
+            key: k(1),
+            kind: KeyKind::Function,
+            name: "legacy::moves".into(),
+            namespace_path: rule.from.clone(),
+            designator: None,
+            ever_dependency: false,
+            ever_owned: true,
+            ever_rebuilt_opening: false,
+            ever_unit: true,
+            units: BTreeSet::new(),
+        };
+        let entities = BTreeMap::from([(mover.key, mover)]);
+        let row = DirectivesFact {
+            entries: vec![DirectiveEntry {
+                file_offset: 10,
+                unit_pos: 0,
+                scope: DirectiveScope::Namespace(Vec::new()),
+                nominated: rule.from.clone(),
+                reached: vec![k(1)],
+                before_sample: vec![k(1)],
+                has_more_before: false,
+                reached_unkeyed: false,
+                before_unkeyed: false,
+                before_nested_sample: Vec::new(),
+                has_more_before_nested: false,
+                before_nested_unkeyed: false,
+                witnesses: DirectiveWitnessRecord::none(),
+                after_sample: Vec::new(),
+                has_more_after: false,
+                after_unkeyed: false,
+            }],
+        }
+        .into_row();
+        let entry = |n: u8, declared_only| ExistingEntry {
+            key: k(n),
+            kind: KeyKind::Class,
+            name: format!("acme::R{n}"),
+            declared_only,
+        };
+        let decided = |wide: &[(u8, bool)], local: &[(u8, bool)]| {
+            let residents = wide.iter().map(|&(n, only)| (k(n), entry(n, only))).collect();
+            let local_residents =
+                local.iter().map(|&(n, only)| ((k(n), file.to_vec()), entry(n, only))).collect();
+            let ctx = FoldContext {
+                rule: &rule,
+                policy: &Policy::default(),
+                stay_set: &BTreeMap::new(),
+                entities: &entities,
+                local_entities: &BTreeMap::new(),
+                residents: &residents,
+                local_residents: &local_residents,
+            };
+            let mut fold = U1Directives::new();
+            fold.ingest(file, row.kind, &row.payload, 1).unwrap();
+            let rows = fold.finish_file(file, &ctx).unwrap();
+            // A kept directive has no row.
+            rows.first().map(|row| {
+                DirectiveDecisions::from_bytes(&row.payload).unwrap().at(10).unwrap().after
+            })
+        };
+        let retarget = Some(DirectiveAfter::Retarget);
+        assert_eq!(decided(&[], &[]), retarget);
+        assert_eq!(decided(&[(4, true)], &[(5, true)]), retarget);
+        assert_eq!(decided(&[(4, true), (6, false)], &[]), None);
+        assert_eq!(decided(&[(4, true)], &[(5, false)]), None);
     }
 
     /// WP-343: a directive at translation-unit scope whose nominee has a stayers'

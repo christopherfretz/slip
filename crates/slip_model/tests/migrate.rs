@@ -311,11 +311,13 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             key: d(4),
             kind: KeyKind::Class,
             name: "acme::Res".to_owned(),
+            declared_only: false,
         }],
         local: vec![ExistingEntry {
             key: d(5),
             kind: KeyKind::Function,
             name: "acme::helper()".to_owned(),
+            declared_only: true,
         }],
     };
     let mut holds_rows = vec![
@@ -681,6 +683,54 @@ fn fact_blob_and_payload_reader_guards() {
         .uv(KeyKind::Class.code())
         .str("acme::X");
     assert_eq!(ExistingFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+/// WP-805 (`spec/landed/migrate/WP-805.md`): the keys of the entries that are only
+/// declared follow the two lists. A row in which every entry is defined is the row that
+/// was written before, and such a row reads as "defined".
+#[test]
+fn wp805_existing_fact_lists_what_is_only_declared() {
+    let entry = |n: u8, declared_only| ExistingEntry {
+        key: d(n),
+        kind: KeyKind::Class,
+        name: format!("acme::R{n}"),
+        declared_only,
+    };
+    let encode = |tail: &[u8]| {
+        let mut e = Encoder::new();
+        for keys in [&[2, 4][..], &[3]] {
+            e.count(keys.len());
+            for &n in keys {
+                e.digest(&d(n)).uv(KeyKind::Class.code()).str(&format!("acme::R{n}"));
+            }
+        }
+        if !tail.is_empty() {
+            // The first byte is the count to write.
+            e.count(usize::from(tail[0]));
+            for &n in &tail[1..] {
+                e.digest(&d(n));
+            }
+        }
+        e.into_bytes()
+    };
+    let fact = |a, b, c| ExistingFact {
+        program_wide: vec![entry(2, a), entry(4, b)],
+        local: vec![entry(3, c)],
+    };
+    for (want, bytes) in [
+        (fact(false, false, false), encode(&[])),
+        (fact(false, true, false), encode(&[1, 4])),
+        (fact(true, false, true), encode(&[2, 2, 3])),
+        (fact(true, true, true), encode(&[3, 2, 3, 4])),
+    ] {
+        assert_eq!(want.to_bytes(), bytes);
+        assert_eq!(ExistingFact::from_bytes(&bytes).unwrap(), want);
+    }
+    // No keys, a key without an entry, keys that do not ascend, bytes left over, and
+    // a list that ends early.
+    for tail in [&[0][..], &[1, 9], &[2, 4, 2], &[2, 4, 4], &[1, 2, 3], &[2, 2]] {
+        assert!(ExistingFact::from_bytes(&encode(tail)).is_err(), "{tail:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------

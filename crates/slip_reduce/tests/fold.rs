@@ -2219,11 +2219,13 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         key: d(50),
                         kind: KeyKind::Class,
                         name: "acme::R".to_owned(),
+                        declared_only: false,
                     }],
                     local: vec![ExistingEntry {
                         key: d(51),
                         kind: KeyKind::Variable,
                         name: "acme::loc".to_owned(),
+                        declared_only: false,
                     }],
                 }
                 .into_row(),
@@ -9760,4 +9762,72 @@ fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
         let [root] = roots.as_slice() else { panic!("{parent}: {roots:?}") };
         assert_eq!(root.sites, BTreeSet::from([site]), "{parent}: {path:?}");
     }
+}
+
+/// WP-805: the fold joins what each file says of an entity of the destination. One file
+/// that defines it is enough, whichever of the two is read first, and an entity that is
+/// local to a file is joined over the observers of that file.
+#[test]
+fn wp805_one_file_that_defines_a_resident_is_enough() {
+    type Said = BTreeMap<(Digest, Option<Vec<u8>>), bool>;
+    struct Residents(std::rc::Rc<RefCell<Said>>);
+    impl FoldRule for Residents {
+        fn name(&self) -> &'static str {
+            "residents"
+        }
+        fn fact_kinds(&self) -> &[u64] {
+            &[]
+        }
+        fn ingest(&mut self, _: &[u8], _: u64, _: &[u8], _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn step_stay(&mut self, _: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
+            Ok(Vec::new())
+        }
+        fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
+            let wide = ctx.residents.iter().map(|(k, e)| ((*k, None), e.declared_only));
+            let local = ctx.local_residents.iter();
+            let local = local.map(|((k, file), e)| ((*k, Some(file.clone())), e.declared_only));
+            *self.0.borrow_mut() = wide.chain(local).collect();
+            Ok(Vec::new())
+        }
+    }
+
+    let entry = |n, declared_only| ExistingEntry {
+        key: d(n),
+        kind: KeyKind::Class,
+        name: format!("acme::R{n}"),
+        declared_only,
+    };
+    let mut store = BTreeMap::new();
+    let mut blob = |file: &[u8], wide: &[(u8, bool)], local: &[(u8, bool)]| {
+        let list = |of: &[(u8, bool)]| of.iter().map(|&(n, only)| entry(n, only)).collect();
+        let fact = ExistingFact { program_wide: list(wide), local: list(local) };
+        put_blob(&mut store, &FactBlob::new(file.to_vec(), vec![fact.into_row()]))
+    };
+    let a = blob(b"/src/a.h", &[(50, true), (51, false), (52, true)], &[(60, true), (61, false)]);
+    let a2 = blob(b"/src/a.h", &[(50, true), (51, true), (52, true)], &[(60, false), (61, true)]);
+    let b = blob(b"/src/b.h", &[(50, true), (51, true), (52, false)], &[(62, true)]);
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a, b]))),
+            (d(0x11), Some(make_shard(d(0x11), true, vec![a2]))),
+        ],
+    };
+    let said = std::rc::Rc::default();
+    let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    options.rules.push(Box::new(Residents(std::rc::Rc::clone(&said))));
+    fold(&shards, &store, &NoFiles, &mut options).unwrap();
+    let local = |n, file: &[u8]| (d(n), Some(file.to_vec()));
+    assert_eq!(
+        *said.borrow(),
+        Said::from([
+            ((d(50), None), true),
+            ((d(51), None), false),
+            ((d(52), None), false),
+            (local(60, b"/src/a.h"), false),
+            (local(61, b"/src/a.h"), false),
+            (local(62, b"/src/b.h"), true),
+        ])
+    );
 }

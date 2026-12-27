@@ -202,7 +202,7 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
             RESIDENT,
             "",
             "",
-            "namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }",
+            "namespace outer { int Name(double); namespace inner {\nusing namespace legacy;\nint value=Name(2.5); } }",
             "Removed",
         ),
         (
@@ -242,6 +242,11 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
         let use_site = if tag == "overload" { "int value=legacy::Name(true);" } else { CALL };
         let result = run(&root, &format!("{pre}{FN}{post}"), use_site, policy, &extra, false);
         stayed(&root, &result);
+        if tag == "hidden" {
+            // `acme::Name` is only declared, so the directive gets one beside it (WP-805).
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert!(patch.contains("using namespace ::acme;"), "{patch}");
+        }
         let ladder = report(&result);
         assert_eq!(rows(ladder, "pins").len(), 1, "{tag}");
         let first = &rows(ladder, "repairs")[0];

@@ -2197,11 +2197,18 @@ pub struct ExistingEntry {
     pub kind: KeyKind,
     /// Display name (for diagnostics and S5 collision checks).
     pub name: String,
+    /// The file declares the entity and does not define it (WP-805): a class or
+    /// enumeration without its body, a function without one, an `extern` variable.
+    pub declared_only: bool,
 }
 
 /// Built-in fact kind 5 (`FACT_KIND_EXISTING`): entities already declared under
 /// `--to`, split into program-wide (keyed by `KeyId`) and local (keyed by
 /// `(KeyId, file)` per WP-144).
+///
+/// The keys of the entries that are only declared follow the two lists, if there are
+/// any (WP-805). A row without them, as every row was before, says that each entry is
+/// defined.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExistingFact {
     /// Strictly ascending by `key`.
@@ -2254,6 +2261,20 @@ impl ExistingFact {
             ent.kind.encode(&mut e);
             e.str(&ent.name);
         }
+        let mut declared_only: Vec<&Digest> = self
+            .program_wide
+            .iter()
+            .chain(&self.local)
+            .filter(|ent| ent.declared_only)
+            .map(|ent| &ent.key)
+            .collect();
+        if !declared_only.is_empty() {
+            declared_only.sort_unstable();
+            e.count(declared_only.len());
+            for key in declared_only {
+                e.digest(key);
+            }
+        }
         e.into_bytes()
     }
 
@@ -2277,7 +2298,7 @@ impl ExistingFact {
                     "ExistingFact program_wide is not strictly ascending by key",
                 ));
             }
-            program_wide.push(ExistingEntry { key, kind, name });
+            program_wide.push(ExistingEntry { key, kind, name, declared_only: false });
         }
         let m = d.count()?;
         let mut local: Vec<ExistingEntry> = Vec::with_capacity(m.min(1024));
@@ -2296,7 +2317,37 @@ impl ExistingFact {
             if program_wide.binary_search_by_key(&key, |x| x.key).is_ok() {
                 return Err(malformed(at, "ExistingFact program_wide and local are not disjoint"));
             }
-            local.push(ExistingEntry { key, kind, name });
+            local.push(ExistingEntry { key, kind, name, declared_only: false });
+        }
+        if d.remaining() > 0 {
+            let at = d.offset();
+            let n = d.count()?;
+            if n == 0 {
+                return Err(malformed(at, "ExistingFact has an empty declared_only list"));
+            }
+            let mut last: Option<Digest> = None;
+            for _ in 0..n {
+                let at = d.offset();
+                let key = d.digest()?;
+                if last.is_some_and(|last| last >= key) {
+                    return Err(malformed(
+                        at,
+                        "ExistingFact declared_only is not strictly ascending",
+                    ));
+                }
+                last = Some(key);
+                let entry = match program_wide.binary_search_by_key(&key, |x| x.key) {
+                    Ok(i) => program_wide.get_mut(i),
+                    Err(_) => local
+                        .binary_search_by_key(&key, |x| x.key)
+                        .ok()
+                        .and_then(|i| local.get_mut(i)),
+                };
+                let Some(entry) = entry else {
+                    return Err(malformed(at, "ExistingFact declared_only names no entry"));
+                };
+                entry.declared_only = true;
+            }
         }
         d.finish()?;
         if program_wide.is_empty() && local.is_empty() {

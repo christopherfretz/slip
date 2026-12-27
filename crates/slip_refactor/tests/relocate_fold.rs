@@ -8897,6 +8897,88 @@ fn wp532_single_file_residents(fx: &Fixture) -> Vec<slip_model::migrate::Existin
     fact.program_wide.into_iter().chain(fact.local).collect()
 }
 
+// WP-805: an entry says whether its file defines the entity or only declares it.
+#[test]
+fn wp805_an_entry_says_whether_its_file_defines_the_entity() {
+    let src = "namespace acme {\n\
+        struct Conly; struct Cdef { int m; }; struct Cboth; struct Cboth { int m; };\n\
+        enum Eonly : int; enum Edef : int { A }; enum Eboth : int; enum Eboth : int { B };\n\
+        int fonly(); int fdef() { return 0; } int fdel() = delete; int fboth(); int fboth() { return 0; }\n\
+        extern int vonly; int vdef; extern int vboth; int vboth; extern int vinit = 1;\n\
+        template <class T> struct TConly; template <class T> struct TCdef {};\n\
+        template <class T> int tfonly(T); template <class T> int tfdef(T) { return 0; }\n\
+        template <class T> extern int tvonly; template <class T> int tvdef = 1;\n\
+        using alias = int; typedef int tydef; using ::outside;\n\
+        template <class T> using talias = T;\n\
+        struct Out;\n}\nstruct acme::Out { int m; };\n\
+        namespace legacy { int g(); }\n";
+    let src = format!("int outside();\n{src}");
+    let fx = Fixture::build("wp805-entries", &[("m.cpp", &src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    let names = |only: bool| {
+        let named = entries.iter().filter(|e| e.declared_only == only);
+        named.map(|e| e.name.as_str()).collect::<BTreeSet<_>>()
+    };
+    let only = names(true);
+    let says = |name: &str| only.iter().any(|n| n.contains(name));
+    for name in ["Conly", "Eonly", "fonly", "vonly", "TConly", "tfonly", "tvonly"] {
+        assert!(says(name), "{name}: {entries:?}");
+    }
+    assert_eq!(only.len(), 7, "{entries:?}");
+    let defined = names(false);
+    for name in [
+        "Cdef", "Cboth", "Edef", "Eboth", "fdef", "fdel", "fboth", "vdef", "vboth", "vinit",
+        "TCdef", "tfdef", "tvdef", "::alias", "tydef", "outside", "talias", "Out",
+    ] {
+        assert!(defined.iter().any(|n| n.contains(name)), "{name}: {entries:?}");
+    }
+}
+
+// WP-805: a comparison that is defaulted has no body until it is used, and is defined.
+#[test]
+fn wp805_a_defaulted_comparison_is_defined() {
+    let src = "namespace acme {\n\
+        struct A { friend bool operator==(const A &, const A &) = default; };\n\
+        struct B { friend bool operator==(const B &, const B &); };\n\
+        }\n\
+        namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp805-default", &[("m.cpp", src)], &[("m.cpp", &["-std=c++20"])]);
+    let entries = wp532_single_file_residents(&fx);
+    let mut said: Vec<_> =
+        entries.iter().filter(|e| e.name.contains("operator==")).map(|e| e.declared_only).collect();
+    said.sort_unstable();
+    assert_eq!(said, [false, true], "{entries:?}");
+}
+
+// WP-805: a file that defines the entity is enough, wherever another only declares it.
+// A specialization of a template that a dependency defines is no entry of its own.
+#[test]
+fn wp805_the_definition_may_be_in_another_file_and_a_specialization_is_none() {
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp805-files",
+        &[
+            ("fwd.h", "namespace acme { struct S; template <class T> struct Info; }\n"),
+            (
+                "m.cpp",
+                "#include \"fwd.h\"\nnamespace acme { struct S {}; template <> struct Info<S> {}; }\n\
+                 namespace legacy { int g(); }\n",
+            ),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let mut said = Vec::new();
+    for (blob, _) in fx.extracted[0].blobs.values() {
+        let Some(row) = blob.row(FACT_KIND_EXISTING) else { continue };
+        let fact = ExistingFact::from_bytes(row).unwrap();
+        for e in fact.program_wide.iter().chain(&fact.local) {
+            said.push((blob.file == fx.path("fwd.h"), e.name.contains("Info"), e.declared_only));
+        }
+    }
+    said.sort_unstable();
+    assert_eq!(said, [(false, false, false), (true, false, true), (true, true, true)]);
+}
+
 // The kind-5 fact lists the residents of each opening individually.
 #[test]
 fn wp532_nested_destination_namespace_has_no_resident_entry() {

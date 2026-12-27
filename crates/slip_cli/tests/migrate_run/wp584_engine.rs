@@ -8,7 +8,7 @@ use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_with
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
 use super::wp636_stays::{
-    Then, answered, bounded, causes, first_answer, first_answer_of, parts, stays,
+    Then, answered, bounded, causes, first_answer, first_answer_of, parts, rejection, stays,
 };
 use super::*;
 
@@ -445,6 +445,16 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
                 every.sort_unstable();
                 expected.push(("others.cpp".into(), every));
             }
+            // `acme::Name0` is only declared, so the directive of third.cpp gets one for
+            // `acme` beside it, and the call finds both functions (WP-805).
+            let ambiguous = "diagnostic: call to 'Name0' is ambiguous";
+            if name == "harm" {
+                first.push(format!("third.cpp: {ambiguous}"));
+                kept = format!("{ambiguous}: all that third.cpp reads; {kept}");
+                let lo = harm.rfind("Name0").unwrap() as u64;
+                let row = ("diagnostic".to_owned(), vec![("third.cpp".to_owned(), lo)]);
+                expected.push(("third.cpp".into(), vec![row]));
+            }
             let files: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let tag = format!("wp584-imports-{n}-{name}");
             let mut names: Vec<_> = (0..n)
@@ -519,6 +529,83 @@ using namespace acme;
     assert_eq!(main_files(&left), ["m.cpp"], "{left:?}");
 }
 
+const ANCHOR: &str = "namespace legacy { int anchor(); }\n";
+const SHARED: &str =
+    "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
+const SPARE: &str = "#include \"shared.h\"
+int x(){return 1;}
+namespace legacy { int spare(){return 4;} }
+";
+const FAR: &str = "namespace legacy { int far(){return 7;} }\nint f(){return legacy::far();}\n";
+
+/// A reader of the shared header whose call has its own `pick` to find.
+fn picks(resident: &str) -> String {
+    format!(
+        "#include \"dep/anchor.h\"
+{resident}int pick(int);
+#include \"shared.h\"
+int c(){{return pick(1);}}
+"
+    )
+}
+
+/// The directive of the shared header is paired, and with `acme` in it the call in
+/// c.cpp finds two functions. All that c.cpp reads stays, which is `moving`. The pair is
+/// also there for `spare` of m.cpp, which c.cpp does not read, so the next image has the
+/// same error and nothing is left to stay. The run ends, and far.cpp, which shares
+/// nothing with the others, is not published either.
+fn ends_the_run(tag: &str, anchor: &str, third: &str) {
+    let files = [
+        ("shared.h", SHARED),
+        ("dep/anchor.h", anchor),
+        ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
+        ("c.cpp", third),
+        ("far.cpp", FAR),
+    ];
+    for (mark, extra) in [("alone", &files[..4]), ("far", &files[..])] {
+        let (root, summary) = no_image("40", &format!("wp805-{tag}-{mark}"), SPARE, extra, "");
+        let ambiguous = "diagnostic: call to 'pick' is ambiguous";
+        let first = format!("c.cpp: {ambiguous}");
+        let stay = format!("{ambiguous}: all that c.cpp reads: legacy::moving()");
+        answered(&root, &summary, &[&first], "rejected", &[&stay]);
+        assert_eq!(rejection(control(&summary).get("unpublished").unwrap()), [first]);
+        assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+    }
+}
+
+/// A resident that is only declared does not keep the directive as written (WP-805), and
+/// this is the cost. If an owned file defines it, the directive is kept and far.cpp is
+/// published.
+#[test]
+fn known_loss_a_paired_directive_that_a_reader_cannot_take_ends_the_run() {
+    ends_the_run("declared", ANCHOR, &picks("namespace acme { int pick(int); }\n"));
+
+    let root = test_root("wp805-defined-far");
+    let third = picks("namespace acme { inline int pick(int){return 50;} }\n");
+    let extra = [
+        ("shared.h", SHARED),
+        ("dep/anchor.h", ANCHOR),
+        ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
+        ("c.cpp", &third),
+        ("far.cpp", FAR),
+    ];
+    let summary = run_with_standard(&root, "40", SPARE, "", &extra, JUDGED, "c++23");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [file] = rows(&summary, "changed_files") else { panic!("{summary:?}") };
+    assert!(file.as_str().unwrap().ends_with("/far.cpp"), "{file:?}");
+}
+
+/// The same with the resident declared in a read-only header. The tool before WP-805 has
+/// this loss too: such a resident never kept a directive.
+#[test]
+fn known_loss_a_paired_directive_beside_a_read_only_declaration_ends_the_run() {
+    ends_the_run(
+        "read-only",
+        &format!("{ANCHOR}namespace acme {{ int pick(int); }}\n"),
+        &picks(""),
+    );
+}
+
 /// The control has no step that splits an opening or adds an anchor for a
 /// directive. In the first program the struct stays, and only then its opening
 /// is split. In the second one everything stays.
@@ -547,23 +634,14 @@ int main() { return legacy::other(); }
     // The directive of the shared header may keep `legacy`, which two of its
     // readers do not know any more, or name `acme`, which makes the call in
     // c.cpp ambiguous.
-    let shared = "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
-    let third = "#include \"dep/anchor.h\"
-namespace acme { int pick(int); }
-int pick(int);
-#include \"shared.h\"
-int c(){return pick(1);}
-";
+    let third = picks("namespace acme { inline int pick(int){return 50;} }\n");
+    let (shared, main) = (SHARED, SPARE);
     let extra = [
         ("shared.h", shared),
-        ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
+        ("dep/anchor.h", ANCHOR),
         ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
-        ("c.cpp", third),
+        ("c.cpp", &third),
     ];
-    let main = "#include \"shared.h\"
-int x(){return 1;}
-namespace legacy { int spare(){return 4;} }
-";
     let lo = shared.rfind("legacy").unwrap() as u64;
     // What m.cpp itself declares stays, which does not help: `moving` is in the
     // header. Then that stays too.
