@@ -47,6 +47,33 @@ fn a_body_that_declares_a_function_that_stays_does_not_move() {
     }
 }
 
+/// A function that no file of the run defines holds the body that declares it only if it
+/// is used (S2, `spec/migrate.md` §4.3; §2.2, kind 4): not if nothing names it, and not if
+/// only an unevaluated operand does.
+#[test]
+fn a_body_that_declares_a_function_no_file_defines_stays_only_if_it_uses_it() {
+    let bodies =
+        [("unused", "1", true), ("sizeof", "sizeof(g()) == 4", true), ("used", "g()", false)];
+    for (name, value, moves) in bodies {
+        let body = format!("{{ inline int f() {{ int g(); return {value}; }} }}");
+        let main = format!("namespace legacy {body}\nint main() {{ return legacy::f(); }}\n");
+        for standard in ["c++17", "c++20", "c++23"] {
+            for (mode, options) in MODES.iter().enumerate() {
+                let tag = format!("block-scope-no-file-{name}-{mode}-{standard}");
+                let root = test_root(&tag);
+                let files = [("other.cpp", OTHER)];
+                run_with_standard(&root, "", &main, "", &files, options, standard);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+                assert!(patch.contains("+namespace acme { inline int h()"), "{tag}: {patch}");
+                let moved = patch.contains(&format!("+namespace acme {body}"));
+                assert_eq!(moved, moves, "{tag}: {patch}");
+                let changed = patch.lines().filter(|l| l.starts_with("+++ ")).count();
+                assert_eq!(changed, 1 + usize::from(moves), "{tag}: {patch}");
+            }
+        }
+    }
+}
+
 /// A declaration in a lambda that no unit writes stops the run while its facts are
 /// read, before there is a plan.
 #[test]
