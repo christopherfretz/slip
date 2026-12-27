@@ -117,12 +117,12 @@ slip migrate run --db "$WORK/compile_commands.json" --from clang --to llvm \
   --summary "$OUT/summary.json" -j 4 --memory 9G
 ```
 
-The run allows 40 judgments and 12 planning rounds. A monitor samples
+The first run allows 40 judgments and 12 planning rounds. A monitor samples
 process RSS and shared pool usage every minute. Its stop condition is
 pool usage above 15 GiB, including cache. The 9 GiB worker budget is
 separate from this pool-wide limit.
 
-[Completed judgments](judgments.txt) are counted from each reader's
+[First run, completed judgments](first-judgments.txt) are counted from each reader's
 verify shard. Acceptance requires an OK outcome and either a verified
 verdict or a mismatch with no unwaived causes (`vbo`). The rejected count
 includes unverified verdicts. Refused is rejected plus not parsed.
@@ -134,3 +134,46 @@ At judgments 2, 4, 6 and 8, 21 of 104 readers were accepted each time
 (5 verified, 16 by outcome). This matches the earlier clang 19 command
 run with Kiln `c8b9d3935437` at these judgments. Both runs had 0, 3,
 34 and 79 stays in the first four plans. These are intermediate results.
+
+### First run stopped during judgment 11
+
+The shared pool reached 16,109,502,464 bytes, just over 15 GiB. This
+included 5,412,704,256 bytes of inactive file cache. Subtracting it gives
+10,696,798,208 bytes (9.96 GiB) used. The monitor sent SIGTERM to the
+coordinating process. [The signal log](migrate.log) records worker
+cleanup. No Slip processes remained and the job server reported zero
+lost or excess slots. No out-of-memory kill occurred.
+
+This left 10 completed judgments across five plans. A sixth plan was
+declared, but only one of its 104 verification shards was present.
+There was no final summary, stop reason from the engine or published patch.
+A final moved fraction and a post-migration build cannot be reported
+for this attempt.
+
+* Elapsed time was 1,740.44 s. CPU time including the monitor and
+  descendants was 6,705.29 s (6,492.55 user and 212.74 system).
+* Coordinating process high-water RSS was 1,303,924 KiB. The largest
+  recorded worker peak was 1,268,682,752 bytes in judgment 4, from the
+  job records. The largest sampled sum of process RSS was 3,300,580 KiB.
+* [Minute samples](first-memory.tsv) bracket the [cumulative high-water
+  mark at each judgment](first-judgment-memory.tsv). The latter uses the
+  write time of each completed judgment and the preceding and following
+  samples. The bounds can differ because this run only sampled once a minute.
+
+Judgment 10 refused 83 readers. The first errors in 69 readers were in
+`OpenCLOptions.h:123` (36), `SourceManager.h:1232` (31),
+`TokenKinds.def:300` (1) and `gtest.h:1379` (1). The remaining 14 had
+changed rows. Five had only changed rows, seven also had additions and
+removals, and two had all three plus unaccounted partial matches.
+Plan 5 had 39 pins (33 file, 3 finding, 2 diagnostic, 1 ownership merge).
+Its 80 stay explanations comprised 39 S6 pins, 39 S7 stays and two
+physical friend stays.
+
+### Full run with cache excluded from the stop condition
+
+The full run uses the same commands and a new empty store because
+judgment 11 was interrupted. The monitor subtracts inactive file cache
+from the pool total before testing usage. It sends SIGTERM after two
+consecutive minute samples above 14 GiB used or a new out-of-memory kill
+in the pool. It also records the coordinating process's cumulative
+high-water RSS when each judgment file appears.
