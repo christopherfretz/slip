@@ -831,8 +831,10 @@ int main() { return legacy::k(); }
 }
 
 /// §2, a limit: a template declares a variable of the namespace again at block
-/// scope, after the first declaration of it. Then it is taken for templated, it
-/// has no row, and this right image is held. A function declared again so has its
+/// scope, after the first declaration of it. Then it is taken for templated, a
+/// proposal for g++ has no row, and this right image is held. The front end's
+/// list has the name for clang, and the image is published (WP-852 turned that
+/// end). A function declared again so has its
 /// name, and the image is published, also with the template first or a plain
 /// function in its place.
 #[test]
@@ -862,8 +864,15 @@ fn wp713_known_loss_a_variable_that_a_template_declares_again() {
                 for mode in ["--site-ladders", "--judged-control"] {
                     let ran = program.run_with(compiler, standard, mode, &["-O0"]);
                     match unnamed {
-                        Some(name) => ran.no_name(compiler, standard, mode, name, [0, 2]),
-                        None => ran.published(compiler, standard, [7, 7]),
+                        Some(name) if compiler.name != "clang" => {
+                            ran.no_name(compiler, standard, mode, name, [0, 2]);
+                        }
+                        // The published value is the same with each compiler.
+                        _ => {
+                            for builder in &compilers {
+                                ran.published(builder, standard, [7, 7]);
+                            }
+                        }
                     }
                 }
             }
