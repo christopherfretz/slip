@@ -14,11 +14,11 @@ use super::wp438_judge::run_configured;
 use super::wp631_friend::exit;
 use super::*;
 
-const MODES: [(&str, &[&str]); 2] = [
+pub(super) const MODES: [(&str, &[&str]); 2] = [
     ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
     ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
 ];
-const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// `std::move`, without the rest of `<utility>`.
 const STD: &str = "#pragma once
@@ -131,10 +131,21 @@ fn migrate(
     mode: (&str, &[&str]),
     std: &str,
 ) -> (case_scratch::Scratch, Value, String) {
-    let root = test_root(&format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]));
-    let main = &program.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
-    let files: Vec<_> = program
-        .files
+    let tag = format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]);
+    run_files(&tag, &program.files, "", mode, std)
+}
+
+/// Migrates `files` with g++ 13 as the command. Each `.cpp` file is a unit.
+pub(super) fn run_files(
+    tag: &str,
+    files: &[(&'static str, String)],
+    policy: &str,
+    mode: (&str, &[&str]),
+    std: &str,
+) -> (case_scratch::Scratch, Value, String) {
+    let root = test_root(tag);
+    let main = &files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+    let files: Vec<_> = files
         .iter()
         .filter(|(path, _)| *path != "m.cpp")
         .map(|(path, text)| (*path, text.as_str()))
@@ -142,7 +153,7 @@ fn migrate(
     let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
     let declared = root.join("declared");
     let options = [mode.1, &["--declared", declared.to_str().unwrap()]].concat();
-    let summary = run_configured(&root, "20", main, "", &files, &options, |db| {
+    let summary = run_configured(&root, "20", main, policy, &files, &options, |db| {
         let raw = fs::read_to_string(db).unwrap();
         let clang = oracle::oracle().as_command_word().to_str().unwrap();
         let raw = raw.replace(clang, gcc.path().to_str().unwrap());
@@ -154,16 +165,20 @@ fn migrate(
 
 /// The exit of the program in `dir` with each compiler. They have to agree.
 fn value(root: &Path, dir: &str, std: &str) -> i32 {
+    value_of(root, dir, &["m.cpp", "two.cpp"], std)
+}
+
+pub(super) fn value_of(root: &Path, dir: &str, units: &[&str], std: &str) -> i32 {
     let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
     let exits: BTreeSet<_> = [oracle::oracle().link(), gcc.command()]
         .into_iter()
-        .map(|compiler| exit(root, dir, &["m.cpp", "two.cpp"], compiler, std))
+        .map(|compiler| exit(root, dir, units, compiler, std))
         .collect();
     assert_eq!(exits.len(), 1, "{dir} {std}: {exits:?}");
     *exits.first().unwrap()
 }
 
-fn apply(root: &Path) {
+pub(super) fn apply(root: &Path) {
     let mut patch = proc::tool("patch");
     patch.args(["-s", "-p0", "-d"]).arg(root.join("src"));
     assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
@@ -219,7 +234,7 @@ fn verify(root: &Path, summary: &Value, harness: bool, tag: &str) -> (i32, Value
 }
 
 /// The report of `slip verify`, which accepts the image.
-fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
+pub(super) fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
     let (code, report) = verify(root, summary, harness, tag);
     let failed = get_field(&report, "spellings");
     assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{tag}: {failed:?}");
