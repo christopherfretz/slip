@@ -6,7 +6,7 @@ procedure runs Slip on one component of a C++ code base **without changing any s
 short report: whether Slip's front end reads the code, which kinds of refusals it meets, and what stops a
 first migration run. It is a first look, not the migration.
 
-Status: v0.4. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
+Status: v0.5. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
 other distributions. If a command here is refused as written, that is a result: report the first error line
 and stop that part.
 
@@ -47,11 +47,13 @@ more, filter it by the component's directories.
 
 The prerequisites are a Rust toolchain (the version is pinned by `rust-toolchain.toml`), a C compiler and
 linker for it, and about 3 GB of disk for the checkout and the build (the release build alone took 1.5 GB).
-The front end is a Rust library in the submodule `kiln/`; the same `cargo` command builds it from source. The
+`--single-branch` matters: this branch is about 55 MB, and without the option git fetches every branch of the
+repository, over 2 GB of archived run results that the procedure does not use. The front end is a Rust library
+in the submodule `kiln/`; the same `cargo` command builds it from source. The
 stores of the runs need the room that "Time and memory" below gives.
 
 ```
-git clone --recurse-submodules -b probes/onboarding https://github.com/christopherfretz/slip.git
+git clone --single-branch --recurse-submodules -b probes/onboarding https://github.com/christopherfretz/slip.git
 cd slip
 cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
