@@ -92,11 +92,12 @@ STOPS = words("""
 """)
 RULES = words("- S1 S2 S3 S4 S5 S6 S7 S8 S1g PhysicalFriend stop hold")
 ARMS = words("""
-    adl block_scope declared_only dependency dependent_to_primary explicit_instantiation fold
-    friend_first frozen guide h_dep h_ent h_imp h_named h_op h_reach h_ro member ordinary_lookup
-    other outside_only physical_friend pin policy primary_specialization primary_to_dependent
-    rebuilt_opening shared_text tie unexplained unit_text unnamed_positional unrecorded
-    unwritable_opening
+    abandoned adl base block_scope declared_only dependency dependent_to_primary
+    explicit_instantiation fold friend_first frozen guide h_dep h_ent h_imp h_named h_op
+    h_reach h_ro member opening ordinary_lookup other outside_only physical_friend pin
+    policy primary_specialization primary_to_dependent rebuilt_opening rung_zero shared_text
+    shared_write stay_not_honoured tie unexplained unit_text unnamed_positional unrecorded
+    unwritable_opening verify_rejected withdrawal_cascade
 """)
 SITES = words("""
     captured_at_instance comment_in_name crossing declarator_placement_unknown directive
@@ -249,7 +250,7 @@ KEY_KINDS = words("""
 # The words that this script puts around those.
 OWN = words("""
     accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
-    job judged_control judgment_1 judgments listed no_outcome not_parsed not_waived origin
+    job judged_control judgment_1 judgment_2 judgments listed no_outcome not_parsed not_waived origin
     peak_rss_mib phase plan_1 plans reader readers refused_unit rejected round rounds run
     run_stop shard sites_by_reason stay_file stay_seeds_by_rule stay_unit stays stop taken tied
     total unpublished vbo verified verify_round wall_ms
@@ -497,9 +498,9 @@ def count_sides(label, sides):
     emit_tally(label + " by_class", map_keys(sides.get("pinned_by_class"), site_words))
 
 
-# Judgment 1.
+# The first two judgments.
 
-def first_round(folder):
+def first_rounds(folder):
     found = []
     try:
         names = os.listdir(folder)
@@ -513,7 +514,7 @@ def first_round(folder):
                 found.append(value)
     if not found:
         raise Stop("rounds")
-    return min(found)
+    return sorted(set(found))[:2]
 
 
 def shard_files(store, verify_round):
@@ -567,8 +568,12 @@ def kind_words(text):
     return "+".join(sorted(set(known(allowed, part) for part in text.split("+"))))
 
 
-def count_judgment(rounds_dir, store, slip):
-    verify_round = first_round(rounds_dir)
+def count_judgments(rounds_dir, store, slip):
+    for i, verify_round in enumerate(first_rounds(rounds_dir), 1):
+        count_judgment("judgment_%d" % i, verify_round, store, slip)
+
+
+def count_judgment(label, verify_round, store, slip):
     counts = dict.fromkeys(("verified", "vbo", "rejected", "not_parsed"), 0)
     refused = {}
     paths = shard_files(store, verify_round)
@@ -591,13 +596,13 @@ def count_judgment(rounds_dir, store, slip):
                                               kind_words(row.get("kind"))))
             for triple in triples:
                 add(refused, triple)
-    emit("judgment_1 verify_round", verify_round)
-    emit("judgment_1 readers", len(paths))
-    emit("judgment_1 accepted", counts["verified"] + counts["vbo"])
+    emit(label + " verify_round", verify_round)
+    emit(label + " readers", len(paths))
+    emit(label + " accepted", counts["verified"] + counts["vbo"])
     for name in ("verified", "vbo", "rejected", "not_parsed"):
-        emit("judgment_1 " + name, counts[name])
+        emit(label + " " + name, counts[name])
     # One reader counts once under each of its triples (rule, cause, kind).
-    emit_tally("judgment_1 not_waived", refused)
+    emit_tally(label + " not_waived", refused)
 
 
 class Parser(argparse.ArgumentParser):
@@ -624,7 +629,7 @@ def main(argv):
             raise Stop("summary")
         count_summary(summary)
     if all(judgment):
-        count_judgment(*judgment)
+        count_judgments(*judgment)
 
 
 def run(argv):

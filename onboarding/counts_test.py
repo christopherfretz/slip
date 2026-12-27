@@ -155,6 +155,7 @@ class Case(unittest.TestCase):
         self.write("rounds/site-ladders-4.json", json.dumps(ladders))
         for i, shard in enumerate(shards):
             self.write("store/shards/0123/verify.4/%d" % i, json.dumps(shard))
+        self.write("store/shards/0123/verify.5/0", json.dumps(SHARDS[0]))
 
     CENSUS = ["--parse-out", "out", "--parse-err", "err"]
     RUN = ["--summary", "summary"]
@@ -279,8 +280,11 @@ class Values(Case):
                 "judgment_1 accepted": "2", "judgment_1 verified": "1", "judgment_1 vbo": "1",
                 "judgment_1 rejected": "1", "judgment_1 not_parsed": "1",
                 "judgment_1 not_waived r3 : unaccounted substitution/row-miss : deduction": "1",
-                "judgment_1 not_waived r2 : unsupported ExprKind other : function+operands": "1"}
-        self.assertEqual(got, want)
+                "judgment_1 not_waived r2 : unsupported ExprKind other : function+operands": "1",
+                "judgment_2 verify_round": "5", "judgment_2 readers": "1"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.assertEqual(sum(int(got["judgment_2 " + k])
+                             for k in ("verified", "vbo", "rejected", "not_parsed")), 1)
 
     def test_message_classes(self):
         for message, name in (

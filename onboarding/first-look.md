@@ -22,8 +22,9 @@ and stop that part.
    lines, no directory layout.
 3. **A problem is reported, not worked around.** Do not patch Slip, its front end (`kiln/`, a submodule) or
    the code base to get further, except where a step says so.
-4. If a step runs longer than about 30 minutes, or a worker process passes about 2 GB, stop it with SIGTERM
-   (never SIGKILL the top `slip` process: its workers must end with it) and report how far it got.
+4. If a step runs longer than three times what "Time and memory" below gives for its number of units and CPUs,
+   or a worker process passes about 2 GB, stop it with SIGTERM (never SIGKILL the top `slip` process: its
+   workers must end with it) and report how far it got.
 
 ## Decide first
 
@@ -220,9 +221,10 @@ checks this. Read the output before you send it all the same, and send no other 
 | `run_stop`, `run rounds` | why the run ended, and its number of plans |
 | `plan_1` | the first plan: entities that move and that stay, by rule; places that were not written, by reason |
 | `census` with `movers`, `stayers`, `by_rule`, `by_class` | the same for the last plan |
+| `by_rule -:abandoned` | what the run left where it is because its judgments were used up. With `--judge-rounds 2` this is normally every entity, with `movers 0` and `run_stop budget_exhausted`: no refusal, and nothing about how much can move |
 | `judged_control` | why the judge stopped, its judgments, and what it kept back, by reason |
 | `phase` | time and memory of each part of the run |
-| `judgment_1` | units that the first judgment accepted, and what it did not accept, by rule, cause and kind |
+| `judgment_1`, `judgment_2` | units that the first two judgments accepted, and what they did not accept, by rule, cause and kind |
 
 ## Time and memory
 
@@ -232,6 +234,9 @@ other work shared, as figures for 100 units:
 | | CPU time | Wall time, 8 workers | Largest worker | Store |
 |---|---|---|---|---|
 | the census | 15 min | 2.3 min | 400 MB | 13 MB |
+| the run of Part B, two judgments | 185 min | 34 min | 540 MB, and 930 MB for `slip` itself | 800 MB, and 50 MB for `summary.json` |
+
+All processes of the run together took up to 3.4 GB. Units that include more take more of everything.
 
 - Without `-j` Slip takes one worker for each CPU.
 - `--memory <size>`, such as `--memory 24G`, is what all workers together may use. Without it Slip takes the
