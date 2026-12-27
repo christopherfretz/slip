@@ -191,8 +191,10 @@ mod tests {
         ran.unwrap();
     }
 
-    /// `using acme::Dep;` in the old root collides with the class it names, so
-    /// the reader has no movement. It still knows the sets that no movement
+    /// `using acme::Dep;` in the old root comes to stand beside the class it names.
+    /// It is no part of the movement, and the reader has every key that it has
+    /// without that line (WP-793).
+    /// A reader without a movement still knows the sets that no movement
     /// changes. For any other set the answer is the reason for the collision.
     /// `using third::look;` collides with what `acme::look` finds through the
     /// using-directive. It would answer that call after the move, so the call
@@ -203,7 +205,7 @@ mod tests {
 namespace legacy { namespace d { template<class T> T tw(T); using lib::mv; }
 template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
 ";
-        let collides = format!(
+        let beside = format!(
             "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
         );
         let directive = format!(
@@ -215,11 +217,11 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             let scratch = Scratch::in_test_root_or_temp("wp798-recheck").unwrap();
             let files = [
                 ("moves.cpp", body.as_bytes()),
-                ("collides.cpp", collides.as_bytes()),
+                ("beside.cpp", beside.as_bytes()),
                 ("directive.cpp", directive.as_bytes()),
             ];
             let tree = Tree::new(&scratch, "recheck", &files).unwrap();
-            let [with, collides, directive] = files.map(|(main, _)| {
+            let [with, beside, directive] = files.map(|(main, _)| {
                 let observer = tree.observer(main, standard, &[]);
                 let mut options = ParseOptions::default();
                 options.written = true;
@@ -233,16 +235,15 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             assert!(with.0.is_ok() && mv != tw && mv != by_using, "{standard}: {with:?}");
             // Without one the key of an unmoved set is the same.
             assert_eq!(with.2, Ok(with.1.len()), "{standard}");
-            for (without, calls) in [(collides, 3), (directive, 4)] {
-                let why = without.0.unwrap_err();
-                assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
-                // One set without a key takes the others with it.
-                assert_eq!(without.2, Err(why), "{standard}");
-                assert_eq!(without.1.len(), calls, "{standard}");
-                for (name, answer) in without.1 {
-                    let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
-                    assert_eq!(answer, expected, "{standard} {name}");
-                }
+            assert_eq!(beside, with, "{standard}");
+            let why = directive.0.unwrap_err();
+            assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
+            // One set without a key takes the others with it.
+            assert_eq!(directive.2, Err(why), "{standard}");
+            assert_eq!(directive.1.len(), 4, "{standard}");
+            for (name, answer) in directive.1 {
+                let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
+                assert_eq!(answer, expected, "{standard} {name}");
             }
         }
     }

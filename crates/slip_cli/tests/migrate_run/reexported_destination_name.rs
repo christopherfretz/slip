@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use super::unplanned_reader::{MODES, STANDARDS, apply, run_files, value_of, verified};
+use super::unplanned_reader::{MODES, STANDARDS, run_files, value_of, verified, verify};
 use super::*;
 
 struct Program {
@@ -123,25 +123,60 @@ fn stays(summary: &Value) -> BTreeSet<String> {
 
 /// One run, whose image `slip verify` accepts. Gives the names that stay.
 fn run(program: &Program, mode: (&str, &[&str]), std: &str) -> BTreeSet<String> {
-    judge(program, mode, std, true)
+    let (root, summary, published) = judge(program, mode, std);
+    if published {
+        verified(&root, &summary, false, &format!("{} {} {std}", program.name, mode.0));
+    }
+    stays(&summary)
 }
 
-/// What the run publishes has the value the program had.
-fn judge(program: &Program, mode: (&str, &[&str]), std: &str, accepted: bool) -> BTreeSet<String> {
+/// What the run publishes, if anything, has the value the program had. The
+/// sources in `src` are left as they were.
+fn judge(
+    program: &Program,
+    mode: (&str, &[&str]),
+    std: &str,
+) -> (case_scratch::Scratch, Value, bool) {
     let tag = format!("reexported-{}-{}-{}", program.name, mode.0, &std[3..]);
     let (root, summary, patch) = run_files(&tag, &program.files, program.policy, mode, std);
     let stop = get_str(&summary, "stop_reason").unwrap();
     assert!(matches!(stop, "refusal_free" | "base_verified"), "{tag}: {stop}");
     assert_eq!(stop == "base_verified", patch.is_empty(), "{tag}: {stop}\n{patch}");
     if !patch.is_empty() {
-        if accepted {
+        let before = value_of(&root, "src", &units(program), std);
+        let image = root.join("image");
+        for (path, _) in &program.files {
+            let to = image.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(root.join("src").join(path), to).unwrap();
+        }
+        let mut tool = proc::tool("patch");
+        tool.args(["-s", "-p0", "-d"]).arg(&image).arg("-i").arg(root.join("final.patch"));
+        assert!(tool.status().unwrap().success(), "{tag}");
+        assert_eq!(value_of(&root, "image", &units(program), std), before, "{tag}\n{patch}");
+    }
+    let published = !patch.is_empty();
+    (root, summary, published)
+}
+
+/// The end of a run that loses something, exactly: whether it publishes, and
+/// each name that stays with the rule that keeps it.
+fn loses(program: &Program, mode: (&str, &[&str]), published: bool, rows: &[(&str, &str)]) {
+    for std in STANDARDS {
+        let (root, summary, publishes) = judge(program, mode, std);
+        let tag = format!("{} {} {std}", program.name, mode.0);
+        let census = get_field(&summary, "stayer_census").unwrap();
+        let found: BTreeSet<_> = get_field(census, "rows")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .map(|row| (get_str(row, "name").unwrap(), get_str(row, "rule").unwrap()))
+            .collect();
+        assert_eq!((publishes, found), (published, rows.iter().copied().collect()), "{tag}");
+        if publishes {
             verified(&root, &summary, false, &tag);
         }
-        let before = value_of(&root, "src", &units(program), std);
-        apply(&root);
-        assert_eq!(value_of(&root, "src", &units(program), std), before, "{tag}\n{patch}");
     }
-    stays(&summary)
 }
 
 /// Only `engine` stays in the engine, and only `ladders` with the site ladders.
@@ -181,25 +216,63 @@ fn wp793_a_real_collision_holds_one_declaration() {
     holds(&stays_in_the_image("pick", members, &body), &stays, &stays);
 }
 
-/// `third::look` is not `acme::look`. The engine holds the using-declaration. The
-/// site ladders find no subject in the compiler's message and keep all of
-/// `m.cpp`, but not the rest of the run. `slip verify` does not accept that image:
-/// it misses the using-declaration, which stayed with its whole file, among the
-/// declarations that the run lists as kept. That is not the matter of this test.
-#[test]
-fn wp793_a_using_declaration_of_another_entity_never_moves() {
+/// `third::look` is not `acme::look`. The using-declaration stays.
+fn another_look() -> [Program; 2] {
     let members = "inline int look(int v) { return v + 50; }";
-    for (name, more) in [("look-unused", ""), ("look", " + look(1)")] {
-        let body = format!("using third::look;\n{}", go(more));
-        let program = stays_in_the_image(name, members, &body);
+    [("look-unused", ""), ("look", " + look(1)")].map(|(name, more)| {
+        stays_in_the_image(name, members, &format!("using third::look;\n{}", go(more)))
+    })
+}
+
+#[test]
+fn wp793_the_engine_holds_only_a_using_declaration_of_another_entity() {
+    for program in another_look() {
         for std in STANDARDS {
-            let engine = ["legacy::Late", "legacy::look"].map(str::to_owned);
-            assert_eq!(run(&program, MODES[0], std), BTreeSet::from(engine), "{name} {std}");
-            let ladders = judge(&program, MODES[1], std, false);
-            assert!(ladders.contains("legacy::look"), "{name} {std}: {ladders:?}");
-            assert!(!ladders.contains("legacy::far(int)"), "{name} {std}: {ladders:?}");
+            let stays = ["legacy::Late", "legacy::look"].map(str::to_owned);
+            assert_eq!(run(&program, MODES[0], std), BTreeSet::from(stays), "{std}");
         }
     }
+}
+
+/// A limit of the site ladders. They find no subject in the compiler's message
+/// about `using third::look;` and keep all of `m.cpp`, but not the rest of the
+/// run. `slip verify` does not accept what they publish: a using-declaration that
+/// stays because its file does is missing in the run's list of what stays.
+#[test]
+fn wp793_known_limit_verify_refuses_what_the_ladders_publish_beside_another_look() {
+    for program in another_look() {
+        for std in STANDARDS {
+            let (root, summary, published) = judge(&program, MODES[1], std);
+            let tag = format!("{} {std}", program.name);
+            let kept = ["Late", "Own", "Token", "go", "look", "zip"];
+            let kept = kept.map(|name| format!("legacy::{name}"));
+            assert_eq!((published, stays(&summary)), (true, kept.into()), "{tag}");
+            let (code, report) = verify(&root, &summary, false, &tag);
+            assert_eq!((code, get_str(&report, "verdict")), (1, Some("not_verified")), "{tag}");
+            let stale = get_field(&report, "agreement").and_then(|a| get_field(a, "stale"));
+            let names: Vec<_> = stale
+                .and_then(Value::as_array)
+                .unwrap()
+                .iter()
+                .flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())
+                .map(|entity| get_str(entity, "name").unwrap())
+                .collect();
+            assert_eq!(names, ["legacy::look"], "{tag}");
+        }
+    }
+}
+
+/// The using-declaration and the class that stays share one opening of a header.
+/// With the site ladders this program ended in an internal error, "2 reported
+/// movers, 1 covered by final writes".
+#[test]
+fn wp793_a_header_opening_with_a_using_declaration_and_a_class_that_stays() {
+    let mut program = stays_by_policy("shared-opening", ISA, &go(""), "legacy::go(3)");
+    let opt = program.files.iter_mut().find(|(path, _)| *path == "opt.h").unwrap();
+    opt.1 = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { using acme::isa;\n\
+             struct Opt { int n; }; }\n"
+        .to_owned();
+    holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
 }
 
 /// What a using-declaration can name, how the old root uses it.
@@ -211,7 +284,8 @@ const KINDS: [(&str, &str, &str, &str); 5] = [
     ("variable", "inline int k = 3;", "k", "k"),
 ];
 
-fn kind((kind, members, name, usage): (&str, &str, &str, &str)) {
+/// The programs with the using-declaration unused and used.
+fn kind((kind, members, name, usage): (&str, &str, &str, &str)) -> [Program; 2] {
     let using = format!("using acme::{name};\n");
     let unused = stays_by_policy(
         &format!("{kind}-unused"),
@@ -225,25 +299,103 @@ fn kind((kind, members, name, usage): (&str, &str, &str, &str)) {
         &format!("{using}{}inline int plain() {{ return {usage}; }}\n", go(&format!(" + {usage}"))),
         "legacy::go(3) + legacy::plain()",
     );
-    for program in [unused, used] {
+    [unused, used]
+}
+
+fn moves_beside_what_it_names(kinds: &[(&str, &str, &str, &str)]) {
+    for program in kinds.iter().copied().flat_map(kind) {
         holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
     }
 }
 
 #[test]
 fn wp793_functions_move_beside_what_they_name() {
-    KINDS[..2].iter().copied().for_each(kind);
+    moves_beside_what_it_names(&KINDS[..2]);
 }
 
 #[test]
 fn wp793_classes_and_variables_move_beside_what_they_name() {
-    KINDS[2..].iter().copied().for_each(kind);
+    moves_beside_what_it_names(&KINDS[2..]);
 }
 
+/// What the comparison of the first image found, as kind and key.
+fn compared(summary: &Value) -> Vec<(String, String)> {
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
+    let blame = get_field(&rounds[0], "site_ladders").and_then(|l| get_field(l, "blame"));
+    let first = &blame.and_then(Value::as_array).unwrap()[0];
+    let rows = get_field(first, "refutations").and_then(Value::as_array).unwrap().iter();
+    rows.map(|row| {
+        let evidence = get_field(row, "evidence").unwrap();
+        let [kind, key] = ["kind", "key"].map(|part| get_str(evidence, part).unwrap().to_owned());
+        (kind, key)
+    })
+    .collect()
+}
+
+/// `using acme::red;` of an enumerator is lost, and its whole file with it, so
+/// that nothing is published. The image would be right: it compiles and has the
+/// same value. The comparison counts the using-declaration as one key removed and
+/// another one added. The ordinary mode does the same with nothing that stays.
 #[test]
-#[ignore = "the comparison counts a re-exported enumerator as removed and added, with nothing staying too"]
-fn wp793_an_enumerator_moves_beside_itself() {
-    kind(("enumerator", "enum E { red = 2 };", "red", "red"));
+fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
+    let [unused, used] = kind(("enumerator", "enum E { red = 2 };", "red", "red"));
+    let engine = "S6:pin";
+    let ladders = "S8:verify_rejected";
+    for (program, plain) in [(&unused, false), (&used, true)] {
+        for (mode, rule) in MODES.into_iter().zip([engine, ladders]) {
+            let mut rows = vec![
+                ("legacy::Opt", "S3:policy"),
+                ("legacy::Token", rule),
+                ("legacy::go", rule),
+                ("legacy::red", "S6:pin"),
+                ("legacy::zip", rule),
+            ];
+            if plain {
+                rows.push(("legacy::plain()", rule));
+            }
+            loses(program, mode, false, &rows);
+        }
+    }
+
+    let alone = Program {
+        name: "enumerator-alone".to_owned(),
+        policy: "",
+        files: vec![
+            ("dep/dep.h", dep("enum E { red = 2 };")),
+            (
+                "m.cpp",
+                "#include \"dep/dep.h\"\nnamespace legacy {\nusing acme::red;\n\
+                 inline int f() { return 5 + red; }\n}\nint main() { return legacy::f(); }\n"
+                    .to_owned(),
+            ),
+        ],
+    };
+    let ordinary = ("ordinary", &["--closed-world", "--placement-assumptions"][..]);
+    for std in STANDARDS {
+        let (root, summary, published) = judge(&alone, MODES[0], std);
+        assert!(!published, "{std}");
+        let found = compared(&summary);
+        let kinds: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(kinds, ["Removed", "Added"], "{std}: {found:?}");
+        assert_ne!(found[0].1, found[1].1, "{std}");
+
+        let (_root, summary, published) = judge(&alone, ordinary, std);
+        assert!(!published, "{std}");
+        let first = &get_field(&summary, "rounds").and_then(Value::as_array).unwrap()[0];
+        let rejected = get_field(first, "publication").and_then(|p| get_field(p, "rejected"));
+        let [rejected] = rejected.and_then(Value::as_array).unwrap() else { panic!("{std}") };
+        let findings = get_field(rejected, "findings").unwrap();
+        let count = ["added", "removed"].map(|side| get_u64(findings, side));
+        assert_eq!(count, [Some(1), Some(1)], "{std}: {findings:?}");
+
+        for (path, text) in &alone.files {
+            let to = root.join("hand").join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(to, text.replace("legacy", "acme")).unwrap();
+        }
+        let values = ["src", "hand"].map(|dir| value_of(&root, dir, &units(&alone), std));
+        assert_eq!(values, [7, 7], "{std}");
+    }
 }
 
 /// The old root adds an overload of its own to the re-exported name.
@@ -307,24 +459,33 @@ fn called_by_the_old_name() -> [Program; 3] {
     ]
 }
 
+/// Such a call is not respelled, and what is in its file stays, but for one
+/// class. What is still published has the value the program had.
 #[test]
-fn wp793_a_call_by_the_old_name_is_never_published_wrong() {
-    for program in called_by_the_old_name() {
-        for std in STANDARDS {
-            for mode in MODES {
-                run(&program, mode, std);
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "a dependent call through the using-declaration is not respelled, so its file stays"]
-fn wp793_a_call_by_the_old_name_moves() {
+fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
+    const PIN: &str = "S6:pin";
+    const REJECTED: &str = "S8:verify_rejected";
     let [isa, both, own_stays] = called_by_the_old_name();
-    for program in [isa, both] {
-        holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
-    }
-    let stays = ["legacy::Opt", "legacy::f(long)"];
-    holds(&own_stays, &stays, &stays);
+    let opt = ("legacy::Opt", "S3:policy");
+    let go = ("legacy::go", PIN);
+    let long = ("legacy::f(long)", "S3:policy");
+    let rest = |rule, names: &[&'static str]| names.iter().map(|name| (*name, rule)).collect();
+    let ends = |program, mode, published, fixed: &[_], rest: Vec<_>| {
+        loses(program, mode, published, &[fixed, &rest].concat());
+    };
+    let [engine, ladders] = MODES;
+
+    let names = ["legacy::Token", "legacy::isa", "legacy::zip"];
+    ends(&isa, engine, false, &[opt, go], rest(PIN, &names));
+    let token = ("legacy::Token", PIN);
+    ends(&isa, ladders, false, &[opt, go, token], rest(REJECTED, &names[1..]));
+
+    let names = ["legacy::Token", "legacy::f", "legacy::zip"];
+    let own = ("legacy::f(long)", PIN);
+    ends(&both, engine, false, &[opt, go, own], rest(PIN, &names));
+    // Only `Token` moves.
+    ends(&both, ladders, true, &[opt, go, own], rest(PIN, &names[1..]));
+
+    ends(&own_stays, engine, false, &[opt, go, long], rest(PIN, &names));
+    ends(&own_stays, ladders, false, &[opt, go, long], rest(REJECTED, &names));
 }
