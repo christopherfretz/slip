@@ -714,6 +714,41 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
     }
 }
 
+/// WP-862 §2: the first and the last file do not agree on the new name of `g`,
+/// and both are refused. What the first shows of `f` is then no answer either
+/// for the second, which only calls it.
+#[test]
+fn wp862_a_reader_of_a_split_name_defines_nothing_for_others() {
+    let space = |name: &str, f: &str| format!("namespace {name} {{ inline int {f}; }} }}\n");
+    let first = |old: &str, alpha: &str| {
+        let both = space(old, "f() { return 7") + &space(alpha, "g() { return 9");
+        both + &format!("int NAME() {{ return {old}::f() + {alpha}::g(); }}\n")
+    };
+    let calls = |old: &str| {
+        format!("namespace {old} {{ int f(); }}\nint NAME() {{ return {old}::f(); }}\n")
+    };
+    let last = |alpha: &str| {
+        space(alpha, "g() { return 9") + &format!("int NAME() {{ return {alpha}::g(); }}\n")
+    };
+    let texts = [
+        [first("old", "alpha"), first("other", "beta")],
+        [calls("old"), calls("other")],
+        [last("alpha"), last("gamma")],
+    ];
+    let split = "two commands do not agree on the name that a symbol has in the image";
+    let undefined = "nothing compared defines the symbol";
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let dir = scratch(&format!("split-definer-{compiler}{standard}"));
+            let (said, by_order) = files(&dir, [compiler, standard], &texts);
+            for (said, expected) in said.iter().zip([split, undefined, split]) {
+                assert!(why(said).ends_with(expected), "{compiler} {standard}: {said:?}");
+            }
+            assert_eq!(by_order.refused, [(Rule::Undefined, 1)].into(), "{compiler} {standard}");
+        }
+    }
+}
+
 /// The answers for the files `0.cpp`, `1.cpp` and so on, each compiled alone,
 /// with its text before and now. The front end names nothing.
 pub(crate) fn files(
