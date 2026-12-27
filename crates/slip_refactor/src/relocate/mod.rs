@@ -1319,7 +1319,7 @@ enum FriendPlacement {
 
 /// Records a written member and its physical definition, or a binding edge
 /// to a separate declaration selected by Kiln. A `soft` line leaves no tie between two
-/// units with keys, only their ownership entries (WP-827).
+/// units with keys, so it needs no ownership entry for them either (WP-827).
 #[allow(clippy::too_many_arguments)]
 fn record_friend_unit(
     unit: &Unit<'_>,
@@ -1367,8 +1367,6 @@ fn record_friend_unit(
         {
             out.soft_tags.insert((file, fk, ck));
         }
-        out.endpoints.entry(fk).or_insert(friend_ent);
-        out.endpoints.entry(ck).or_insert(class_ent);
         return;
     }
     let loc = match placement {

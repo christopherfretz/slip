@@ -484,3 +484,41 @@ fn wp827_a_judged_run_takes_a_class_that_only_a_friend_line_declares() {
     assert_eq!(on, off);
     assert!(!same_store, "the switch did not reach the workers");
 }
+
+/// A limit, on main alike: a read-only file defines the friend, so the line in the owned
+/// class is its only owned declaration, and no opening has it. The line finds a function
+/// that is declared before and declares nothing itself. So the switch does not record the
+/// function as one without an opening, and the run ends as it does with the switch off.
+#[test]
+fn wp827_limit_a_friend_function_of_a_read_only_file_ends_the_run() {
+    let p = Program {
+        name: "read-only-function",
+        main: "#include \"a.h\"\nint main() { legacy::A a; return a.get() + legacy::f(a) + 6; }\n",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace legacy { class A; inline int f(const A &) { return 0; } }\n",
+            ),
+            (
+                "a.h",
+                "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { class A {\n\
+                 friend int f(const A &); int n = 1; public: int get() const { return n; } }; }\n",
+            ),
+        ],
+        policy: "",
+        value: 7,
+    };
+    for switch in [None, Some("1")] {
+        let root = test_root(&format!("wp827-{}-{}", p.name, switch.unwrap_or("off")));
+        let options = (&["--judged-control"][..], "c++20");
+        let (code, said, summary) =
+            run_switched(&root, "40", p.main, p.policy, p.files, options, |_| {}, switch);
+        assert_eq!(code, 1, "{switch:?}: {said}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{switch:?}: {said}");
+        let error = get_str(rows(&summary, "rounds").last().unwrap(), "fold_error");
+        assert_eq!(error, Some("observer_errors"), "{switch:?}: {said}");
+        let why = "unit legacy::f(const legacy::A &) under --from is declared in owned file";
+        assert!(said.contains(why), "{switch:?}: {said}");
+        same_value("c++20", &root, &summary, p.value);
+    }
+}
