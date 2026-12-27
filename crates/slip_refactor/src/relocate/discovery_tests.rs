@@ -303,3 +303,99 @@ fn the_planner_takes_only_what_is_declared_at_block_scope_alone() {
         assert_eq!(tied(friend, "S", standard), [all; 2], "{standard}");
     }
 }
+
+/// The ties of each form of a friend line in `legacy::C`, as `friend`-`class` pairs, for
+/// every line and for the hard ones only (WP-827), with the links themselves.
+fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
+    let scratch = Scratch::in_test_root_or_temp("wp827-friend-links").unwrap();
+    let tree = Tree::new(&scratch, "case", &[("a.cpp", body.as_bytes())]).unwrap();
+    let own = Ownership {
+        owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+    let (_, found) = tree
+        .parse(&tree.observer("a.cpp", "c++20", &[]), &options, |parsed| {
+            assert_eq!(parsed.errors(), 0, "{body}");
+            let path = |f| parsed.real_path(f).unwrap_or_default().to_vec();
+            let (ast, sm) = (parsed.ast(), parsed.sm());
+            let input = slip_digest::Input {
+                ast,
+                sm,
+                subject_path: &path,
+                inclusions: parsed.inclusions(),
+            };
+            let mut keys = Keys::new(&input);
+            let (mut ns, mut files) = (NsCache::new(&rule), FileCache::new(&own, &path));
+            let mut names = BTreeMap::new();
+            for d in ast.decls.ids() {
+                let e = keys.entity(d);
+                if let Some(k) = unit_key(ast, sm, &mut keys, &mut files, e) {
+                    names.insert(k, slip_digest::display_name(ast, e).replace("legacy::", ""));
+                }
+            }
+            [FriendLines::Every, FriendLines::HardOnly].map(|lines| {
+                let ties = friend_ties_of(parsed, &mut keys, &mut ns, &mut files, lines).unwrap();
+                let label = |k: &Digest| names[k].clone();
+                let link = |(f, c, _): &(Digest, Digest, Vec<u8>)| {
+                    (format!("{}-{}", label(f), label(c)), BTreeSet::from([*f, *c]))
+                };
+                ties.links.iter().map(link).collect()
+            })
+        })
+        .unwrap();
+    found.expect("a parse")
+}
+
+/// WP-827: which friend lines are soft, and that the fold refuses a plan that parts the
+/// two ends of a line that is not.
+#[test]
+fn wp827_only_a_function_that_the_class_declares_is_a_hard_friend() {
+    let class = |before: &str, line: &str| {
+        format!("namespace legacy {{ {before} class C {{ {line} int n; }}; }}\n")
+    };
+    let hard = [
+        ("", "friend int f(C &c) { return c.n; }", "f(C &)-C"),
+        ("", "friend int f(C &);", "f(C &)-C"),
+        ("", "template <class T> friend int f(C &, T);", "f-C"),
+        // The type of the function comes from an alias.
+        ("using F = int(int);", "friend F f;", "f(int)-C"),
+    ];
+    for (before, line, tie) in hard {
+        let [every, only] = friend_links(&class(before, line));
+        assert_eq!(every, only, "{line}");
+        let [(name, ends)] = &only[..] else { panic!("{line}: {only:?}") };
+        assert_eq!(name, tie, "{line}");
+        let ends: Vec<_> = ends.iter().copied().collect();
+        let ties = BTreeMap::from([(ends[0], BTreeSet::from([ends[1]]))]);
+        for held in &ends {
+            let error = slip_reduce::fold::check_ties(&ties, &|k| k == held).unwrap_err();
+            assert!(error.to_string().contains("friend_first_declaration"), "{line}: {error}");
+        }
+        slip_reduce::fold::check_ties(&ties, &|_| true).unwrap();
+        slip_reduce::fold::check_ties(&ties, &|_| false).unwrap();
+    }
+    let soft = [
+        ("", "friend class W;", "W-C"),
+        ("class W;", "friend class W;", "W-C"),
+        ("class W;", "friend W;", "W-C"),
+        ("", "template <class T> friend class W;", "W-C"),
+        ("template <class T> class W;", "template <class T> friend class W;", "W-C"),
+        // Without a specialisation of its own, `W<int>` is the unit of the template.
+        ("template <class T> struct W {};", "friend struct W<int>;", "W-C"),
+        (
+            "template <class T> struct W {}; template <> struct W<int> {};",
+            "friend struct W<int>;",
+            "W<int>-C",
+        ),
+        ("class C; int f(C &);", "friend int f(C &);", "f(C &)-C"),
+    ];
+    for (before, line, tie) in soft {
+        let [every, only] = friend_links(&class(before, line));
+        assert!(every.iter().any(|(name, _)| name == tie), "{before} {line}: {every:?}");
+        assert!(only.is_empty(), "{before} {line}: {only:?}");
+    }
+}

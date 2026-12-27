@@ -1168,7 +1168,6 @@ fn friend_ties_of(
         }
         let written_target = ast.decls.friend_target(d);
         let written_member = written_friend_member(unit, d, class, written_target);
-        let class_line = names_class(ast, written_target);
         // This line is itself a declaration under `--from`, where the class is. So its
         // entity has a side, and the question that `tie_to` asks is answered.
         if let Some((member, definition)) = written_member {
@@ -1183,7 +1182,7 @@ fn friend_ties_of(
                     Some(loc) => FriendPlacement::Defined(loc),
                     None => FriendPlacement::Declared(node.loc()),
                 },
-                lines == FriendLines::HardOnly && class_line,
+                lines == FriendLines::HardOnly && names_class(ast, written_target),
                 member_ent,
                 class_ent,
             );

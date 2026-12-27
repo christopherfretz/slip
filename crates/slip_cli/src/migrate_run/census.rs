@@ -8,7 +8,7 @@ use slip_model::migrate::{
 };
 use slip_model::{Digest, Shard, Status};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FoldOutput};
+use slip_reduce::fold::{BlobStore, FoldOutput, Physical};
 
 use super::{
     EditSet, Failure, Result, RoundSummary, Value, json_obj, json_u64, map_to_json, moved_pct_json,
@@ -20,11 +20,11 @@ use super::{
 /// only friend lines declare has no opening. The write of a class with such a line
 /// covers it, unless the two are tied: then it is in that class's opening (WP-827).
 pub(super) fn check_mover_writes(
-    fold: &FoldOutput,
+    movers: &[Digest],
+    table: Option<&Physical>,
     set: &EditSet,
     frames: &[super::passes::Frame],
 ) -> Result<()> {
-    let movers = &fold.mover_units;
     let written: BTreeSet<_> = set
         .edits
         .iter()
@@ -36,7 +36,7 @@ pub(super) fn check_mover_writes(
         frames.iter().flat_map(|f| written.iter().map(|&k| f.first(k))).collect();
     let direct = |id: &Digest| written.contains(id) || first.contains(id);
     let by_line = |id: &Digest| {
-        fold.physical.as_ref().is_some_and(|table| {
+        table.is_some_and(|table| {
             table
                 .friend_writers
                 .get(id)
@@ -439,10 +439,11 @@ mod tests {
             votes: 1,
             first: vec![],
         }];
-        check_mover_writes(&[insert, replace], &set, &[]).unwrap();
-        check_mover_writes(&[insert], &set, &[]).unwrap();
+        check_mover_writes(&[insert, replace], None, &set, &[]).unwrap();
+        check_mover_writes(&[insert], None, &set, &[]).unwrap();
         set.subjects[0].id = absent;
-        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], &set, &[]) else {
+        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], None, &set, &[])
+        else {
             panic!("the subject table is not a write");
         };
         assert!(message.contains("internal error: 2 reported movers, 1 covered"), "{message}");
