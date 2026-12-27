@@ -1,0 +1,5 @@
+spec: edits.md §9.4 row 2 (the instantiation's argument-dependent lookup selects the subject, but the front end marks its associated set as not whole: Q befriends a function of a namespace that is not associated, which one compiler searches; so a declaration of the new name can be missing and the claim is refused), WP-802
+from: n::f
+to: g
+kind: function
+dependent: offer

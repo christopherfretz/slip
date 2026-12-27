@@ -133,6 +133,36 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
     lines.map(|(line, n)| if n > 1 { format!("{line} x{n}") } else { line }).collect()
 }
 
+/// A right image that no mode publishes: the run ends with the program as it is.
+/// What rejects the first image, for each of its rows the reason with the
+/// message or the kind. The ordinary mode names only the cause of the reader.
+pub(super) fn lost(tag: &str, summary: &Value, patch: &str) -> Vec<String> {
+    let stop = get_str(summary, "stop_reason");
+    assert_eq!((stop, patch), (Some("base_verified"), ""), "{tag}");
+    if get_field(summary, "site_ladders") != Some(&Value::Bool(true)) {
+        let readers = rows(summary, "frozen_observers").iter();
+        return readers.map(|r| get_str(r, "cause").unwrap().to_owned()).collect();
+    }
+    let ladders = report(summary);
+    let refused: Vec<_> = match get_field(ladders, "judged_control") {
+        None | Some(Value::Null) => {
+            rows(&rows(ladders, "blame")[0], "refutations").iter().collect()
+        }
+        Some(control) => {
+            let first = rows(control, "stays")[0].get("unpublished").unwrap();
+            rows(first, "readers").iter().flat_map(|reader| rows(reader, "rows")).collect()
+        }
+    };
+    let line = |row: &&Value| {
+        let evidence = get_field(row, "evidence").unwrap();
+        let why = get_str(evidence, "message").or(get_str(evidence, "kind")).unwrap();
+        format!("{}: {why}", get_str(row, "reason").unwrap())
+    };
+    let mut lines: Vec<_> = refused.iter().map(line).collect();
+    lines.sort_unstable();
+    lines
+}
+
 /// The rejection that the first stay of a run answers.
 pub(super) fn first_rejection(summary: &Value) -> Vec<String> {
     rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())

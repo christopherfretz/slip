@@ -1,0 +1,3 @@
+changed f()
+added operator==(End, It)
+removed operator==(It, End)

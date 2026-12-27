@@ -16,6 +16,8 @@
 #[path = "../../../tests/common/built.rs"]
 mod built;
 mod common;
+#[path = "verify/completed_class.rs"]
+mod completed_class;
 #[path = "common/every_cause.rs"]
 mod every_cause;
 #[path = "verify/failed_lookup.rs"]
@@ -4531,7 +4533,12 @@ fn wp318_verify_compares_complete_failed_matches() {
         assert_eq!(out.code(), Some(0), "{side}: {out:?}");
     }
 
-    wp261_verifies("wp318-failed-match-move", pre, &post, None);
+    // `Void<typename T::last>` stands behind the argument that failed, and has no
+    // account (Kiln WP-5745), so the right image is accepted by outcome only.
+    let (out, report) = wp261_one("wp318-failed-match-move", pre, &post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(u64_at(get(&report, "observers"), "mismatch"), 1, "{out:?}");
+    assert_eq!(out.value("mismatch verified_by_outcome"), Some("1"), "{out:?}");
     let (out, report) = wp261_one("wp318-failed-match-rebound", pre, &rebound, None);
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
@@ -4543,7 +4550,7 @@ fn wp318_verify_compares_complete_failed_matches() {
         [
             ("changed", "legacy::X"),
             (
-                "derived_changed",
+                "derived_indeterminate",
                 "bindings in the match of legacy::Select<type-parameter-0-0, void, void> for <legacy::X, void, void>",
             ),
         ],

@@ -5,7 +5,8 @@
 //! nor its order against the initialization of variables, nor whether a compiler
 //! may instantiate it later. Images that agree there can still differ in value,
 //! so the friend's presence in either image refuses, right or wrong
-//! (`spec/verify.md` §4 step 1b).
+//! (`spec/verify.md` §4 step 1b). One limit is known: a friend that Kiln does not
+//! record ([`initializers`]).
 //!
 //! Each program has the exit statuses of both images with clang and with
 //! g++, the same at each standard it is judged at. One of the two compilers
@@ -165,6 +166,16 @@ fn refused(name: &str, programs: &[Program]) {
     for (i, programs) in programs.chunks(20).enumerate() {
         let (report, n) = verify(&format!("{name}-{i}"), programs);
         assert_refused(&report, n);
+    }
+}
+
+/// Every observer is accepted by outcome, and no finding names a friend.
+fn by_outcome(name: &str, programs: &[Program]) {
+    for (i, programs) in programs.chunks(20).enumerate() {
+        let (report, n) = verify(&format!("{name}-{i}"), programs);
+        let found = found(&report);
+        assert_eq!(u64_at(&report, "observers.verified_by_outcome"), n, "{found:#?}");
+        assert!(!found.iter().any(|g| g.0 == KIND), "{found:#?}");
     }
 }
 

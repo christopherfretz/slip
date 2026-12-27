@@ -678,9 +678,6 @@ const BODIES: &[(&str, Side, (u64, u64))] = &[
     ("differ/_/key-tuple-bindings-two-namespaces", Side::B, (0, 4)),
     ("emitted/_/structured-binding-holder", Side::A, (0, 1)),
     ("emitted/_/structured-binding-holder", Side::B, (0, 1)),
-    // The `__end` of an expansion statement over a range.
-    ("differ/_/expansion-prelude-adl", Side::A, (1, 0)),
-    ("differ/_/expansion-prelude-adl", Side::B, (1, 0)),
     // Lambdas in a signature whose substitution failed. The front end keeps
     // their bodies, and the attempt is no entity.
     ("differ/_/subst-failed-closure-default-arg", Side::A, (4, 0)),
