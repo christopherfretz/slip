@@ -3811,6 +3811,66 @@ mod tests {
         }
     }
 
+    /// What the classifier reads for the names spelled `name` in `src`, by whether each is
+    /// known; `mark` is set by hand on every lookup set.
+    fn reads(src: &str, name: &str, mark: u8) -> Vec<Option<Cause>> {
+        use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
+        let files = [("m.cpp", src)];
+        let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++20" };
+        let amend = |ast: &mut slip_kiln::kiln::ast::Ast| {
+            if mark != 0 {
+                mark_lookup_sets(ast, mark);
+            }
+        };
+        parse_amended(&snippet, &Extra::default(), amend, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+            let classifier = super::Classifier::with_after_image(
+                p.unit(),
+                &rule,
+                Default::default(),
+                Default::default(),
+                Vec::new(),
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            );
+            let at = |loc| p.sm.offset_of(loc).expect("a place in a file").1 as usize;
+            let rows = p.ast.written_refs.iter().filter(|(_, r)| {
+                r.role == RefRole::Expr && src[at(r.range.lo)..].starts_with(name)
+            });
+            rows.map(|(id, _)| classifier.routes_of(id, true).err()).collect()
+        })
+        .unwrap()
+    }
+
+    /// WP-802: a call whose associated set Kiln marks as not whole is unknown before its
+    /// routes are read, which name only what the lookup found. The friend, of a
+    /// namespace that is not associated, is what makes Kiln set the mark.
+    #[test]
+    fn wp802_a_marked_associated_set_makes_the_routes_unknown() {
+        for (friend, want) in
+            [("", None), ("friend int o::touch(const int &, ...);", Some(Cause::RouteIncomplete))]
+        {
+            let src = format!(
+                "int touch(...); namespace o {{ int touch(const int &, ...); }} \
+                 struct F {{ {friend} }}; int a = touch(F{{}});"
+            );
+            assert_eq!(reads(&src, "touch(F", 0), [want], "{friend}");
+        }
+    }
+
+    /// WP-802: the same for the definition-time set of a dependent name. Marked by hand:
+    /// no program is known whose set Kiln marks.
+    #[test]
+    fn wp802_a_marked_definition_set_makes_the_routes_unknown() {
+        let src = "namespace legacy { struct S {}; int fn(S); \
+                   template <class T> int g(T t) { return fn(t); } }";
+        for (mark, want) in [(0, None), (FOUND_INCOMPLETE_UNMAPPED, Some(Cause::RouteIncomplete))] {
+            assert_eq!(reads(src, "fn(t", mark), [want], "mark {mark}");
+        }
+    }
+
     /// The holder rule: the walk of an unrooted name starts at π of the holder;
     /// without one it fails closed as soon as a `need` of `S` or `M` reads it,
     /// rather than guess a side. Kiln gives every row of a parsed unit a holder
