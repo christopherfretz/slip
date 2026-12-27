@@ -39,6 +39,7 @@ use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
+use crate::aliases::U3Aliases;
 use crate::directives::U1Directives;
 
 mod body;
@@ -304,7 +305,7 @@ impl FoldOptions {
     /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
     /// with no policy, no pins or frozen observers, strict unlisted-file checking
     /// (`unlisted_readonly: false`)
-    /// and the default built-in rules ([`S4Adl`], [`U1Directives`]).
+    /// and the default built-in rules ([`S4Adl`], [`U1Directives`], [`U3Aliases`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             physical_only: false,
@@ -315,7 +316,11 @@ impl FoldOptions {
             frozen: BTreeMap::new(),
             directive_fallback: DirectiveFallback::default(),
             bringer_holders: BringerHolders::default(),
-            rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
+            rules: vec![
+                Box::new(S4Adl::new()),
+                Box::new(U1Directives::new()),
+                Box::new(U3Aliases::new()),
+            ],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,

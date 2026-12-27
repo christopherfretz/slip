@@ -56,6 +56,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 use slip_model::{Digest, FileRef};
 
+use super::nsalias::moved_aliases;
 use super::retained::namespace_projection;
 use super::rows::{Classifier, RowsOut};
 use super::rows_error;
@@ -1066,6 +1067,7 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 ///
 /// As [`after_image`] and [`fallback_set`], and a row that fits no class or has no
 /// holder.
+#[allow(clippy::too_many_lines, reason = "one loop over the pairs that a row demotes")]
 pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unit: &'u Unit<'u>,
     rule: &'c MigrateRule,
@@ -1078,6 +1080,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let (file_cache, ns_cache) = caches;
     let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let fallback = fallback_set(basis)?;
+    let aliases = moved_aliases(unit, basis, file_cache, ns_cache)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
         .filter(|(_, (file, off))| fallback.contains(file, *off))
@@ -1129,6 +1132,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             pair_paths,
             fallen.clone(),
             bringer_holders.clone(),
+            aliases.clone(),
         );
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();

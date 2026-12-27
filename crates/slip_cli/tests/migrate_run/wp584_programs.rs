@@ -1315,7 +1315,7 @@ int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace
     ("alias2", FLAT, "namespace S = llvm::sys;
 using namespace llvm;
 using namespace S;
-int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
+int main() { return f(); }", &[], Moves),
     ("anon", FLAT, "namespace {
 using namespace llvm;
 using namespace sys;
@@ -1500,6 +1500,9 @@ fn directives(wanted: fn(&Directive) -> bool) {
         assert_eq!(run.patch.is_empty(), !matches!(end, Moves), "{name}: {}", run.patch);
         let abandoned = why.is_some_and(|why| !why.is_empty());
         assert_eq!(abandoned, matches!(end, NoImage), "{name}: {c:?}");
+        // An alias of the namespace that moves.
+        let alias = if *name == "alias2" { "+namespace S = llvm::msys;\n" } else { "" };
+        assert!(run.patch.contains(alias), "{name}: {}", run.patch);
     }
 }
 
@@ -1524,25 +1527,16 @@ fn wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader() {
     directives(|end| matches!(end, Stays(..)));
 }
 
-/// STATED LIMIT, not wanted behaviour (WP-693). Nothing can stay for the
-/// opening that has the directive: no unit is in it. It moves, and with it the
-/// way to the alias's target.
+/// The opening that has the directive moves, and with it the way to the alias's target. The
+/// target is written with the new name.
 #[test]
-fn wp584_limit_an_alias_behind_a_directive_in_a_moving_opening_is_rejected() {
+fn wp584_an_alias_behind_a_directive_in_a_moving_opening_moves_with_its_target() {
     let body = "using namespace llvm::sys::z;
 namespace S = sys::fs;
 int main() { return S::f(); }";
     let run = directive("step-alias", DEEP, body);
-    let first = [
-        "m.cpp: diagnostic: use of undeclared identifier 'S'",
-        "m.cpp: diagnostic: use of undeclared identifier 'sys'",
-    ];
-    let stays = "diagnostic: use of undeclared identifier 'sys': \
-                 all that m.cpp reads: llvm::sys::fs::f()";
-    answered(&run.root, &run.summary, &first, "rejected", &[stays]);
-    let c = report(&run.summary).get("judged_control").unwrap();
-    assert_eq!(rejection(c.get("unpublished").unwrap()), first);
-    assert!(run.patch.is_empty(), "{}", run.patch);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert!(run.patch.contains("+namespace S = llvm::msys::fs;\n"), "{}", run.patch);
     same_value("c++23", &run.root, &run.summary, 7);
 }
 
