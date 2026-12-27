@@ -3026,6 +3026,7 @@ it, the stream is indeterminate
 | `flags-scoped-struct` | written | out | - | `enum struct` against `enum class` |
 | `flags-fixed` | flag | in | bit |  |
 | `flags-being-defined` | bookkeeping | out | - | state of the parse |
+| `flags-open-instance` | bookkeeping | out | - | `flags-being-defined` by an instantiation, cleared with it (Kiln WP-5944) |
 | `flags-complete` | flag | in | bit |  |
 | `templ` | entity | in | record TemplLink |  |
 
@@ -6999,6 +7000,17 @@ compared: the fact is refused, not digested
 through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
 WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
+Four of its records are named here and not written (WP-802):
+- `reflect_operands` (Kiln WP-5560), the mark of a row that names the operand of a
+  `^^`: the `CXXReflectExpr` itself is written, with what it designates (§10.8,
+  `differ/_/reflected-namespace-hidden-by-a-function`);
+- `elaborated_tags` (Kiln WP-5689), which rows name the tag of an elaborated type
+  specifier and so have no routes: a note for the front end's own check;
+- `judged_checks` (Kiln WP-6214), the constraint checks whose answer was found
+  before: the answer is in the account of the key that asks, which is read;
+- `SkipStop` and `SkippedName::stop` (Kiln WP-6249), the place and the number of the
+  failed requirement that a skipped name stands behind: the account that counts the
+  name is read, and the place is a location.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of

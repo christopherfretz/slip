@@ -1949,6 +1949,7 @@ pub(crate) mod enum_data {
         ("flags-scoped-struct", Decision::Out),
         ("flags-fixed", Decision::In),
         ("flags-being-defined", Decision::Out),
+        ("flags-open-instance", Decision::Out),
         ("flags-complete", Decision::In),
         ("templ", Decision::In),
     ];

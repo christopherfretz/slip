@@ -3,6 +3,7 @@ indeterminate Class::v::<operands>
 indeterminate dependent<int>()::<definition>
 indeterminate dependent<int>()::<definition>::<operands>
 indeterminate equal()
+indeterminate equal()::<operands>
 indeterminate key
 indeterminate key::<operands>
 indeterminate n::of_alone()
