@@ -63,6 +63,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -94,12 +95,14 @@ use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, Row
 use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
-use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::blocks::{
+    MigrateClaimBuilder, invocation_macro_site, invocation_range, tied_movers,
+};
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::holder;
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use crate::relocate::{FileCache, FriendTies, NsCache, namespace_scope_unit, unit_key};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1760,9 +1763,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
 
+    let caches = (&mut file_cache, &mut ns_cache);
+    let ties = Arc::clone(&builder.ties);
     let respelled =
-        respelled_specializations(unit, &rows, &mut world, keys, basis, &mut file_cache)?;
-    builder.specializations.extend(respelled.values().flatten().map(|(key, _)| *key));
+        respelled_specializations(unit, (rule, &ties), &rows, &mut world, keys, basis, caches)?;
+    for moving in respelled.values() {
+        if let Some(&(of, _)) = moving.first() {
+            let written = builder.specializations.entry(of).or_default();
+            written.extend(moving.iter().map(|(key, _)| *key));
+        }
+    }
     let directives = attach_respelled(ast, &classifier, respelled, &mut claims);
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
@@ -3263,16 +3273,18 @@ fn landing_at(unit: &Unit<'_>, lo_loc: Loc, row: &Row, site: Site) -> At {
     }
 }
 
-/// The moving explicit and partial specializations that a written name declares, each
-/// with its key, by the name's terminal. Such a unit has no opening, and its name
-/// names the template: only what respells the name moves it.
+/// The moving explicit and partial specializations that a written name declares, by the
+/// name's terminal: the key of each, and after it those of the movers that its text
+/// writes ([`tied_movers`]), such as a friend. Such a unit has no opening, and its name
+/// names the template: only what respells the name moves it and them.
 fn respelled_specializations<L: BasisPartLoader>(
     unit: &Unit<'_>,
+    (rule, ties): (&MigrateRule, &FriendTies),
     rows: &[Row],
     world: &mut World<'_>,
     keys: &mut Keys<'_>,
     basis: &mut BasisLookup<'_, L>,
-    file_cache: &mut FileCache<'_>,
+    (file_cache, ns_cache): (&mut FileCache<'_>, &mut NsCache<'_>),
 ) -> Result<BTreeMap<WrittenRefId, Vec<(Digest, String)>>, String> {
     let ast = unit.ast();
     let mut out = BTreeMap::new();
@@ -3292,7 +3304,10 @@ fn respelled_specializations<L: BasisPartLoader>(
         let u = namespace_scope_unit(ast, keys, d);
         let Some(key) = unit_key(ast, unit.sm(), keys, file_cache, u) else { continue };
         if !basis.is_stay(&key)? {
-            out.insert(name, vec![(key, slip_digest::display_name(ast, u))]);
+            let mut moving = vec![(key, slip_digest::display_name(ast, u))];
+            let mut seen = BTreeSet::from([key]);
+            moving.extend(tied_movers(ast, keys, ns_cache, rule, ties, basis, key, &mut seen)?);
+            out.insert(name, moving);
         }
     }
     Ok(out)

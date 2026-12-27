@@ -45,8 +45,8 @@ pub(super) fn check_mover_writes(
 /// A file and the bytes of a name in it.
 pub(super) type Place = (Vec<u8>, u64, u64);
 
-/// The moving specializations that the readers of a plan declare, each at a written
-/// name, and what its edits and refusals decide.
+/// The moving specializations that the readers of a plan declare, each at a written name,
+/// with the movers that their text writes, and what its edits and refusals decide.
 #[derive(Default)]
 pub(super) struct Unwritten {
     declared: BTreeMap<Digest, Place>,
@@ -62,7 +62,7 @@ impl Unwritten {
         // A reader that failed planned nothing, which says nothing.
         let Some(edits) = edits.filter(|e| e.failure.is_none()) else { return };
         for name in sites {
-            if let Some(key) = name.declaration.filter(|_| name.specialization) {
+            for &key in &name.specialization {
                 let at = (name.path.clone(), name.lo.into(), name.hi.into());
                 let least = self.declared.entry(key).or_insert_with(|| at.clone());
                 *least = at.min(least.clone());
@@ -74,8 +74,8 @@ impl Unwritten {
 
     /// The movers among them that no edit writes, each with the first such name. A
     /// specialization has no opening, and its name can be a using-declaration's,
-    /// which is no write of it. `ladder`: the units that a site only the ladders have
-    /// can write, and that they keep if it stays.
+    /// which is no write of it. What its text writes stays with it. `ladder`: the units
+    /// that a site only the ladders have can write, and that they keep if it stays.
     pub(super) fn movers(
         mut self,
         movers: &[Digest],
@@ -442,6 +442,80 @@ mod tests {
         assert_eq!(causes, [Some(&Value::Str("judge".into())), None]);
         let classes = census.get("pinned_by_class").unwrap();
         assert_eq!(classes.get("judge"), Some(&json_u64(1)));
+    }
+
+    /// A reader's names and the subjects of its edits. A name counts only in a reader that
+    /// planned, and an insertion writes a name as a claim does.
+    #[test]
+    fn a_specialization_is_unwritten_by_what_the_readers_that_planned_decide() {
+        use slip_model::edits::{
+            Edits, Failure, FailureKind, InsertClaim, InsertStance, Reason, SCHEME,
+        };
+        let key = Digest([1; 32]);
+        let name = crate::migrate_run::SiteProposal {
+            path: b"/src/m.cpp".to_vec(),
+            lo: 4,
+            hi: 9,
+            proposal: "keep".into(),
+            declaration: Some(key),
+            specialization: vec![key],
+            retained_spelling: None,
+            found_breaks_h: false,
+            found: vec![],
+            entities: vec![],
+            found_refused: false,
+            demanded: vec![],
+            head: None,
+        };
+        let edits = |failure, insertions| Edits {
+            scheme: SCHEME,
+            transform: Digest([0; 32]),
+            failure,
+            files: vec![],
+            subjects: vec![],
+            links: vec![],
+            claims: vec![],
+            groups: vec![],
+            reports: vec![],
+            changed: vec![],
+            renamed: vec![],
+            instances: vec![],
+            insertions,
+            insert_groups: vec![],
+        };
+        let movers = |edits: Edits| {
+            let mut names = Unwritten::default();
+            names.observe(std::slice::from_ref(&name), Some(&edits));
+            names.movers(&[key], &BTreeSet::new())
+        };
+        let place = (b"/src/m.cpp".to_vec(), 4, 9);
+        assert_eq!(movers(edits(None, vec![])), BTreeMap::from([(key, place)]));
+
+        let failure = Failure {
+            kind: FailureKind::Uncaught,
+            message: String::new(),
+            place: None,
+            rendered: String::new(),
+            refusal: None,
+        };
+        assert_eq!(movers(edits(Some(failure), vec![])), BTreeMap::new());
+
+        let pair = InsertClaim {
+            file: 0,
+            at: 4,
+            side: Side::After,
+            rank: 2,
+            stance: InsertStance::Insert,
+            token: Some(TokenRange { lo: 3, hi: 4 }),
+            pieces: vec![Piece::Literal(b" using namespace acme;".to_vec())],
+            subjects: vec![key],
+            reason: Reason::None,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: vec![],
+        };
+        assert_eq!(movers(edits(None, vec![pair])), BTreeMap::new());
     }
 
     #[test]

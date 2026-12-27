@@ -206,8 +206,8 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     )?;
     if !builder.specializations.is_empty() {
         for site in &mut rq.sites {
-            let declared = site.declaration.as_ref();
-            site.specialization = declared.is_some_and(|key| builder.specializations.contains(key));
+            let written = site.declaration.and_then(|key| builder.specializations.get(&key));
+            site.specialization = written.into_iter().flatten().copied().collect();
         }
     }
     if !builder.retained_spellings.is_empty() {

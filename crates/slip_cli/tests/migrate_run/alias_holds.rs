@@ -3,6 +3,8 @@
 //! with three movers that no alias reaches: they move whatever becomes of the rest.
 //!
 //! Every program returns 7 before and after the move.
+use std::collections::BTreeSet;
+
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp636_stays::control;
@@ -81,7 +83,7 @@ fn offset(text: &str, of: &str) -> u64 {
 
 /// `b.cpp` reads the header alias without the part of its target that moves, so there the new
 /// namespace has no declaration. The alias keeps its target, and with it stays the one unit
-/// that the alias holds.
+/// that the alias holds. `main` publishes 3 movers of the first program in every mode.
 #[test]
 fn a_header_alias_that_one_unit_cannot_follow_holds_what_it_reaches() {
     let units =
@@ -134,7 +136,7 @@ fn an_alias_beside_one_that_keeps_its_target_moves() {
 }
 
 /// `b.cpp` has an empty opening of what moves. The finding there is that the alias names
-/// another namespace, at no edited place.
+/// another namespace, at no edited place. `main` publishes 3 movers in every mode.
 #[test]
 fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches() {
     let header = "#pragma once\nnamespace legacy::in { inline int st() { return 7; } }\n\
@@ -152,8 +154,35 @@ fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches
     assert_eq!(kept_aliases(&judged), [("legacy::in::f()", "al.h", at)]);
 }
 
+/// A STATED LIMIT, not wanted behaviour. `b.cpp` sees the alias, what stays and only the empty
+/// opening, and has two movers of its own, `p` and `r`. The site ladders keep both besides the
+/// unit that the alias holds. `main` publishes 5 movers there, and so does the engine here.
+#[test]
+fn limit_the_ladders_keep_the_movers_of_a_unit_that_sees_only_an_empty_opening() {
+    let header = "#pragma once\nnamespace legacy::in { inline int st() { return 7; } }\n\
+                  namespace legacy::in { }\nnamespace L = legacy::in;\n";
+    let own = "#include \"al.h\"\nnamespace legacy::bb { inline int p() { return 7; } \
+               inline int r() { return p(); } }\n";
+    let main = "#include \"al.h\"\n#include \"m.h\"\nint main() { return L::f(); }\n";
+    let files = [("al.h", header), ("m.h", OWNED), ("b.cpp", own)];
+    let policy = "stay legacy::in::st()\n";
+    let end = |movers| ("refusal_free", movers);
+    let program = Program(main, &files, policy);
+    let [judged, ladders, _] = ends("empty-own", &program, [end(5), end(3), end(3)]);
+    assert_eq!(held(&judged), ["legacy::in::f()", "legacy::in::st()"]);
+    let kept = ["legacy::bb::p()", "legacy::bb::r()", "legacy::in::f()", "legacy::in::st()"];
+    let all = [("o.h", OUT), ("c.cpp", OUT_UNIT)].into_iter().chain(files).collect::<Vec<_>>();
+    let tag = "alias-holds-empty-own-c++20-ladders";
+    let first = migrate_at("c++20", tag, main, &all, policy, LADDERS, None);
+    for run in [&first, &ladders] {
+        assert_eq!(BTreeSet::from_iter(held(run)), BTreeSet::from(kept), "{}", run.patch);
+    }
+    assert_eq!(first.code, 7);
+}
+
 /// The target leaves out an inline namespace on its path, or goes through one of the root.
-/// Where no spelling is found the refusal names the unit that the alias holds.
+/// Where no spelling is found the refusal names the unit that the alias holds. `main`
+/// publishes 3 movers of each program in every mode.
 #[test]
 fn an_alias_target_past_an_inline_namespace_moves_or_holds_its_own_unit() {
     let below = "#pragma once\nnamespace legacy::in { inline namespace v1 { namespace w { \
@@ -197,7 +226,9 @@ fn template(member: &str) -> String {
 }
 
 /// A specialization outside its namespace has no opening. It moves by the edit that respells
-/// the name it is declared through: its own qualifier, or the target of the alias.
+/// the name it is declared through: its own qualifier, or the target of the alias. `main`
+/// publishes 3 movers through the alias in every mode, and ends with an internal error for
+/// the plain name.
 #[test]
 fn a_specialization_moves_by_what_respells_its_name() {
     for (tag, member, text, value) in SPECIAL {
@@ -239,6 +270,43 @@ fn a_specialization_that_a_macro_body_names_moves_with_the_body() {
         assert_eq!(held(&run), [""; 0], "{}", run.patch);
     }
     assert!(!ordinary.patch.contains("#define"), "{}", ordinary.patch);
+}
+
+/// The body of the macro has the friend too: the write of its name moves both. `main` ends
+/// these runs with an internal error with the engine and with the site ladders.
+#[test]
+fn a_friend_in_a_macro_body_moves_with_the_specialization_that_the_body_names() {
+    let class = |body: &str| format!("template <> struct legacy::in::B<T> {{ {body} }};");
+    let function = "template <> int legacy::in::g<T>(T) { int bl(); return 7; }".to_owned();
+    for (tag, member, body, value) in [
+        (
+            "function",
+            CLASS,
+            class("friend int fr(legacy::in::B<T>) { return 7; }"),
+            "fr(legacy::in::B<char>{})",
+        ),
+        ("class", CLASS, class("friend struct Zed; int v = 7;"), "legacy::in::B<char>{}.v"),
+        ("block", FUNCTION, function, "legacy::in::g('a')"),
+    ] {
+        let main = format!(
+            "#include \"h.h\"\n#define DEF(T) {body}\nDEF(char)\nint main() {{ return {value}; }}\n"
+        );
+        let program = Program(&main, &[("h.h", &template(member))], "");
+        let end = |movers| ("refusal_free", movers);
+        ends(&format!("macro-body-{tag}"), &program, [end(6), end(6), end(3)]);
+    }
+}
+
+/// One text that is read twice declares two specializations, each with a friend. Its one
+/// edit moves all four.
+#[test]
+fn a_text_read_twice_moves_both_specializations_that_it_declares() {
+    let text =
+        "template <> struct legacy::in::B<T> { friend int fr(B) { return 7; } int v = 7; };\n";
+    let main = "#include \"h.h\"\n#define T char\n#include \"s.inc\"\n#undef T\n#define T int\n\
+                #include \"s.inc\"\n#undef T\nint main() { return legacy::in::B<char>{}.v; }\n";
+    let program = Program(main, &[("h.h", &template(CLASS)), ("s.inc", text)], "");
+    ends("read-twice", &program, all(8));
 }
 
 /// The name is the argument of a macro that also makes a string of it, so nothing respells it.
@@ -339,6 +407,189 @@ fn a_specialization_whose_name_is_not_respelled_stays() {
         let main = special(before, (text, value), by);
         let program = Program(&main, &[("h.h", &template(member))], "stay legacy::in::B\n");
         ends(&format!("policy-{tag}"), &program, all(3));
+    }
+}
+
+/// Each way to name the template `legacy::in::B`: a tag, what stands before the
+/// specialization, and the qualifier.
+const PLAIN: (&str, &str, &str) = ("plain", "", "legacy::in");
+const THROUGH: (&str, &str, &str) = ("alias", "namespace L = legacy::in;", "L");
+
+/// The text of `legacy::in::B<char>` and its value, with its qualifier as `Q`.
+type Text<'a> = (&'a str, &'a str);
+const FRIEND_FUNCTION: Text<'static> =
+    ("template <> struct Q::B<char> { friend int fr(B) { return 7; } };", "fr(Q::B<char>{})");
+const FRIEND_CLASS: Text<'static> =
+    ("template <> struct Q::B<char> { friend struct Zed; int v = 7; };", "Q::B<char>{}.v");
+
+/// The specialization declares a friend that nothing else declares. It has no write but the
+/// one of the specialization, and is a mover of its own: it moves with that text.
+///
+/// `main` publishes 3 movers with the engine and with the site ladders, for both names.
+#[test]
+fn a_specialization_with_a_hidden_friend_does_not_end_the_run() {
+    let header = template(CLASS);
+    for (tag, before, by) in [PLAIN, THROUGH] {
+        let main = special(before, FRIEND_FUNCTION, by);
+        let program = Program(&main, &[("h.h", &header)], "");
+        for run in &ends(&format!("friend-{tag}"), &program, all(6))[..2] {
+            assert_eq!(held(run), [""; 0], "{}", run.patch);
+        }
+    }
+}
+
+/// The same for a friend function and a friend class behind an alias, in all three modes.
+///
+/// `main` publishes 3 movers in each of the three, for both friends.
+#[test]
+fn a_specialization_with_a_friend_through_an_alias_does_not_end_the_run() {
+    let header = template(CLASS);
+    let (_, before, by) = THROUGH;
+    for (tag, text) in [("function", FRIEND_FUNCTION), ("class", FRIEND_CLASS)] {
+        let main = special(before, text, by);
+        let program = Program(&main, &[("h.h", &header)], "");
+        for run in ends(&format!("friend-alias-{tag}"), &program, all(6)) {
+            assert!(run.patch.contains("+namespace L = acme::in;"), "{}", run.patch);
+        }
+    }
+}
+
+/// Everything else that the text of a specialization can declare. What is a unit of its own
+/// moves with it, and the rest is a part of it: the count of the movers tells them apart.
+#[test]
+fn what_the_text_of_a_specialization_declares_moves_with_it() {
+    let class = |body: &str| format!("template <> struct Q::B<char> {{ {body} }};");
+    let partial = |body: &str| format!("template <class T> struct Q::B<T*> {{ {body} }};");
+    let outside = class("static int s;") + "\nint Q::B<char>::s = 7;";
+    let function = "template <> int Q::g<char>(char) { int bl(); return 7; }".to_owned();
+    for (tag, member, text, value, movers) in [
+        (
+            "operator",
+            CLASS,
+            class("friend int operator+(B, int) { return 7; }"),
+            "Q::B<char>{} + 1",
+            6,
+        ),
+        (
+            "template",
+            CLASS,
+            class("template <class U> friend int ft(B, U) { return 7; }"),
+            "ft(Q::B<char>{}, 1)",
+            6,
+        ),
+        (
+            "class-template",
+            CLASS,
+            class("template <class U> friend struct Zt; int v = 7;"),
+            "Q::B<char>{}.v",
+            6,
+        ),
+        ("partial-class", CLASS, partial("friend struct Zed; int v = 7;"), "Q::B<int*>{}.v", 6),
+        (
+            "in-nested",
+            CLASS,
+            class("struct N { friend int fr(N) { return 7; } };"),
+            "fr(Q::B<char>::N{})",
+            6,
+        ),
+        (
+            "in-friend",
+            CLASS,
+            class("friend int fr(B) { int bl(); return 7; }"),
+            "fr(Q::B<char>{})",
+            7,
+        ),
+        ("in-member", CLASS, class("int m() { int bl(); return 7; }"), "Q::B<char>{}.m()", 6),
+        ("in-function", FUNCTION, function, "Q::g('a')", 6),
+        ("nested", CLASS, class("struct N { int v = 7; };"), "Q::B<char>::N{}.v", 5),
+        (
+            "member-template",
+            CLASS,
+            class("template <class U> int mt(U) { return 7; }"),
+            "Q::B<char>{}.mt(1)",
+            5,
+        ),
+        ("static", CLASS, class("static inline int s = 7;"), "Q::B<char>::s", 5),
+        ("static-outside", CLASS, outside, "Q::B<char>::s", 5),
+        ("enum", CLASS, class("enum E { e = 7 };"), "Q::B<char>::e", 5),
+    ] {
+        let (_, before, by) = PLAIN;
+        let main = special(before, (&text, value), by);
+        let program = Program(&main, &[("h.h", &template(member))], "");
+        ends(&format!("text-{tag}"), &program, all(movers));
+    }
+    // One friend that the partial specialization writes and one that its instance gets.
+    let text = partial("friend int fr(B) { return 7; }");
+    let main = special("", (&text, "fr(Q::B<int*>{})"), "legacy::in");
+    ends("text-partial", &Program(&main, &[("h.h", &template(CLASS))], ""), all(7));
+}
+
+/// The friend is also declared at namespace scope, in an opening that is written by itself.
+/// Where a mode keeps it there, the specialization stays with it, as on `main`.
+#[test]
+fn a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specialization() {
+    let later = |member: &str| format!("namespace legacy::in {{ {member} }}\n");
+    let ends_of =
+        |engine, ladders, ordinary| [engine, ladders, ordinary].map(|n| ("refusal_free", n));
+    let declared = "template <> struct Q::B<char> { friend int fr(B); };";
+    let before_function = format!("{CLASS} int fr(B<char>);");
+    let before_class = format!("struct Zed; {CLASS}");
+    for (tag, member, text, opening, end) in [
+        (
+            "function-later",
+            CLASS,
+            (declared, FRIEND_FUNCTION.1),
+            later("int fr(B<char>) { return 7; }"),
+            ends_of(6, 6, 3),
+        ),
+        ("class-later", CLASS, FRIEND_CLASS, later("struct Zed { int z; };"), ends_of(6, 6, 3)),
+        ("function-before", &before_function, FRIEND_FUNCTION, String::new(), ends_of(3, 6, 3)),
+        ("class-before", &before_class, FRIEND_CLASS, String::new(), all(6)),
+    ] {
+        for (by_tag, before, by) in [PLAIN, THROUGH] {
+            let main =
+                special(before, text, by).replace("int main()", &(opening.clone() + "int main()"));
+            let program = Program(&main, &[("h.h", &template(member))], "");
+            ends(&format!("outside-{tag}-{by_tag}"), &program, end);
+        }
+    }
+}
+
+/// Where no edit respells the name, what the text of the specialization writes stays with it:
+/// listed with the same place and the same cause.
+#[test]
+fn a_friend_of_a_specialization_whose_name_is_not_respelled_stays_with_it() {
+    let header = template(CLASS);
+    let function = "legacy::in::fr(legacy::in::B<char>)";
+    for (tag, text, friend) in
+        [("function", FRIEND_FUNCTION, function), ("class", FRIEND_CLASS, "legacy::in::Zed")]
+    {
+        let through = special("namespace q { using legacy::in::B; }", text, "q")
+            .replace("q::B<char>{}", "legacy::in::B<char>{}");
+        let string = format!(
+            "#include \"h.h\"\n#define DEF(N) const char *s = #N; {}\nDEF(legacy::in::B)\n\
+             int main() {{ return {}; }}\n",
+            text.0.replace("Q::B", "N").replace("(B)", "(N<char>)"),
+            text.1.replace("Q::", "legacy::in::"),
+        );
+        for (by, main) in [("using", through), ("string", string)] {
+            let program = Program(&main, &[("h.h", &header)], "");
+            for (i, run) in ends(&format!("kept-{by}-{tag}"), &program, all(3)).iter().enumerate() {
+                let names = rows(&run.summary, "unwritten_names");
+                let listed: BTreeSet<_> =
+                    names.iter().map(|name| get_str(name, "name").unwrap()).collect();
+                assert_eq!(listed, BTreeSet::from(["legacy::in::B<char>", friend]));
+                assert_eq!(names[0].get("site"), names[1].get("site"));
+                if !MODES[i].is_empty() {
+                    let census = run.summary.get("stayer_census").unwrap();
+                    let causes = census.get("pinned_by_class").unwrap();
+                    assert_eq!(get_u64(causes, "unwritten_name"), Some(2), "{census:?}");
+                }
+            }
+        }
+        let main = special("", text, "legacy::in");
+        let program = Program(&main, &[("h.h", &header)], "stay legacy::in::B\n");
+        ends(&format!("kept-policy-{tag}"), &program, all(3));
     }
 }
 

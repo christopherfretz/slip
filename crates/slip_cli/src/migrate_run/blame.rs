@@ -1019,6 +1019,25 @@ mod tests {
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
     }
 
+    /// Only the aliases that the last plan turns hold a unit: one of the plan before it that
+    /// keeps its target now is no reason to keep the unit back.
+    #[test]
+    fn an_alias_that_the_next_plan_keeps_holds_nothing() {
+        use slip_model::migrate::{AliasMove, FactRow, FileBasisPart};
+        let mut survey = Survey::default();
+        survey.aliases.entry(PATH.to_vec()).or_default().insert(2, 5);
+        let mut plan = crate::migrate_run::issues::tests::fold_with_movers(&[KEY]);
+        let entries = vec![AliasMove { lo: 2, subjects: vec![(KEY, "legacy::f()".into())] }];
+        let row = FactRow { kind: BASIS_EXT_ALIASES, payload: AliasMoves { entries }.to_bytes() };
+        let part = FileBasisPart { file: PATH.to_vec(), blocks: vec![], extensions: vec![row] };
+        plan.file_parts.insert(PATH.to_vec(), part);
+        survey.turn_aliases(&plan).unwrap();
+        assert_eq!(survey.turned_by(KEY).len(), 1);
+        plan.file_parts.clear();
+        survey.turn_aliases(&plan).unwrap();
+        assert_eq!(survey.turned_by(KEY), []);
+    }
+
     const OUTER: Digest = Digest([4; 32]);
     const INNER: Digest = Digest([5; 32]);
 

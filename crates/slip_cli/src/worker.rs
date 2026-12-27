@@ -1223,7 +1223,10 @@ pub(crate) fn encode_site_proposals(
         if let Some(key) = s.declaration {
             e.digest(&key);
         }
-        e.u8(u8::from(s.specialization));
+        e.count(s.specialization.len());
+        for key in &s.specialization {
+            e.digest(key);
+        }
         e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused));
         for sides in [&s.found, &s.entities] {
             e.count(sides.len());
@@ -1295,7 +1298,11 @@ pub(crate) fn decode_site_proposals(
             1 => Some(d.digest().map_err(|e| e.to_string())?),
             _ => return Err("invalid declarator tag".to_owned()),
         };
-        let specialization = d.u8().map_err(|e| e.to_string())? != 0;
+        let written = d.count().map_err(|e| e.to_string())?;
+        let mut specialization = Vec::with_capacity(written);
+        for _ in 0..written {
+            specialization.push(d.digest().map_err(|e| e.to_string())?);
+        }
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
         let found = decode_sides(&mut d)?;

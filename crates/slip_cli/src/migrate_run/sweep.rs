@@ -2362,7 +2362,7 @@ mod tests {
             proposal: "keep".into(),
             retained_spelling: Some(selected),
             declaration: None,
-            specialization: false,
+            specialization: vec![],
             found: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             entities: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             found_breaks_h: false,
