@@ -18,6 +18,9 @@ use slip_reduce::ladder::Range;
 /// How many rows of one plan the report lists.
 const LISTED: usize = 200;
 
+/// The mark of an instantiation frame.
+const FRAME: &str = "frame";
+
 /// A place in the files before the edits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Spot {
@@ -25,6 +28,14 @@ pub(super) struct Spot {
     pub offset: u64,
     /// What the row has there.
     pub mark: &'static str,
+}
+
+impl Spot {
+    /// A frame is a call further out, through which a template was reached. What
+    /// that call names is not referred to at the place that was refuted.
+    fn answers(&self) -> bool {
+        self.mark != FRAME
+    }
 }
 
 /// What a row says of what it is about.
@@ -66,7 +77,7 @@ impl About {
         let marks = [
             (Kind::Subject, "subject"),
             (Kind::Caret, "caret"),
-            (Kind::Frame, "frame"),
+            (Kind::Frame, FRAME),
             (Kind::Expansion, "expansion"),
         ];
         for (kind, mark) in marks {
@@ -162,8 +173,8 @@ pub(super) struct Relation {
     /// All of them, those that stay too.
     pub found: BTreeSet<Digest>,
     pub via: Via,
-    /// The smallest movers around the first place that has any. They only hold
-    /// the place: the row does not refer to them.
+    /// The smallest movers around the first place that has any, which can be a
+    /// frame. They only hold the place: the row does not refer to them.
     pub context: BTreeSet<Digest>,
     pub flags: Flags,
 }
@@ -260,7 +271,8 @@ fn looked_up(rows: &[HoldRow], survey: &blame::Survey) -> (BTreeSet<Digest>, Via
 
 /// One relation for each row of each reader. The first source that gives an
 /// entity answers for the row: at each of its places in turn, the claims of the
-/// reader's plan, then the lookups there. What the row names is no source.
+/// reader's plan, then the lookups there. Neither a frame nor what the row names
+/// is a source.
 pub(super) fn relate(
     readers: impl Iterator<Item = (Digest, Vec<(RowId, About)>)>,
     survey: &blame::Survey,
@@ -299,7 +311,7 @@ pub(super) fn relate(
 
 impl Relation {
     fn resolve(&mut self, claims: Option<&Claims>, survey: &blame::Survey, table: &Physical) {
-        for (i, at) in self.at.iter().enumerate() {
+        for (i, at) in self.at.iter().enumerate().filter(|(_, at)| at.answers()) {
             if let Some(claims) = claims {
                 let (found, joined) = claimed(claims, survey, at);
                 if !found.is_empty() {
