@@ -7045,7 +7045,7 @@ compared: the fact is refused, not digested
 through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
 WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
-Six of its records are named here and not written (WP-802):
+Seven of its records are named here and not written (WP-802):
 - `reflect_operands` (Kiln WP-5560), the mark of a row that names the operand of a
   `^^`: the `CXXReflectExpr` itself is written, with what it designates (§10.8,
   `differ/_/reflected-namespace-hidden-by-a-function`);
@@ -7061,7 +7061,18 @@ Six of its records are named here and not written (WP-802):
   instantiation acts on, so its answer is in the instantiation's own definition, which
   is written (`differ/_/object-class-has-the-qualifiers-first-name`);
 - the `MissIn…` values of `SkipReason` (Kiln WP-6254), where a counted miss of a key
-  stands: the count is in the key's account, which is read, and the place is a location.
+  stands: the count is in the key's account, which is read, and the place is a location;
+- the values 19 to 23 of `RegionPart` (Kiln WP-5691): `EnclosingNttpType`,
+  `EnclosingTtpParams`, `EnclosingConstraint` and `EnclosingArgs`, what a declaration
+  outside its class repeats of the class's template head, and `AbbreviatedConstraint`,
+  a constraint without an account. An attempt writes the part of each entry in its
+  key's region (`digest.md` §2.5), and the region has only the parts that belong to the
+  key's kind. These five belong to none (`RegionPart::belongs_to`,
+  `kiln_ast/src/written_refs.rs:4006`; Kiln `spec/ast.md` §18.19), as `DeclType` to
+  `FunctionDefault` (13 to 18) before them: only the selection coverage reads them, which
+  no digest does. So no two programs differ in one there, and there is no pair. The test
+  `subst_additional_kinds::failed_attempts::wp802_no_key_has_a_part_of_the_selection_coverage`
+  fails when a key gets one.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of
