@@ -176,3 +176,98 @@ fn wp820_a_run_that_judged_nothing_has_no_ledger() {
     run.read(1, [], &BTreeSet::new(), true);
     assert_eq!(null(&run), [false; 2]);
 }
+
+/// Two findings of one unit at one place are two rows if their kinds differ.
+#[test]
+fn wp820_findings_of_two_kinds_at_one_place_are_two_rows() {
+    let finding = |kind| Finding {
+        kind,
+        key: Some(UNIT),
+        file: vec![],
+        pre: None,
+        post: None,
+        name: String::new(),
+        location: None,
+    };
+    let row = |kind| RowId::finding(READER, "finding", &finding(kind), &image(vec![]));
+    let (changed, removed) = (row(FindingKind::Changed), row(FindingKind::Removed));
+    assert_eq!(changed.place, removed.place);
+    assert_eq!(changed.kind, ("finding", Some("Changed".into())));
+    let mut run = ledger([changed.clone()]);
+    let plans: [&[_]; 2] = [&[removed], &[changed]];
+    assert_eq!(after(&mut run, &plans), (vec![State::Cleared, State::NotCleared], 1));
+}
+
+/// One row can be there twice, and each of them is counted.
+#[test]
+fn wp820_each_row_without_a_place_is_counted() {
+    let bare = RowId::bare(READER, "map_failed");
+    let mut run = ledger([]);
+    run.read(2, [bare.clone(), bare, row("unknown", 5)], &BTreeSet::new(), false);
+    assert_eq!(run.without_place, 2);
+}
+
+/// Without a rejected reader there is only the opening to tell two steps apart.
+#[test]
+fn wp820_the_same_step_for_another_opening_is_not_repeated() {
+    let mut run = RunLedger::default();
+    for lo in [5, 6, 5] {
+        let openings = BTreeMap::from([((b"/a.h".to_vec(), lo), BTreeSet::from([UNIT]))]);
+        run.push(hold([]).openings(openings), &[]);
+    }
+    let repeated: Vec<_> = run.holds.iter().map(|hold| hold.repeated).collect();
+    assert_eq!(repeated, [false, false, true]);
+}
+
+/// The table has no tie of the first of these, and the fold says what it is
+/// tied to. Of the second it does not.
+#[test]
+fn wp820_a_stay_that_no_tie_explains_has_what_the_fold_says() {
+    let [told, alone] = [3, 4].map(|n| Digest([n; 32]));
+    let keys = [(&UNIT, "diagnostic".to_owned())];
+    let follows = Follows::from([
+        (told, ("legacy::told".into(), Some(UNIT))),
+        (alone, ("legacy::alone".into(), None)),
+    ]);
+    let hold = StayHold::new(2, keys, &follows, &Physical::default());
+    let tie = |key| {
+        let Tie { name, from, edge } = &hold.tied[&key];
+        (name.as_deref(), *from, *edge)
+    };
+    assert_eq!(tie(told), (Some("legacy::told"), Some(UNIT), "fold"));
+    assert_eq!(tie(alone), (Some("legacy::alone"), None, "fold"));
+}
+
+/// The key of an entity of one file has the directory in it. So the place of
+/// two entities with one name chooses between them, whichever key is the lower.
+#[test]
+fn wp820_of_two_ties_the_place_chooses_and_not_the_key() {
+    let [other, follower] = [3, 5].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    table.tie(UNIT, follower);
+    table.tie(other, follower);
+    let written = |lo, key| {
+        let keys = BTreeSet::from([key]);
+        slip_reduce::fold::Written { lo, hi: lo + 1, keys, root_name: None, root_close: None }
+    };
+    for (first, second) in [(UNIT, other), (other, UNIT)] {
+        let rows = vec![written(1, first), written(2, second)];
+        table.declarations = BTreeMap::from([(b"/a.h".to_vec(), rows)]);
+        let keys = [&UNIT, &other].map(|key| (key, "diagnostic".to_owned()));
+        let follows = Follows::from([(follower, (String::new(), None))]);
+        let hold = StayHold::new(2, keys, &follows, &table);
+        assert_eq!(hold.tied[&follower].from, Some(first));
+    }
+}
+
+/// The report has the entities of one name in the order of the other words.
+#[test]
+fn wp820_no_key_decides_the_order_of_the_report() {
+    let other = Digest([3; 32]);
+    let keys = [(&UNIT, "finding".to_owned()), (&other, "diagnostic".to_owned())];
+    let hold = StayHold::new(2, keys, &Follows::new(), &Physical::default());
+    let report = hold.json(&BTreeMap::new());
+    let rows = report.get("keys").and_then(Value::as_array).unwrap();
+    let why: Vec<_> = rows.iter().map(|row| row.get("why").unwrap().as_str().unwrap()).collect();
+    assert_eq!(why, ["diagnostic", "finding"]);
+}

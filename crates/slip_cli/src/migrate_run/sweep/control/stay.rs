@@ -161,7 +161,7 @@ impl Projection {
         Some(round)
     }
 
-    /// What the last image of a search says of the holds before it. An image
+    /// What the image that a search ended on says of the holds before it. An image
     /// for which a reader is lost was not judged.
     pub(super) fn read_holds<I>(
         &mut self,

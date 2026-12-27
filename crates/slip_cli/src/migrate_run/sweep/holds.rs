@@ -153,10 +153,10 @@ impl StayHold {
         let keys: BTreeMap<_, _> =
             keys.into_iter().map(|(&key, why)| (key, (name(&key), why))).collect();
         // The fold says what stays, and the table how it is tied.
-        let edges = table.closure_edges(&keys.keys().copied().collect());
+        let ties = table.nearest_ties(&keys.keys().copied().collect());
         let tied = follows.iter().filter(|(key, _)| !keys.contains_key(key)).map(|(key, row)| {
             let (named, of) = row;
-            let (from, edge) = match edges.get(key) {
+            let (from, edge) = match ties.get(key) {
                 Some(&(from, edge)) => (Some(from), edge),
                 None => (*of, "fold"),
             };
@@ -183,8 +183,9 @@ impl StayHold {
             && self.openings.keys().eq(other.openings.keys())
     }
 
-    /// `rows` are all rows of the last image of `plan`, and `movers` what moves
-    /// in it. An image that is `published` has none. A hold without an origin has nothing that could be gone.
+    /// `rows` are all rows of the image that the search of `plan` ended on, and
+    /// `movers` what moves in it. An image that is `published` has none. A hold
+    /// without an origin has nothing that could be gone.
     fn read(
         &mut self,
         plan: u64,
@@ -279,8 +280,13 @@ fn sorted(rows: impl Iterator<Item = Vec<(&'static str, Value)>>) -> Value {
         Value::Int(n) => (2, String::new(), *n),
         _ => (0, String::new(), 0),
     };
+    let words = |row: &Vec<(&str, Value)>| {
+        let (keys, rest): (Vec<_>, Vec<_>) =
+            row.iter().partition(|(field, _)| ["key", "from"].contains(field));
+        rest.into_iter().chain(keys).map(|(_, value)| word(value)).collect::<Vec<_>>()
+    };
     let mut rows: Vec<_> = rows.collect();
-    rows.sort_by_cached_key(|row| row.iter().map(|(_, value)| word(value)).collect::<Vec<_>>());
+    rows.sort_by_cached_key(words);
     Value::Array(rows.into_iter().map(json_obj).collect())
 }
 
@@ -305,7 +311,7 @@ impl RunLedger {
         self.holds.push(hold);
     }
 
-    /// Read the rows of the last image of the search of one plan. Holds that answer this
+    /// Read the rows of the image that the search of one plan ended on. Holds that answer this
     /// image are made after that.
     pub fn read(
         &mut self,
