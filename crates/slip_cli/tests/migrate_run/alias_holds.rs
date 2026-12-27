@@ -378,6 +378,27 @@ fn a_specialization_moves_by_the_directive_or_the_alias_that_its_name_goes_throu
     }
 }
 
+/// A part of the directive's target stays, so its line becomes two: the first names what
+/// stays, and the second moves the specialization and its friend. `main` ends each of these
+/// runs with an internal error.
+#[test]
+fn a_specialization_behind_a_directive_with_a_split_target_moves_by_the_inserted_line() {
+    let member = format!("inline int s() {{ return 0; }} {CLASS}");
+    let header = template(&member) + "namespace legacy { inline int k() { return 0; } }\n";
+    let before = "using namespace legacy;\nnamespace q { using namespace in; }";
+    let text = "template <> struct Q::B<char> { friend struct Zed; int v = 7; };";
+    let main = special(before, (text, "Q::B<char>{}.v"), "q");
+    let program = Program(&main, &[("h.h", &header)], "stay legacy::in::s()\n");
+    let runs = ends("directive-split", &program, all(7));
+    for run in &runs {
+        let line = "+namespace q { using namespace ::legacy::in; using namespace ::acme::in; }";
+        assert!(run.patch.contains(line), "{}", run.patch);
+    }
+    for run in &runs[..2] {
+        assert_eq!(held(run), ["legacy::in::s()"], "{}", run.patch);
+    }
+}
+
 /// The twins of [`a_specialization_moves_by_what_respells_its_name`] in which that write is
 /// withheld or refuted: the qualifier is a macro of a read-only header, the alias cannot
 /// follow in another unit, or the policy keeps the template. Never does the specialization

@@ -3303,6 +3303,8 @@ fn respelled_specializations<L: BasisPartLoader>(
         }
         let u = namespace_scope_unit(ast, keys, d);
         let Some(key) = unit_key(ast, unit.sm(), keys, file_cache, u) else { continue };
+        // For safety: the fold's S7 keeps a specialization on the side of its template,
+        // which moves here.
         if !basis.is_stay(&key)? {
             let mut moving = vec![(key, slip_digest::display_name(ast, u))];
             let mut seen = BTreeSet::from([key]);
@@ -3343,8 +3345,9 @@ fn attach_respelled(
     }
     for claim in claims {
         if let Stance::Replace { pins, .. } = &mut claim.stance
+            // The rewritten target of a directive names what stays (`rooted_view`). What
+            // moves is found through the insertion beside it ([`with_respelled`]).
             && let Some(d) = holder::namespace_alias_of(ast, claim.anchor)
-                .or_else(|| holder::using_directive_of(ast, claim.anchor))
             && let Some(moving) = through.get(&d)
         {
             pins.respelled.extend(moving.iter().cloned());
