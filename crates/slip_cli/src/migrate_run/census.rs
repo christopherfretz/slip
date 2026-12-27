@@ -16,12 +16,15 @@ use super::{
 
 /// Subjects on the actual writes, independent of the subject table, votes
 /// and exemptions. Other subjects may legitimately receive writes too. A
-/// write of a later pass has the key that its input gave the mover.
+/// write of a later pass has the key that its input gave the mover. A class that
+/// only friend lines declare has no opening. The write of a class with such a line
+/// covers it, unless the two are tied: then it is in that class's opening (WP-827).
 pub(super) fn check_mover_writes(
-    movers: &[Digest],
+    fold: &FoldOutput,
     set: &EditSet,
     frames: &[super::passes::Frame],
 ) -> Result<()> {
+    let movers = &fold.mover_units;
     let written: BTreeSet<_> = set
         .edits
         .iter()
@@ -31,7 +34,17 @@ pub(super) fn check_mover_writes(
         .collect();
     let first: BTreeSet<_> =
         frames.iter().flat_map(|f| written.iter().map(|&k| f.first(k))).collect();
-    let covered = movers.iter().filter(|id| written.contains(*id) || first.contains(*id)).count();
+    let direct = |id: &Digest| written.contains(id) || first.contains(id);
+    let by_line = |id: &Digest| {
+        fold.physical.as_ref().is_some_and(|table| {
+            table
+                .friend_writers
+                .get(id)
+                .is_some_and(|w| w.iter().any(|class| direct(class) && !table.tied(id, class)))
+                && !table.roots.values().flatten().any(|root| root.units.contains(id))
+        })
+    };
+    let covered = movers.iter().filter(|id| direct(id) || by_line(id)).count();
     if covered != movers.len() {
         return Err(Failure::Input(format!(
             "migrate run: internal error: {} reported movers, {covered} covered by final writes ({} distinct write subjects)",

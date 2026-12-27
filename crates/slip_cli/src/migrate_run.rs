@@ -3942,7 +3942,7 @@ fn publish_files(
                 "migrate run: internal error: published edits without a final fold".into(),
             )
         })?;
-        check_mover_writes(&fold.mover_units, set, frames)?;
+        check_mover_writes(fold, set, frames)?;
     }
     patch()?;
     if let Some(path) = vfs {
