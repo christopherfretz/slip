@@ -112,16 +112,18 @@ fn values(ran: &Ran, compiler: &Compiler, standard: &str, files: &[&str]) -> [Op
 fn wp862_a_symbol_that_is_only_used_needs_a_reader_that_defines_it() {
     let forms = [
         ("requires", "template <class T> requires(sizeof(T) > 1) int g(const T &)"),
-        ("size", "template <class T> int g(const T &, char (*)[sizeof(T) + 1] = nullptr)"),
+        ("alias", "template <class T, enable<(sizeof(T) > 1)> = 0> int g(const T &)"),
     ];
+    let enable = "template <bool, class T> struct when {};
+template <class T> struct when<true, T> { using type = T; };
+template <bool B> using enable = typename when<B, int>::type;
+";
     let class = "namespace legacy { struct E { int v; }; }\n";
     let uses = "extern int off;\nint main() { return off ? g(legacy::E{}) : 7; }\n";
     for (tag, g) in forms {
-        let main = format!("{g};\n{class}{uses}");
-        let g = g.replace(" = nullptr", "");
-        let more = if tag == "size" { ", char (*)[sizeof(legacy::E) + 1]" } else { "" };
+        let main = format!("{enable}{g};\n{class}{uses}");
         let other = format!(
-            "{g} {{ return 7; }}\n{class}int off = 1;\ntemplate int g(const legacy::E &{more});\n"
+            "{enable}{g} {{ return 7; }}\n{class}int off = 1;\ntemplate int g(const legacy::E &);\n"
         );
         let alone = Program { tag: &format!("only-used-{tag}"), dep: "", main: &main };
         let beside = Program { tag: &format!("only-used-defined-{tag}"), dep: "", main: &main };

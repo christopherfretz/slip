@@ -270,8 +270,7 @@ fn described(names: &mut Identity, p: &Emitted, q: &Emitted) -> Pairs {
     let groups = [p.groups(), q.groups()];
     for pair in pairs.values_mut().filter(|pair| pair.by_order) {
         // The name of a group that no line uses is defined by what it holds.
-        let used = users.get(pair.now.as_str()).is_some_and(|by| !by.is_empty());
-        pair.defined |= !used && groups.iter().all(|groups| groups.contains(&*pair.now));
+        pair.defined |= groups.iter().all(|groups| groups.contains(&*pair.now));
         let entities = users.get(pair.now.as_str()).into_iter().flatten();
         pair.users = entities.filter_map(|e| names.keys.get(*e)).flatten().copied().collect();
     }

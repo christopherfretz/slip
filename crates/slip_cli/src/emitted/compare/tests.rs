@@ -200,8 +200,21 @@ fn wp862_the_name_of_a_group_is_defined_by_what_the_group_holds() {
         let call = format!("\tcall\t_ZN{root}1SC5Ev");
         program(root, "axG") + &function("main", &[&call])
     };
-    for (flags, defined) in [("axG", true), ("ax", false), ("called", false)] {
-        let of = |root: &str| if flags == "called" { used(root) } else { program(root, flags) };
+    // A table that is written where it is used is of the group too.
+    let table = |root: &str| {
+        let [own, all] = ["2", "5"].map(|n| format!("_ZN{root}1SC{n}Ev"));
+        let refers = "\t.cfi_lsda 0x3,.LLSDA0";
+        program(root, "axG").replace("\tret\n", &format!("{refers}\n\tret\n"))
+            + &format!("\t.section\t.gcc_except_table.{own},\"aG\",@progbits,{all},comdat\n")
+            + ".LLSDA0:\n\t.byte\t0xff\n"
+    };
+    let forms = [("axG", true), ("ax", false), ("called", false), ("table", true)];
+    for (flags, defined) in forms {
+        let of = |root: &str| match flags {
+            "called" => used(root),
+            "table" => table(root),
+            _ => program(root, flags),
+        };
         let found = said(&of("6legacy"), &of("4acme"), &map(&[], &[]));
         assert_eq!(found.verdict, Verdict::Equal);
         assert_eq!(found.pairs["_ZN6legacy1SC5Ev"].defined, defined, "{flags}");

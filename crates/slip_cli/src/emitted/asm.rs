@@ -502,12 +502,23 @@ impl Emitted {
         using.map(|(name, _)| name.as_str())
     }
 
-    /// The symbols that name a group of sections with a definition of the text
-    /// in it, as `C5` does for the variants of a constructor. What such a symbol
-    /// stands for is what the group holds.
+    /// The symbols that only name a group of sections with a definition of the
+    /// text in it, as `C5` does for the variants of a constructor. What such a
+    /// symbol stands for is what the group holds. The section of a table that is
+    /// written where it is used is of a group too.
     pub(super) fn groups(&self) -> BTreeSet<&str> {
         let sections = self.entities.values().flatten().map(|part| part.section.as_str());
-        sections.filter_map(group).collect()
+        let mut groups: BTreeSet<&str> = sections.filter_map(group).collect();
+        if !groups.is_empty() {
+            for line in self.entities.values().flatten().flat_map(|part| &part.lines) {
+                for (at, name) in names(line) {
+                    if !line[at + name.len()..].starts_with(",comdat") {
+                        groups.remove(name);
+                    }
+                }
+            }
+        }
+        groups
     }
 
     /// Adds to each of `symbols` the entities whose lines hold it.
