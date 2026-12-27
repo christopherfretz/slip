@@ -355,7 +355,28 @@ fn a_slice_starts_heaviest_first() {
 /// The workflow's text and its jobs: each two-space-indented `<id>:` line
 /// under `jobs:` and the lines that follow it.
 fn workflow() -> (String, Vec<(String, String)>) {
-    let yml = std::fs::read_to_string(repo().join(".github/workflows/ci.yml")).unwrap();
+    parsed(std::fs::read_to_string(repo().join(".github/workflows/ci.yml")).unwrap())
+}
+
+/// The reviewed text of the job `slice` (`spec/landed/harness/WP-813.md`),
+/// as it stands in the workflow before `check`.
+const SLICE_JOB: &str = include_str!("fixtures/ci_slice_job.yml");
+
+/// The workflow as it is, and, while it has no job `slice`, also with
+/// [`SLICE_JOB`] put before `check`: the rules hold before and after the job
+/// is added.
+fn workflows() -> Vec<(String, Vec<(String, String)>)> {
+    let (yml, jobs) = workflow();
+    if jobs.iter().any(|(n, _)| n == "slice") {
+        return vec![(yml, jobs)];
+    }
+    // The comment above `check` belongs to it.
+    let at = yml.find("  # Fan-in: ").expect("the comment above `check`");
+    let with = parsed(format!("{}{SLICE_JOB}{}", &yml[..at], &yml[at..]));
+    vec![(yml, jobs), with]
+}
+
+fn parsed(yml: String) -> (String, Vec<(String, String)>) {
     let jobs = &yml[yml.find("\njobs:\n").expect("a jobs: map")..];
     let mut blocks: Vec<(String, String)> = Vec::new();
     for line in jobs.lines().skip(2) {
@@ -412,12 +433,18 @@ fn workflow_defaults_to_a_read_only_token() {
     assert!(!yml.contains("pull_request_target"));
 }
 
-/// `check` is the fan-in: it needs every other job, runs `always()`, and
-/// fails unless every needed job's result is `success`.
+/// `check` is the fan-in: it needs every other job but `slice`, which blocks
+/// no merge (WP-813), runs `always()`, and fails unless every needed job's
+/// result is `success`.
 #[test]
 fn check_needs_every_other_job_and_runs_always() {
-    let (_, jobs) = workflow();
-    let check = job(&jobs, "check");
+    for (_, jobs) in workflows() {
+        check_needs_the_gates_jobs(&jobs);
+    }
+}
+
+fn check_needs_the_gates_jobs(jobs: &[(String, String)]) {
+    let check = job(jobs, "check");
     let needs: BTreeSet<&str> = check
         .lines()
         .find_map(|l| l.trim().strip_prefix("needs: [")?.strip_suffix(']'))
@@ -426,8 +453,8 @@ fn check_needs_every_other_job_and_runs_always() {
         .map(str::trim)
         .collect();
     let others: BTreeSet<&str> =
-        jobs.iter().map(|(n, _)| n.as_str()).filter(|n| *n != "check").collect();
-    assert_eq!(needs, others, "check must need every other job");
+        jobs.iter().map(|(n, _)| n.as_str()).filter(|n| !["check", "slice"].contains(n)).collect();
+    assert_eq!(needs, others, "check must need every job of the gate");
     assert!(check.lines().any(|l| l.trim() == "if: always()"), "check must run `if: always()`");
     assert!(check.contains("RESULTS: ${{ toJSON(needs) }}"), "{check}");
     assert!(check.contains(r#"if v["result"] != "success""#), "{check}");
@@ -594,13 +621,13 @@ fn gate_slice_returns_the_gates_status() {
 /// `.git/config` while the pull request's code runs (review N).
 #[test]
 fn checkout_does_not_persist_the_token() {
-    let (yml, _) = workflow();
-    let checkouts: Vec<&str> =
-        yml.lines().filter(|l| l.contains("uses: actions/checkout@")).collect();
-    assert_eq!(checkouts.len(), 6, "one checkout per work job, and check's");
-    for (i, _) in yml.match_indices("uses: actions/checkout@") {
-        let rest = &yml[i..yml[i..].find("\n      - ").map_or(yml.len(), |e| i + e)];
-        assert!(rest.contains("persist-credentials: false"), "{rest}");
+    for (yml, jobs) in workflows() {
+        let checkouts = yml.lines().filter(|l| l.contains("uses: actions/checkout@")).count();
+        assert_eq!(checkouts, jobs.len(), "one checkout per job");
+        for (i, _) in yml.match_indices("uses: actions/checkout@") {
+            let rest = &yml[i..yml[i..].find("\n      - ").map_or(yml.len(), |e| i + e)];
+            assert!(rest.contains("persist-credentials: false"), "{rest}");
+        }
     }
 }
 
@@ -720,18 +747,26 @@ fn every_job_has_a_timeout() {
 
 /// The jobs together run every step of the gate, and only through
 /// `gate-slice.sh` (`cargo xtask ci`); the kiln step runs as a matrix of
-/// `--shard K/N` with N the list's length and the list 1..N.
+/// `--shard K/N` with N the list's length and the list 1..N. `slice` is no
+/// part of the gate and runs no step of it.
 #[test]
 fn the_jobs_run_every_gate_step() {
-    let (_, jobs) = workflow();
+    for (_, jobs) in workflows() {
+        jobs_run_every_gate_step(&jobs);
+    }
+}
+
+fn jobs_run_every_gate_step(jobs: &[(String, String)]) {
     let mut steps = BTreeSet::new();
-    for (name, b) in &jobs {
+    for (name, b) in jobs {
         let text = b.replace('\n', " ");
         for (i, _) in text.match_indices("--step ") {
             let s = text[i + 7..].split_whitespace().next().unwrap();
             steps.insert(s.to_owned());
         }
-        if name != "check" {
+        if name == "slice" {
+            assert!(!b.contains("gate-slice.sh") && !b.contains("xtask ci"), "{b}");
+        } else if name != "check" {
             assert!(b.contains(".github/scripts/gate-slice.sh "), "job `{name}`");
             assert!(b.contains("uses: ./.github/actions/slip-ci"), "job `{name}`");
             assert!(b.contains("submodules: true"), "job `{name}`");
@@ -742,7 +777,7 @@ fn the_jobs_run_every_gate_step() {
     assert_eq!(steps, all, "the jobs' steps are not the gate's");
     let shards = workflow_kiln_shards();
     assert_eq!(shards, (1..=shards.len()).collect::<Vec<_>>());
-    let kiln = job(&jobs, "kiln").replace('\n', " ");
+    let kiln = job(jobs, "kiln").replace('\n', " ");
     assert!(kiln.contains("--shard ${{ matrix.shard }}/${{ strategy.job-total }}"), "{kiln}");
 }
 
@@ -2474,4 +2509,294 @@ fn rebalance_shards_requires_run_identity() {
     assert!(stdout.contains("Measured: GitHub run 50651096629"), "{stdout}");
     assert!(stdout.contains("2026-12-20"), "{stdout}");
     assert!(!stdout.contains("unknown"), "header must not contain `unknown`:\n{stdout}");
+}
+
+// --- the job `slice` and `corpus-slice.sh` (spec/landed/harness/WP-813.md) ---
+
+/// The job `slice` runs exactly the reviewed steps: it is the text of
+/// `fixtures/ci_slice_job.yml`, has no condition, waives no failure, is not
+/// privileged, and caches the directory the script prepares.
+#[test]
+fn wp813_the_slice_job_is_the_reviewed_one() {
+    let (_, reviewed) = SLICE_JOB.split_once("\n  slice:\n").unwrap();
+    let (yml, jobs) = workflows().pop().unwrap();
+    let slice = job(&jobs, "slice");
+    // Comments after a job belong to the next one.
+    assert!(slice.starts_with(reviewed), "the job `slice` is not the reviewed one:\n{slice}");
+    assert!(slice[reviewed.len()..].lines().all(|l| l.trim_start().starts_with('#')), "{slice}");
+    let steps = workflow_steps(slice);
+    let starts = [
+        "      - uses: actions/checkout@",
+        "      - uses: ./.github/actions/slip-ci\n",
+        "      - uses: actions/cache@",
+        "      - run: .github/scripts/corpus-slice.sh .build/corpus\n",
+        "      - if: ${{ always() }}\n        uses: actions/upload-artifact@",
+    ];
+    assert_eq!(steps.len(), starts.len(), "{slice}");
+    for (step, start) in steps.iter().zip(starts) {
+        assert!(step.starts_with(start), "{step}");
+    }
+    assert_eq!(steps[3].lines().count(), 1, "the slice step has another key:\n{}", steps[3]);
+    assert!(steps[2].contains("\n          path: .build/corpus\n"), "{}", steps[2]);
+    // `check` downloads the artifacts `gate-*`; this is none of them.
+    assert!(steps[4].contains("name: slice, path: .build/slice-out/"), "{}", steps[4]);
+    for bad in ["continue-on-error", "needs:", "privileged", "env:"] {
+        assert!(!slice.contains(bad), "the job `slice` has `{bad}`");
+    }
+    assert!(yml.contains("    container: &container\n"), "the container the job refers to");
+    // The key reads files that exist, so a renamed one does not leave it silently.
+    let files = slice.split("hashFiles(").nth(1).unwrap().split(')').next().unwrap();
+    for file in files.split(',').map(|f| f.trim().trim_matches('\'')) {
+        assert!(repo().join(file).is_file(), "the cache key names no file `{file}`");
+    }
+}
+
+/// What the stand-in for `cargo` does in a run of `corpus-slice.sh`.
+struct SliceRun {
+    /// The end of what `corpus status llvm` prints.
+    generated: &'static str,
+    /// The end of the result line.
+    result: &'static str,
+    /// The exit status of `corpus target run`.
+    status: i32,
+    /// The reference file.
+    reference: String,
+}
+
+const SLICE_RESULT: &str = "units=3 verified=2 wrong=0 met=true closed_world=true";
+const SLICE_PATCH: &str = "--- a\n+++ b\n";
+const SLICE_PATCH_SHA256: &str = "6e53bf2ad8f234c60294a05a013874a211fe3c03653f48df43ac4ec085ab9a24";
+
+/// A reference for this architecture, with `sha256`.
+fn slice_reference(result: &str, bytes: usize, sha256: &str) -> String {
+    format!(
+        "[{}.valgrind-absent]\nresult = \"{result}\"\npatch_bytes = {bytes}\npatch_sha256 = \"{sha256}\"\n",
+        std::env::consts::ARCH
+    )
+}
+
+impl SliceRun {
+    /// A run that passes and equals its reference.
+    fn passing() -> SliceRun {
+        SliceRun {
+            generated: "done (53 targets)",
+            result: SLICE_RESULT,
+            status: 0,
+            reference: slice_reference(
+                "units=3 wrong=0 met=true",
+                SLICE_PATCH.len(),
+                SLICE_PATCH_SHA256,
+            ),
+        }
+    }
+
+    /// Runs the script in `f`, with `env` added to an empty environment.
+    /// Returns its status and all it printed.
+    fn run(&self, f: &Fixture, env: &[(&str, &str)]) -> (i32, String) {
+        f.write("bench/baselines/lib-support-slice.toml", &self.reference);
+        f.write("kept/final.patch", SLICE_PATCH);
+        f.write("kept/summary.json", "{\"assumptions\": {\"enabled\": true}}\n");
+        f.write("work/other", "");
+        std::fs::create_dir_all(f.path("tmp")).unwrap();
+        let root = f.root().display();
+        executable(
+            f,
+            "bin/cargo",
+            &format!(
+                r#"#!/bin/sh
+echo "$*" >>'{root}/calls'
+case "$*" in
+  "xtask corpus list") ;;
+  "xtask corpus configure llvm")
+    echo "$MAKEFLAGS" >'{root}/makeflags'
+    config="$SLIP_CORPUS_DIR/llvm/build/include/llvm/Config"
+    mkdir -p "$config"
+    echo '/* #undef HAVE_VALGRIND_VALGRIND_H */' >"$config/config.h"
+    ;;
+  "xtask corpus status llvm") echo 'generated {}' ;;
+  "xtask corpus target run lib-support-slice --judged-control --judge-rounds 40 --keep --verify-timeout 3600 --history-dir "*)
+    echo 'kept {root}/work'
+    echo 'kept {root}/kept'
+    echo 'target=lib-support-slice commit=0123 {} wall=1.0s'
+    exit {}
+    ;;
+  *) echo "unexpected: $*" >&2; exit 99 ;;
+esac
+"#,
+                self.generated, self.result, self.status
+            ),
+        );
+        let mut command =
+            workflow_script(Command::new("bash"), f.root(), path_with(&f.path("bin")));
+        command.arg(repo().join(".github/scripts/corpus-slice.sh")).arg("corpus");
+        command.env("RUNNER_TEMP", f.path("tmp")).envs(env.iter().copied());
+        let out = command.output().unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&text).into_owned())
+    }
+}
+
+/// A run that equals its reference passes, prints what a reader needs, and
+/// leaves its patch for the upload, nothing in the temporary directory, and a
+/// corpus in which a run cannot make its work directory.
+#[test]
+fn wp813_a_slice_equal_to_its_reference_passes() {
+    let f = Fixture::empty("ci-github-corpus-slice-ok");
+    let (code, text) = SliceRun::passing().run(&f, &[]);
+    assert_eq!(code, 0, "{text}");
+    for line in [
+        "corpus-slice: ok: equal to the reference for ".to_owned(),
+        format!("result line: target=lib-support-slice commit=0123 {SLICE_RESULT} wall=1.0s\n"),
+        format!("architecture: {}\n", std::env::consts::ARCH),
+        "valgrind header: absent\n".to_owned(),
+        format!("patch bytes: {}\n", SLICE_PATCH.len()),
+        format!("patch sha256: {SLICE_PATCH_SHA256}\n"),
+        "closed world (summary.json): on, disabled by [], 0 files excluded\n".to_owned(),
+        "cost of the corpus: elapsed ".to_owned(),
+        "cost of the slice: elapsed ".to_owned(),
+        "peak disk use: ".to_owned(),
+        "largest resident memory of one process: ".to_owned(),
+    ] {
+        assert!(text.contains(&line), "no `{line}`:\n{text}");
+    }
+    let read = |p: &str| std::fs::read_to_string(f.path(p)).unwrap();
+    assert_eq!(read(".build/slice-out/final.patch"), SLICE_PATCH);
+    assert!(read(".build/slice-out/report.txt").contains("corpus-slice: ok"));
+    assert_eq!(read("corpus/llvm/migrate"), "", "a file, not a directory a run could use");
+    assert_eq!(std::fs::read_dir(f.path("tmp")).unwrap().count(), 0, "a temporary file is left");
+    assert_eq!(read("calls").lines().count(), 4, "{}", read("calls"));
+}
+
+/// Every way a run can be wrong fails the job and names what differs.
+#[test]
+fn wp813_a_slice_that_differs_or_is_wrong_fails_with_the_reason() {
+    let ok = SliceRun::passing;
+    let other = "0".repeat(64);
+    let differs = format!("patch sha256 differs: expected {other}, found {SLICE_PATCH_SHA256}\n");
+    let missing = format!(
+        "no reference for {}, valgrind header absent: measured {SLICE_PATCH_SHA256} ({} bytes)\n",
+        std::env::consts::ARCH,
+        SLICE_PATCH.len()
+    );
+    let present = ok().reference.replace("valgrind-absent", "valgrind-present");
+    let n = SLICE_PATCH.len();
+    let cases: Vec<(&str, SliceRun, Vec<&str>)> = vec![
+        (
+            "sha256",
+            SliceRun { reference: slice_reference("wrong=0", n, &other), ..ok() },
+            vec![&differs],
+        ),
+        (
+            "bytes",
+            SliceRun { reference: slice_reference("wrong=0", 7, SLICE_PATCH_SHA256), ..ok() },
+            vec!["patch bytes differ: expected 7, found 12\n"],
+        ),
+        (
+            "result",
+            SliceRun {
+                reference: slice_reference("units=4 link=ok", n, SLICE_PATCH_SHA256),
+                ..ok()
+            },
+            vec![
+                "result line differs: expected units=4, found units=3\n",
+                "result line differs: expected link=ok, found no link\n",
+            ],
+        ),
+        ("missing", SliceRun { reference: String::new(), ..ok() }, vec![&missing]),
+        ("other-header", SliceRun { reference: present, ..ok() }, vec![&missing]),
+        // Not even where the reference says so.
+        (
+            "wrong",
+            SliceRun {
+                result: "units=3 wrong=1 met=true",
+                reference: slice_reference("units=3 wrong=1", n, SLICE_PATCH_SHA256),
+                ..ok()
+            },
+            vec!["wrong=1, expected wrong=0\n"],
+        ),
+        (
+            "unmet",
+            SliceRun {
+                result: "units=3 wrong=0 met=false",
+                reference: slice_reference("units=3", n, SLICE_PATCH_SHA256),
+                ..ok()
+            },
+            vec!["met=false, expected met=true\n"],
+        ),
+        (
+            "status",
+            SliceRun { status: 1, ..ok() },
+            vec!["the run failed: `corpus target run` exited with status 1\n"],
+        ),
+    ];
+    for (tag, run, reasons) in cases {
+        let f = Fixture::empty(&format!("ci-github-corpus-slice-{tag}"));
+        let (code, text) = run.run(&f, &[]);
+        assert_eq!(code, 1, "{tag}: {text}");
+        let failed: Vec<&str> = text.lines().filter(|l| l.contains("FAILED")).collect();
+        assert_eq!(failed.len(), reasons.len(), "{tag}: {failed:?}");
+        for reason in reasons {
+            assert!(text.contains(&format!("corpus-slice: FAILED: {reason}")), "{tag}: {text}");
+        }
+        assert!(!text.contains("corpus-slice: ok"), "{tag}: {text}");
+    }
+}
+
+/// A corpus that is not ready stops the job before the run.
+#[test]
+fn wp813_a_corpus_that_is_not_ready_stops_the_job() {
+    let f = Fixture::empty("ci-github-corpus-slice-not-ready");
+    let (code, text) = SliceRun { generated: "not done", ..SliceRun::passing() }.run(&f, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("the corpus is not ready"), "{text}");
+    assert!(!std::fs::read_to_string(f.path("calls")).unwrap().contains("target run"));
+}
+
+/// The jobs are `CARGO_BUILD_JOBS`, else the CPUs, from a pool of the
+/// script's own, and a caller's jobserver is used as it is.
+#[test]
+fn wp813_the_slice_takes_its_jobs_from_the_caller() {
+    let flags = |tag: &str, env: &[(&str, &str)]| {
+        let f = Fixture::empty(&format!("ci-github-corpus-slice-jobs-{tag}"));
+        let (code, text) = SliceRun::passing().run(&f, env);
+        let flags = std::fs::read_to_string(f.path("makeflags")).unwrap_or_default();
+        (code, text, flags)
+    };
+    let (code, text, own) = flags("set", &[("CARGO_BUILD_JOBS", "3")]);
+    assert_eq!(code, 0, "{text}");
+    assert!(own.starts_with("-j3 --jobserver-auth=fifo:/"), "{own}");
+    let (code, text, own) = flags("cpus", &[]);
+    assert_eq!(code, 0, "{text}");
+    let cpus = Command::new("nproc").output().unwrap().stdout;
+    let cpus = String::from_utf8(cpus).unwrap();
+    assert!(own.starts_with(&format!("-j{} --jobserver-auth=fifo:/", cpus.trim())), "{own}");
+    let caller = "-j9 --jobserver-auth=fifo:/nowhere/jobs";
+    let (code, text, own) = flags("caller", &[("MAKEFLAGS", caller), ("CARGO_BUILD_JOBS", "3")]);
+    assert_eq!((code, own.trim_end()), (0, caller), "{text}");
+    let (code, text, _) = flags("bad", &[("CARGO_BUILD_JOBS", "0")]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("`0` is not a positive integer"), "{text}");
+}
+
+/// The committed reference has the hosted runner's row, and every row the
+/// form the script reads, with a full checksum and a run without a wrong image.
+#[test]
+fn wp813_the_committed_slice_reference_is_well_formed() {
+    let path = repo().join("bench/baselines/lib-support-slice.toml");
+    let text = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<&str> = text.split("\n[").skip(1).collect();
+    assert!(rows.iter().any(|r| r.starts_with("aarch64.valgrind-absent]\n")), "{text}");
+    for row in rows {
+        let value = |key: &str| {
+            row.lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(" = "))
+                .unwrap_or_else(|| panic!("no `{key}`:\n{row}"))
+        };
+        for field in ["wrong=0", "met=true", "closed_world=true"] {
+            assert!(value("result").trim_matches('"').split(' ').any(|w| w == field), "{row}");
+        }
+        assert!(value("patch_bytes").parse::<u64>().is_ok(), "{row}");
+        let sha256 = value("patch_sha256").trim_matches('"');
+        assert!(sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{row}");
+    }
 }

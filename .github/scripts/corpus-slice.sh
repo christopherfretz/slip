@@ -95,7 +95,9 @@ sample_disk() {
     sleep 5
   done
 }
-sample_disk &
+# Its last `sleep` outlives it: without the caller's output, nobody who reads
+# that to its end waits for it.
+sample_disk >/dev/null 2>&1 &
 sampler=$!
 
 # timed STEP LOG COMMAND...: runs COMMAND, shows its output, keeps it in LOG,
@@ -190,9 +192,11 @@ if len(kept) == 1:
     try:
         shutil.copyfile(f"{kept[0]}/summary.json", f"{out}/summary.json")
         with open(f"{out}/summary.json", encoding="utf-8") as f:
-            assumptions = json.load(f).get("assumptions")
-        say(f"assumptions of summary.json: {json.dumps(assumptions)[:400]}")
-    except (OSError, ValueError) as e:
+            world = json.load(f)["assumptions"]
+        state = "on" if world["enabled"] else "off"
+        left_out = len(world.get("excluded", []))
+        say(f"closed world (summary.json): {state}, disabled by {world.get('disabled_by', [])}, {left_out} files excluded")
+    except (OSError, ValueError, KeyError, TypeError) as e:
         problems.append(f"the kept run's summary.json cannot be read: {e}")
 else:
     problems.append(f"{len(kept)} kept directories hold a final.patch, expected 1")
@@ -237,7 +241,8 @@ else:
     for word in entry["result"].split():
         key, _, want = word.partition("=")
         if fields.get(key) != want:
-            problems.append(f"result line differs: expected {word}, found {key}={fields.get(key)}")
+            found = f"{key}={fields[key]}" if key in fields else f"no {key}"
+            problems.append(f"result line differs: expected {word}, found {found}")
     if size != entry["patch_bytes"]:
         problems.append(f"patch bytes differ: expected {entry['patch_bytes']}, found {size}")
     if digest != entry["patch_sha256"]:

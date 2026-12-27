@@ -1,0 +1,25 @@
+  # The LLVM library slice (spec/landed/harness/WP-813.md): one migration of
+  # LLVM's lib/Support, compared with bench/baselines/lib-support-slice.toml.
+  # Not in `check`'s needs: it informs a review and blocks no merge. The
+  # cached directory holds the prepared corpus and no run; the key names
+  # everything its preparation reads.
+  slice:
+    name: slice
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    container: *container
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/corpus
+          key: >-
+            corpus-llvm-${{ runner.arch }}-${{ hashFiles('bench/corpora.toml',
+            'kiln/scripts/oss/projects.toml', 'xtask/src/corpus.rs',
+            '.github/actions/slip-ci/action.yml', '.github/workflows/ci.yml') }}
+      - run: .github/scripts/corpus-slice.sh .build/corpus
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: slice, path: .build/slice-out/, retention-days: 30, if-no-files-found: warn }
