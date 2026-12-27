@@ -5,6 +5,11 @@
 //! `new[]`/`delete[]`, qualified conversion target), inline namespaces,
 //! staying read-only operators, trivia preservation, and wrong twins with
 //! competing overloads (destination, inline namespace, using-declaration).
+//! WP-814: four forms of the name of `operator+` written with macros
+//! (`using legacy::OPER +;`, `using legacy::ID(operator) +;`,
+//! `I(legacy::ID(operator+)(a, b))`, `legacy::OPER +(a, b)`), which are
+//! refused, and the plain using-declarator of an operator and of a literal
+//! operator, which is respelled.
 
 use std::fs;
 use std::path::Path;
@@ -657,7 +662,8 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 
 /// Qualified operators in a stringized macro argument join the accepted G-str
 /// rule (`spec/verify.md` §4.4): a runtime string-reading macro publishes as
-/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses.
+/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses, in
+/// the engine at C++17, C++20 and C++23.
 #[test]
 fn wp766_stringized_macro_arg_operator_follows_g_str() {
     let g_str_src = r"#define T(E) (sum(#E) + (E))
@@ -668,12 +674,6 @@ inline int operator+(C a, C b) { return a.v * 10 + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return T(legacy::operator+(a, b)); }
 ";
-    let root = test_root("wp766-g-str-engine");
-    let summary = run_with_standard(&root, "40", g_str_src, "", &[], JUDGED, "c++20");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    assert!(patch.contains("T(acme::operator+(a, b))"), "{patch}");
-
     // When stringized length affects a type (`sizeof(#E)`), verify refuses.
     let sizeof_src = r"#define S(E) (static_cast<int>(sizeof(#E)) + (E))
 namespace legacy {
@@ -682,10 +682,22 @@ inline int operator+(C a, C b) { return a.v + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
 ";
-    let root2 = test_root("wp766-g-str-sizeof");
-    let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, "c++20");
-    let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
-    assert!(patch2.is_empty(), "sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+    for standard in ["c++17", "c++20", "c++23"] {
+        let root = test_root(&format!("wp766-g-str-engine-{standard}"));
+        let summary = run_with_standard(&root, "40", g_str_src, "", &[], JUDGED, standard);
+        assert_eq!(
+            get_str(&summary, "stop_reason"),
+            Some("refusal_free"),
+            "{standard}: {summary:?}"
+        );
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert!(patch.contains("T(acme::operator+(a, b))"), "{standard}:\n{patch}");
+
+        let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
+        let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
+        let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
+        assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+    }
 }
 
 /// A staying operator declared in a read-only dependency keeps its `legacy::`
@@ -748,7 +760,8 @@ int main() {
 /// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
 /// end is pinned as a known cost, and dropping `RouteKind::Qualified` in
-/// either `anchor_piece` or `qualified_operator_anchor` fails this test.
+/// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
+/// three modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
     let ro_h = "struct Tag { int v; };\n\
@@ -765,70 +778,262 @@ int legacy::go() { return M(operator+(Tag{3}, 4)) + mv(); }
 int main() { return legacy::go(); }
 "#;
 
-    for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
-            let tag = format!("wp766-unqual-op-{variant}-{mode_name}");
-            let root = test_root(&tag);
-            let summary =
-                run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, "c++20");
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            let census = summary.get("stayer_census").expect("stayer_census");
-            let movers = census.get("movers").and_then(Value::as_u64);
-            let pinned_by_class = census.get("pinned_by_class");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
+            for (mode_name, mode) in
+                [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
+            {
+                let tag = format!("wp766-unqual-op-{variant}-{standard}-{mode_name}");
+                let root = test_root(&tag);
+                let summary =
+                    run_with_standard(&root, "40", src, "", &[("dep/ro.h", ro_h)], mode, standard);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                let census = summary.get("stayer_census").expect("stayer_census");
+                let movers = census.get("movers").and_then(Value::as_u64);
+                let pinned_by_class = census.get("pinned_by_class");
 
-            check_values_all_compilers(
-                &root,
-                "c++20",
-                &root.join("src/m.cpp"),
-                &root.join("src"),
-                8,
-                &format!("{tag}-pre"),
-            );
+                check_values_all_compilers(
+                    &root,
+                    standard,
+                    &root.join("src/m.cpp"),
+                    &root.join("src"),
+                    8,
+                    &format!("{tag}-pre"),
+                );
 
-            match (variant, mode_name) {
-                ("plain" | "macro", "engine") | ("macro", "ladders") => {
-                    assert_eq!(
-                        get_str(&summary, "stop_reason"),
-                        Some("base_verified"),
-                        "{tag}: {summary:?}"
-                    );
-                    assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
-                    assert_eq!(movers, Some(0), "{tag}: {summary:?}");
-                }
-                ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
-                    assert_eq!(
-                        get_str(&summary, "stop_reason"),
-                        Some("refusal_free"),
-                        "{tag}: {summary:?}"
-                    );
-                    assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
-                    assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
-                    if mode_name == "ordinary" {
-                        let expected_pin = if variant == "plain" {
-                            "spell_rejected:operator_not_qualified_redecl"
-                        } else {
-                            "crossing"
-                        };
+                match (variant, mode_name) {
+                    ("plain" | "macro", "engine") | ("macro", "ladders") => {
                         assert_eq!(
-                            pinned_by_class
-                                .and_then(|m| m.get(expected_pin))
-                                .and_then(Value::as_u64),
-                            Some(1),
-                            "{tag}: expected pin {expected_pin}: {summary:?}"
+                            get_str(&summary, "stop_reason"),
+                            Some("base_verified"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
+                        assert_eq!(movers, Some(0), "{tag}: {summary:?}");
+                    }
+                    ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
+                        assert_eq!(
+                            get_str(&summary, "stop_reason"),
+                            Some("refusal_free"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
+                        assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
+                        if mode_name == "ordinary" {
+                            let expected_pin = if variant == "plain" {
+                                "spell_rejected:operator_not_qualified_redecl"
+                            } else {
+                                "crossing"
+                            };
+                            assert_eq!(
+                                pinned_by_class
+                                    .and_then(|m| m.get(expected_pin))
+                                    .and_then(Value::as_u64),
+                                Some(1),
+                                "{tag}: expected pin {expected_pin}: {summary:?}"
+                            );
+                        }
+                        check_values_all_compilers(
+                            &root,
+                            standard,
+                            &published(&root),
+                            &root.join("src"),
+                            8,
+                            &format!("{tag}-post"),
                         );
                     }
-                    check_values_all_compilers(
-                        &root,
-                        "c++20",
-                        &published(&root),
-                        &root.join("src"),
-                        8,
-                        &format!("{tag}-post"),
-                    );
+                    _ => unreachable!(),
                 }
-                _ => unreachable!(),
             }
         }
     }
+}
+
+/// What the four refused programs share: the macros, and an operator that is
+/// declared in `legacy` and defined outside it.
+const MACRO_WRITTEN_COMMON: &str = r"#define OPER operator
+#define ID(x) x
+#define I(...) (__VA_ARGS__)
+namespace legacy { struct C { int v; }; int operator+(C a, C b); }
+int legacy::operator+(C a, C b) { return a.v + b.v; }
+";
+
+/// Runs `MACRO_WRITTEN_COMMON` and `form`, a name of `legacy::operator+` that
+/// the requalifier refuses with `code`, at C++17, C++20 and C++23. The engine
+/// ends as `base_verified` and changes no file. In the ordinary mode the
+/// operator stays, pinned by that code alone, `form` stays as written, and `C`
+/// moves. `caller`, given the namespace that holds `C`, is a `main` appended to
+/// the compiled copies where `form` has none; the program returns 7 before and
+/// after.
+fn check_macro_written_name(
+    case: &str,
+    form: &str,
+    code: &str,
+    caller: Option<fn(&str) -> String>,
+) {
+    let src = format!("{MACRO_WRITTEN_COMMON}{form}\n");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode_name, mode) in [("engine", JUDGED), ("ordinary", ORDINARY)] {
+            let tag = format!("wp814-{case}-{standard}-{mode_name}");
+            let root = test_root(&tag);
+            let summary = run_with_standard(&root, "40", &src, "", &[], mode, standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let stop = get_str(&summary, "stop_reason");
+            let census = summary.get("stayer_census").expect("stayer_census");
+            let movers = get_u64(census, "movers");
+            if mode_name == "engine" {
+                assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
+                assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
+                assert_eq!(movers, Some(0), "{tag}: {summary:?}");
+                continue;
+            }
+            assert_eq!(
+                get_u64(
+                    census.get("pinned_by_class").expect("pinned_by_class"),
+                    &format!("spell_rejected:{code}")
+                ),
+                Some(1),
+                "{tag}: expected pin {code}: {summary:?}"
+            );
+            assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
+            assert_eq!(movers, Some(1), "{tag}: only C moves: {summary:?}");
+            assert_eq!(get_u64(census, "stayers"), Some(1), "{tag}: {summary:?}");
+            let image = fs::read_to_string(published(&root)).unwrap();
+            assert!(image.contains("int legacy::operator+(::acme::C a"), "{tag}:\n{image}");
+            let written = form.rsplit("legacy::").next().unwrap();
+            assert!(image.contains(&format!("legacy::{written}")), "{tag}:\n{image}");
+            for (text, namespace, when) in [(&src, "legacy", "pre"), (&image, "acme", "post")] {
+                let main = root.join(format!("{when}.cpp"));
+                let calls = caller.map(|caller| caller(namespace)).unwrap_or_default();
+                fs::write(&main, format!("{text}{calls}")).unwrap();
+                let tag = format!("{tag}-{when}");
+                check_values_all_compilers(&root, standard, &main, &root.join("src"), 7, &tag);
+            }
+        }
+    }
+}
+
+/// A `main` that calls the operator through the using-declaration of `ns2`.
+fn call_through_ns2(namespace: &str) -> String {
+    format!("int main() {{ {namespace}::C a{{3}}, b{{4}}; return ns2::operator+(a, b); }}\n")
+}
+
+/// `using legacy::OPER +;`: an object-like macro writes the keyword of a
+/// using-declarator, so the keyword is no plain file token
+/// (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
+#[test]
+fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
+    check_macro_written_name(
+        "using-object-macro",
+        "namespace ns2 { using legacy::OPER +; }",
+        "operator_range_mismatch",
+        Some(call_through_ns2),
+    );
+}
+
+/// `using legacy::ID(operator) +;`: the keyword of a using-declarator is a macro
+/// argument (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
+#[test]
+fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
+    check_macro_written_name(
+        "using-macro-argument",
+        "namespace ns2 { using legacy::ID(operator) +; }",
+        "operator_range_mismatch",
+        Some(call_through_ns2),
+    );
+}
+
+/// `I(legacy::ID(operator+)(a, b))`: inside one macro argument, the operator's
+/// whole name is the argument of a second macro, so the name does not end where
+/// the site does (`operator_anchor`, `spec/landed/harness/WP-404.md`).
+#[test]
+fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
+    check_macro_written_name(
+        "call-macro-argument",
+        "int main() { legacy::C a{3}, b{4}; return I(legacy::ID(operator+)(a, b)); }",
+        "operator_range_mismatch",
+        None,
+    );
+}
+
+/// `legacy::OPER +(a, b)`: an object-like macro writes the keyword of a called
+/// operator, so the keyword is no plain file token (`operator_anchor`,
+/// `spec/landed/harness/WP-404.md`).
+#[test]
+fn wp814_macro_keyword_in_a_call_is_refused() {
+    check_macro_written_name(
+        "call-object-macro",
+        "int main() { legacy::C a{3}, b{4}; return legacy::OPER +(a, b); }",
+        "operator_keyword_unlocated",
+        None,
+    );
+}
+
+/// Runs `src` in the engine, then in the ordinary mode, at C++17, C++20 and
+/// C++23: all `movers` declarations move, nothing is pinned, the image holds
+/// `declarator`, no `legacy` is left, and the program returns `value` before and
+/// after.
+fn check_using_declarator_publishes(
+    case: &str,
+    src: &str,
+    declarator: &str,
+    movers: u64,
+    value: i32,
+) {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode_name, mode) in [("engine", JUDGED), ("ordinary", ORDINARY)] {
+            let tag = format!("wp814-{case}-{standard}-{mode_name}");
+            let root = test_root(&tag);
+            let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
+            assert_eq!(
+                get_str(&summary, "stop_reason"),
+                Some("refusal_free"),
+                "{tag}: {summary:?}"
+            );
+            let census = summary.get("stayer_census").expect("stayer_census");
+            assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {summary:?}");
+            assert_eq!(get_u64(census, "stayers"), Some(0), "{tag}: {summary:?}");
+            assert_eq!(
+                census.get("pinned_by_class"),
+                Some(&Value::Object(Vec::new())),
+                "{tag}: {summary:?}"
+            );
+            if mode_name == "engine" {
+                assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{tag}: {summary:?}");
+            }
+            let post = published(&root);
+            let image = fs::read_to_string(&post).unwrap();
+            assert!(image.contains(declarator), "{tag}:\n{image}");
+            assert!(!image.contains("legacy"), "{tag}:\n{image}");
+            for (main, when) in [(root.join("src/m.cpp"), "pre"), (post, "post")] {
+                let tag = format!("{tag}-{when}");
+                check_values_all_compilers(&root, standard, &main, &root.join("src"), value, &tag);
+            }
+        }
+    }
+}
+
+/// `using legacy::operator+;` in another namespace becomes
+/// `using ::acme::operator+;` (`using_operator_anchor`).
+#[test]
+fn wp814_using_declarator_of_an_operator_publishes() {
+    let src = r"namespace legacy { struct C { int v; }; int operator+(C a, C b); }
+int legacy::operator+(C a, C b) { return a.v + b.v; }
+namespace ns2 { using legacy::operator+; }
+int main() { legacy::C a{3}, b{4}; return legacy::operator+(a, b); }
+";
+    check_using_declarator_publishes("using-operator", src, "using ::acme::operator+;", 2, 7);
+}
+
+/// `using legacy::operator""_x;` in another namespace becomes
+/// `using ::acme::operator""_x;` (`using_operator_anchor`).
+#[test]
+fn wp814_using_declarator_of_a_literal_operator_publishes() {
+    let src = r#"namespace legacy { int operator""_x(unsigned long long); }
+int legacy::operator""_x(unsigned long long n) { return static_cast<int>(n) + 2; }
+namespace ns2 { using legacy::operator""_x; }
+int main() { return legacy::operator""_x(4) + ns2::operator""_x(3); }
+"#;
+    let declarator = r#"using ::acme::operator""_x;"#;
+    check_using_declarator_publishes("using-literal", src, declarator, 1, 11);
 }
