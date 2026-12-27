@@ -279,3 +279,31 @@ fn wp827_a_hidden_friend_function_stays_with_its_class() {
         assert_eq!(ends(&p, Some("1"), &stay(&stays)), off, "{name}");
     }
 }
+
+/// A limit: one reader has a friend line that moves and one that stays. The class that
+/// only the two lines declare is one class before and two after, and the judge cannot
+/// decide about that reader. So the other class stays too, as with the switch off. If
+/// nothing is held, all move.
+#[test]
+fn wp827_limit_one_reader_of_a_moved_and_a_staying_line_is_undecided() {
+    let files = [("a.h", A), ("b.h", B)];
+    let p = Program {
+        name: "one-reader",
+        main: "#include \"a.h\"\n#include \"b.h\"\n\
+               int main() { legacy::A a; legacy::B b; return a.get() + b.get() + 4; }\n",
+        files: &files,
+        policy: "stay legacy::A\n",
+        value: 7,
+    };
+    let all = ["legacy::A", "legacy::B", "legacy::W"];
+    ends(&p, None, &stay(&all));
+    let on = End {
+        stay: &all,
+        causes: &["split: legacy::W", "unverified: Indeterminate: all that m.cpp reads: legacy::B"],
+        plans: &[1, 1, 1],
+    };
+    assert_eq!(ends(&p, Some("1"), &on), "");
+    let p = Program { name: "one-reader-all-move", policy: "", ..p };
+    let off = ends(&p, None, &stay(&[]));
+    assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
+}
