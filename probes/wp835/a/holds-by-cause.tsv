@@ -1,0 +1,29 @@
+# holds by cause text; a hold line is one `stays` line of the log
+# a stay with files of several causes gives the entities of the whole stay to each of them (last column: how many such stays)
+hold_lines	distinct_entities	reason	cause	first_example	stays_with_several_causes
+1	371	inputs	diagnostic: invalid operands to binary expression ('::clang::SourceLocation' and 'SourceLocation')	plan 7: src/clang/lib/Lex/TokenLexer.cpp	0
+1	199	inputs	unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN5clang7targets17addCygMingDefinesERKNS_11LangOptionsERNS_12MacroBuilderE.CCs`	plan 13: src/clang/lib/Basic/Targets.cpp	0
+1	13	inputs	diagnostic: no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'	plan 11: src/clang/lib/Basic/DiagnosticIDs.cpp	0
+5	5	diagnostic	named by the rejection (diagnostic), no cause text	plan 1: clang::TargetOptions	0
+4	4	lookup_apart	named by the rejection (lookup_apart), no cause text	plan 4: clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)	0
+4	4	refused_name	named by the rejection (refused_name), no cause text	plan 5: clang::(anonymous namespace)::OpenCLVersionID	0
+1	4	file	unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN5clang7targets17addCygMingDefinesERKNS_11LangOptionsERNS_12MacroBuilderE.CCs`	plan 12: src/clang/lib/Basic/Targets.cpp	0
+2	2	binding	named by the rejection (binding), no cause text	plan 2: clang::isDigit(unsigned char)	0
+1	1	file	finding: Removed	plan 3: src/clang/unittests/Basic/SourceManagerTest.cpp	0
+
+# holds by reason
+hold_lines	distinct_entities	reason
+3	583	inputs
+5	5	diagnostic
+2	5	file
+4	4	lookup_apart
+4	4	refused_name
+2	2	binding
+
+# final stayers by rule (S6:pin are the holds above, S7 are ties)
+stayers	rule
+603	S6:pin
+16	S7:primary_to_dependent
+14	S7:dependent_to_primary
+
+# movers 228, stayers 633, moved 26.5 %, pins_added 603
