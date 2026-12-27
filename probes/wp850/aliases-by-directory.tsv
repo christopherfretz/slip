@@ -1,0 +1,7 @@
+directory	target clang: aliases	target clang: files	target llvm: aliases	target llvm: files
+clang/lib	1	1	4	4
+clang/tools	1	1	1	1
+clang/unittests	0	0	4	2
+llvm/lib	0	0	1	1
+llvm/unittests	0	0	1	1
+total	2	2	11	9
