@@ -285,6 +285,10 @@ fn wp584_a_split_between_two_readers_is_not_published() {
         assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
         let c = report(&run.summary).get("judged_control").unwrap();
         assert!(stays(&run.summary).iter().all(|stay| stay.1 == "opening"), "{c:?}");
+        // WP-820 §4: a stay that the fold refuses is no hold.
+        let refused = get_field(c, "refused_stay").unwrap();
+        assert!(get_str(refused, "why").unwrap().starts_with("fold: content_key_split: "));
+        assert!(rows(c, "holds").is_empty(), "{c:?}");
         let why = c.get("unpublished").unwrap();
         let [reader] = rows(why, "readers") else { panic!("{c:?}") };
         assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
@@ -346,6 +350,16 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
             let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             assert_eq!(wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
+            wp636_stays::kept_by_the_ledger(&run.summary, &[]);
+            let census = rows(get_field(&run.summary, "stayer_census").unwrap(), "rows");
+            let row = |name| census.iter().find(|row| get_str(row, "name") == Some(name));
+            let f = row("legacy::f()").unwrap();
+            assert_eq!(get_str(f, "cause"), Some("hold:unwritten_opening:include_split"), "{tag}");
+            assert_eq!(row("legacy::F").is_some(), !tied.is_empty(), "{tag}");
+            if let Some(friend) = row("legacy::F") {
+                assert_eq!(get_str(friend, "cause"), Some("hold:tie:other"), "{tag}");
+                assert_eq!(get_str(friend, "follows"), get_str(f, "key"), "{tag}");
+            }
             let written: Vec<_> =
                 run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
             assert_eq!(written, ["+#define OPEN namespace acme"], "{tag}");

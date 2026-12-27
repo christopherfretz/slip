@@ -3,7 +3,7 @@
 use super::wp463_ladders::rows;
 use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
-use super::wp636_stays::{control, same_value};
+use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
@@ -148,6 +148,60 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
         let new = ["+namespace acme { int solo() ", " struct Alone { int v; }; }"];
         assert!(new.iter().all(|text| run.patch.contains(text)), "{}", run.patch);
     }
+}
+
+/// The census names the first hold that keeps each entity. No entity is counted
+/// twice.
+#[test]
+fn wp820_the_census_says_which_hold_keeps_an_entity() {
+    for standard in STANDARDS {
+        let run = nameless("census", standard, &[]);
+        kept_by_the_ledger(&run.summary, &[]);
+        let census = get_field(&run.summary, "stayer_census").unwrap();
+        let mut causes: Vec<_> = rows(census, "rows")
+            .iter()
+            .map(|row| (text(row, "name"), text(row, "cause")))
+            .collect();
+        causes.sort_unstable();
+        let want = [
+            ("legacy::Extra", "hold:inputs"),
+            ("legacy::h()", "hold:inputs"),
+            ("legacy::mine()", "hold:file"),
+            ("legacy::spare()", "hold:inputs"),
+        ];
+        assert_eq!(causes, want, "{standard}");
+        let classes = get_field(census, "pinned_by_class").unwrap();
+        let count = |class| get_u64(classes, class);
+        assert_eq!([count("hold:file"), count("hold:inputs")], [Some(1), Some(3)]);
+        assert_eq!(run.side("movers").len(), 2, "{standard}");
+    }
+}
+
+/// `spec/landed/harness/WP-820.md`, the census. The row of a tied entity keeps the
+/// rule that the fold gives it, so its cause is in no class of `pinned_by_class`.
+#[test]
+fn wp820_a_tie_cause_is_in_no_class() {
+    let tied = "struct Gl {};\n\
+                namespace legacy { struct F { friend Gl; friend void f(); }; }\n";
+    let main = format!(
+        "{OPEN}#define BOTH(N) OPEN {{ }} namespace N {{ void f() {{}} }}\nBOTH(legacy)\n{tied}"
+    );
+    let extra = [("b.cpp", SPLIT_USER)];
+    let options = ["--judged-control"];
+    let run = migrate_limited("5", &["-std=c++20"], "wp820-tie-class", &main, &extra, "", &options);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    same_value("c++20", &run.root, &run.summary, 0);
+    let census = get_field(&run.summary, "stayer_census").unwrap();
+    let counts = |field| {
+        let counts = get_field(census, field).unwrap().as_object().unwrap().iter();
+        counts.map(|(name, n)| (name.as_str(), n.as_u64().unwrap())).collect::<Vec<_>>()
+    };
+    assert_eq!(counts("by_rule"), [("S6:pin", 1), ("S7:dependent_to_primary", 1)]);
+    assert_eq!(counts("pinned_by_class"), [("hold:unwritten_opening:include_split", 1)]);
+    assert_eq!(get_u64(census, "followers"), Some(1));
+    let friend = rows(census, "rows").iter().find(|row| text(row, "name") == "legacy::F").unwrap();
+    assert_eq!(text(friend, "rule"), "S7:dependent_to_primary");
+    assert_eq!(text(friend, "cause"), "hold:tie:other");
 }
 
 /// Rules 2 and 3. Each stay makes the next function lose its name, so each step

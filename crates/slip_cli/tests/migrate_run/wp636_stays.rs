@@ -186,6 +186,42 @@ pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str,
     ended(root, summary);
 }
 
+/// WP-820 §4. What stays at the end of a run is the `base` set, each key of a hold
+/// and what is tied to one, by name, and the census says so of each of them.
+pub(super) fn kept_by_the_ledger(summary: &Value, base: &[&str]) {
+    let name = |row| get_str(row, "name").unwrap();
+    let all = |list| {
+        let holds = rows(control(summary), "holds").iter();
+        holds.flat_map(|hold| rows(hold, list)).map(name).collect::<BTreeSet<_>>()
+    };
+    let (keys, tied) = (all("keys"), all("tied"));
+    let base: BTreeSet<_> = base.iter().copied().collect();
+    let want: BTreeSet<_> = keys.iter().chain(&tied).chain(&base).copied().collect();
+    let census = get_field(summary, "stayer_census").unwrap();
+    let stayers = rows(census, "rows");
+    assert_eq!(stayers.iter().map(name).collect::<BTreeSet<_>>(), want, "{census:?}");
+    let mut classes = BTreeMap::<_, u64>::new();
+    for row in stayers {
+        let (cause, pin) = (get_str(row, "cause"), get_str(row, "rule") == Some("S6:pin"));
+        let start = match name(row) {
+            key if keys.contains(key) => "hold:",
+            key if tied.contains(key) => "hold:tie:",
+            _ => "",
+        };
+        assert!(cause.is_some_and(|cause| cause.starts_with(start)), "{row:?}");
+        assert_eq!(row.get("follows").is_some(), start == "hold:tie:", "{row:?}");
+        if pin {
+            *classes.entry(cause.unwrap()).or_default() += 1;
+        }
+    }
+    let counted = get_field(census, "pinned_by_class").unwrap().as_object().unwrap().iter();
+    let counted: BTreeMap<_, _> =
+        counted.map(|(class, n)| (class.as_str(), n.as_u64().unwrap())).collect();
+    assert_eq!(counted, classes);
+    let pins = get_u64(get_field(census, "by_rule").unwrap(), "S6:pin").unwrap_or(0);
+    assert_eq!(classes.values().sum::<u64>(), pins, "{census:?}");
+}
+
 /// The process ends with 0, whatever is published: only `stop_reason` says it.
 /// A run in which every mover stays has a complete plan, since staying is what
 /// it says of each unit. Its image is the original, so nothing is written, and
