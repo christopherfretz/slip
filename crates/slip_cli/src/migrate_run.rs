@@ -4025,7 +4025,7 @@ fn publish_files(
                 "migrate run: internal error: published edits without a final fold".into(),
             )
         })?;
-        check_mover_writes(&fold.mover_units, set, frames)?;
+        check_mover_writes(&fold.mover_units, fold.physical.as_ref(), set, frames)?;
     }
     patch()?;
     if let Some(path) = vfs {
@@ -4902,6 +4902,34 @@ mod tests {
         })
         .unwrap();
         assert!(written);
+    }
+
+    /// WP-827: a class that only friend lines declare is covered by the write of a class
+    /// with such a line, and by nothing else.
+    #[test]
+    fn wp827_a_friend_line_covers_only_a_class_without_an_opening() {
+        use slip_reduce::fold::{DeclarationRoot, Physical};
+        let set = publication::tests::golden_set();
+        let (writer, named) = (set.edits[0].subjects[0], content_digest(b"named"));
+        let covered =
+            |table: &Physical| check_mover_writes(&[writer, named], Some(table), &set, &[]).is_ok();
+        let mut table = Physical::default();
+        assert!(!covered(&table));
+        table.friend_writers.insert(named, BTreeSet::from([writer]));
+        assert!(covered(&table));
+        // A tie: the class is in the opening of the other one, whose write lists it.
+        let mut tied = table.clone();
+        tied.tie(named, writer);
+        assert!(!covered(&tied));
+        // An opening of its own, which must be written.
+        let mut opened = table.clone();
+        let units = BTreeSet::from([named]);
+        let root = DeclarationRoot { open: 0, end: 9, sites: BTreeSet::new(), units };
+        opened.roots.insert(b"/w.h".to_vec(), vec![root]);
+        assert!(!covered(&opened));
+        // The class with the line is not written.
+        table.friend_writers.insert(named, BTreeSet::from([content_digest(b"other")]));
+        assert!(!covered(&table));
     }
 
     #[test]
