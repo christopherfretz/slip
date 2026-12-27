@@ -2219,6 +2219,7 @@ fn run_decided<R>(
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
     let directives = crate::ns_refs::directives(&mut w, &written);
+    let aliases = crate::ns_refs::aliases(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
@@ -2269,6 +2270,7 @@ fn run_decided<R>(
         nomination_witnesses,
         directive_nominees,
         directives,
+        aliases,
         names,
         rule_use,
         kept,

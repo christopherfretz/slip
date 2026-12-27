@@ -317,7 +317,7 @@ pub fn by_outcome_with_nominations(
     // R1: consume both sides of each cleared pair exactly once. The rest
     // are derived indeterminacies and matched pending defaults only.
     let mut sides = nomination_sides(nominations);
-    if sides.len() != 2 * nominations.len() {
+    if sides.len() as u64 != nominations.iter().map(ClearedNomination::findings).sum::<u64>() {
         return Err(Refused::Inconsistent { key: nominations[0].removed });
     }
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
@@ -379,11 +379,9 @@ pub fn by_outcome_with_nominations(
         }
         *templates.entry(clip(owner.copied().unwrap_or(&shown.template))).or_insert(0) += 1;
     }
-    if !nominations.is_empty() {
-        census.insert(
-            ("nomination/clear".into(), "using_directive".into()),
-            2 * nominations.len() as u64,
-        );
+    for n in nominations {
+        let kind = if n.is_alias() { "namespace_alias" } else { "using_directive" };
+        *census.entry(("nomination/clear".into(), kind.into())).or_insert(0) += n.findings();
     }
     let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
     let mut top: Vec<WaivedTemplate> =
@@ -401,10 +399,16 @@ pub fn by_outcome_with_nominations(
 }
 
 fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {
-    nominations
-        .iter()
-        .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
-        .collect()
+    nominations.iter().flat_map(sides_of).collect()
+}
+
+/// The findings a cleared nomination covers, by key.
+pub(crate) fn sides_of(n: &ClearedNomination) -> Vec<(Digest, FindingKind)> {
+    if n.is_alias() {
+        vec![(n.added, FindingKind::Changed)]
+    } else {
+        vec![(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)]
+    }
 }
 
 /// The census word for matching parameters without instantiated defaults.

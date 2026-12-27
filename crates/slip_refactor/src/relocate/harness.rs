@@ -204,6 +204,12 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
         &block_plan,
         subject_path,
     )?;
+    if !builder.specializations.is_empty() {
+        for site in &mut rq.sites {
+            let written = site.declaration.and_then(|key| builder.specializations.get(&key));
+            site.specialization = written.into_iter().flatten().copied().collect();
+        }
+    }
     if !builder.retained_spellings.is_empty() {
         let mut retained = BTreeMap::<Vec<u8>, BTreeMap<_, _>>::new();
         for (&(file, lo, hi), &key) in &builder.retained_spellings {

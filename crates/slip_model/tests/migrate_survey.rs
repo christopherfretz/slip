@@ -1643,3 +1643,39 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
 }
+
+#[test]
+fn basis_ext_24_alias_moves_round_trip_and_guards() {
+    use slip_model::migrate::{AliasMove, AliasMoves};
+    let named = |k: u8| (d(k), "legacy::f()".to_owned());
+    let moves = AliasMoves {
+        entries: vec![
+            AliasMove { lo: 3, subjects: vec![named(1)] },
+            AliasMove { lo: 40, subjects: vec![named(1), named(2)] },
+        ],
+    };
+    moves.validate().unwrap();
+    let back = AliasMoves::from_bytes(&moves.to_bytes()).unwrap();
+    assert_eq!(back, moves);
+    assert_eq!(back.at(40), Some(&moves.entries[1].subjects[..]));
+    // An alias that is not listed keeps its text.
+    assert_eq!(back.at(4), None);
+
+    let bad = |entries: &[(u64, &[u8])]| {
+        let mut enc = Encoder::new();
+        enc.count(entries.len());
+        for &(lo, subjects) in entries {
+            enc.uv(lo).count(subjects.len());
+            for &k in subjects {
+                enc.digest(&d(k)).str("x");
+            }
+        }
+        AliasMoves::from_bytes(&enc.into_bytes()).unwrap_err().kind
+    };
+    assert_eq!(bad(&[]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(3, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(5, &[1]), (5, &[1])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(5, &[1]), (3, &[1])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(3, &[2, 1])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(3, &[1, 1])]), ErrorKind::Malformed);
+}
