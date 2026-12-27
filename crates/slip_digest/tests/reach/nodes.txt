@@ -792,6 +792,8 @@ read_elsewhere sema_resolved_lookup differ/_/name-value-try-block-length (A) mai
 read_elsewhere sema_resolved_lookup differ/_/name-value-try-block-length (A) main.cpp:5:73 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/name-value-try-block-length (B) main.cpp:5:47 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/name-value-try-block-length (B) main.cpp:5:73 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/object-class-has-the-qualifiers-first-name (A) main.cpp:19:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/object-class-has-the-qualifiers-first-name (B) main.cpp:19:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-adjusted-parameter (A) main.cpp:16:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-adjusted-parameter (B) main.cpp:16:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-adjusted-parameter-2 (A) main.cpp:12:13 UnresolvedLookupExpr

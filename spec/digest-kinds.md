@@ -7045,7 +7045,7 @@ compared: the fact is refused, not digested
 through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
 WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
-Four of its records are named here and not written (WP-802):
+Six of its records are named here and not written (WP-802):
 - `reflect_operands` (Kiln WP-5560), the mark of a row that names the operand of a
   `^^`: the `CXXReflectExpr` itself is written, with what it designates (§10.8,
   `differ/_/reflected-namespace-hidden-by-a-function`);
@@ -7055,7 +7055,13 @@ Four of its records are named here and not written (WP-802):
   before: the answer is in the account of the key that asks, which is read;
 - `SkipStop` and `SkippedName::stop` (Kiln WP-6249), the place and the number of the
   failed requirement that a skipped name stands behind: the account that counts the
-  name is read, and the place is a location.
+  name is read, and the place is a location;
+- `object_lookups` (Kiln WP-5770), what the class of the object has under the first
+  name of a member-access qualifier, for each specialization: the lookup that the
+  instantiation acts on, so its answer is in the instantiation's own definition, which
+  is written (`differ/_/object-class-has-the-qualifiers-first-name`);
+- the `MissIn…` values of `SkipReason` (Kiln WP-6254), where a counted miss of a key
+  stands: the count is in the key's account, which is read, and the place is a location.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of
