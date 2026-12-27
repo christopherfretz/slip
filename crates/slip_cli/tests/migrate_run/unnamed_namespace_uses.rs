@@ -1,9 +1,9 @@
 //! WP-858 (`docs/wp/WP-858.md`): a member of an unnamed namespace of a header
 //! moves, and what uses it stays. The use is written with the path of the
 //! named namespaces around it, and the judge decides whether that names the
-//! same entity. Where it does not, the member stays with its user. So do the
-//! other declarations of its namespace block if a reader already declares the
-//! destination (`spec/migrate.md` §11.5 and §11.9).
+//! same entity. Where it does not, the member stays with its user, and the
+//! other declarations of its namespace block move (`spec/migrate.md` §11.5 and
+//! §11.9).
 //!
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed.
@@ -331,27 +331,25 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
     }
 }
 
-/// The function, its user and `q` are in one block of the namespace, and both
-/// readers already declare the destination: `q` stays too, although no name is
-/// refused for it. In a block of its own `q` moves.
+/// The function and its user stay, and both readers already declare the
+/// destination. `q` moves, in a block of its own and also between the two in
+/// their block: the front end certifies that split since WP-802. Before, `q`
+/// stayed in the second case.
 #[test]
-fn wp858_the_rest_of_the_namespace_block_stays_with_the_function() {
-    const Q: &str = "llvm::q(int)";
+fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let include = "#include \"dep/namesake.h\"\n";
     let one = program(include, &[IN_MASK, q, &user].concat());
     let own = format!("{include}namespace llvm {{\n{q}}}\n");
     let two = program(&own, &[IN_MASK, &user].concat());
-    let cases =
-        [("block", one, &[FUNCTION, OPTIONS, Q][..], 1), ("two", two, &[FUNCTION, OPTIONS], 2)];
-    for (tag, mut files, stayers, movers) in cases {
+    for (tag, mut files) in [("block", one), ("two", two)] {
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
             let ran = at(&files, &format!("rest-{tag}"), STAY, false, standard);
-            held_for_its_name(&ran, tag, stayers, movers);
-            let written = ran.patch().contains("in_mask(v, core) && ::mason::q(v) == v;");
-            assert_eq!(written, tag == "two", "{tag}: {}", ran.patch());
+            held_for_its_name(&ran, tag, &[FUNCTION, OPTIONS], 2);
+            let call = "in_mask(v, core) && ::mason::q(v) == v;";
+            assert!(ran.patch().contains(call), "{tag}: {}", ran.patch());
         }
     }
 }
