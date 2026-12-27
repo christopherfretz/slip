@@ -8,7 +8,8 @@
 //! change any such declaration's identity, isolate the exact moving culprits,
 //! and refuse with `Reason::LinkageIdentity` pinning them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use slip_digest::display_name;
 use slip_digest::query::Keys;
@@ -63,6 +64,8 @@ pub(super) fn check<L: BasisPartLoader>(
         return Ok(());
     };
     let full_plan = DeclIdentityMove::new(ast, sm, rename, &movers, &retained).ok();
+    let mut moves =
+        Moves { ast, sm, rename, movers: &movers, retained: &retained, made: HashMap::new() };
 
     for (first, unit_decl) in candidates {
         let pre = unmoved.declaration_key(first);
@@ -74,18 +77,11 @@ pub(super) fn check<L: BasisPartLoader>(
         }
         let culprits = if let Ok(pre_bytes) = &pre {
             let mut found = Vec::new();
-            if full_plan.is_some() {
-                if !find_culprits(ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found)
-                {
-                    found.clear();
-                    find_culprits_individually(
-                        ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found,
-                    );
-                }
-            } else {
-                find_culprits_individually(
-                    ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found,
-                );
+            if full_plan.is_none()
+                || !find_culprits(&mut moves, first, pre_bytes, 0..movers.len(), &mut found)
+            {
+                found.clear();
+                find_culprits_individually(&mut moves, first, pre_bytes, &mut found);
             }
             if found.is_empty() {
                 if full_plan.is_none() {
@@ -252,21 +248,40 @@ fn is_s2_stay<L: BasisPartLoader>(
         .is_some_and(|reasons| reasons.contains(&StayReason::S2DeclaredOnly)))
 }
 
-#[allow(clippy::too_many_arguments, reason = "recursive divide-and-conquer search over movers")]
+/// The moves of parts of the movers. Each reads the whole unit once to be made,
+/// and every declaration asks for the same ones.
+struct Moves<'a> {
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    rename: NamespaceRename<'a>,
+    movers: &'a [DeclId],
+    retained: &'a [DeclId],
+    made: HashMap<Range<usize>, Option<DeclIdentityMove<'a>>>,
+}
+
+impl<'a> Moves<'a> {
+    /// The move of these movers alone, if there is an identity plan for it.
+    fn of(&mut self, part: Range<usize>) -> Option<&DeclIdentityMove<'a>> {
+        let Self { ast, sm, rename, movers, retained, made } = self;
+        let make = |part: &Range<usize>| {
+            DeclIdentityMove::new(ast, sm, *rename, &movers[part.clone()], retained).ok()
+        };
+        made.entry(part).or_insert_with_key(make).as_ref()
+    }
+}
+
+/// Divide and conquer over a part of the movers.
 fn find_culprits(
-    ast: &Ast,
-    sm: &SourceManager,
-    rename: NamespaceRename<'_>,
+    moves: &mut Moves<'_>,
     d: DeclId,
     pre_key: &[u8],
-    slice: &[DeclId],
-    retained: &[DeclId],
+    part: Range<usize>,
     out: &mut Vec<DeclId>,
 ) -> bool {
-    if slice.is_empty() {
+    if part.is_empty() {
         return true;
     }
-    let Ok(plan) = DeclIdentityMove::new(ast, sm, rename, slice, retained) else {
+    let Some(plan) = moves.of(part.clone()) else {
         return false;
     };
     let Ok(key) = plan.declaration_key(d) else {
@@ -275,31 +290,27 @@ fn find_culprits(
     if key.as_ref() == pre_key {
         return true;
     }
-    if slice.len() == 1 {
-        out.push(slice[0]);
+    if part.len() == 1 {
+        out.push(moves.movers[part.start]);
         return true;
     }
-    let mid = slice.len() / 2;
-    find_culprits(ast, sm, rename, d, pre_key, &slice[..mid], retained, out)
-        && find_culprits(ast, sm, rename, d, pre_key, &slice[mid..], retained, out)
+    let mid = part.start + part.len() / 2;
+    find_culprits(moves, d, pre_key, part.start..mid, out)
+        && find_culprits(moves, d, pre_key, mid..part.end, out)
 }
 
-#[allow(clippy::too_many_arguments, reason = "fallback single-mover probe")]
+/// The fallback: each mover alone.
 fn find_culprits_individually(
-    ast: &Ast,
-    sm: &SourceManager,
-    rename: NamespaceRename<'_>,
+    moves: &mut Moves<'_>,
     d: DeclId,
     pre_key: &[u8],
-    movers: &[DeclId],
-    retained: &[DeclId],
     out: &mut Vec<DeclId>,
 ) {
-    for &m in movers {
-        if let Ok(plan) = DeclIdentityMove::new(ast, sm, rename, &[m], retained)
+    for at in 0..moves.movers.len() {
+        if let Some(plan) = moves.of(at..at + 1)
             && plan.declaration_key(d).as_deref() != Ok(pre_key)
         {
-            out.push(m);
+            out.push(moves.movers[at]);
         }
     }
 }
