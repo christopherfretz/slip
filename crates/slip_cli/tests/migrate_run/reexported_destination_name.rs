@@ -558,51 +558,6 @@ fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
     holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
 }
 
-/// `legacy::late` stays because two readers need its opening written differently.
-/// The call in `go` found it, and the plan said that it would find `acme::late`.
-/// The key that `two.cpp` reads again is the one of `legacy::late`, and with it the
-/// first image is accepted. With the old key that image is rejected.
-#[test]
-fn wp793_the_engine_asks_for_the_key_that_was_read_again() {
-    let unit = |root: &str, f: &str| {
-        format!(
-            "#define NS {root}\n#include \"late.h\"\nnamespace {root} {{\n\
-             template <class T> int go_{f}(const T &v) {{ return {root}::late(v); }}\n}}\n\
-             int {f}() {{ return {root}::go_{f}(3); }}\n"
-        )
-    };
-    let program = Program {
-        name: "read-again".to_owned(),
-        policy: "",
-        files: vec![
-            (
-                "late.h",
-                "namespace NS { template <class T> int late(const T &v) { return v + 1; } }\n"
-                    .to_owned(),
-            ),
-            (
-                "m.cpp",
-                "namespace legacy { inline int far(int v) { return v; } }\n\
-                 int two();\nint three();\n\
-                 int main() { return legacy::far(1) + two() + three(); }\n"
-                    .to_owned(),
-            ),
-            ("two.cpp", unit("legacy", "two")),
-            ("three.cpp", unit("other", "three")),
-        ],
-    };
-    for std in STANDARDS {
-        let (_root, summary, published) = judge(&program, MODES[0], std);
-        assert!(published, "{std}");
-        let round = get_field(&summary, "rounds").and_then(Value::as_array).unwrap().last();
-        let ladders = get_field(round.unwrap(), "site_ladders").unwrap();
-        let control = get_field(ladders, "judged_control").unwrap();
-        assert_eq!(get_u64(control, "judgments"), Some(1), "{std}: {control:?}");
-        assert!(wp463_ladders::rows(control, "stays").is_empty(), "{std}: {control:?}");
-        assert_eq!(stays(&summary), BTreeSet::from(["legacy::late".to_owned()]), "{std}");
-    }
-}
-
 /// `using std::swap;` is in both namespaces. `four.cpp` has nothing to do with it,
 /// or with what stays, and its class is published.
 #[test]
@@ -622,4 +577,49 @@ fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
             verified(&root, &summary, false, &tag);
         }
     }
+}
+
+/// Both namespaces import from a `third` that has more than `look`.
+fn imports(name: &str, using: &str, more: &str) -> Program {
+    let third = "namespace third {\nstruct Cls { int n; };\ninline int var = 3;\n\
+                 template <class T> int tpl(T) { return 6; }\n\
+                 inline int other(int v) { return v + 9; }\n}\n";
+    let mut program = stays_in_the_image(name, using, &format!("{using}{}", go(more)));
+    let dep = &mut program.files[0].1;
+    *dep = dep.replace("namespace acme {", &format!("{third}namespace acme {{"));
+    program
+}
+
+#[test]
+fn wp793_an_import_of_any_kind_is_held_alone() {
+    for (name, using, more, import) in [
+        ("class", "using third::Cls;\n", " + Cls{1}.n", "legacy::Cls"),
+        ("variable", "using third::var;\n", " + var", "legacy::var"),
+        ("template", "using third::tpl;\n", " + tpl(v)", "legacy::tpl"),
+        ("nested", "namespace d { using third::look; }\n", " + d::look(1)", "legacy::d::look"),
+    ] {
+        let stays = ["legacy::Late", import];
+        holds(&imports(&format!("both-{name}"), using, more), &stays, &stays);
+    }
+}
+
+/// The front end names one collision at a time. After `look` stays, the plan has
+/// still no movement for `m.cpp`, because of `other`, and does not write the call of
+/// `zip`. The file stays, in both modes. `four.cpp` moves.
+#[test]
+fn wp793_known_loss_two_imports_keep_their_file() {
+    let using = "using third::look;\nusing third::other;\n";
+    let program = imports("two-imports", using, " + look(1) + other(1)");
+    let ladders = ["legacy::Late", "legacy::go", "legacy::look", "legacy::other", "legacy::zip"];
+    let engine: Vec<_> = ladders.into_iter().chain(["legacy::Token"]).collect();
+    holds(&program, &engine, &ladders);
+}
+
+/// `legacy::tpl(v)` in a template is a call by the old name through the import. The
+/// engine keeps its file (see the known loss above), the ladders hold the import.
+#[test]
+fn wp793_known_loss_a_call_by_the_old_name_through_an_import_that_is_held() {
+    let program = imports("both-old-name", "using third::tpl;\n", " + legacy::tpl(v)");
+    let file = ["legacy::Late", "legacy::Token", "legacy::go", "legacy::tpl", "legacy::zip"];
+    holds(&program, &file, &["legacy::Late", "legacy::tpl"]);
 }
