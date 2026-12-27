@@ -1,0 +1,9 @@
+# judgment 1, plan 1, src/clang/lib/Lex/Lexer.cpp
+# verify: not_parsed, 2 error(s)
+# second judge: not asked: {"not_parsed", "site_blinded", "spelling"}
+# 2 row(s) of the engine's own list
+reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
+diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/Lexer.cpp:54:17	using namespace clang;	
+diagnostic	redefinition of 'isASCII'	-	-	-	src/llvm/include/llvm/ADT/StringExtras.h:124:13	inline bool isASCII(char C) { return static_cast<unsigned char>(C) <= 127; }	Declaration src/llvm/include/llvm/ADT/StringExtras.h:124; Declaration src/clang/include/clang/Basic/CharInfo.h:41
+
+# verify's findings: 0 in all, 0 listed below were not waived; not waived by (rule, cause, kind): 

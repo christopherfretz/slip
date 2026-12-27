@@ -1,0 +1,8 @@
+# judgment 1, plan 1, src/clang/lib/Basic/ObjCRuntime.cpp
+# verify: not_parsed, 1 error(s)
+# second judge: not asked: {"not_parsed", "site_blinded", "spelling"}
+# 1 row(s) of the engine's own list
+reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
+diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	using namespace clang;	
+
+# verify's findings: 0 in all, 0 listed below were not waived; not waived by (rule, cause, kind): 
