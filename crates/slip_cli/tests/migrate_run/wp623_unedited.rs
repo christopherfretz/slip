@@ -77,7 +77,7 @@ fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&st
         std::os::unix::fs::symlink(to, src.join(name)).unwrap();
     }
     let (main, extra) = program.files.split_first().unwrap();
-    run_fixture(root, "40", main.1, "", extra, (options, standard), |cdb| {
+    run_fixture(root, "40", main.1, "", extra, (options, standard, 0), |cdb| {
         let mut text = fs::read_to_string(cdb).unwrap();
         for unit in program.units() {
             let own = format!("\"-c\", \"{}\"", src.join(unit).display());
@@ -1074,7 +1074,7 @@ return other(); }
             let own = format!("\"-c\", \"{}\"", src.join("b.cpp").display());
             let options = ["--judged-control", "--closed-world"];
             let summary =
-                run_fixture(&root, "40", main, "", &files[1..], (&options, standard), |cdb| {
+                run_fixture(&root, "40", main, "", &files[1..], (&options, standard, 0), |cdb| {
                     let text = fs::read_to_string(cdb).unwrap();
                     let entry = text.lines().find(|l| l.contains(&own)).unwrap();
                     let entry = entry.trim_end_matches(',');

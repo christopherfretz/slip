@@ -98,7 +98,7 @@ pub(super) fn run_fixture(
 ) -> Value {
     let (code, said, summary) =
         run_to_end(root, limit, source, policy, additional, (options, standard), configure);
-    assert_eq!(code, 0, "{said}");
+    assert_eq!(code, exit, "{said}");
     summary
 }
 

@@ -91,7 +91,7 @@ impl Program {
                     .filter(|(path, _)| *path != "m.cpp")
                     .map(|(path, text)| (*path, text.as_str()))
                     .collect();
-                let summary = run_fixture(&root, "20", main, "", &files, (options, std), |_| {});
+                let summary = run_fixture(&root, "20", main, "", &files, (options, std, 0), |_| {});
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap();
                 let stop = get_str(&summary, "stop_reason");
                 assert_eq!(self.exit(&root, "src", std), Some(self.value), "{tag}");
@@ -320,7 +320,7 @@ impl Program {
             .filter(|(path, _)| *path != "m.cpp")
             .map(|(path, text)| (*path, text.as_str()))
             .collect();
-        run_fixture(&root, "20", main, "", &files, (MODES[0].1, std), |_| {})
+        run_fixture(&root, "20", main, "", &files, (MODES[0].1, std, 0), |_| {})
     }
 
     /// The nodes that the refused images of the engine differ in.

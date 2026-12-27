@@ -47,7 +47,7 @@ impl Case {
         let options = options.iter().map(|o| o.replace("MAIN", main.to_str().unwrap()));
         let options: Vec<_> = options.collect();
         let options: Vec<_> = options.iter().map(String::as_str).collect();
-        let options = (&options[..], standard);
+        let options = (&options[..], standard, 0);
         let summary = run_fixture(&root, "40", self.file("m.cpp"), "", &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();

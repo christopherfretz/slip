@@ -1,8 +1,10 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
 use super::wp636_stays::{Then, causes, first_answer, refused_by_gcc, rejection, stays};
 use super::*;
@@ -531,30 +533,16 @@ fn wp584_limit_a_name_that_a_macro_writes_keeps_what_it_names() {
     let all = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
     let one = "stay legacy::a\n";
     let wildcard = "stay legacy::in2::*\n";
-    let lost = "use of undeclared identifier 'FE'";
-    let no_member = "no member named 'FE' in namespace 'legacy::in'";
-    let programs: [(_, _, _, _, (_, &[&str])); 6] = [
-        ("kept-lambda", used(lambda), all, "split", ("refusal_free", &["split: legacy::make"])),
-        (
-            "kept-function",
-            used(function),
-            all,
-            "split",
-            ("refusal_free", &["split: legacy::make()"]),
-        ),
-        (
-            "using-lambda",
-            used(lambda),
-            one,
-            lost,
-            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make"]),
-        ),
+    let g = "diagnostic: legacy::g()";
+    let programs: [(_, _, _, &[&str]); 6] = [
+        ("kept-lambda", used(lambda), all, &["opening: legacy::make"]),
+        ("kept-function", used(function), all, &["opening: legacy::make()"]),
+        ("using-lambda", used(lambda), one, &["opening: legacy::FE; opening: legacy::make", g]),
         (
             "using-function",
             used(function),
             one,
-            lost,
-            ("refusal_free", &["diagnostic: legacy::FE; diagnostic: legacy::make()"]),
+            &["opening: legacy::FE; opening: legacy::make()", g],
         ),
         (
             "wildcard-lambda",

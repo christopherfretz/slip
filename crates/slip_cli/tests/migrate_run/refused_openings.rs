@@ -8,8 +8,6 @@
 //! No published image here is wrong. The tests named `limit_*` are STATED
 //! LIMITS and not wanted behaviour.
 use super::built::{gcc, with_linker};
-use super::wp630_known_base::both_gcc;
-use super::wp636_stays::stays;
 use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -231,7 +229,7 @@ pub(super) fn run(
         fs::write(image.join(name), post.as_ref().unwrap_or(text)).unwrap();
     }
     for dir in [&src, &image] {
-        let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.iter().map(with_linker));
+        let compilers = std::iter::once(oracle::oracle().link()).chain(gcc.map(with_linker));
         for mut compiler in compilers {
             let program = ran.root.join("prog");
             compiler.arg(format!("-std={standard}")).arg(&include).arg(dir.join("m.cpp"));
@@ -288,7 +286,7 @@ fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str]) {
     let gcc = gcc("the value of an image with a split opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS, ORDINARY] {
-            let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_slice());
+            let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_ref());
             assert_eq!(run.stop(), "refusal_free", "{tag} {standard} {mode:?}");
             assert_eq!(run.published(files), changed, "{tag} {standard} {mode:?}");
             if mode != ORDINARY {
