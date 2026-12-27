@@ -1,0 +1,17 @@
+# plan 2, judgment 5, src/clang/unittests/Basic/CharInfoTest.cpp: 14 row(s) that were not waived
+# The reader does not parse. file:line:column are of the image. All errors, by place; "first" is in judgments.tsv.
+message	error at	other places	source place it is tied to (before)
+expected namespace name	src/clang/unittests/Basic/CharInfoTest.cpp:17:35		src/clang/unittests/Basic/CharInfoTest.cpp:17:19
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:18:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:18:3	src/clang/unittests/Basic/CharInfoTest.cpp:18:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:19:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:19:3	src/clang/unittests/Basic/CharInfoTest.cpp:19:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:20:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:20:3	src/clang/unittests/Basic/CharInfoTest.cpp:20:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:21:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:21:3	src/clang/unittests/Basic/CharInfoTest.cpp:21:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:22:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:22:3	src/clang/unittests/Basic/CharInfoTest.cpp:22:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:23:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:23:3	src/clang/unittests/Basic/CharInfoTest.cpp:23:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:24:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:24:3	src/clang/unittests/Basic/CharInfoTest.cpp:24:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:25:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:25:3	src/clang/unittests/Basic/CharInfoTest.cpp:25:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:28:56	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:28:5	src/clang/unittests/Basic/CharInfoTest.cpp:28:38
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:29:56	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:29:5	src/clang/unittests/Basic/CharInfoTest.cpp:29:38
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:33:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:33:5	src/clang/unittests/Basic/CharInfoTest.cpp:33:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:34:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:34:5	src/clang/unittests/Basic/CharInfoTest.cpp:34:37
+use of undeclared identifier 'InfoTable'	src/clang/unittests/Basic/CharInfoTest.cpp:38:55	Expansion src/clang/unittests/Basic/CharInfoTest.cpp:38:5	src/clang/unittests/Basic/CharInfoTest.cpp:38:37

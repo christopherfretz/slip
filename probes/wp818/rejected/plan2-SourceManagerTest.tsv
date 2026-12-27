@@ -1,0 +1,53 @@
+# plan 2, judgment 5, src/clang/unittests/Basic/SourceManagerTest.cpp: 50 row(s) that were not waived
+# The reader does not parse. file:line:column are of the image. All errors, by place; "first" is in judgments.tsv.
+message	error at	other places	source place it is tied to (before)
+use of undeclared identifier 'isOpenCLVersionContainedInMask'	src/clang/include/clang/Basic/OpenCLOptions.h:123:35		src/clang/include/clang/Basic/OpenCLOptions.h:123:35
+use of undeclared identifier 'isOpenCLVersionContainedInMask'	src/clang/include/clang/Basic/OpenCLOptions.h:128:35		src/clang/include/clang/Basic/OpenCLOptions.h:128:35
+no member named 'ForceEnableInt128' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:657:28		-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:108:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:66:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:87:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:83:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:99:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:82:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:103:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:88:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:95:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:62:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:69:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:91:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:94:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:100:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:89:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:64:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:104:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:70:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:67:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:65:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:71:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:90:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:109:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:78:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:84:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:110:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:105:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:63:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:74:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:81:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:98:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:112:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:107:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:68:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:106:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:77:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:113:1	-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1744:37	Expansion src/clang/include/clang/Basic/OpenCLExtensions.def:111:1	-
+no member named 'OpenCLExtensionsAsWritten' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1750:44		-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1760:23		-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1766:28		-
+no member named 'OpenCLFeaturesMap' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1771:28		-
+no member named 'SDKVersion' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1796:28		-
+no member named 'DarwinTargetVariantSDKVersion' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1823:29		-
+no member named 'DarwinTargetVariantSDKVersion' in '::llvm::TargetOptions'	src/clang/include/clang/Basic/TargetInfo.h:1824:34		-
+redefinition of 'TargetOptions'	src/clang/include/clang/Basic/TargetOptions.h:26:7	Declaration src/clang/include/clang/Basic/TargetOptions.h:26:7; Declaration src/llvm/include/llvm/Target/TargetOptions.h:135:9	-
+no member named 'Triple' in 'element_type' (aka 'llvm::TargetOptions')	src/clang/unittests/Basic/SourceManagerTest.cpp:47:17		-

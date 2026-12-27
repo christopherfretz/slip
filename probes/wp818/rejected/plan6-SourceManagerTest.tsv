@@ -1,0 +1,6 @@
+# plan 6, judgment 9, src/clang/unittests/Basic/SourceManagerTest.cpp: 4 row(s) that were not waived
+reason	kind	key	before: file:line:column node	before: what	after: file:line:column node	after: what
+finding	Removed	10eb607288490b3523eb61336d2eacb0c36d045726645809ea855811ef39e716	src/clang/unittests/Basic/SourceManagerTest.cpp:27:1 using_directive	(no text)	-	-
+finding	DerivedIndeterminate	16e4aea67463674ee3debaa6727a906b282af9d8f71a8e8b34bee2efd5c4525c	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted	same place	same text
+finding	DerivedIndeterminate	de629afde86c1188f30a1d90ab14eeb8abc29c821afd2013a892f832febec5ff	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233:15 substitution	unaccounted substitution/unaccounted	same place	same text
+finding	Added	c869ae37aaa8f8492fea09cf71f668f08936b8f9e997a865d02a4e1befa0499e	-	-	src/clang/unittests/Basic/SourceManagerTest.cpp:27:1 using_directive	does not name `llvm` (opened in src/third-party/unittest/googletest/include/gtest/internal/custom/gtest-printers.h)

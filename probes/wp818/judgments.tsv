@@ -1,0 +1,49 @@
+plan	judgment	reader	status	errors	first message
+1	1	DarwinSDKInfoTest.cpp	ok	0	
+1	1	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:19: reference to 'charinfo' is ambiguous
+1	1	SourceManagerTest.cpp	diagnosed	62	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+1	1	DiagnosticTest.cpp	diagnosed	13	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+1	2	DarwinSDKInfoTest.cpp	ok	0	
+1	2	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:35: expected namespace name
+1	2	SourceManagerTest.cpp	diagnosed	62	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+1	2	DiagnosticTest.cpp	diagnosed	13	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+1	3	DarwinSDKInfoTest.cpp	ok	0	
+1	3	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:37: expected namespace name
+1	3	SourceManagerTest.cpp	diagnosed	62	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+1	3	DiagnosticTest.cpp	diagnosed	13	src/clang/include/clang/Basic/SourceLocation.h:232:14: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+2	4	DarwinSDKInfoTest.cpp	ok	0	
+2	4	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:19: reference to 'charinfo' is ambiguous
+2	4	SourceManagerTest.cpp	diagnosed	50	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+2	4	DiagnosticTest.cpp	ok	0	
+2	5	DarwinSDKInfoTest.cpp	ok	0	
+2	5	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:35: expected namespace name
+2	5	SourceManagerTest.cpp	diagnosed	50	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+2	5	DiagnosticTest.cpp	ok	0	
+3	6	DarwinSDKInfoTest.cpp	ok	0	
+3	6	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:19: reference to 'charinfo' is ambiguous
+3	6	SourceManagerTest.cpp	diagnosed	2	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+3	6	DiagnosticTest.cpp	ok	0	
+4	7	DarwinSDKInfoTest.cpp	ok	0	
+4	7	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:19: reference to 'charinfo' is ambiguous
+4	7	SourceManagerTest.cpp	diagnosed	2	src/clang/include/clang/Basic/OpenCLOptions.h:62:3: unknown type name 'OpenCLVersionID'
+4	7	DiagnosticTest.cpp	ok	0	
+5	8	DarwinSDKInfoTest.cpp	ok	0	
+5	8	CharInfoTest.cpp	diagnosed	14	src/clang/unittests/Basic/CharInfoTest.cpp:17:19: reference to 'charinfo' is ambiguous
+5	8	SourceManagerTest.cpp	ok	0	
+5	8	DiagnosticTest.cpp	ok	0	
+6	9	DarwinSDKInfoTest.cpp	ok	0	
+6	9	CharInfoTest.cpp	ok	0	
+6	9	SourceManagerTest.cpp	ok	0	
+6	9	DiagnosticTest.cpp	ok	0	
+7	10	DarwinSDKInfoTest.cpp	ok	0	
+7	10	CharInfoTest.cpp	ok	0	
+7	10	SourceManagerTest.cpp	ok	0	
+7	10	DiagnosticTest.cpp	diagnosed	7	src/clang/unittests/Basic/DiagnosticTest.cpp:41:18: reference to 'diag' is ambiguous
+7	11	DarwinSDKInfoTest.cpp	ok	0	
+7	11	CharInfoTest.cpp	ok	0	
+7	11	SourceManagerTest.cpp	ok	0	
+7	11	DiagnosticTest.cpp	diagnosed	1	src/clang/unittests/Basic/DiagnosticTest.cpp:125:42: reference to 'diag' is ambiguous
+8	12	DarwinSDKInfoTest.cpp	ok	0	
+8	12	CharInfoTest.cpp	ok	0	
+8	12	SourceManagerTest.cpp	ok	0	
+8	12	DiagnosticTest.cpp	ok	0	

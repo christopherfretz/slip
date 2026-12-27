@@ -1,0 +1,7 @@
+rule	entities
+S2 member	48
+S7 primary_to_dependent	18
+PhysicalFriend physical_friend	8
+S2 declared_only	3
+S7 dependent_to_primary	3
+total	80

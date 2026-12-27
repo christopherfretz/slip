@@ -1,0 +1,4 @@
+# plan 7, judgment 11, src/clang/unittests/Basic/DiagnosticTest.cpp: 1 row(s) that were not waived
+# The reader does not parse. file:line:column are of the image. All errors, by place; "first" is in judgments.tsv.
+message	error at	other places	source place it is tied to (before)
+reference to 'diag' is ambiguous	src/clang/unittests/Basic/DiagnosticTest.cpp:125:42	Subject src/clang/unittests/Basic/DiagnosticTest.cpp:125:42; Declaration src/clang/include/clang/Basic/DiagnosticLex.h:15:11; Declaration src/clang/include/clang/Basic/DiagnosticIDs.h:28:13; Expansion src/clang/unittests/Basic/DiagnosticTest.cpp:125:3	src/clang/unittests/Basic/DiagnosticTest.cpp:125:42

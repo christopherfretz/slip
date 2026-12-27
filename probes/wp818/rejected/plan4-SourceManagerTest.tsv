@@ -1,0 +1,5 @@
+# plan 4, judgment 7, src/clang/unittests/Basic/SourceManagerTest.cpp: 2 row(s) that were not waived
+# The reader does not parse. file:line:column are of the image. All errors, by place; "first" is in judgments.tsv.
+message	error at	other places	source place it is tied to (before)
+unknown type name 'OpenCLVersionID'	src/clang/include/clang/Basic/OpenCLOptions.h:62:3		src/clang/include/clang/Basic/OpenCLOptions.h:62:3
+use of undeclared identifier 'encodeOpenCLVersion'	src/clang/include/clang/Basic/OpenCLOptions.h:62:26		src/clang/include/clang/Basic/OpenCLOptions.h:62:26

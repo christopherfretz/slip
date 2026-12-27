@@ -1,0 +1,5 @@
+# plan 3, judgment 6, src/clang/unittests/Basic/SourceManagerTest.cpp: 2 row(s) that were not waived
+# The reader does not parse. file:line:column are of the image. All errors, by place; "first" is in judgments.tsv.
+message	error at	other places	source place it is tied to (before)
+use of undeclared identifier 'isOpenCLVersionContainedInMask'	src/clang/include/clang/Basic/OpenCLOptions.h:123:35		src/clang/include/clang/Basic/OpenCLOptions.h:123:35
+use of undeclared identifier 'isOpenCLVersionContainedInMask'	src/clang/include/clang/Basic/OpenCLOptions.h:128:35		src/clang/include/clang/Basic/OpenCLOptions.h:128:35

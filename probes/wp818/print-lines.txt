@@ -1,0 +1,8 @@
+plan 1: 401 mover(s), 80 stayer(s), 3 judgment(s); holds: none; tied to them: none; best image: 0 moved
+plan 2: 370 mover(s), 111 stayer(s), 2 judgment(s); holds: lookup_apart 31; tied to them: none; best image: 0 moved
+plan 3: 369 mover(s), 112 stayer(s), 1 judgment(s); holds: diagnostic 1, lookup_apart 31; tied to them: none; best image: 0 moved
+plan 4: 368 mover(s), 113 stayer(s), 1 judgment(s); holds: diagnostic 1, lookup_apart 31, refused_name 1; tied to them: none; best image: 0 moved
+plan 5: 366 mover(s), 115 stayer(s), 1 judgment(s); holds: diagnostic 1, lookup_apart 31, refused_name 3; tied to them: none; best image: 0 moved
+plan 6: 314 mover(s), 167 stayer(s), 1 judgment(s); holds: diagnostic 1, inputs 52, lookup_apart 31, refused_name 3; tied to them: other 42; best image: 0 moved
+plan 7: 4 mover(s), 477 stayer(s), 2 judgment(s); holds: diagnostic 1, inputs 362, lookup_apart 31, refused_name 3; tied to them: other 50; best image: 0 moved
+plan 8: 1 mover(s), 480 stayer(s), 1 judgment(s); holds: diagnostic 1, inputs 365, lookup_apart 31, refused_name 3; tied to them: other 50; best image: 0 moved
