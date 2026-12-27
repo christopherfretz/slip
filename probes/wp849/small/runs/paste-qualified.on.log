@@ -1,0 +1,10 @@
+before: exit value 0
+before: symbols with Tn: 0; left mangled by c++filt: 0
+tool: rc 0
+round 9223372036854775808: accepted 0 of 1, refused 0, not parsed 1, no answer 0; the engine passes 0
+round 9223372036854775809: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 1
+migrate run: 1 round(s) (base_verified), plan complete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 4 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+judged control: nothing to publish, 1 judgment(s)
+stays legacy::parse(const char *, const legacy::Opts &): reach
+stays all of x/paste-on/tree/own/main.cpp: 2 mover(s) held back, diagnostic: use of undeclared identifier 'OMPC_one'
+no patch

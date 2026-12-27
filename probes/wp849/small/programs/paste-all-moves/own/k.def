@@ -1,0 +1,3 @@
+KIND(one)
+KIND(two)
+#undef KIND

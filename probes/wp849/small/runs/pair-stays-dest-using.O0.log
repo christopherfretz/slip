@@ -1,0 +1,11 @@
+before: exit value 0
+before: symbols with Tn: 1; left mangled by c++filt: 1
+_ZNSt4pairIN6legacy1SEN4acme1TEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv
+tool: rc 0
+round 9223372036854775808: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 0
+round 9223372036854775809: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 1
+migrate run: 1 round(s) (base_verified), plan complete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+not confirmed O0/pair-stays-dest-using/tree/own/main.cpp: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZNSt4pairIN6legacy1SEN4acme1TEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv{C2}`; its price: 2 mover(s) held back, --publish-unconfirmed=O0/pair-stays-dest-using/tree/own/main.cpp releases them
+judged control: nothing to publish, 1 judgment(s)
+stays all of O0/pair-stays-dest-using/tree/own/main.cpp: 2 mover(s) held back, unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZNSt4pairIN6legacy1SEN4acme1TEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv{C2}`
+no patch

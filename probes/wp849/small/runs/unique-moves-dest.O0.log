@@ -1,0 +1,12 @@
+before: exit value 0
+before: symbols with Tn: 2; left mangled by c++filt: 2
+_ZNSt5tupleIJPN4acme4BaseESt14default_deleteIS1_EEEC2IRS2_S3_IN6legacy1DEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_
+_ZNSt5tupleIJPN6legacy1DESt14default_deleteIS1_EEEC2ILb1ETnNSt9enable_ifIXclsr17_TupleConstraintsIXT_ES2_S4_EE37__is_implicitly_default_constructibleEEbE4typeELb1EEEv
+tool: rc 0
+round 9223372036854775808: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 0
+round 9223372036854775809: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 1
+migrate run: 1 round(s) (base_verified), plan complete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 2 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+not confirmed O0/unique-moves-dest/tree/own/main.cpp: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZNSt5tupleIJPN4acme4BaseESt14default_deleteIS1_EEEC2IRS2_S3_IN6legacy1DEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`; its price: 2 mover(s) held back, --publish-unconfirmed=O0/unique-moves-dest/tree/own/main.cpp releases them
+judged control: nothing to publish, 1 judgment(s)
+stays all of O0/unique-moves-dest/tree/own/main.cpp: 2 mover(s) held back, unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZNSt5tupleIJPN4acme4BaseESt14default_deleteIS1_EEEC2IRS2_S3_IN6legacy1DEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`
+no patch

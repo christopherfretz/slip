@@ -1,0 +1,8 @@
+before: exit value 0
+before: symbols with Tn: 0; left mangled by c++filt: 0
+tool: rc 0
+round 9223372036854775808: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 1
+migrate run: 1 round(s) (refusal_free), plan complete, 1 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 4 movers, 0 stayers, old_spelling_aliases=true alias_count=0, 100.0% moved, assumptions=on(withheld 0 files, 0 macros)
+judged control: published, 1 judgment(s)
+after: exit value 0
+after: symbols with Tn: 0; left mangled by c++filt: 0

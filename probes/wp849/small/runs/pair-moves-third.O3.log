@@ -1,0 +1,10 @@
+before: exit value 0
+before: symbols with Tn: 1; left mangled by c++filt: 1
+_ZNSt4pairIN6legacy1SEN5third1TEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv
+tool: rc 0
+round 9223372036854775808: accepted 1 of 1, refused 0, not parsed 0, no answer 0; the engine passes 1
+migrate run: 1 round(s) (refusal_free), plan complete, 1 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 2 movers, 0 stayers, old_spelling_aliases=true alias_count=0, 100.0% moved, assumptions=on(withheld 0 files, 0 macros)
+judged control: published, 1 judgment(s)
+after: exit value 0
+after: symbols with Tn: 1; left mangled by c++filt: 1
+_ZNSt4pairIN4acme1SEN5third1TEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv
