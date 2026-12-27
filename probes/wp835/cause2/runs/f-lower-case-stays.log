@@ -1,0 +1,6 @@
+trial: image ce568dd02bb02fbfe10b082a6188cb15090b3d00914ecc784315c62a40fcce07 round 9223372036854775808: 3 readers: 3 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 0 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775808: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 3
+migrate run: 1 round(s) (refusal_free), plan complete, 4 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 2 movers, 1 stayers, old_spelling_aliases=true alias_count=0, 66.7% moved, assumptions=on(withheld 0 files, 0 macros)
+compared what is emitted for 3 of 3 reader(s); not for 0 that read no changed file, 0 that verify does not accept, 0 not compiled
+judged control: published, 1 judgment(s)

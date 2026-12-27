@@ -1,0 +1,10 @@
+# before, nm add.o, lines with 3add
+0000000000000000 T _ZN6legacy7targets3addERKNS_4OptsERNS_7BuilderE
+0000000000000000 d _ZZN6legacy7targets3addERKNS_4OptsERNS_7BuilderEE3CCs
+# before, labels of the assembly with 3add, other than the function
+_ZZN6legacy7targets3addERKNS_4OptsERNS_7BuilderEE3CCs:
+# after, nm add.o, lines with 3add
+0000000000000000 T _ZN4acme7targets3addERKNS_4OptsERNS_7BuilderE
+0000000000000000 d _ZZN4acme7targets3addERKNS_4OptsERNS_7BuilderEE3CCs
+# after, labels of the assembly with 3add, other than the function
+_ZZN4acme7targets3addERKNS_4OptsERNS_7BuilderEE3CCs:

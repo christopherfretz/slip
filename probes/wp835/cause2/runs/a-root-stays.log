@@ -1,0 +1,11 @@
+trial: image 1a2a64b8bc60878d5101815b43a8c26eed0de7496030c9e3c0b1617a0b66908e round 9223372036854775808: 3 readers: 2 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 1 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775808: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 2
+trial: image 4d3535e19a05d8a13c6968baf422d9e99ed0dce1a5d68e6fe58ee648ffef82fd round 9223372036854775809: 3 readers: 3 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 0 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775809: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 3
+migrate run: 1 round(s) (base_verified), plan complete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+not confirmed own/add.cpp: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy3addERKNS_4OptsERNS_7BuilderE.CCs`; its price: 2 mover(s) held back, --publish-unconfirmed=own/add.cpp releases them
+judged control: nothing to publish, 1 judgment(s)
+first rejected own/add.cpp: unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy3addERKNS_4OptsERNS_7BuilderE.CCs`
+stays all that own/add.cpp reads: 2 mover(s) held back, unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy3addERKNS_4OptsERNS_7BuilderE.CCs`

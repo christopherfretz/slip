@@ -1,0 +1,15 @@
+trial: image f833ece3c3d81588c3ee04c78b0beea18bb497321488e6a84a177d6fb03e4152 round 9223372036854775808: 3 readers: 2 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 1 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775808: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 2
+trial: image 98bd87367c0460b2c6b844681b80a0e346beb6e835ea4eef70e4328fe5b2743e round 9223372036854775809: 3 readers: 2 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 1 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775809: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 2
+trial: image 3e7d3afa9446c735a721d4851164627e3d84f6a735fb9a18ccc4fca3e90a18d0 round 9223372036854775810: 3 readers: 3 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 0 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775810: accepted 3 of 3, refused 0, not parsed 0, no answer 0; the engine passes 3
+migrate run: 1 round(s) (base_verified), plan complete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+not confirmed own/add.cpp: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy7targets3addERKNS_4OptsERNS_7BuilderE.CCs`; its price: 2 mover(s) held back, --publish-unconfirmed=own/add.cpp releases them
+judged control: nothing to publish, 1 judgment(s)
+first rejected own/add.cpp: unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy7targets3addERKNS_4OptsERNS_7BuilderE.CCs`
+stays all of own/add.cpp: 1 mover(s) held back, unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy7targets3addERKNS_4OptsERNS_7BuilderE.CCs`
+stays all that own/add.cpp reads: 1 mover(s) held back, unverified: what the compiler emits cannot be compared: the entity map does not tell whether it moved, first at `_ZN6legacy7targets3addERKNS_4OptsERNS_7BuilderE.CCs`
