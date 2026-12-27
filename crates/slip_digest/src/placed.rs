@@ -162,6 +162,7 @@ pub(crate) mod tests {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let digests = crate::digest(&input, &options).digests;
                 let mut trees = crate::tree::TreeContext::new(&input, p.unit().tokens(), &rules);

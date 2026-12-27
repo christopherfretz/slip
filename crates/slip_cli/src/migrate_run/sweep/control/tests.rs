@@ -551,8 +551,8 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
                 |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges)
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &mut driver, judges)
         });
         assert!(round.is_some(), "{why:?}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
@@ -580,8 +580,8 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
             |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0)
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &mut driver, 0)
     });
     assert!(round.is_some());
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));

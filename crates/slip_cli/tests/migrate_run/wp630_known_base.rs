@@ -1,7 +1,6 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
-use super::emitted_ends::refused as refused_after_a_compile;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, refused, run, stale};
 use super::wp636_stays::{lost, refused_an_image};

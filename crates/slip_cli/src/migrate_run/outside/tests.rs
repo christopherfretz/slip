@@ -34,6 +34,7 @@ fn wp713_a_database_that_changed_since_the_plan_has_no_commands() {
         worker_jobs: 1,
         worker_stack: 1,
         symbols: None,
+        trial_friend_lines: false,
     };
     let command = |option: &str| {
         fs::write(&at, text(option)).unwrap();
