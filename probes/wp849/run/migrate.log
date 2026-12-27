@@ -63,3 +63,109 @@ round 9223372036854775825: accepted 94 of 104, refused 1, not parsed 9, no answe
 trial: image f8f1fc33d86c6d1fc7ca7ff7a671489d3cc48f13ba54c876c32274f3c167a8a8 round 9223372036854775826: 104 readers: 23 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 81 held
 trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
 round 9223372036854775826: accepted 73 of 104, refused 0, not parsed 31, no answer 0; the engine passes 23
+trial: image b7643c9abe521f1a5efe748fa535008973f0e458b0f02f6cd6fc6c6deff9c8ec round 9223372036854775827: 104 readers: 25 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 79 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775827: accepted 97 of 104, refused 1, not parsed 6, no answer 0; the engine passes 25
+trial: image 5538e75fdd9a808bc3ec4ac2b687266162dac54ae7f980c43114cfd6475edae2 round 9223372036854775828: 104 readers: 23 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 81 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775828: accepted 77 of 104, refused 0, not parsed 27, no answer 0; the engine passes 23
+trial: image d7d3f6ba7a81fdc4cde253156916e112bae907bf616b87d2969a2850f5827838 round 9223372036854775829: 104 readers: 25 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 79 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775829: accepted 101 of 104, refused 1, not parsed 2, no answer 0; the engine passes 25
+trial: image 5e2bf36054bf9ccd20794f0412659d3c910f34a14e56ec8f2b49e5941ea26d7e round 9223372036854775830: 104 readers: 27 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 77 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775830: accepted 79 of 104, refused 0, not parsed 25, no answer 0; the engine passes 27
+trial: image 553a0d2551684e4045944d23c046cc4a24b48464d5c646ffc476bf2c1d831474 round 9223372036854775831: 104 readers: 29 decided by the records alone, 74 accepted with equal undecided rows, 1 accepted only by the comparison, 0 held
+trial: the 74 with equal undecided rows: 46007 undecided row(s), 128 other row(s) set aside; most at /usr/include/c++/14/type_traits:198 x5054, /usr/include/c++/14/tuple:2032 x2659, /usr/include/c++/14/tuple:2038 x2525; their code: 72 compared, the same, 2 compared, the same, no moved name in it
+round 9223372036854775831: accepted 103 of 104, refused 1, not parsed 0, no answer 0; the engine passes 104
+released by the comparison, round 9223372036854775831: src/clang/lib/Basic/Targets/RISCV.cpp: released (rows) x448
+migrate run: 1 round(s) (refusal_free), plan complete, 141 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 333 movers, 528 stayers, old_spelling_aliases=true alias_count=0, 38.7% moved, assumptions=on(withheld 0 files, 0 macros)
+compared what is emitted for 78 of 104 reader(s); not for 26 that read no changed file, 0 that verify does not accept, 0 not compiled; it decides 1 that verify cannot decide
+not confirmed src/clang/unittests/Basic/DiagnosticTest.cpp: without optimisation, `_ZNSt5tupleIJPN4llvm13ErrorInfoBaseESt14default_deleteIS1_EEEC2IRS2_S3_IN5clang15DiagnosticErrorEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`: the entity map does not tell whether it moved; its price: 185 mover(s) held back; verify cannot decide it, so no option releases them
+not confirmed src/clang/unittests/Basic/SourceManagerTest.cpp: without optimisation, `_ZNSt4pairIN5clang14SourceLocationEN4llvm9StringRefEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv{C2}`: the entity map does not tell whether it moved; its price: 408 mover(s) held back; verify cannot decide it, so no option releases them
+note: verify.ownership.skipped_include_unread_files 19 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: published, 2 judgment(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::TargetOptions: diagnostic
+stays clang::isASCII(char): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::isDigit(unsigned char): binding
+stays clang::isHexDigit(unsigned char): binding
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 6 stay, 2 fold(s)
+stays clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &): lookup_apart
+  looked up at src/clang/include/clang/Basic/SourceLocation.h:6407, in src/clang/lib/Basic/OpenCLOptions.cpp
+  looked up at src/clang/include/clang/Basic/SourceManager.h:46751, in src/clang/lib/Lex/PPLexerChange.cpp
+  looked up at src/clang/lib/Basic/Diagnostic.cpp:13313, in src/clang/lib/Basic/Diagnostic.cpp
+  looked up at src/clang/lib/Basic/SourceManager.cpp:40959, in src/clang/lib/Basic/SourceManager.cpp
+  looked up at src/clang/lib/Lex/Lexer.cpp:37144, in src/clang/lib/Lex/Lexer.cpp
+  looked up at src/clang/lib/Lex/PPCaching.cpp:4481, in src/clang/lib/Lex/PPCaching.cpp
+  looked up at src/clang/lib/Lex/PPLexerChange.cpp:17966, in src/clang/lib/Lex/PPLexerChange.cpp
+  looked up at src/clang/lib/Lex/Preprocessor.cpp:57556, in src/clang/lib/Lex/Preprocessor.cpp
+  looked up at src/third-party/unittest/googletest/include/gtest/gtest.h:53121, in src/clang/unittests/Basic/SourceManagerTest.cpp
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::(anonymous namespace)::OpenCLVersionID: refused_name
+stays clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int): refused_name
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 3 stay, 2 fold(s)
+stays clang::targets::DarwinTargetInfo: diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::targets::getDarwinDefines(clang::MacroBuilder &, const clang::LangOptions &, const llvm::Triple &, llvm::StringRef &, llvm::VersionTuple &): lookup_apart
+  looked up at src/clang/lib/Basic/Targets/OSTargets.h:1702, in src/clang/lib/Basic/Targets/X86.cpp
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays all that src/clang/unittests/Basic/SourceManagerTest.cpp reads: 407 mover(s) held back, finding: Removed
+stays all that src/clang/unittests/Basic/DiagnosticTest.cpp reads: 185 mover(s) held back, finding: DerivedIndeterminate
+stays all that src/clang/lib/Basic/OpenMPKinds.cpp reads: 55 mover(s) held back, diagnostic: use of undeclared identifier 'OMPC_SCHEDULE_static'
+stays all that src/clang/lib/Basic/DiagnosticIDs.cpp reads: 13 mover(s) held back, diagnostic: no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'
+stays all of src/clang/unittests/Basic/SourceManagerTest.cpp: 1 mover(s) held back, finding: Removed
+unchanged, not decided src/clang/lib/Lex/HeaderSearch.cpp rows=1434
+unchanged, not decided src/clang/lib/Lex/TokenLexer.cpp rows=1304
+unchanged, not decided src/clang/lib/Lex/PPLexerChange.cpp rows=1400
+unchanged, not decided src/clang/lib/Basic/DiagnosticIDs.cpp rows=726
+unchanged, not decided src/clang/lib/Basic/OpenMPKinds.cpp rows=158
+unchanged, not decided src/clang/unittests/Basic/SourceManagerTest.cpp rows=1854
+unchanged, not decided src/clang/lib/Lex/InitHeaderSearch.cpp rows=1045
+unchanged, not decided src/clang/lib/Lex/MacroArgs.cpp rows=1302
+unchanged, not decided src/clang/lib/Basic/LangOptions.cpp rows=134
+unchanged, not decided src/clang/lib/Lex/MacroInfo.cpp rows=1306
+unchanged, not decided src/clang/lib/Basic/Warnings.cpp rows=97
+unchanged, not decided src/clang/lib/Lex/PPCaching.cpp rows=1298
+unchanged, not decided src/clang/unittests/Basic/DiagnosticTest.cpp rows=688
+unchanged, not decided src/clang/lib/Basic/Sanitizers.cpp rows=15
+unchanged, not decided src/clang/lib/Basic/LangStandards.cpp rows=17
+unchanged, not decided src/clang/lib/Lex/ScratchBuffer.cpp rows=647
+unchanged, not decided src/clang/lib/Basic/ObjCRuntime.cpp rows=42
+unchanged, not decided src/clang/lib/Basic/CodeGenOptions.cpp rows=148
+unchanged, not decided src/clang/unittests/Basic/LineOffsetMappingTest.cpp rows=931
+unchanged, not decided src/clang/lib/Basic/XRayInstr.cpp rows=9
+unchanged, not decided src/clang/unittests/Basic/SanitizersTest.cpp rows=418
+unchanged, not decided src/clang/lib/Lex/PreprocessorLexer.cpp rows=1302
+unchanged, not decided src/clang/lib/Lex/PPCallbacks.cpp rows=754
+unchanged, not decided src/clang/lib/Basic/DiagnosticOptions.cpp rows=24
+unchanged, not decided src/clang/lib/Basic/FileEntry.cpp rows=356
+	Command being timed: "<standin>/bin/slip migrate run --db <standin>/work/compile_commands.json --from clang --to llvm --closed-world --placement-assumptions --judged-control --judge-rounds 40 --max-rounds 12 --policy <standin>/work/moves-preprocessed-entity.policy --relative-to ROOT --owned src/clang/include/clang/Basic/ASTSourceDescriptor.h --owned src/clang/include/clang/Basic/AddressSpaces.h --owned src/clang/include/clang/Basic/AllDiagnostics.h --owned src/clang/include/clang/Basic/AttrSubjectMatchRules.h --owned src/clang/include/clang/Basic/AttributeCommonInfo.h --owned src/clang/include/clang/Basic/Attributes.h --owned src/clang/include/clang/Basic/BitmaskEnum.h --owned src/clang/include/clang/Basic/BuiltinHeaders.def --owned src/clang/include/clang/Basic/Builtins.h --owned src/clang/include/clang/Basic/BuiltinsAArch64.def --owned src/clang/include/clang/Basic/BuiltinsAArch64NeonSVEBridge.def --owned src/clang/include/clang/Basic/BuiltinsAMDGPU.def --owned src/clang/include/clang/Basic/BuiltinsARM.def --owned src/clang/include/clang/Basic/BuiltinsHexagon.def --owned src/clang/include/clang/Basic/BuiltinsHexagonDep.def --owned src/clang/include/clang/Basic/BuiltinsLoongArch. ... [cut, 17264 characters]
+	User time (seconds): 47373.27
+	System time (seconds): 1186.52
+	Percent of CPU this job got: 736%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:49:54
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 3331708
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 3187
+	Minor (reclaiming a frame) page faults: 517767672
+	Voluntary context switches: 692028
+	Involuntary context switches: 3056648
+	Swaps: 0
+	File system inputs: 114069856
+	File system outputs: 25206168
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
