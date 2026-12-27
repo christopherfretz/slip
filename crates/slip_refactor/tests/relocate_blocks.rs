@@ -373,6 +373,38 @@ fn move_two_observers_one_claim() {
     assert_eq!(res.edit_set.as_ref().unwrap().edits[0].observers, 2);
 }
 
+/// The name of a specialization has a respelled qualifier in both programs. The edit moves the
+/// specialization where its template moves, and not where the name leads out of the root.
+#[test]
+fn an_edit_names_a_specialization_only_if_its_template_is_in_the_root() {
+    let template = "template <class T> struct H { int v = 1; };";
+    for (tag, before, name, moves) in [
+        ("inside", format!("namespace legacy::q {{ {template} }}"), "legacy::q::H<char>", true),
+        (
+            "outside",
+            format!("namespace app {{ {template} }} namespace legacy::q {{ using ::app::H; }}"),
+            "app::H<char>",
+            false,
+        ),
+    ] {
+        let line = "template <> struct legacy::q::H<char> { int v = 7; };\n";
+        let pre = format!("{before}\n{line}");
+        let post = pre.replace("legacy", "acme");
+        let files = [("a.cpp", pre.as_str())];
+        let image = [("a.cpp", post.as_str())];
+        let tag = format!("specialization-{tag}");
+        let res = run_inline_case(&tag, rule(), "", &files, &image, "verified", &[], None).unwrap();
+        assert!(res.passed, "{}", res.summary());
+        let set = res.edit_set.as_ref().unwrap();
+        let at = (before.len() + 1 + "template <> struct ".len()) as u64;
+        let edit = set.edits.iter().find(|edit| edit.lo == at).expect("the qualifier is written");
+        let subjects = set.subjects.iter().filter(|subject| edit.subjects.contains(&subject.id));
+        let names: Vec<_> = subjects.map(|subject| subject.display.as_str()).collect();
+        assert_eq!(names.contains(&name), moves, "{names:?}");
+        assert_eq!(names.iter().any(|name| name.contains("H<char>")), moves, "{names:?}");
+    }
+}
+
 #[test]
 fn move_mixed_block_header_renamed() {
     // SF5 until WP-252: M3's rename half renamed a mixed block's header to `acme` with the
@@ -1534,6 +1566,69 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
     assert_eq!(set.edits.len(), 1);
     assert_eq!(set.edits[0].observers, 2);
     assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
+}
+
+/// WP-811: what a plan records for the functions that only a body declares
+/// (`spec/migrate.md` §2.2, kind 4). `g` is used and in no file of the run, so it stays
+/// and holds `f`; `h` moves and takes `k` along. Here the subjects are the two movers,
+/// each by its name: no stayer enters them, and `k`, which only a body declares, is named
+/// as `h` is.
+#[test]
+fn the_subjects_of_a_plan_are_the_movers_and_name_what_only_a_body_declares() {
+    let stays = "inline int f() { int g(); return g(); }";
+    let moves = "inline int h() { int k(); return 1; }";
+    let a = format!("namespace legacy {{ {stays}\n{moves} }}\n");
+    let post = format!(
+        "namespace acme {{ }} namespace legacy {{ {stays} }} namespace acme {{\n{moves} }}\n"
+    );
+    let res = run_inline_case(
+        "wp811-subjects",
+        rule(),
+        "",
+        &[("a.cpp", &a)],
+        &[("a.cpp", &post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    let subjects: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
+    assert_eq!(subjects, BTreeSet::from(["legacy::h()", "legacy::k()"]));
+}
+
+/// WP-811 (`spec/migrate.md` §2.2, kind 4): the `operator==` that a defaulted friend
+/// `operator<=>` declares implicitly is a member of the namespace that moves. A body that
+/// declares it again records it by its name.
+#[test]
+fn a_block_declaration_of_an_implicit_equality_is_named_among_the_subjects() {
+    let body = "struct M { int v; \
+                inline friend std::strong_ordering operator<=>(const M& a, const M& b) \
+                { return a.v <=> b.v; } \
+                inline friend bool operator==(const M& a, const M& b) { return a.v == b.v; } };\n\
+                struct S { M m; friend auto operator<=>(const S&, const S&) = default; };\n\
+                inline bool f() { bool operator==(const S&, const S&); return S{{1}} == S{{1}}; }\n";
+    let a = format!("#include <compare>\nnamespace legacy {{\n{body}}}\n");
+    let post = format!("#include <compare>\nnamespace acme {{\n{body}}}\n");
+    let res = run_inline_case(
+        "wp811-implicit-equality",
+        rule(),
+        "",
+        &[("a.cpp", &a)],
+        &[("a.cpp", &post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    let subjects: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
+    assert!(
+        subjects.contains("legacy::operator==(const legacy::S &, const legacy::S &)"),
+        "{subjects:?}"
+    );
 }
 
 use common::case_scratch;

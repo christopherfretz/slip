@@ -1634,6 +1634,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 let param_ids: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
                 self.alias_function_params(e, &param_ids);
                 children.push(self.push_param_list_task(d, &param_ids));
+                let placed = crate::local::placed_in_signature(self.w, d);
+                crate::local::write_placed(self.w, s, &placed);
                 if definition_class {
                     s.opt(false);
                 } else {
@@ -2497,6 +2499,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         let mut s = Stream::new();
         s.uv(DOMAIN_STMT);
+        // The classes first declared inside the statement have no node: they
+        // are written in the statement's (`digest-kinds.md` §6).
+        if kind != StmtKind::DeclStmt
+            && let Some(placed) = crate::placed::in_statement(ast, st)
+        {
+            crate::local::write_placed(self.w, &mut s, &placed);
+        }
         s.tag(stmt_kind::row(&kind));
         let (aux, a, b) = (n.aux(), n.a(), n.b());
 
@@ -2516,6 +2525,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
             StmtKind::DeclStmt => {
                 let ds = decl_list_raw(ast, &mut s, a, Cause::Unaccounted("StmtNode/DeclStmt.a"));
+                let placed = crate::placed::in_declaration(ast, st, &ds);
+                crate::local::write_placed(self.w, &mut s, &placed);
                 let use_own = ds.len() > 1;
                 // A group's declarators have their `own` extents, which
                 // leave the shared prefix out: its facts are folded into

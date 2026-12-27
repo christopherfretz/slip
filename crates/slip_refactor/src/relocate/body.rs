@@ -1,6 +1,9 @@
 //! Keep the observer and the reason for every delivery of the same body
 //! token. Kiln supplies both namespace boundaries, including rescan cases.
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::{
+    FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+    written_elsewhere,
+};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::{
@@ -80,9 +83,9 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
     files: &mut FileCache<'_>,
-) -> BTreeMap<Vec<u8>, BTreeSet<BodyUse>> {
+) -> Result<BTreeMap<Vec<u8>, BTreeSet<BodyUse>>, String> {
     let mut rows = BTreeMap::<Vec<u8>, BTreeSet<BodyUse>>::new();
-    let Some(pp) = unit.pp_record() else { return rows };
+    let Some(pp) = unit.pp_record() else { return Ok(rows) };
     let ast = unit.ast();
     let sm = unit.sm();
     let mut roles = Roles::new(unit);
@@ -175,13 +178,13 @@ pub(super) fn collect(
                 } else if row.invocation.is_empty() {
                     other("record_gap")
                 } else {
-                    roles.delivery(unit, fate, ns, keys, files, &mut row.names)
+                    roles.delivery(unit, fate, ns, keys, files, &mut row.names)?
                 };
                 uses.insert(row);
             }
         }
     }
-    rows
+    Ok(rows)
 }
 
 #[derive(Default)]
@@ -192,6 +195,8 @@ struct Qualifiers {
 struct Roles {
     names: HashMap<Loc, (DeclId, bool)>,
     qualifiers: Option<Qualifiers>,
+    /// What the text of each unit writes besides it ([`written_elsewhere`]).
+    ties: Option<FriendTies>,
 }
 
 impl Roles {
@@ -205,7 +210,7 @@ impl Roles {
             });
             names.insert(name.lo, (def.decl, enclosed));
         }
-        Self { names, qualifiers: None }
+        Self { names, qualifiers: None, ties: None }
     }
 
     fn delivery(
@@ -216,8 +221,8 @@ impl Roles {
         keys: &mut Keys<'_>,
         files: &mut FileCache<'_>,
         spellings: &mut BTreeSet<(u64, u64)>,
-    ) -> Delivery {
-        let other = |why: &str| Delivery::Other(why.into());
+    ) -> Result<Delivery, String> {
+        let other = |why: &str| Ok(Delivery::Other(why.into()));
         let at = match fate {
             Fate::Delivered { at } => at,
             Fate::Pasted { .. } => return other("pasted"),
@@ -238,13 +243,13 @@ impl Roles {
             })
         };
         if let Some(&(d, enclosed)) = self.names.get(&at) {
-            return mismatch(d).unwrap_or_else(|| {
+            return Ok(mismatch(d).unwrap_or_else(|| {
                 if enclosed {
                     Delivery::Opening(members(unit, d, keys, files, spellings))
                 } else {
                     Delivery::Begin
                 }
-            });
+            }));
         }
         // A token used as an opening in one expansion may be an NNS
         // component in another. Keep every binding, even on a fork.
@@ -283,19 +288,27 @@ impl Roles {
         for &decl in bindings {
             let Some(d) = decl else { return other("unresolved") };
             if let Some(why) = mismatch(d) {
-                return why;
+                return Ok(why);
             }
         }
         if let Some(decls) = qualifiers.declarators.get(&at) {
-            let subjects = decls
+            let mut subjects: BTreeSet<_> = decls
                 .iter()
                 .filter_map(|&d| {
                     let entity = namespace_scope_unit(ast, keys, d);
                     unit_key(ast, unit.sm(), keys, files, entity)
                 })
                 .collect();
-            return Delivery::Declarator(subjects);
+            // A friend that a specialization declares moves with its text.
+            let ties = match &mut self.ties {
+                Some(ties) => ties,
+                none => none.insert(written_elsewhere(unit, keys, ns, files)?),
+            };
+            for key in subjects.clone() {
+                ties.visit_tied(key, |tied| subjects.insert(tied));
+            }
+            return Ok(Delivery::Declarator(subjects));
         }
-        Delivery::Qualifier
+        Ok(Delivery::Qualifier)
     }
 }

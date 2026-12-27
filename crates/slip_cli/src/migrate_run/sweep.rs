@@ -76,6 +76,15 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    /// The survey, for another plan.
+    pub fn into_survey(self) -> blame::Survey {
+        self.survey
+    }
+
+    pub fn turn_aliases(&mut self, plan: &FoldOutput) -> Result<()> {
+        self.survey.turn_aliases(plan)
+    }
+
     pub fn old_spellings(&mut self, table: &mut Physical, enabled: bool) {
         if enabled {
             self.survey.old_components = std::mem::take(&mut table.old_components);
@@ -139,6 +148,13 @@ impl Sweep {
         self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
     }
 
+    /// The units that a write of a macro body moves: [`Sweep::bodies`] adds the site.
+    pub fn body_subjects(table: &Physical, stays: impl Fn(&Digest) -> bool) -> BTreeSet<Digest> {
+        let bodies = table.bodies.sites.values();
+        let written = bodies.filter(|body| body.refusal(&stays).is_none());
+        written.flat_map(|body| &body.subjects).copied().collect()
+    }
+
     pub fn bodies(
         &mut self,
         table: &Physical,
@@ -157,10 +173,7 @@ impl Sweep {
             if declared {
                 self.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
             }
-            let mut reason = body.reason.as_deref();
-            if reason.is_none() && body.subjects.iter().any(&stays) {
-                reason = Some("physical_stay");
-            }
+            let reason = body.refusal(&stays);
             let at = Site::Range(range.clone());
             let mut invocations = vec![];
             // An eligible definition made stationary by a pin still
@@ -1406,18 +1419,17 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                if let Some(failure) =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected)?
+                let rechecked =
+                    offers.recheck_definitions(basis, context.rule, &live, &affected)?;
+                let round = gate.as_ref().map(|v| v.verify_round);
+                if let Some(failure) = rechecked.failure()
+                    && self.repair_recheck(failure, context.table, &live, round)
                 {
-                    let round = gate.as_ref().map(|v| v.verify_round);
-                    if self.repair_recheck(failure, context.table, &live, round) {
-                        // Keep the previous successful baseline. The next
-                        // attempt rechecks all readers of the cumulative delta.
-                        continue;
-                    }
-                    stop = "pass_abandoned";
-                    break;
+                    // Keep the previous successful baseline. The next
+                    // attempt rechecks all readers of the cumulative delta.
+                    continue;
                 }
+                offers.adopt(rechecked);
                 previous_stays.clone_from(applied);
             }
             let built = self.build(basis, offers, (id, &set, unchanged), applied, &declare)?;
@@ -2349,6 +2361,7 @@ mod tests {
             proposal: "keep".into(),
             retained_spelling: Some(selected),
             declaration: None,
+            specialization: vec![],
             found: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             entities: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             found_breaks_h: false,

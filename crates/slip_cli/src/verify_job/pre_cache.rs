@@ -310,6 +310,7 @@ mod tests {
                             body_answers: std::collections::BTreeMap::new(),
                             digests: self.pre.shard.digests.clone().unwrap(),
                             directives: super::super::Directives::new(),
+                            aliases: super::super::Aliases::new(),
                             keys: Vec::new(),
                             nominations: Vec::new(),
                             nominees: Vec::new(),

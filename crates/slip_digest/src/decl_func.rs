@@ -65,6 +65,14 @@ pub(crate) fn function_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     for p in params {
         crate::local::write_decl(w, s, p);
     }
+    // The classes its noexcept-specifier declares (§6 "Placed classes").
+    let placed = crate::local::placed_in_signature(w, d);
+    if !placed.is_empty() {
+        s.uv(u64::from(crate::tables::walk_row::PLACED)).count(placed.len());
+        for c in placed {
+            crate::local::write_decl(w, s, c);
+        }
+    }
     // body: child?; in `definition` for the definition class (§11.9),
     // its empty form here.
     if definition_class {

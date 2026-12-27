@@ -826,6 +826,24 @@ When Kiln cannot form the projection, the ordinary paired decision
 applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
 before a disjoint refusing opening.
 
+The U3 decision is per-file basis extension 24: the aliases of the file at
+the movers' view, `list<{ lo: uv, subjects: list<{ unit: digest, name: str }> }>`,
+strictly ascending by `lo`. An alias that is not listed keeps its text. A
+listed one denotes the movers' view in the rows' walks: its target is a site
+like any other name, spelled toward the namespace it names, and a use through
+it whose referent moves is not touched. An entry's subject is the least
+moving unit reached through the alias, else the least one declared in its
+target or below. Staying that unit turns the decision to the stayers' view, so
+a judged image that refutes the target's edit has something to withdraw. The
+fold does not ask whether the view is declared before the alias: where it is
+not, that reader's image does not parse, and the subject stays. Two
+re-declarations in different files are decided apart, and a pair that
+disagrees is refuted in the same way. An alias at block scope is at the
+movers' view only if no part of its target stays. Its target is in its
+function's digest, which `verify.md` §4 step 5 R1 does not clear, and that
+target is another one where a dependency opens the new namespace too. Kept,
+the alias is the same, and each use that moves is written in full.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:
@@ -901,10 +919,10 @@ MF-H1 writes one edge `dependent = entity, primary = writer` for each block-scop
 translation unit that has one, whatever the declaration order (`writer` as in
 kind 3; written to the file of the block declaration). The fixed point gives
 each pair one disposition across translation units. So a function whose body
-declares `int g();` stays when `g` stays, is defined in a file that may not be
-edited, or is defined in no file of the run: moved alone, it would name another
-function and the program would not link. The tie guard (§4.3)
-checks both ends:
+declares `int g();` stays when `g` stays, when `g` is defined in a file that may
+not be edited, or when `g` is used and defined in no file of the run (S2, section
+4.3): moved alone, it would name another function and the program would not link.
+The tie guard (§4.3) checks both ends:
 
 ```
 PrimariesFact := links: list<PrimaryLink>   non-empty; strictly ascending by (dependent, primary)
@@ -1571,8 +1589,8 @@ staying `g` would both read "both", and the stayers' view chosen for
 `a.cpp` names nothing once `P` has moved). A block-scope row joins only
 the same declaration seen by other observers. Whatever view U3 chooses for
 a joined alias **must** be declared before the alias in **every observer
-that reports one of its rows**; where it is not, U3 refuses the alias
-rather than choose (`09` §7 U3).
+that reports one of its rows**; the judge of the image decides that, not the
+fold (§2.2).
 
 ```
 AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
@@ -3144,7 +3162,8 @@ nominations is unverified. Outside the strict rollback above, and without
 [site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
-changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
+changed (a removed and an added directive of two nominees), a namespace alias that `verify.md` §4 step 5
+R1 does not accept, a directive with witnesses
 reaching a moved declaration, and one Kiln cannot answer exactly
 (`revisit7/s2`..`s9`). For each rejected reader, in order:
 

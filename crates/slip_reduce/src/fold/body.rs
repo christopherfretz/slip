@@ -23,6 +23,14 @@ pub struct Body {
     seen: BTreeSet<u32>,
 }
 
+impl Body {
+    /// Why no ladder writes this body: its own reason, or a unit that stays.
+    pub fn refusal(&self, stays: impl Fn(&Digest) -> bool) -> Option<&str> {
+        let stayer = || self.subjects.iter().any(stays).then_some("physical_stay");
+        self.reason.as_deref().or_else(stayer)
+    }
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Bodies {
     pub read_only: BTreeSet<Vec<u8>>,

@@ -20,6 +20,7 @@
 //!   section 46 (`pins`).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 use slip_digest::query::Keys;
 use slip_digest::{ReadOnly, ReadOnlyFiles};
@@ -193,6 +194,11 @@ pub struct MigrateClaimBuilder {
     claims: Vec<RawClaim>,
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
+    /// The moving explicit and partial specializations, which have no opening, each with
+    /// the movers that its text writes ([`tied_movers`]).
+    pub(super) specializations: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The declarations of the unit that another unit's text writes ([`written_elsewhere`]).
+    pub(super) ties: Arc<FriendTies>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
     pub(super) site_ladders: bool,
     /// The plan is for the judged search, which judges every written image.
@@ -227,6 +233,8 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            specializations: BTreeMap::new(),
+            ties: Arc::default(),
             site_ladders: false,
             judged: false,
             next_rungs: Vec::new(),
@@ -693,7 +701,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let sites = Sites::new(unit, ownership);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let ties = written_elsewhere(unit, keys, &mut ns_cache, &mut file_cache)?;
+    let ties = Arc::new(written_elsewhere(unit, keys, &mut ns_cache, &mut file_cache)?);
+    builder.ties = Arc::clone(&ties);
 
     let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
     let new_tail = if rule.from.len() == 1 {
@@ -2164,7 +2173,7 @@ fn mover_display(
 /// themselves, with their names: a friend that the class declares first (WB4 / U4), a
 /// function or `extern` variable that only a body declares (WP-800), and what those write.
 #[allow(clippy::too_many_arguments)]
-fn tied_movers<L: BasisPartLoader>(
+pub(super) fn tied_movers<L: BasisPartLoader>(
     ast: &Ast,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
@@ -2259,3 +2268,6 @@ fn collect_block_movers<L: BasisPartLoader>(
 
     Ok(movers)
 }
+
+#[cfg(test)]
+mod tests;
