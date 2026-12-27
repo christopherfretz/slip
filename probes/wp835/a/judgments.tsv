@@ -1,8 +1,14 @@
-judgment	plan	accepted (of 104)	refused	not parsed	no answer	passed by the engine	clang asked about	held by the second judge	rejection rows	image
-1	1	11	1	92	0	1	1	0	2189	dd76dc24b0c2a164
-2	1	58	3	43	0	5	5	0	1982	ba095d247b266e55
-3	2	27	5	72	0	1	1	0	184	52d6893b6753ad54
-4	2	97	7	0	0	99	101	2	40	d860d63831b81289
-5	2	97	7	0	0	99	101	2	40	d15bff04e89d9dbf
-6	2	97	4	3	0	5	5	0	5	69d27fcc93bae039
-7	3	30	2	72	0	1	1	0	161	0a72e1c14d91216e
+judgment	plan	accepted (of 104)	refused	not parsed	no answer	passed by the engine	clang asked about	held by the second judge	rejection rows	entities held when it was judged	held by reason	image
+1	1	11	1	92	0	1	1	0	2189	0	-	dd76dc24b0c2a164
+2	1	58	3	43	0	5	5	0	1982	0	-	ba095d247b266e55
+3	2	27	5	72	0	1	1	0	184	2	diagnostic:2	52d6893b6753ad54
+4	2	97	7	0	0	99	101	2	40	2	diagnostic:2	d860d63831b81289
+5	2	97	7	0	0	99	101	2	40	2	diagnostic:2	d15bff04e89d9dbf
+6	2	97	4	3	0	5	5	0	5	2	diagnostic:2	69d27fcc93bae039
+7	3	30	2	72	0	1	1	0	161	4	diagnostic:2 binding:2	0a72e1c14d91216e
+8	3	100	4	0	0	102	104	2	17	4	diagnostic:2 binding:2	2e785124261a6d58
+9	4	17	1	86	0	1	1	0	384	5	diagnostic:2 binding:2 file:1	6f84034d75d2e001
+10	4	34	2	68	0	5	5	0	249	5	diagnostic:2 binding:2 file:1	e8c1195c4f8bbe36
+11	5	39	2	63	0	1	1	0	238	8	lookup_apart:3 diagnostic:2 binding:2 file:1	35e3a6120798a0bc
+12	5	59	3	42	0	5	5	0	103	8	lookup_apart:3 diagnostic:2 binding:2 file:1	552df00a6657f514
+13	6	39	2	63	0	1	1	0	424	10	lookup_apart:3 diagnostic:2 binding:2 refused_name:2 file:1	3d78a8c0fb918f69

@@ -1,8 +1,20 @@
-# judgment 6, plan 2, src/clang/unittests/Basic/DiagnosticTest.cpp
+# judgment 8, plan 3, src/clang/unittests/Basic/DiagnosticTest.cpp
 # verify: rejected, 0 error(s)
-# second judge: not asked: {"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
-# 0 row(s) of the engine's own list
+# second judge: held: without optimisation, `_ZNSt5tupleIJPN4llvm13ErrorInfoBaseESt14default_deleteIS1_EEEC2IRS2_S3_IN5clang15DiagnosticErrorEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`: the entity map does not tell whether it moved
+# 12 row(s) of the engine's own list
 reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
+finding	DerivedChanged	51978cb20b22e505	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	 | operator<<(OStream &&OS, const T &Value) {	
+finding	DerivedIndeterminate	7b4e6752955c1782	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {	
+finding	DerivedIndeterminate	a5af340607a6861b	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {	
+finding	DerivedIndeterminate	e44fbf2fab5294bb	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {	
+finding	DerivedIndeterminate	eba5e72a842c609d	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {	
+finding	DerivedIndeterminate	de629afde86c1188	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233:15 substitution	unaccounted substitution/unaccounted | static auto PrintValue(const T& value, ::std::ostream* os)	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233:15 substitution	unaccounted substitution/unaccounted | static auto PrintValue(const T& value, ::std::ostream* os)	
+finding	DerivedIndeterminate	120768b021436c8f	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
+finding	DerivedIndeterminate	16e4aea67463674e	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
+finding	DerivedIndeterminate	4374dd46e32ec802	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
+finding	DerivedIndeterminate	7febd97b8951bc4d	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
+finding	DerivedIndeterminate	e2274115ad5625e7	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
+finding	DerivedIndeterminate	e3bf0c44a1b43008	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	
 
 # verify's findings: 698 in all, 8 not waived by the tool's own count, 12 listed below (a row in one image only can be a failed attempt that the tool waives); the tool's count by (rule, cause, kind): r1 derived_changed derived_changed x1; r4 unaccounted substitution/unaccounted deduction x1; r4 unaccounted substitution/unaccounted partial_match x6
 cause	kind	key	entity	before: place	before: field and line	after: place	after: field and line
