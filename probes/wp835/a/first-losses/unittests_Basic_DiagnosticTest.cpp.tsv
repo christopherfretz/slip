@@ -1,6 +1,6 @@
-# judgment 2, plan 1, src/clang/unittests/Basic/DiagnosticTest.cpp
+# judgment 6, plan 2, src/clang/unittests/Basic/DiagnosticTest.cpp
 # verify: rejected, 0 error(s)
-# second judge: not asked: {"mismatch", "open_world_evidence_missing", "ownership", "pattern_residue", "site_blinded"}
+# second judge: not asked: {"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
 # 0 row(s) of the engine's own list
 reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
 

@@ -1,0 +1,146 @@
+# judgment 4, plan 2: accepted 97, refused 7, not parsed 0, no answer 0; the engine passes 99; image: 265 files, 15440 edits
+number	reader	verify	errors	first error	second judge (clang)	its word
+1	src/clang/lib/Basic/ASTSourceDescriptor.cpp	by_outcome	0		-	
+2	src/clang/lib/Basic/Attributes.cpp	by_outcome	0		-	
+3	src/clang/lib/Basic/Builtins.cpp	by_outcome	0		-	
+4	src/clang/lib/Basic/CLWarnings.cpp	verified	0		-	
+5	src/clang/lib/Basic/CharInfo.cpp	by_outcome	0		-	
+6	src/clang/lib/Basic/CodeGenOptions.cpp	by_outcome	0		-	
+7	src/clang/lib/Basic/Cuda.cpp	by_outcome	0		-	
+8	src/clang/lib/Basic/DarwinSDKInfo.cpp	by_outcome	0		-	
+9	src/clang/lib/Basic/Diagnostic.cpp	rejected	0		not asked	{"mismatch", "pattern_residue", "site_refuted", "spelling"}
+10	src/clang/lib/Basic/DiagnosticIDs.cpp	by_outcome	0		-	
+11	src/clang/lib/Basic/DiagnosticOptions.cpp	by_outcome	0		-	
+12	src/clang/lib/Basic/ExpressionTraits.cpp	verified	0		-	
+13	src/clang/lib/Basic/FileEntry.cpp	by_outcome	0		-	
+14	src/clang/lib/Basic/FileManager.cpp	by_outcome	0		-	
+15	src/clang/lib/Basic/FileSystemStatCache.cpp	by_outcome	0		-	
+16	src/clang/lib/Basic/IdentifierTable.cpp	by_outcome	0		-	
+17	src/clang/lib/Basic/LangOptions.cpp	by_outcome	0		-	
+18	src/clang/lib/Basic/LangStandards.cpp	by_outcome	0		-	
+19	src/clang/lib/Basic/MakeSupport.cpp	by_outcome	0		-	
+20	src/clang/lib/Basic/Module.cpp	by_outcome	0		-	
+21	src/clang/lib/Basic/NoSanitizeList.cpp	by_outcome	0		-	
+22	src/clang/lib/Basic/ObjCRuntime.cpp	by_outcome	0		-	
+23	src/clang/lib/Basic/OpenCLOptions.cpp	by_outcome	0		-	
+24	src/clang/lib/Basic/OpenMPKinds.cpp	by_outcome	0		-	
+25	src/clang/lib/Basic/OperatorPrecedence.cpp	verified	0		-	
+26	src/clang/lib/Basic/ParsedAttrInfo.cpp	by_outcome	0		-	
+27	src/clang/lib/Basic/ProfileList.cpp	by_outcome	0		-	
+28	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp	by_outcome	0		-	
+29	src/clang/lib/Basic/Sanitizers.cpp	by_outcome	0		-	
+30	src/clang/lib/Basic/Sarif.cpp	by_outcome	0		-	
+31	src/clang/lib/Basic/SourceLocation.cpp	by_outcome	0		-	
+32	src/clang/lib/Basic/SourceManager.cpp	by_outcome	0		-	
+33	src/clang/lib/Basic/SourceMgrAdapter.cpp	by_outcome	0		-	
+34	src/clang/lib/Basic/Stack.cpp	by_outcome	0		-	
+35	src/clang/lib/Basic/TargetID.cpp	by_outcome	0		-	
+36	src/clang/lib/Basic/TargetInfo.cpp	by_outcome	0		-	
+37	src/clang/lib/Basic/Targets.cpp	by_outcome	0		-	
+38	src/clang/lib/Basic/Targets/AArch64.cpp	by_outcome	0		-	
+39	src/clang/lib/Basic/Targets/AMDGPU.cpp	by_outcome	0		-	
+40	src/clang/lib/Basic/Targets/ARC.cpp	by_outcome	0		-	
+41	src/clang/lib/Basic/Targets/ARM.cpp	by_outcome	0		-	
+42	src/clang/lib/Basic/Targets/AVR.cpp	by_outcome	0		-	
+43	src/clang/lib/Basic/Targets/BPF.cpp	by_outcome	0		-	
+44	src/clang/lib/Basic/Targets/CSKY.cpp	by_outcome	0		-	
+45	src/clang/lib/Basic/Targets/DirectX.cpp	by_outcome	0		-	
+46	src/clang/lib/Basic/Targets/Hexagon.cpp	by_outcome	0		-	
+47	src/clang/lib/Basic/Targets/Lanai.cpp	by_outcome	0		-	
+48	src/clang/lib/Basic/Targets/Le64.cpp	by_outcome	0		-	
+49	src/clang/lib/Basic/Targets/LoongArch.cpp	by_outcome	0		-	
+50	src/clang/lib/Basic/Targets/M68k.cpp	by_outcome	0		-	
+51	src/clang/lib/Basic/Targets/MSP430.cpp	by_outcome	0		-	
+52	src/clang/lib/Basic/Targets/Mips.cpp	by_outcome	0		-	
+53	src/clang/lib/Basic/Targets/NVPTX.cpp	by_outcome	0		-	
+54	src/clang/lib/Basic/Targets/OSTargets.cpp	by_outcome	0		-	
+55	src/clang/lib/Basic/Targets/PNaCl.cpp	by_outcome	0		-	
+56	src/clang/lib/Basic/Targets/PPC.cpp	by_outcome	0		-	
+57	src/clang/lib/Basic/Targets/RISCV.cpp	by_outcome	0		-	
+58	src/clang/lib/Basic/Targets/SPIR.cpp	by_outcome	0		-	
+59	src/clang/lib/Basic/Targets/Sparc.cpp	by_outcome	0		-	
+60	src/clang/lib/Basic/Targets/SystemZ.cpp	by_outcome	0		-	
+61	src/clang/lib/Basic/Targets/TCE.cpp	by_outcome	0		-	
+62	src/clang/lib/Basic/Targets/VE.cpp	by_outcome	0		-	
+63	src/clang/lib/Basic/Targets/WebAssembly.cpp	by_outcome	0		-	
+64	src/clang/lib/Basic/Targets/X86.cpp	by_outcome	0		-	
+65	src/clang/lib/Basic/Targets/XCore.cpp	by_outcome	0		-	
+66	src/clang/lib/Basic/TokenKinds.cpp	verified	0		-	
+67	src/clang/lib/Basic/TypeTraits.cpp	verified	0		-	
+68	src/clang/lib/Basic/Version.cpp	by_outcome	0		-	
+69	src/clang/lib/Basic/Warnings.cpp	by_outcome	0		-	
+70	src/clang/lib/Basic/XRayInstr.cpp	by_outcome	0		-	
+71	src/clang/lib/Basic/XRayLists.cpp	by_outcome	0		-	
+72	src/clang/lib/Lex/DependencyDirectivesScanner.cpp	by_outcome	0		-	
+73	src/clang/lib/Lex/HeaderMap.cpp	by_outcome	0		-	
+74	src/clang/lib/Lex/HeaderSearch.cpp	by_outcome	0		-	
+75	src/clang/lib/Lex/InitHeaderSearch.cpp	by_outcome	0		-	
+76	src/clang/lib/Lex/Lexer.cpp	by_outcome	0		-	
+77	src/clang/lib/Lex/LiteralSupport.cpp	rejected	0		not asked	{"mismatch", "pattern_residue", "site_refuted", "spelling"}
+78	src/clang/lib/Lex/MacroArgs.cpp	by_outcome	0		-	
+79	src/clang/lib/Lex/MacroInfo.cpp	by_outcome	0		-	
+80	src/clang/lib/Lex/ModuleMap.cpp	by_outcome	0		-	
+81	src/clang/lib/Lex/PPCaching.cpp	by_outcome	0		-	
+82	src/clang/lib/Lex/PPCallbacks.cpp	by_outcome	0		-	
+83	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp	by_outcome	0		-	
+84	src/clang/lib/Lex/PPDirectives.cpp	rejected	0		not asked	{"mismatch", "pattern_residue", "spelling"}
+85	src/clang/lib/Lex/PPExpressions.cpp	by_outcome	0		-	
+86	src/clang/lib/Lex/PPLexerChange.cpp	by_outcome	0		-	
+87	src/clang/lib/Lex/PPMacroExpansion.cpp	by_outcome	0		-	
+88	src/clang/lib/Lex/Pragma.cpp	by_outcome	0		-	
+89	src/clang/lib/Lex/PreprocessingRecord.cpp	by_outcome	0		-	
+90	src/clang/lib/Lex/Preprocessor.cpp	by_outcome	0		-	
+91	src/clang/lib/Lex/PreprocessorLexer.cpp	by_outcome	0		-	
+92	src/clang/lib/Lex/ScratchBuffer.cpp	by_outcome	0		-	
+93	src/clang/lib/Lex/TokenConcatenation.cpp	by_outcome	0		-	
+94	src/clang/lib/Lex/TokenLexer.cpp	by_outcome	0		-	
+95	src/clang/lib/Support/RISCVVIntrinsicUtils.cpp	by_outcome	0		-	
+96	src/clang/unittests/Basic/CharInfoTest.cpp	by_outcome	0		-	
+97	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp	by_outcome	0		-	
+98	src/clang/unittests/Basic/DiagnosticTest.cpp	rejected	0		held	without optimisation, `_ZNSt5tupleIJPN4llvm13ErrorInfoBaseESt14default_deleteIS1_EEEC2IRS2_S3_IN5clang15DiagnosticErrorEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`: the entity map does not tell whether it moved
+99	src/clang/unittests/Basic/FileEntryTest.cpp	rejected	0		released	555 rows
+100	src/clang/unittests/Basic/FileManagerTest.cpp	rejected	0		released	986 rows
+101	src/clang/unittests/Basic/LineOffsetMappingTest.cpp	by_outcome	0		-	
+102	src/clang/unittests/Basic/SanitizersTest.cpp	by_outcome	0		-	
+103	src/clang/unittests/Basic/SarifTest.cpp	by_outcome	0		-	
+104	src/clang/unittests/Basic/SourceManagerTest.cpp	rejected	0		held	without optimisation, `_ZNSt4pairIN5clang14SourceLocationEN4llvm9StringRefEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv{C2}`: the entity map does not tell whether it moved
+
+# every row of every rejected reader, the same row of several readers once
+readers	reason	kind or message	key	before: place	before: text	after: place	after: text	other places	reader numbers (0: the whole run)
+2	finding	DerivedChanged	51978cb20b22e505	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	 | operator<<(OStream &&OS, const T &Value) {		98 104
+2	finding	DerivedIndeterminate	16e4aea67463674e	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98 104
+2	finding	DerivedIndeterminate	de629afde86c1188	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233:15 substitution	unaccounted substitution/unaccounted | static auto PrintValue(const T& value, ::std::ostream* os)	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233:15 substitution	unaccounted substitution/unaccounted | static auto PrintValue(const T& value, ::std::ostream* os)		98 104
+1	binding	(no evidence kept)	None	src/clang/lib/Basic/Diagnostic.cpp:902:10	if (!isDigit(DiagStr[0])) {	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1221:7	if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1322:36	if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1408:16	} else if (isHexDigit(*s) &&	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1437:7	if (isDigit(*s)) {	-			0
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Basic/Diagnostic.cpp:42:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/Unicode.h) | using namespace clang;		9
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Lex/LiteralSupport.cpp:38:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/Unicode.h) | using namespace clang;		77
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Lex/PPDirectives.cpp:58:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/SaveAndRestore.h) | using namespace clang;		84
+1	finding	Added	c869ae37aaa8f849	-		src/clang/unittests/Basic/SourceManagerTest.cpp:27:1 using_directive	does not name `llvm` (opened in src/clang/unittests/Basic/SourceManagerTest.cpp) | using namespace clang;		104
+1	finding	Changed	38a15e0c7f7f1865	src/clang/lib/Basic/Diagnostic.cpp:595:12 ImplicitCastExpr	 | if (!isDigit(*I) && !isPunctuation(*I)) {	src/clang/lib/Basic/Diagnostic.cpp:595:20 ImplicitCastExpr	 | if (!::llvm::isDigit(*I) && !::llvm::isPunctuation(*I)) {		9
+1	finding	Changed	6108adefda15e4a9	src/clang/lib/Basic/Diagnostic.cpp:902:10 ImplicitCastExpr	 | if (!isDigit(DiagStr[0])) {	src/clang/lib/Basic/Diagnostic.cpp:902:16 ImplicitCastExpr	 | if (!llvm::isDigit(DiagStr[0])) {		9
+1	finding	Changed	71104f65e1c2f010	src/clang/lib/Lex/LiteralSupport.cpp:1221:7 ImplicitCastExpr	 | if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&	src/clang/lib/Lex/LiteralSupport.cpp:1221:13 ImplicitCastExpr	 | if (llvm::isHexDigit(*s) && *s != 'e' && *s != 'E' &&		77
+1	finding	Changed	7f58ca92d132ec55	src/clang/lib/Lex/LiteralSupport.cpp:473:43 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:473:51 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		77
+1	finding	Changed	b5b4bed265d39a9d	src/clang/lib/Lex/LiteralSupport.cpp:197:45 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:197:53 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		77
+1	finding	Changed	c03eb195b06aad55	src/clang/lib/Lex/LiteralSupport.cpp:1322:36 ImplicitCastExpr	 | if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {	src/clang/lib/Lex/LiteralSupport.cpp:1322:42 ImplicitCastExpr	 | if ((c1 == 'x' || c1 == 'X') && (llvm::isHexDigit(s[1]) || s[1] == '.')) {		77
+1	finding	Changed	e8de5f9781b13794	src/clang/lib/Lex/PPDirectives.cpp:1445:10 ImplicitCastExpr	 | if (!isDigit(DigitTokBegin[i])) {	src/clang/lib/Lex/PPDirectives.cpp:1445:18 ImplicitCastExpr	 | if (!::llvm::isDigit(DigitTokBegin[i])) {		84
+1	finding	DerivedIndeterminate	120768b021436c8f	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98
+1	finding	DerivedIndeterminate	4374dd46e32ec802	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98
+1	finding	DerivedIndeterminate	7b4e6752955c1782	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {		98
+1	finding	DerivedIndeterminate	7febd97b8951bc4d	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98
+1	finding	DerivedIndeterminate	a5af340607a6861b	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {		98
+1	finding	DerivedIndeterminate	e2274115ad5625e7	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98
+1	finding	DerivedIndeterminate	e3bf0c44a1b43008	-		src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66:8 substitution	unaccounted substitution/unaccounted | struct StreamSwitch<T, decltype((void)(std::declval<llvm::raw_ostream &>()		98
+1	finding	DerivedIndeterminate	e44fbf2fab5294bb	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {		98
+1	finding	DerivedIndeterminate	eba5e72a842c609d	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {		98
+1	finding	Removed	10eb607288490b35	src/clang/lib/Basic/Diagnostic.cpp:42:1 using_directive	 | using namespace clang;	-			9
+1	finding	Removed	10eb607288490b35	src/clang/lib/Lex/LiteralSupport.cpp:38:1 using_directive	 | using namespace clang;	-			77
+1	finding	Removed	10eb607288490b35	src/clang/lib/Lex/PPDirectives.cpp:58:1 using_directive	 | using namespace clang;	-			84
+1	finding	Removed	10eb607288490b35	src/clang/unittests/Basic/SourceManagerTest.cpp:27:1 using_directive	 | using namespace clang;	-			104
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Basic/Diagnostic.cpp:595:12	if (!isDigit(*I) && !isPunctuation(*I)) {	src/clang/lib/Basic/Diagnostic.cpp:595:20	if (!::llvm::isDigit(*I) && !::llvm::isPunctuation(*I)) {		0
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Basic/Diagnostic.cpp:596:30	for (I++; I != E && !isDigit(*I) && *I != '{'; I++) ;	src/clang/lib/Basic/Diagnostic.cpp:596:38	for (I++; I != E && !::llvm::isDigit(*I) && *I != '{'; I++) ;		0
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Lex/PPDirectives.cpp:1445:10	if (!isDigit(DigitTokBegin[i])) {	src/clang/lib/Lex/PPDirectives.cpp:1445:18	if (!::llvm::isDigit(DigitTokBegin[i])) {		0
+1	spelling	denotes_other	d2b3fe7391be7276	src/clang/lib/Lex/LiteralSupport.cpp:197:45	} else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:197:53	} else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		0
+1	spelling	denotes_other	d2b3fe7391be7276	src/clang/lib/Lex/LiteralSupport.cpp:473:43	} else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:473:51	} else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		0
