@@ -323,6 +323,32 @@ fn wp821_the_first_source_answers() {
     assert_eq!(got(&plan[1..], &table, places(&[12, 30])).2, Some((0, "lookup")));
 }
 
+/// WP-821 §3. A claim or a lookup at an instantiation frame is of the call that
+/// reached the template, and not of the place. The frame still gives the context.
+#[test]
+fn wp821_a_frame_gives_the_context_and_no_answer() {
+    let survey = Survey::with_members(FILE, &[(10, 20, AROUND)]);
+    let table = lookups(14, &[(UnitRef::Keyed(FOUND), None)]);
+    let plan =
+        [Said(12, 13, Stance::Refuse, 1, &[FOUND]), Said(30, 31, Stance::Refuse, 1, &[STAYS])];
+    let ask = |spots: &[(u64, &'static str)]| {
+        let places = spots.iter().map(|&(offset, mark)| Spot { mark, ..spot(offset) }).collect();
+        related(&Plan::Of(&plan), &survey, &table, About { named: None, places })
+    };
+    for (at, record) in [(12, "claim"), (14, "lookup")] {
+        // The same place answers if it is not a frame.
+        let r = ask(&[(5, "subject"), (at, "caret")]);
+        assert_eq!((r.found, r.from), (only(FOUND), Some((1, record))));
+        let r = ask(&[(5, "subject"), (at, FRAME)]);
+        assert_eq!((r.found, r.via, r.from), unknown(), "{record}");
+        assert_eq!(r.context, only(AROUND), "{record}");
+        assert_eq!(r.at.len(), 2);
+        // Nor does it hide a place after it, which keeps its number.
+        let r = ask(&[(5, "subject"), (at, FRAME), (30, "expansion")]);
+        assert_eq!((r.found, r.from), (only(STAYS), Some((2, "claim"))));
+    }
+}
+
 /// The first place that has a mover around it gives the context.
 #[test]
 fn wp821_the_context_is_of_the_first_place_that_has_any() {
