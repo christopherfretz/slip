@@ -1,0 +1,64 @@
+== judgment 2
+class A -> class B: {'rejected -> rejected': 39, 'not_parsed -> not_parsed': 43, 'vbo -> vbo': 13, 'verified -> verified': 4, 'not_parsed -> rejected': 1, 'rejected -> vbo': 3, 'verified -> vbo': 1}
+verified -> vbo	src/clang/lib/Basic/CLWarnings.cpp
+rejected -> vbo	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp
+rejected -> vbo	src/clang/lib/Basic/Sanitizers.cpp
+not_parsed -> rejected	src/clang/unittests/Basic/DiagnosticTest.cpp
+rejected -> vbo	src/clang/unittests/Basic/SanitizersTest.cpp
+A: readers with r4 rows 2
+A: kinds of r4 rows by readers {'partial_match': 2}
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  1	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+B: readers with r4 rows 6
+B: kinds of r4 rows by readers {'deduction': 1, 'partial_match': 3, 'alias': 3}
+  3	llvm/Support/raw_ostream.h:426 derived_indeterminate substitution
+  3	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+  3	llvm/Support/HashBuilder.h:208 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  1	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233 derived_indeterminate substitution
+== judgment 4
+class A -> class B: {'rejected -> rejected': 79, 'vbo -> vbo': 13, 'verified -> verified': 4, 'not_parsed -> rejected': 1, 'rejected -> vbo': 3, 'verified -> vbo': 1, 'not_parsed -> not_parsed': 3}
+verified -> vbo	src/clang/lib/Basic/CLWarnings.cpp
+rejected -> vbo	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp
+rejected -> vbo	src/clang/lib/Basic/Sanitizers.cpp
+not_parsed -> rejected	src/clang/unittests/Basic/DiagnosticTest.cpp
+rejected -> vbo	src/clang/unittests/Basic/SanitizersTest.cpp
+A: readers with r4 rows 5
+A: kinds of r4 rows by readers {'deduction': 3, 'partial_match': 3}
+  2	llvm/Support/raw_ostream.h:426 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+  1	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233 derived_indeterminate substitution
+B: readers with r4 rows 24
+B: kinds of r4 rows by readers {'alias': 21, 'deduction': 4, 'partial_match': 4}
+  21	llvm/Support/HashBuilder.h:208 derived_indeterminate substitution
+  20	llvm/Support/raw_ostream.h:426 derived_indeterminate substitution
+  4	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+== judgment 6
+class A -> class B: {'rejected -> rejected': 14, 'not_parsed -> not_parsed': 69, 'vbo -> vbo': 13, 'verified -> verified': 4, 'rejected -> vbo': 3, 'verified -> vbo': 1}
+verified -> vbo	src/clang/lib/Basic/CLWarnings.cpp
+rejected -> vbo	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp
+rejected -> vbo	src/clang/lib/Basic/Sanitizers.cpp
+rejected -> vbo	src/clang/unittests/Basic/SanitizersTest.cpp
+A: readers with r4 rows 2
+A: kinds of r4 rows by readers {'partial_match': 2}
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  1	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+B: readers with r4 rows 2
+B: kinds of r4 rows by readers {'partial_match': 2}
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+== judgment 8
+class A -> class B: {'rejected -> rejected': 14, 'not_parsed -> not_parsed': 69, 'vbo -> vbo': 15, 'verified -> verified': 4, 'verified -> vbo': 1, 'not_parsed -> vbo': 1}
+verified -> vbo	src/clang/lib/Basic/CLWarnings.cpp
+not_parsed -> vbo	src/clang/lib/Basic/Sanitizers.cpp
+A: readers with r4 rows 2
+A: kinds of r4 rows by readers {'partial_match': 2}
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  1	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution
+B: readers with r4 rows 2
+B: kinds of r4 rows by readers {'partial_match': 2}
+  2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325 derived_indeterminate substitution
+  2	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66 derived_indeterminate substitution

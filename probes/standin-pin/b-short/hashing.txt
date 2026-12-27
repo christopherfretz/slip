@@ -1,0 +1,10 @@
+| judgment | rejected | with a row at Hashing.h:366 | held by that place alone | with `changed` rows |
+|---|---|---|---|---|
+| 1 | 4 | 0 | 0 | 4 |
+| 2 | 40 | 0 | 0 | 40 |
+| 3 | 22 | 0 | 0 | 22 |
+| 4 | 80 | 0 | 0 | 80 |
+| 5 | 8 | 0 | 0 | 8 |
+| 6 | 14 | 0 | 0 | 14 |
+| 7 | 11 | 0 | 0 | 11 |
+| 8 | 14 | 0 | 0 | 14 |
