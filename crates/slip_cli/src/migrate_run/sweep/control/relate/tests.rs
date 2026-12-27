@@ -66,6 +66,8 @@ fn failed(round: u64) -> Shard {
     let mut shard = shard(round, &[]);
     let edits = shard.edits.as_mut().unwrap();
     edits.files.clear();
+    edits.changed.clear();
+    edits.instances.clear();
     edits.failure = Some(slip_model::edits::Failure {
         kind: slip_model::edits::FailureKind::StepBudget,
         message: "too many steps".into(),
@@ -217,7 +219,8 @@ fn wp821_a_shard_of_another_round_is_not_this_plans_claims() {
 #[test]
 fn wp821_a_shard_of_verify_is_not_a_plan() {
     is_not_the_plan(&|round| {
-        let (_, shard) = mismatching_reader(READER, vec![]);
+        let (_, shard) =
+            mismatching_reader(READER, vec![finding(Mark::default(), Mark::default())]);
         Shard { round, ..shard }
     });
 }
@@ -393,14 +396,8 @@ fn wp821_the_places_of_an_error_are_asked_in_order() {
     assert_eq!((marks(&about), about.named), (want.to_vec(), Some(FOUND)));
 }
 
-#[test]
-fn wp821_a_finding_has_the_place_before_the_edits_first() {
-    let mark = |offset, spelled, buffer| Mark {
-        file: FILE.to_vec(),
-        source: Some(SourcePoint { directive: None, offset, spelled, buffer }),
-        ..Mark::default()
-    };
-    let finding = |pre, post| Finding {
+fn finding(pre: Mark, post: Mark) -> Finding {
+    Finding {
         kind: FindingKind::Changed,
         key: Some(FOUND),
         file: vec![],
@@ -408,6 +405,15 @@ fn wp821_a_finding_has_the_place_before_the_edits_first() {
         post: None,
         name: String::new(),
         location: Some(Where { pre, post }),
+    }
+}
+
+#[test]
+fn wp821_a_finding_has_the_place_before_the_edits_first() {
+    let mark = |offset, spelled, buffer| Mark {
+        file: FILE.to_vec(),
+        source: Some(SourcePoint { directive: None, offset, spelled, buffer }),
+        ..Mark::default()
     };
     let about = |f: &Finding, movers| About::finding(f, &Survey::default(), &image(), &movers);
     let f = finding(mark(30, Some(20), text(1)), mark(50, None, text(2)));
