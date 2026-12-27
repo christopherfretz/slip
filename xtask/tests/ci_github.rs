@@ -2550,10 +2550,19 @@ fn wp813_the_slice_job_is_the_reviewed_one() {
     for file in &files {
         assert!(repo().join(file).is_file(), "the cache key names no file `{file}`");
     }
-    // The corpus's stamps do not see a change of the code that prepares it.
-    for code in ["corpus.rs", "corpus/build_env.rs", "corpus/build_tree.rs", "corpus/rows.rs"] {
-        let file = format!("xtask/src/{code}");
-        assert!(files.contains(&file.as_str()), "the cache key leaves out `{file}`");
+    // What defines the corpus: its row and pin, the code that prepares it, the
+    // packages and the image. The corpus's stamps see only the first two.
+    for file in [
+        "bench/corpora.toml",
+        "kiln/scripts/oss/projects.toml",
+        "xtask/src/corpus.rs",
+        "xtask/src/corpus/build_env.rs",
+        "xtask/src/corpus/build_tree.rs",
+        "xtask/src/corpus/rows.rs",
+        ".github/actions/slip-ci/action.yml",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(files.contains(&file), "the cache key leaves out `{file}`");
     }
 }
 
@@ -2613,6 +2622,11 @@ impl SliceRun {
         for kept in self.kept {
             f.write(&format!("{kept}/final.patch"), SLICE_PATCH);
             f.write(&format!("{kept}/summary.json"), "{\"assumptions\": {\"enabled\": true}}\n");
+            printed.push(format!("kept {root}/{kept}\n"));
+        }
+        // xtask names the migration's directory twice: when the migration
+        // ends and again when the target's run does.
+        for kept in self.kept {
             printed.push(format!("kept {root}/{kept}\n"));
         }
         if !self.result.is_empty() {
@@ -2847,7 +2861,14 @@ fn wp813_a_second_run_reads_only_its_own_log() {
 /// and removes that too.
 #[test]
 fn wp813_a_temp_directory_with_a_space_keeps_the_jobs() {
-    for (tag, name) in [("space", "runner temp"), ("dollar", "t$mp"), ("hash", "t#mp")] {
+    for (tag, name) in [
+        ("space", "runner temp"),
+        ("dollar", "t$mp"),
+        ("backslash", "t\\mp"),
+        ("quote", "t'mp"),
+        ("dquote", "t\"mp"),
+        ("hash", "t#mp"),
+    ] {
         let f = Fixture::empty(&format!("ci-github-corpus-slice-temp-{tag}"));
         let temp = f.path(name);
         std::fs::create_dir_all(&temp).unwrap();
