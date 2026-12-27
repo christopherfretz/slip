@@ -5,7 +5,7 @@ component of a private code base, **without changing any source file**, and to r
 error kinds only**. This is a first look: it tells the Slip developers whether the tool's front end reads this
 code and which kinds of refusals it meets. It is not the migration itself.
 
-Status of this text: v0. It was assembled from the project's internal recipe and has been rehearsed on Debian
+Status of this text: v0.1 (15:40 ET; three corrections to Part B after a rehearsal on a small project). It was assembled from the project's internal recipe and has been rehearsed on Debian
 with LLVM as the code base, **not** on RHEL. If a command here is refused as written, that is itself a result:
 report the first error line and stop that part.
 
@@ -60,24 +60,40 @@ does. Save as `mkdb.py` and run `python3 mkdb.py compile_commands.json db.json /
 (the g++ of gcc-toolset-13 that the commands use):
 
 ```python
-import json, shlex, subprocess, sys
+import json, os, re, shlex, subprocess, sys
 src, dst, gxx = sys.argv[1:4]
+drop = set()
+if len(sys.argv) > 4:                 # a parse.err: leave out the files it names
+    for line in open(sys.argv[4]):
+        m = re.match(r'slip: [^:]+: (.*?): ', line)
+        if m:
+            drop.add(os.path.normpath(m.group(1)))
 d = subprocess.check_output([gxx, '-print-libgcc-file-name']).decode().strip().rsplit('/', 1)[0]
-out = []
+cxx = re.compile(r'(.*-)?[gc]\+\+(-[0-9.]+)?$')
+out, not_cxx, dropped = [], 0, 0
 db = json.load(open(src))
 for e in db:
     a = e.get('arguments') or shlex.split(e['command'])
-    if not a[0].endswith(('g++', 'c++')):
-        continue                      # C and Fortran entries are left out
+    c = 1 if os.path.basename(a[0]) == 'ccache' else 0
+    if not cxx.match(os.path.basename(a[c])):
+        not_cxx += 1                  # C and Fortran entries are left out
+        continue
+    f = os.path.normpath(os.path.join(e.get('directory', ''), e['file']))
+    if f in drop or os.path.normpath(e['file']) in drop:
+        dropped += 1
+        continue
     e = dict(e)
     e.pop('command', None)
-    e['arguments'] = [a[0], '--gcc-install-dir=' + d] + a[1:]
+    e['arguments'] = [a[c], '--gcc-install-dir=' + d] + a[c + 1:]
     out.append(e)
 json.dump(out, open(dst, 'w'), indent=1)
-print(len(db), 'entries,', len(out), 'kept; GCC folder ends in', d.rsplit('/', 2)[-2:])
+print(len(db), 'entries;', not_cxx, 'not C++;', dropped, 'named in the error file;', len(out), 'kept;',
+      'GCC folder ends in', d.rsplit('/', 2)[-2:])
 ```
 
-Report: entries in, entries kept, the last two parts of the GCC folder (for example `x86_64-redhat-linux/13`).
+Report: the counts it prints and the last two parts of the GCC folder (for example `x86_64-redhat-linux/13`).
+Check the "not C++" count against what you expect: an entry whose compiler word is not recognized as `g++` /
+`c++` (with a prefix or a version suffix, or behind `ccache`) is left out too.
 
 ## Step 3: which library does the front end read (once)
 
@@ -107,7 +123,7 @@ $S parse --db db.json --store /scratch/slip-st-a --limit 50 -j 8 > parse50.out 2
 $S parse --db db.json --store /scratch/slip-st-b -j 8 > parse.out 2> parse.err                  # everything
 ```
 
-Use a new, empty `--store` directory for each run. `-j` is the number of worker processes; start with 8 and
+Use a new, empty `--store` directory for each run. Exit status 1 only means that some units are not `ok`. `-j` is the number of worker processes; start with 8 and
 report the memory you saw. `parse.out` ends with count lines: `plan`, `observers`, `excluded <reason> <n>`,
 `selected`, `shard <status> <n>`, `job <end> <n>`, `wall`, `peak_rss <bytes> <file>`, `run <path>`.
 `parse.err` has one line for each unit that is not `ok`: `slip: <status>: <main file>: <first line of the
@@ -127,6 +143,18 @@ Report for Part A:
 
 If more than a quarter of the units are refused, stop after Part A.
 
+## Between A and B: a database without the refused units
+
+One unit that the census refuses stops the whole run of Part B (`stop_reason` `fold_error`, nothing planned).
+So Part B gets a database without the files named in `parse.err`:
+
+```
+python3 mkdb.py compile_commands.json db-b.json /path/to/the/g++ parse.err
+```
+
+Check that the "named in the error file" count it prints equals the number of refused units of Part A. If it
+is lower, the paths did not match: report that and remove the entries by hand.
+
 ## Part B: the first judgment
 
 ```
@@ -135,10 +163,11 @@ S=./target/release/slip
 ROOT=/path/to/the/checkout
 OUT=/scratch/slip-b            # new and empty
 mkdir -p $OUT
-$S migrate run --db db.json --from OLD --to NEW \
+$S migrate run --db db-b.json --from OLD --to NEW \
   --closed-world --placement-assumptions --judged-control --judge-rounds 2 --max-rounds 12 \
   --relative-to $ROOT \
-  --owned $ROOT/path/of/the/component  [--owned <another owned path> ...] \
+  --owned $ROOT/path/of/the/component  --unobserved $ROOT/path/of/the/component \
+  [--owned <another owned path> --unobserved <the same path> ...] \
   --unlisted-readonly \
   --store $OUT/store --patch $OUT/final.patch --vfs $OUT/vfs.json --declared $OUT/declared \
   --rounds-dir $OUT/rounds --summary $OUT/summary.json -j 8 > $OUT/migrate.log 2>&1
@@ -146,7 +175,16 @@ echo "exit $?"
 ```
 
 `--owned` is given once per directory or file that Slip may edit; with `--unlisted-readonly` every other file
-is read-only. `--closed-world` declares that the database holds every build of this code. The run proposes to
+is read-only. Three things about ownership decide whether this step says anything:
+
+- **Own the code that USES `OLD`, not only the code that declares it.** An entity stays where it is when a
+  file that names it is read-only (`S1:dependency` in the summary). Every directory of the component, tests
+  and generated sources included, is an `--owned`.
+- **Give `--unobserved` with the same path as each `--owned`.** Without it, a source file under an owned
+  directory that no command of the database compiles (the entries left out above are such files) stops the
+  run with status 2 and the word `closure_gap`.
+- `$OUT/final.patch` holds source text of the code base. It stays on the machine.
+ `--closed-world` declares that the database holds every build of this code. The run proposes to
 move everything under `OLD`, re-reads the edited image and judges it; with two judgments it will very likely
 publish nothing. That is expected and is not a failure of this step.
 
@@ -170,7 +208,9 @@ version of these instructions.
 | `slip: ... unknown option` for a compiler flag of the commands | report the flag (flags are not secret); try once with that flag removed from the database copy and say so |
 | step 3 names another library than 13 | stop, report the number |
 | a parse run is killed or hangs | halve `-j`, try once more, report both |
-| `migrate run` exits at once with a message about `--owned` / unlisted files / ownership | report the message with names replaced; do not guess other flags |
+| `stop_reason` is `fold_error` | a unit of the database does not parse: the reduced database missed it; report the count of `observer_errors` |
+| status 2 with `closure_gap` | an owned directory has no `--unobserved`; add it and say so |
+| `migrate run` exits at once with another message about `--owned` / unlisted files / ownership | report the message with names replaced; do not guess other flags |
 | `migrate run` exits with "harness" in the message | `SLIP_HARNESS=1` was not exported |
 
 ## The report, in this order
