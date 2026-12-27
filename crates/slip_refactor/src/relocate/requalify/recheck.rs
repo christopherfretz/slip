@@ -8,9 +8,7 @@ use slip_digest::spelling::definition_set_key_after_move;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::written_refs::RefRole;
-use slip_kiln::kiln::definition_lookup::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
-};
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMoveError, NamespaceRename};
 use slip_kiln::ranges::{Tier, file_range_of_span_in};
 use slip_model::Digest;
 use slip_model::migrate::MigrateRule;
@@ -75,11 +73,11 @@ pub fn recheck_definitions(
                 retained.insert(entity);
             }
         }
-        let movement = DeclIdentityMove::new(
+        let movement = world::select(
             ast,
             unit.sm(),
             rename,
-            &moved.into_iter().collect::<Vec<_>>(),
+            &mut moved.into_iter().collect(),
             &retained.into_iter().collect::<Vec<_>>(),
         )
         .map_err(|error| {

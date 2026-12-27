@@ -30,7 +30,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
+};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -65,6 +67,39 @@ pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> +
                 .spec_info(decl)
                 .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization))
     })
+}
+
+/// Kiln's movement of `moved`, less each using-declaration for which it finds no
+/// free place in the destination. `using acme::f;` that moves into `acme` meets
+/// the `f` it names there, and the compilers accept that. A using-declaration has
+/// no identity of its own that a key could be wrong about: only a name found
+/// *through* it needs its place, and such a name then gets a key that says it
+/// stayed. The judge of the image decides whether the declaration can stand there.
+pub(super) fn select<'a>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    rename: NamespaceRename<'a>,
+    moved: &mut Vec<DeclId>,
+    retained: &[DeclId],
+) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+    use DeclIdentityMoveError::{DestinationAmbiguous, DestinationCollision};
+    loop {
+        let error = match DeclIdentityMove::new(ast, sm, rename, moved, retained) {
+            Ok(movement) => return Ok(movement),
+            Err(error) => error,
+        };
+        let (DestinationCollision { incoming, .. } | DestinationAmbiguous { incoming, .. }) = error
+        else {
+            return Err(error);
+        };
+        let before = moved.len();
+        if ast.decls.get(incoming).kind() == DeclKind::Using {
+            moved.retain(|&d| d != incoming);
+        }
+        if moved.len() == before {
+            return Err(error);
+        }
+    }
 }
 
 /// What the using-declarations under `--from` name, by [`Ast::entity_key`].
@@ -421,7 +456,7 @@ impl<'u> World<'u> {
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+        select(ast, self.sm, rename, &mut moved, &retained).ok()
     }
 
     /// Non-specialization entities under `--from` that move unambiguously in
