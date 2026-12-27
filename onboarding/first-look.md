@@ -6,7 +6,7 @@ procedure runs Slip on one component of a C++ code base **without changing any s
 short report: whether Slip's front end reads the code, which kinds of refusals it meets, and what stops a
 first migration run. It is a first look, not the migration.
 
-Status: v0.3. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
+Status: v0.4. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
 other distributions. If a command here is refused as written, that is a result: report the first error line
 and stop that part.
 
@@ -45,11 +45,13 @@ more, filter it by the component's directories.
 
 ## Step 1: build Slip
 
-The prerequisites are a Rust toolchain (the version is pinned by `rust-toolchain.toml`) and what the front
-end in `kiln/` needs to build.
+The prerequisites are a Rust toolchain (the version is pinned by `rust-toolchain.toml`), a C compiler and
+linker for it, and about 3 GB of disk for the checkout and the build (the release build alone took 1.5 GB).
+The front end is a Rust library in the submodule `kiln/`; the same `cargo` command builds it from source. The
+stores of the runs need the room that "Time and memory" below gives.
 
 ```
-git clone --recurse-submodules -b probes/onboarding git@github.com:christopherfretz/slip.git
+git clone --recurse-submodules -b probes/onboarding https://github.com/christopherfretz/slip.git
 cd slip
 cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
@@ -57,7 +59,16 @@ git rev-parse HEAD
 ```
 
 Below, `S` is the absolute path of `target/release/slip` and `K` the absolute path of this `onboarding`
-folder.
+folder. Set both in the shell that runs the later steps:
+
+```
+S=$PWD/target/release/slip
+K=$PWD/onboarding
+```
+
+Run steps 2 and 3 and Part A in the folder that holds the component's `compile_commands.json` (its build
+folder), or in an empty folder with the full path of that file in the commands: `db.json`, `parse.out` and the
+other files are written where you stand.
 
 Report: did it build; the `--version` line; the commit; if it did not build, the first error.
 
@@ -185,7 +196,13 @@ whether the step says anything:
 - **Give `--unobserved` with the same path as each `--owned`.** Without it, a source file under an owned
   directory that no command of the database compiles (the entries left out above are such files) stops the
   run with status 2 and the word `closure_gap`.
-- `$OUT/final.patch` holds source text of the code base. It stays on the machine.
+- `$OUT/final.patch` holds source text of the code base. It stays on the machine. With `--patch` the run
+  writes what it would change into that file and changes no source file.
+
+`--readonly <path>` names a directory or a file that Slip must not edit. With `--unlisted-readonly` every
+file under no `--owned` path is read-only already, so this procedure needs no `--readonly`. If a directory
+INSIDE an owned one must not be edited (a copy of a third-party library, for example), say so in the report
+instead of trying options: the procedure was not rehearsed with that.
 
 Report for Part B:
 - the exit status;
@@ -215,13 +232,14 @@ checks this. Read the output before you send it all the same, and send no other 
 
 | Begins with | Is |
 |---|---|
-| `command` | commands of the database: listed, excluded by reason, taken |
+| `command` | commands of the database: listed, excluded by reason, taken. `listed` is taken plus excluded: an entry that repeats another is in neither |
 | `shard`, `job` | units by result; how the worker processes ended |
 | `refused_unit` | units that are not `ok`, by status and class of the first error |
 | `census wall_ms`, `census peak_rss_mib` | time of the census, and memory of its largest worker |
-| `run_stop`, `run rounds` | why the run ended, and its number of plans |
-| `plan_1` | the first plan: entities that move and that stay, by rule; places that were not written, by reason |
-| `census` with `movers`, `stayers`, `by_rule`, `by_class` | the same for the last plan |
+| `run_stop`, `run rounds` | why the run ended, and the rounds of its summary. The plans that the judge makes anew inside a round are not counted here |
+| `plan_1` | the first round of the summary AS THE JUDGE LEFT IT: entities that move and that stay, by rule; places that were not written, by reason. `movers 0` here does not say that the first plan moved nothing |
+| `first_plan sites` | the places of the plan that the judge began with: `proposed`, an edit was proposed there; `unedited`, none was |
+| `census` with `movers`, `stayers`, `by_rule`, `by_class` | the same as `plan_1` for the end of the run. A class `hold:<word>` is an entity that the judge kept back, with its reason; `hold:tie:<word>` one that stays with such an entity; `spell_rejected:<words>` a place whose new spelling was refused, with the codes of the refusal |
 | `by_rule -:abandoned` | what the run left where it is because its judgments were used up. With `--judge-rounds 2` this is normally every entity, with `movers 0` and `run_stop budget_exhausted`: no refusal, and nothing about how much can move |
 | `judged_control` | why the judge stopped, its judgments, and what it kept back, by reason |
 | `phase` | time and memory of each part of the run |

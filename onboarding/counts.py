@@ -84,7 +84,7 @@ CLASS_NAMES = frozenset(name for name, _ in RAW_CLASSES + CLASSES)
 STOPS = words("""
     base_verified budget budget_exhausted continue fold_error gate_rejected
     incomplete_verification judgments_disagreed map_incomplete max_pins max_rounds no_rounds
-    nothing_to_propose pin_none published reader_not_accepted reader_retry_disagreed
+    nothing_to_propose pass_abandoned pin_none published reader_not_accepted reader_retry_disagreed
     refusal_free regression_without_difference rejected residue rounds_without_judgment
     rq_unemitted stuck unattributed_ownership unattributed_ownership_and_spelling
     unattributed_spelling unattributed_split unresolved_ownership unresolved_refutation
@@ -109,11 +109,15 @@ SITES = words("""
 """)
 WHYS = words("""
     around binding bringer definition_recheck diagnostic file finding frozen inputs judge
-    map_failed name no_verdict opening ownership ownership_merge ownership_pending
+    map_failed name no_answer no_verdict opening ownership ownership_merge ownership_pending
     ownership_split reach rejected_reader rollback spelling split unverifiable unverified
     unwritten_name unwritten_opening
 """)
 HOLD_STATES = words("proposed cleared not_cleared released")
+# A class of the census can be `hold:<why>`, `hold:tie:<edge>` or `<class>:<code>`.
+CLASS_HEADS = words("hold tie unnoted")
+# The classes of the places of one plan.
+PLACES = words("proposed unedited")
 PHASES = ("survey", "plan", "apply", "coordinator")
 
 # The words of `sections.causes.not_waived` of a verify shard.
@@ -255,12 +259,13 @@ OWN = words("""
     run_stop shard sites_by_reason stay_file stay_seeds_by_rule stay_unit stays stop taken tied
     total unpublished vbo verified verify_round wall_ms
     movers stayers followers unexplained survey plan apply coordinator other
+    first_plan sites
 """) | CLASS_NAMES
 
 ALL_WORDS = frozenset().union(
     EXCLUDED, STATUSES, ENDS, STOPS, RULES, ARMS, SITES, WHYS, HOLD_STATES, NOT_WAIVED_RULES,
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
-    CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN,
+    CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
 )
 
 # An error prints one of these and nothing else.
@@ -406,9 +411,12 @@ def split_key(allowed, key, sep):
 
 
 def site_words(key):
-    # Some keys join two or more classes with a comma.
-    parts = sorted(set(known(SITES | SPELL_CODES | WHYS | FINDINGS, p) for p in key.split(",")))
-    return "+".join(parts)
+    # `<class>`, `<class>,<class>`, `hold:<why>`, `hold:tie:<edge>` and
+    # `<class>:<code>,<code>`: what stands behind the last colon is a list.
+    allowed = SITES | SPELL_CODES | WHYS | FINDINGS | ARMS | CLASS_HEADS
+    head, colon, last = key.rpartition(":")
+    parts = "+".join(sorted(set(known(allowed, p) for p in last.split(","))))
+    return (split_key(allowed, head, ":") + ":" if colon else "") + parts
 
 
 def rule_words(key):
@@ -475,6 +483,12 @@ def count_summary(summary):
         emit_tally("plan_1 stay_seeds_by_rule",
                    map_keys(first.get("stay_seeds_by_rule"), rule_words))
         emit_tally("plan_1 sites_by_reason", map_keys(first.get("sites_by_reason"), site_words))
+        # With a judge the first round holds what the judge left of it. The
+        # places of the plan it began with are in its first new plan.
+        replans = rows(obj(first.get("site_ladders")).get("replans"))
+        if replans:
+            emit_tally("first_plan sites",
+                       map_keys(replans[0].get("counts"), lambda key: known(PLACES, key)))
     count_sides("census", obj(summary.get("stayer_census")))
     for i, item in enumerate(rounds, 1):
         ladders = obj(item.get("site_ladders"))

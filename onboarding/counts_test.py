@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,8 @@ SUMMARY = {
             "stay_seeds_by_rule": {"S1": 1, "S6": 3},
             "sites_by_reason": {"macro_body": 7, "requal_no_evidence": 2},
             "site_ladders": {
+                "replans": [{"counts": {"proposed": 72, "unedited": 264}, "basis_id": "secret"},
+                            {"counts": {"proposed": 1}}],
                 "judged_control": {
                     "stop": "budget_exhausted", "forward_stop": "budget", "judgments": 2,
                     "unpublished": {"readers": "secret"},
@@ -82,7 +85,10 @@ SUMMARY = {
     "stayer_census": {
         "movers": 8, "stayers": 6, "followers": 0, "unexplained": 0,
         "by_rule": {"hold:tie:friend_first": 2, "-:unexplained": 1},
-        "pinned_by_class": {"judge": 2},
+        "pinned_by_class": {"judge": 2, "hold:inputs": 84, "hold:tie:fold": 3,
+                            "spell_rejected:destructor_conflict": 1,
+                            "spell_rejected:requal_no_evidence,anchor_unnamed": 2,
+                            "spell_rejected:unnoted": 4},
         "rows": [{"name": "secret"}],
     },
     "phases": {"plan": {"wall_ns": 5000000, "peak_rss_max": 1048576, "peak_rss_sum": 1}},
@@ -228,6 +234,35 @@ class Leaks(Case):
         ):
             self.assertEqual(self.check_clean(options), 1, options)
 
+    def child(self, options):
+        """The standard output and standard error of counts.py as a process of its own."""
+        args = [a if a.startswith("--") else self.at(a) for a in options]
+        done = subprocess.run([sys.executable, counts.__file__] + args, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return done.returncode, done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
+
+    def test_what_slip_says_about_a_shard_does_not_come_out(self):
+        self.write("slip", "#!%s\nimport sys\nsys.stderr.write('slip: ' + sys.argv[2] + "
+                           "': BadMagic secret\\n')\nsys.stdout.write('secret')\nsys.exit(1)\n"
+                   % sys.executable)
+        code, out, err = self.child(self.JUDGMENT)
+        self.assertEqual((code, out, err), (1, "", counts.ERRORS["slip"] + "\n"))
+
+    def test_an_error_that_nobody_foresaw_prints_a_fixed_text(self):
+        real = counts.count_summary
+        self.addCleanup(setattr, counts, "count_summary", real)
+
+        def fails(summary):
+            raise RuntimeError("/srv/secret_project/SecretFile.cpp")
+        counts.count_summary = fails
+        code, out, err = self.counts(self.RUN)
+        self.assertEqual((code, out, err), (1, "", counts.ERRORS["internal"] + "\n"))
+        for kind in (KeyError, OSError, UnicodeError, RecursionError, AssertionError):
+            def fails(summary, kind=kind):
+                raise kind("/srv/secret_project/SecretFile.cpp")
+            counts.count_summary = fails
+            self.assertEqual(self.counts(self.RUN), (1, "", counts.ERRORS["internal"] + "\n"))
+
     def test_emit_refuses(self):
         for label, value in (("secret", 1), ("shard secret", 1), ("shard ok", "1"),
                              ("shard ok", 1.5), ("shard ok", True), ("shard ok", None),
@@ -265,6 +300,11 @@ class Values(Case):
                 "plan_1 attempted by_class diagnostic+macro_body": "1",
                 "plan_1 stay_seeds_by_rule S6": "3", "plan_1 sites_by_reason macro_body": "7",
                 "census by_rule hold:tie:friend_first": "2",
+                "census by_class hold:inputs": "84", "census by_class hold:tie:fold": "3",
+                "census by_class spell_rejected:destructor_conflict": "1",
+                "census by_class spell_rejected:anchor_unnamed+requal_no_evidence": "2",
+                "census by_class spell_rejected:unnoted": "4",
+                "first_plan sites proposed": "72", "first_plan sites unedited": "264",
                 "judged_control stop budget_exhausted": "1", "judged_control judgments": "2",
                 "judged_control forward_stop budget": "1", "judged_control unpublished": "1",
                 "judged_control stay_unit finding": "1", "judged_control stay_file file": "1",
@@ -285,6 +325,40 @@ class Values(Case):
         self.assertEqual({k: got.get(k) for k in want}, want)
         self.assertEqual(sum(int(got["judgment_2 " + k])
                              for k in ("verified", "vbo", "rejected", "not_parsed")), 1)
+
+    def test_words_that_the_lists_lacked(self):
+        summary = dict(SUMMARY, stop_reason="pass_abandoned")
+        control = summary["rounds"][0]["site_ladders"]["judged_control"]
+        control = dict(control, holds=[dict(control["holds"][0],
+                                            origin=[{"reader": "secret", "kind": "no_answer"}])])
+        summary["rounds"] = [dict(summary["rounds"][0],
+                                  site_ladders={"judged_control": control})]
+        self.write("summary", json.dumps(summary))
+        got = self.lines(self.RUN)
+        self.assertEqual(got.get("run_stop pass_abandoned"), "1")
+        self.assertEqual(got.get("judged_control hold origin no_answer"), "1")
+
+    def test_a_word_that_no_list_has_is_counted_as_other(self):
+        census = dict(SUMMARY["stayer_census"],
+                      pinned_by_class={"hold:zzsecret": 5, "zzsecret:judge": 1, "zzsecret": 2},
+                      by_rule={"S9:zzsecret": 7})
+        self.write("summary", json.dumps(dict(SUMMARY, stayer_census=census,
+                                              stop_reason="zzsecret")))
+        got = self.lines(self.RUN)
+        want = {"run_stop other": "1", "census by_class hold:other": "5",
+                "census by_class other:judge": "1", "census by_class other": "2",
+                "census by_rule other:other": "7"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+
+    def test_the_first_two_judgments_are_the_lowest_verify_rounds(self):
+        os.makedirs(self.at("store/shards/0123/verify.9"))
+        self.write("store/shards/0123/verify.9/0", json.dumps(SHARDS[0]))
+        self.write("store/shards/0123/verify.9/1", json.dumps(SHARDS[0]))
+        self.write("rounds/site-ladders-1.json", json.dumps(dict(LADDERS, verify_round=9)))
+        got = self.lines(self.JUDGMENT)
+        self.assertEqual((got["judgment_1 verify_round"], got["judgment_2 verify_round"]),
+                         ("4", "5"))
+        self.assertEqual(got["judgment_2 readers"], "1")
 
     def test_message_classes(self):
         for message, name in (
