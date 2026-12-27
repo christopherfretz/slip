@@ -1,0 +1,375 @@
+judgment 1: 4 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/DenseMap.h:1053` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:1070` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1151` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:1303` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:311` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:392` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:511` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:521` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:731` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:751` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:811` | 2 | 2 | changed CXXThisExpr |
+| `llvm/ADT/DenseMapInfo.h:321` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:0` | 2 | 4 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 2 | 2 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 2 | 2 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 2 | 2 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 2 | 2 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 2 | 2 | changed DeclRefExpr |
+
+sets of (rule, cause, kind):
+1	r1 / changed / changed; r1 / derived_changed / derived_changed
+1	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+
+first message of the unparsed:
+41	src/clang/include/clang/Basic/TargetOptions.h:26:7: redefinition of 'TargetOptions'
+2	src/llvm/include/llvm/ADT/StringExtras.h:124:13: redefinition of 'isASCII'
+1	src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1	src/clang/lib/Lex/TokenLexer.cpp:36:17: expected namespace name
+1	src/clang/lib/Lex/PreprocessorLexer.cpp:20:17: expected namespace name
+1	src/clang/lib/Lex/PPCaching.cpp:15:17: expected namespace name
+1	src/clang/lib/Basic/Sarif.cpp:32:17: expected namespace name
+1	src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17: expected namespace name
+1	src/clang/unittests/Basic/CharInfoTest.cpp:13:17: expected namespace name
+1	src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1	src/clang/unittests/Basic/DiagnosticTest.cpp:17:17: expected namespace name
+1	src/clang/lib/Basic/XRayLists.cpp:18:17: expected namespace name
+
+judgment 2: 42 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/Support/ErrorOr.h:184` | 34 | 34 | changed DeclRefExpr |
+| `llvm/Support/ErrorOr.h:266` | 34 | 34 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1053` | 32 | 32 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1070` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1151` | 32 | 32 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:1303` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:311` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:392` | 32 | 32 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:511` | 32 | 32 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:521` | 32 | 32 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:731` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:751` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:811` | 32 | 32 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:0` | 32 | 64 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 32 | 32 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 32 | 32 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 32 | 32 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 32 | 32 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 32 | 32 | changed DeclRefExpr |
+
+sets of (rule, cause, kind):
+16	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+14	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed
+4	r1 / changed / changed; r1 / derived_changed / derived_changed
+3	r1 / derived_changed / derived_changed
+3	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+41	src/clang/include/clang/Basic/TargetOptions.h:26:7: redefinition of 'TargetOptions'
+2	src/llvm/include/llvm/ADT/StringExtras.h:124:13: redefinition of 'isASCII'
+1	src/clang/unittests/Basic/DiagnosticTest.cpp:19:6: use of undeclared identifier 'clang'
+
+judgment 3: 22 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/DenseMap.h:1053` | 19 | 19 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1070` | 19 | 19 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1151` | 19 | 19 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:1303` | 19 | 19 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:311` | 19 | 19 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:392` | 19 | 19 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:511` | 19 | 19 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:521` | 19 | 19 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:731` | 19 | 19 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:751` | 19 | 19 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:811` | 19 | 19 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:0` | 17 | 34 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 17 | 17 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 17 | 17 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 17 | 17 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 17 | 17 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:213` | 17 | 17 | changed DeclRefExpr |
+
+sets of (rule, cause, kind):
+9	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed
+4	r1 / changed / changed; r1 / derived_changed / derived_changed
+4	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+2	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / deduction
+1	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / deduction; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+1	src/clang/lib/Basic/Targets/RISCV.cpp:23:24: expected namespace name
+1	src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24: expected namespace name
+1	src/clang/lib/Lex/TokenLexer.cpp:36:17: expected namespace name
+1	src/clang/lib/Lex/PreprocessorLexer.cpp:20:17: expected namespace name
+1	src/clang/lib/Lex/PPCaching.cpp:15:17: expected namespace name
+1	src/clang/lib/Basic/Sarif.cpp:32:17: expected namespace name
+1	src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17: expected namespace name
+1	src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1	src/clang/lib/Basic/Targets/OSTargets.cpp:17:24: expected namespace name
+1	src/clang/unittests/Basic/DiagnosticTest.cpp:17:17: expected namespace name
+1	src/clang/lib/Basic/XRayLists.cpp:18:17: expected namespace name
+
+judgment 4: 82 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/Support/raw_ostream.h:427` | 62 | 62 | changed DeclRefExpr |
+| `llvm/Support/raw_ostream.h:789` | 62 | 62 | changed DeclRefExpr |
+| `llvm/ADT/Hashing.h:366` | 61 | 118 | derived_changed DeclStmt |
+| `llvm/Support/Error.h:1289` | 58 | 58 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1053` | 53 | 53 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1070` | 53 | 53 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:1151` | 53 | 53 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:1303` | 53 | 53 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:311` | 53 | 53 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:392` | 53 | 53 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:511` | 53 | 53 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:521` | 53 | 53 | changed CXXThisExpr |
+| `llvm/ADT/DenseMap.h:731` | 53 | 53 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:751` | 53 | 53 | changed DeclRefExpr |
+| `llvm/ADT/DenseMap.h:811` | 53 | 53 | changed CXXThisExpr; changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:0` | 52 | 104 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 52 | 52 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 52 | 52 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 52 | 52 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 52 | 52 | added static_assert |
+
+sets of (rule, cause, kind):
+31	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed
+24	r1 / changed / changed; r1 / derived_changed / derived_changed
+16	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+3	r1 / derived_changed / derived_changed
+3	r1 / changed / changed
+2	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / deduction
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / deduction; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+1	src/clang/unittests/Basic/DiagnosticTest.cpp:19:6: use of undeclared identifier 'clang'
+1	src/clang/include/clang/Basic/TokenKinds.def:469:1: use of undeclared identifier 'tok'
+1	build/tools/clang/include/clang/Basic/DiagnosticCommonKinds.inc:6:59: use of undeclared identifier 'diag'
+1	src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+
+judgment 5: 8 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/PointerIntPair.h:0` | 5 | 10 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 5 | 5 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 5 | 5 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 5 | 5 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:213` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:230` | 5 | 5 | changed DependentScopeDeclRefExpr |
+| `llvm/ADT/PointerUnion.h:298` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1042` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1071` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1115` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1197` | 5 | 5 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1546` | 5 | 5 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1611` | 5 | 5 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1627` | 5 | 5 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1780` | 5 | 5 | changed declarations |
+| `llvm/ADT/STLExtras.h:1805` | 5 | 5 | changed declarations |
+
+sets of (rule, cause, kind):
+4	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+2	r1 / changed / changed; r1 / derived_changed / derived_changed
+1	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+36	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31	src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1	src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1	src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1	src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1	src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1	src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name
+1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+1	src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name
+
+judgment 6: 17 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/PointerIntPair.h:0` | 9 | 18 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 9 | 9 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 9 | 9 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 9 | 9 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:213` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:230` | 9 | 9 | changed DependentScopeDeclRefExpr |
+| `llvm/ADT/PointerUnion.h:298` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1042` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1071` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1115` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1197` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1546` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1611` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1627` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1780` | 9 | 9 | changed declarations |
+| `llvm/ADT/STLExtras.h:1805` | 9 | 9 | changed declarations |
+
+sets of (rule, cause, kind):
+6	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+3	r1 / changed / changed; r1 / derived_changed / derived_changed
+3	r1 / derived_changed / derived_changed
+2	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+36	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31	src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1	src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+1	src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+
+judgment 7: 12 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/PointerIntPair.h:0` | 8 | 16 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 8 | 8 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 8 | 8 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 8 | 8 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:213` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:230` | 8 | 8 | changed DependentScopeDeclRefExpr |
+| `llvm/ADT/PointerUnion.h:298` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1042` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1071` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1115` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1197` | 8 | 8 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1546` | 8 | 8 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1611` | 8 | 8 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1627` | 8 | 8 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1780` | 8 | 8 | changed declarations |
+| `llvm/ADT/STLExtras.h:1805` | 8 | 8 | changed declarations |
+
+sets of (rule, cause, kind):
+6	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+4	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+36	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31	src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1	src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1	src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1	src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1	src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+1	src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name
+1	src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name
+
+judgment 8: 14 rejected of 104
+| place | readers | rows | kind |
+|---|---|---|---|
+| `llvm/ADT/PointerIntPair.h:0` | 9 | 18 | removed |
+| `llvm/ADT/PointerIntPair.h:148` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:152` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:155` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:156` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:159` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:163` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerIntPair.h:167` | 9 | 9 | changed declarations |
+| `llvm/ADT/PointerIntPair.h:169` | 9 | 9 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:172` | 9 | 9 | added static_assert |
+| `llvm/ADT/PointerIntPair.h:239` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:203` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:208` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:213` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/PointerUnion.h:230` | 9 | 9 | changed DependentScopeDeclRefExpr |
+| `llvm/ADT/PointerUnion.h:298` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1042` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1071` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1115` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1197` | 9 | 9 | changed DeclRefExpr |
+| `llvm/ADT/STLExtras.h:1546` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1611` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1627` | 9 | 9 | changed IntegerLiteral |
+| `llvm/ADT/STLExtras.h:1780` | 9 | 9 | changed declarations |
+| `llvm/ADT/STLExtras.h:1805` | 9 | 9 | changed declarations |
+
+sets of (rule, cause, kind):
+6	r1 / added / added; r1 / changed / changed; r1 / removed / removed
+5	r1 / changed / changed
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed
+1	r1 / added / added; r1 / changed / changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+1	r1 / added / added; r1 / changed / changed; r1 / derived_changed / derived_changed; r1 / removed / removed; r4 / unaccounted substitution/unaccounted / partial_match
+
+first message of the unparsed:
+36	src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31	src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1	src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+1	src/clang/include/clang/Basic/Sanitizers.def:41:1: use of undeclared identifier 'SanitizerKind'
+1	src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+

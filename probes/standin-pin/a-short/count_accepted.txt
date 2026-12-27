@@ -1,0 +1,15 @@
+Plan id: eee3f32c2f31011618744531c7caf2ad29d1cd1b17c3db99a182921c9b146c9c  (declared plans: 4)
+  plan  1: declared=69d02e5140cf  kept=0
+  plan  2: declared=fd5e10605528  kept=3
+  plan  3: declared=283205fb15a1  kept=34
+  plan  4: declared=8bd956f622ad  kept=89
+
+Verify rounds (positive acceptance = verified + vbo):
+  verify.9223372036854775808 [jr=1 mr=1]: accepted=8/104 (verified=1, vbo=7), rejected=4, not_parsed=92
+  verify.9223372036854775809 [jr=2 mr=1]: accepted=18/104 (verified=5, vbo=13), rejected=42, not_parsed=44
+  verify.9223372036854775810 [jr=3 mr=2]: accepted=9/104 (verified=1, vbo=8), rejected=22, not_parsed=73
+  verify.9223372036854775811 [jr=4 mr=2]: accepted=18/104 (verified=5, vbo=13), rejected=82, not_parsed=4
+  verify.9223372036854775812 [jr=5 mr=3]: accepted=9/104 (verified=1, vbo=8), rejected=8, not_parsed=87
+  verify.9223372036854775813 [jr=6 mr=3]: accepted=18/104 (verified=5, vbo=13), rejected=17, not_parsed=69
+  verify.9223372036854775814 [jr=7 mr=4]: accepted=11/104 (verified=1, vbo=10), rejected=12, not_parsed=81
+  verify.9223372036854775815 [jr=8 mr=4]: accepted=20/104 (verified=5, vbo=15), rejected=14, not_parsed=70
