@@ -24,6 +24,9 @@ struct End<'a> {
     causes: &'a [&'a str],
     /// How many judgments each plan took.
     plans: &'a [u64],
+    /// The readers whose image is published though verify does not confirm it: an
+    /// entity that is to stay is no longer there (`stale`).
+    stale: &'a [&'a str],
 }
 
 /// Runs the program with the switch as given: its root, output and summary.
@@ -56,6 +59,17 @@ fn ends(p: &Program<'_>, switch: Option<&str>, end: &End<'_>) -> String {
     let plans = rows(control, "stays").iter().chain([control]);
     let plans: Vec<_> = plans.map(|p| get_u64(p, "judgments").unwrap()).collect();
     assert_eq!(plans, end.plans, "{tag}: {said}");
+    let last = rows(&summary, "rounds").last().unwrap();
+    let stale = rows(last.get("publication").unwrap(), "published_not_verified").iter();
+    let mut stale: Vec<_> = stale
+        .map(|row| {
+            let reasons = rows(row, "reasons");
+            assert!(matches!(reasons, [why] if why.as_str() == Some("stale")), "{tag}: {row:?}");
+            get_str(row, "main").unwrap().rsplit('/').next().unwrap()
+        })
+        .collect();
+    stale.sort_unstable();
+    assert_eq!(stale, end.stale, "{tag}: {said}");
     same_value("c++20", &root, &summary, p.value);
     fs::read_to_string(root.join("final.patch")).unwrap_or_default()
 }
@@ -72,7 +86,7 @@ const HUB_MAIN: &str = "int use_a(); int use_b(); int use_c();\n\
                         int main() { return use_a() + use_b() + use_c() + 1; }\n";
 
 const fn stay<'a>(stay: &'a [&'a str]) -> End<'a> {
-    End { stay, causes: &[], plans: &[1] }
+    End { stay, causes: &[], plans: &[1], stale: &[] }
 }
 
 /// Three classes name a class that no file defines. One of them stays by policy.
@@ -87,8 +101,12 @@ fn wp827_a_named_class_that_no_file_defines_holds_no_other_class() {
     for off in [None, Some("0")] {
         assert_eq!(ends(&p, off, &stay(&all)), "");
     }
-    let split =
-        End { stay: &["legacy::A", "legacy::W"], causes: &["split: legacy::W"], plans: &[1, 1] };
+    let split = End {
+        stay: &["legacy::A", "legacy::W"],
+        causes: &["split: legacy::W"],
+        plans: &[1, 1],
+        stale: &["b.cpp", "c.cpp"],
+    };
     let patch = ends(&p, Some("1"), &split);
     assert!(patch.contains("+namespace acme { class B { friend class W;"), "{patch}");
     assert!(patch.contains("+namespace acme { class C { friend class W;"), "{patch}");
@@ -106,16 +124,22 @@ fn wp827_a_class_that_only_friend_lines_declare_moves_with_them() {
     assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
 }
 
-/// The class has a definition after the line, in the same reader. Its opening is
-/// written, and no row says that it moved without a write.
+/// The class has a definition in another file, which the same reader reads after the
+/// line. It is not recorded as a class without an opening, so no row says that it moved
+/// without a write.
 #[test]
 fn wp827_a_class_defined_after_the_line_has_a_write_of_its_own() {
     let p = Program {
         name: "defined-after",
-        main: "namespace legacy {\nclass B { friend class W; int n = 7; };\n\
-               class W { public: static int read(const B &b) { return b.n; } };\n}\n\
-               int main() { return legacy::W::read(legacy::B()); }\n",
-        files: &[],
+        main: "#include \"w.h\"\nint main() { return legacy::W::read(legacy::B()) + 5; }\n",
+        files: &[
+            ("b.h", B),
+            (
+                "w.h",
+                "#pragma once\n#include \"b.h\"\nnamespace legacy { class W { public:\n\
+                 static int read(const B &b) { return b.n; } }; }\n",
+            ),
+        ],
         policy: "",
         value: 7,
     };
@@ -153,6 +177,7 @@ fn wp827_a_named_class_that_reads_a_private_member_holds_the_class() {
         stay: &["legacy::B", "legacy::W"],
         causes: &["diagnostic: 'n' is a private member of 'B': all that w.cpp reads: legacy::B"],
         plans: &[2, 1],
+        stale: &["a.cpp", "c.cpp"],
     };
     let patch = ends(&p, Some("1"), &on);
     assert!(!patch.contains("b.h") && !patch.contains("w.cpp"), "{patch}");
@@ -188,6 +213,7 @@ fn wp827_a_lost_access_without_an_error_is_refused() {
         stay: &both,
         causes: &["finding: DerivedChanged: all that w.cpp reads: legacy::B"],
         plans: &[2, 1],
+        stale: &[],
     };
     assert_eq!(ends(&p, Some("1"), &on), "");
     // A declaration before the line: Slip writes the qualified name there, and the
@@ -329,9 +355,40 @@ fn wp827_limit_one_reader_of_a_moved_and_a_staying_line_is_undecided() {
         stay: &all,
         causes: &["split: legacy::W", "unverified: Indeterminate: all that m.cpp reads: legacy::B"],
         plans: &[1, 1, 1],
+        stale: &[],
     };
     assert_eq!(ends(&p, Some("1"), &on), "");
     let p = Program { name: "one-reader-all-move", policy: "", ..p };
     let off = ends(&p, None, &stay(&[]));
     assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
+}
+
+/// A limit: `stay legacy::W`, and only friend lines declare `W`. With the switch off the
+/// class with the line stays too. With the switch on the class moves, and its line then
+/// declares `W` in the new namespace, so the policy entry is not achieved. The run does
+/// not hide that: the reader is published and not verified. A judge that refuses such an
+/// image would also refuse the one in which `B` and `C` move and `A` stays.
+#[test]
+fn wp827_limit_a_policy_does_not_hold_a_class_that_only_friend_lines_declare() {
+    let p = Program {
+        name: "held-by-policy",
+        main: "#include \"b.h\"\nint main() { legacy::B b; return b.get() + 5; }\n",
+        files: &[("b.h", B)],
+        policy: "stay legacy::W\n",
+        value: 7,
+    };
+    assert_eq!(ends(&p, None, &stay(&["legacy::B", "legacy::W"])), "");
+    let patch = ends(&p, Some("1"), &End { stale: &["m.cpp"], ..stay(&[]) });
+    assert!(patch.contains("+namespace acme { class B { friend class W;"), "{patch}");
+    // With a declaration before the line the entry holds the class: Slip writes the
+    // qualified name in the line.
+    let b = B.replace("legacy { class B", "legacy { class W; class B");
+    let declared = Program { name: "held-by-policy-declared", files: &[("b.h", &b)], ..p };
+    let patch = ends(&declared, Some("1"), &stay(&["legacy::W"]));
+    assert!(patch.contains("friend class ::legacy::W;"), "{patch}");
+    for (p, switch, achieved) in [(&p, None, 1), (&p, Some("1"), 0), (&declared, Some("1"), 1)] {
+        let (_root, said, summary) = run(p, switch);
+        let entry = &rows(&summary, "policy")[0];
+        assert_eq!(get_u64(entry, "achieved"), Some(achieved), "{} {switch:?}: {said}", p.name);
+    }
 }
