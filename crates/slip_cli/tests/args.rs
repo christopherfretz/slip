@@ -1284,6 +1284,8 @@ fn wp794_records_only_is_for_a_run_that_would_compare() {
     ] {
         let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
         assert_eq!(args.records_only, records_only, "{options}");
+        // The names of the symbols are for the comparison alone.
+        assert_eq!(args.run.symbols.is_none(), records_only, "{options}");
     }
     let alone = run("--records-only").unwrap_err().to_string();
     assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");

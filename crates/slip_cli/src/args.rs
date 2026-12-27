@@ -1768,8 +1768,12 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let summary = values.one("--summary").map(PathBuf::from);
     let relative_to = values.one("--relative-to").map(PathBuf::from);
     let mut run = values.run()?;
-    // The second judge pairs symbols by the front end's names of them.
-    if site_ladders && let (Some(from), Some(to)) = (from.to_str(), to.to_str()) {
+    // The second judge pairs symbols by the front end's names of them. With
+    // `--records-only` there is none, and nothing says whose names they are.
+    if site_ladders
+        && !records_only
+        && let (Some(from), Some(to)) = (from.to_str(), to.to_str())
+    {
         run.symbols = Some((from.to_owned(), to.to_owned()));
     }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
