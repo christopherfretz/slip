@@ -51,6 +51,7 @@ use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
@@ -279,7 +280,8 @@ pub struct Row {
 /// `m4.rq.unseen.<cause>` over class D and N names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cause {
-    /// Kiln marks a component's route set incomplete or ambiguous.
+    /// Kiln marks a component's route set incomplete or ambiguous, or its lookup
+    /// sets as not whole.
     RouteIncomplete,
     /// A namespace-qualified component found something and has no route set (a
     /// Kiln defect: §18.16.1 presence).
@@ -1082,10 +1084,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let terminal = chain[chain.len() - 1];
         let tr = wr.get(terminal);
         let anchor = anchor_of(&steps);
-        if anchor.is_none() && !ends_in_namespace_target(tr.role) {
+        if anchor.is_none() && !ends_in_namespace(tr.role, wr.is_reflect_operand(terminal)) {
             // No anchor: the name ends in a namespace, a using-directive's or an
-            // alias's target, which the fold decides (class D); any other role
-            // there stops the work (RQ-2).
+            // alias's target, which the fold decides (class D), or the operand of
+            // a `^^` (class N); any other role there stops the work (RQ-2).
             return Err(RowsError::Unclassified(Unclassified {
                 id: terminal,
                 role: tr.role,
@@ -1400,6 +1402,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         ) {
             return Err(cause);
         }
+        // The routes name what the lookup found; Kiln says here that more can be.
+        if matches!(wr.whole_adl_set(id), Some(Err(_))) {
+            return Err(Cause::RouteIncomplete);
+        }
         let set = wr.routes(id);
         if state == RouteState::Complete && !set.is_empty() {
             // A using-declarator introduces every declaration its lookup found
@@ -1461,7 +1467,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // Kiln gives a definition set to a dependent row only (§18.12), and keeps
         // its candidates' first paths by canonical declaration (§18.16.4).
-        let candidates = wr.found_at_definition(id).is_some_and(|s| !s.decls.is_empty());
+        let candidates = match wr.whole_definition_set(id) {
+            Some(Ok(set)) => !set.decls.is_empty(),
+            Some(Err(_)) => return Err(Cause::RouteIncomplete),
+            None => false,
+        };
         let mut routes = Vec::with_capacity(found.len());
         for f in found {
             let (status, path, link) = if candidates {
@@ -2784,13 +2794,17 @@ fn is_step_decl(ast: &Ast, d: DeclId) -> bool {
 
 /// Whether a written name with no anchor may end in a row of `role` (RQ-14): a
 /// using-directive's or a namespace alias's target, a namespace the fold
-/// decides (class D). Any other role is unclassified (RQ-2). No parsed name
-/// reaches the other arm (WP-253 probes: qualified operators, literal operators,
-/// constructors, destructors, conversions, `template` and concept names,
-/// `decltype` qualifiers, friend and using declarations, `using enum`), so it is
-/// pinned here.
-fn ends_in_namespace_target(role: RefRole) -> bool {
+/// decides (class D), or a namespace that is the operand of a `^^` (`reflected`,
+/// WP-802). That accepts the row: the namespace it names is equal after the move's
+/// mapping, which the judge compares. To rewrite such an operand (`^^legacy::n` to
+/// `^^acme::n`) is not done, and it keeps its text. Any other role is unclassified
+/// (RQ-2). No parsed name reaches the other arm (WP-253 probes: qualified operators,
+/// literal operators, constructors, destructors, conversions, `template` and concept
+/// names, `decltype` qualifiers, friend and using declarations, `using enum`), so it
+/// is pinned here.
+fn ends_in_namespace(role: RefRole, reflected: bool) -> bool {
     matches!(role, RefRole::UsingDirective | RefRole::NamespaceAlias)
+        || (reflected && role == RefRole::Nns)
 }
 
 /// A written name's anchor (RQ-14): the first component, from the leader, that
@@ -3390,7 +3404,7 @@ fn drain_sorted(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
 /// the found declaration alone, from the holder's view).
 fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<DeclId>> {
     let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
-    let bringers = wr.adl_set(id)?.bringers(ns);
+    let bringers = wr.whole_adl_set(id)?.ok()?.bringers(ns);
     (!bringers.is_empty()).then(|| bringers.to_vec())
 }
 
@@ -3411,7 +3425,9 @@ fn is_adl(
     spec_adl: &HashSet<WrittenRefId>,
 ) -> bool {
     r.how == RefLookup::Adl
-        || (r.flags & REF_DEPENDENT != 0 && wr.found_at_definition(id).is_some_and(|f| f.adl()))
+        || (r.flags & REF_DEPENDENT != 0
+            // A set that is not whole can grow at an instantiation as well.
+            && wr.whole_definition_set(id).is_some_and(|f| f.map_or(true, |f| f.adl())))
         || spec_adl.contains(&id)
 }
 
@@ -3477,10 +3493,12 @@ pub(super) fn found_decls(
         RouteState::NotInScope => {}
     }
     // Kiln gives a definition set to a dependent row only (§18.12).
-    if let Some(set) = wr.found_at_definition(id)
-        && !set.decls.is_empty()
-    {
-        return Some(set.decls.iter().map(|f| f.found).collect());
+    match wr.whole_definition_set(id) {
+        Some(Ok(set)) if !set.decls.is_empty() => {
+            return Some(set.decls.iter().map(|f| f.found).collect());
+        }
+        Some(Err(_)) => return None,
+        Some(Ok(_)) | None => {}
     }
     r.found.or(r.entity).map(|d| vec![d])
 }
@@ -3568,9 +3586,9 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL, FoundDecl,
-        QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
-        RouteKind, SpecRef, WrittenRef, WrittenRefs,
+        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL,
+        FOUND_INCOMPLETE_UNMAPPED, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup,
+        RefQualifier, RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -3579,7 +3597,7 @@ mod tests {
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
         Outcome, Proposal, Read, Start, View, Walk, anchor_of, carried_by, carries,
-        definition_routes, denoted, ends_in_namespace_target, exposes, exposure, first_path_steps,
+        definition_routes, denoted, ends_in_namespace, exposes, exposure, first_path_steps,
         found_decls, is_adl, name_class, not_in_scope_unseen, outcome, p0, placement_agrees,
         route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
@@ -3761,6 +3779,98 @@ mod tests {
         assert!(adl(REF_DEPENDENT, NoLookup, Some(0), Some(Adl)));
         assert!(adl(REF_DEPENDENT, NoLookup, None, Some(Adl)));
         assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), Some(Unqualified)));
+        // A set Kiln marks as not whole is not a closed one. Made by hand: no program is
+        // known whose definition-time set has a mark.
+        assert!(adl(REF_DEPENDENT, NoLookup, Some(FOUND_INCOMPLETE_UNMAPPED), None));
+    }
+
+    /// WP-802: what a set that Kiln marks as not whole found is unknown, not the
+    /// declarations it still names. Made by hand, as above; the same row without the
+    /// mark is known.
+    #[test]
+    fn rq_found_marked_definition_set_is_unknown() {
+        for (mark, want) in [(0, Some(vec![DEFINED])), (FOUND_INCOMPLETE_UNMAPPED, None)] {
+            let mut wr = WrittenRefs::default();
+            wr.set_on(true);
+            let r = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            let id = wr.push(r).expect("push written ref");
+            let candidate = [FoundDecl { decl: DEFINED, found: DEFINED }];
+            let set = wr.intern_found(&candidate, RefLookup::Unqualified, mark);
+            wr.set_found(id, set);
+            assert_eq!(found_decls(&wr, id, &r), want, "mark {mark}");
+        }
+    }
+
+    /// What the classifier reads for the names spelled `name` in `src`, by whether each is
+    /// known; `mark` is set by hand on every lookup set.
+    fn reads(src: &str, name: &str, mark: u8) -> Vec<Option<Cause>> {
+        use std::collections::{HashMap, HashSet};
+
+        use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
+        let files = [("m.cpp", src)];
+        let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++20" };
+        let amend = |ast: &mut slip_kiln::kiln::ast::Ast| {
+            if mark != 0 {
+                mark_lookup_sets(ast, mark);
+            }
+        };
+        parse_amended(&snippet, &Extra::default(), amend, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+            let classifier = super::Classifier::with_after_image(
+                p.unit(),
+                &rule,
+                HashMap::new(),
+                HashSet::new(),
+                Vec::new(),
+                HashSet::new(),
+                HashSet::new(),
+                HashMap::new(),
+            );
+            let at = |loc| p.sm.offset_of(loc).expect("a place in a file").1 as usize;
+            let rows = p.ast.written_refs.iter().filter(|(_, r)| {
+                r.role == RefRole::Expr && src[at(r.range.lo)..].starts_with(name)
+            });
+            rows.map(|(id, _)| classifier.routes_of(id, true).err()).collect()
+        })
+        .unwrap()
+    }
+
+    /// WP-802: a call whose associated set Kiln marks as not whole is unknown before its
+    /// routes are read, which name only what the lookup found. The friend, of a
+    /// namespace that is not associated, is what makes Kiln set the mark.
+    #[test]
+    fn wp802_a_marked_associated_set_makes_the_routes_unknown() {
+        for (friend, want) in
+            [("", None), ("friend int o::touch(const int &, ...);", Some(Cause::RouteIncomplete))]
+        {
+            let src = format!(
+                "int touch(...); namespace o {{ int touch(const int &, ...); }} \
+                 struct F {{ {friend} }}; int a = touch(F{{}});"
+            );
+            assert_eq!(reads(&src, "touch(F", 0), [want], "{friend}");
+        }
+    }
+
+    /// WP-802: the same for the definition-time set of a dependent name. Marked by hand:
+    /// no program is known whose set Kiln marks.
+    #[test]
+    fn wp802_a_marked_definition_set_makes_the_routes_unknown() {
+        let src = "namespace legacy { struct S {}; int fn(S); \
+                   template <class T> int g(T t) { return fn(t); } }";
+        for (mark, want) in [(0, None), (FOUND_INCOMPLETE_UNMAPPED, Some(Cause::RouteIncomplete))] {
+            assert_eq!(reads(src, "fn(t", mark), [want], "mark {mark}");
+        }
     }
 
     /// The holder rule: the walk of an unrooted name starts at π of the holder;
@@ -3879,12 +3989,14 @@ mod tests {
     }
 
     /// RQ-14 (§11.1 "Anchor"): a name with no anchor ends in a using-directive's
-    /// or a namespace alias's target; any other role there is unclassified
-    /// (RQ-2), never a default. Mutant W9: the check removed.
+    /// or a namespace alias's target, or in the namespace a `^^` names; any other
+    /// role there is unclassified (RQ-2), never a default. Mutant W9: the check
+    /// removed.
     #[test]
     fn rq_name_no_anchor_roles() {
-        assert!(ends_in_namespace_target(RefRole::UsingDirective));
-        assert!(ends_in_namespace_target(RefRole::NamespaceAlias));
+        assert!(ends_in_namespace(RefRole::UsingDirective, false));
+        assert!(ends_in_namespace(RefRole::NamespaceAlias, false));
+        assert!(ends_in_namespace(RefRole::Nns, true));
         for role in [
             RefRole::Nns,
             RefRole::Expr,
@@ -3895,7 +4007,8 @@ mod tests {
             RefRole::Member,
             RefRole::Elaborated,
         ] {
-            assert!(!ends_in_namespace_target(role), "{role:?}");
+            assert!(!ends_in_namespace(role, false), "{role:?}");
+            assert!(role == RefRole::Nns || !ends_in_namespace(role, true), "{role:?}");
         }
     }
 

@@ -30,7 +30,7 @@ inline int f(int) { return 1; }
 }
 "#;
 
-fn install_plan(f: &Fixture, closed_world: bool) -> String {
+pub(super) fn install_plan(f: &Fixture, closed_world: bool) -> String {
     let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
     if closed_world {
         args.push("--closed-world");

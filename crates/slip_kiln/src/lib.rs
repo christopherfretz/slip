@@ -126,6 +126,7 @@ pub mod sites;
 pub mod snippet;
 pub mod toolchain;
 pub mod tree;
+pub mod whole_sets;
 pub mod written;
 mod written_assoc;
 mod written_ops;

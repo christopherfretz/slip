@@ -1359,7 +1359,7 @@ and lines starting with `#` are skipped:
 | `spec` | the section covered, as `edits §9.3`; may repeat | required |
 | `run` | the transform command and its own options: `rename --from a::f --to g` | required, once |
 | `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, `input`, or `survey` (for `migrate survey`, exit 0, no `--write`) | required |
-| `exit` | the expected exit status | 0 for `verified` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
+| `exit` | the expected exit status | 0 for `verified`, `verified_by_outcome` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
@@ -1381,9 +1381,10 @@ Without `cdb.json`, each main file has the command
 The expected post-image is `pre/` with the files of `post/` laid over it.
 A `post/` file equal to its `pre/` file (bytes and mode), or with no
 `pre/` file, is an error of the test. A test **may write** when its state
-is `verified`, or `verified_with_residue` with `allow: residue` or `allow:
-errors` (a result of either state permits writing only so, `spec/edits.md`
-§8.5). A test that may write has a `post/` holding at least one file, or
+is `verified` or `verified_by_outcome`, or `verified_with_residue` with
+`allow: residue` or `allow: errors` (a result of these states permits
+writing only so, and one by outcome that has a reason needs the `allow` line
+too, `spec/edits.md` §8.5). A test that may write has a `post/` holding at least one file, or
 says `post: none` (its run writes nothing, and the expected post-image is
 `pre/`); either is required, and both are an error. `post: none` is
 checked again against the run's record (§6.3 step 4): it is for a result
@@ -1538,10 +1539,10 @@ themselves.
 | Oracle | Runs when | Passes when |
 |---|---|---|
 | `determinism` | always | a second run in a fresh store with `-j 1` gives the same exit status, transform, edit set, declared, overlay and result ids, the same standard output, and the same written tree |
-| `verify` | the result record's state is `verified` or `verified_with_residue` | this is corpus invariant (c): the run itself verified the post-image. The oracle adds that `slip check` over the run's own edit set, in the same store, gives the same result id, whose record is the run's, with the printed state the record's |
+| `verify` | the result record's state is `verified`, `verified_with_residue` or `verified_by_outcome` | this is corpus invariant (c): the run itself verified the post-image. The oracle adds that `slip check` over the run's own edit set, in the same store, gives the same result id, whose record is the run's, with the printed state the record's |
 | `back` | the tree was written | the inverse transform (for `rename --from a::f --to g`: `rename --from a::g --to f`) on the written tree, with a fresh store, ends in the same state modulo residue on one side (`verified` and `verified_with_residue` both accept each other) and leaves the tree byte-identical to `pre/` |
 | `clang` | the tree was written, and a clang is available | every command of the test, with the compiler replaced by clang and `-fsyntax-only`, exits 0 on the pre-image (else `ERROR`) and on the written tree; on the written tree each command also writes the files it read (`-MD -MF`), and a file the run changed that no command read is a `FAIL`, "post-image not compiled: <file>" |
-| `mutation` | the result record's state is `verified` or `verified_with_residue` | each mutated edit set, given to `slip check`, does **not** verify (below) |
+| `mutation` | the result record's state is `verified`, `verified_with_residue` or `verified_by_outcome` | each mutated edit set, given to `slip check`, does **not** verify (below) |
 
 An oracle that does not run, for any reason but `oracle: no-<name>`, is
 **skipped**, with its reason ("the tree was not written", "no compiler",

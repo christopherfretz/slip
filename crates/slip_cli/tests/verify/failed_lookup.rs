@@ -198,7 +198,7 @@ fn a_function_in_another_namespace_of_the_move_is_refused() {
 /// and to 9 where the class is completed behind the use.
 ///
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): `second_opened` is
-/// verified, and GCC goes from 7 to 50. The dependency opens only the
+/// accepted by outcome, and GCC goes from 7 to 50. The dependency opens only the
 /// destination of the second line, and the row that names that one is never
 /// written: the front end stops at the operand before it.
 #[test]
@@ -215,7 +215,8 @@ fn a_function_in_the_namespace_the_class_leaves_is_refused_beside_the_destinatio
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4). Clang 19 keeps 7. GCC 13
-/// and GCC 14 change the value.
+/// and GCC 14 change the value. Verify accepts 8 of the 17 WRONG images, 4 of
+/// them by outcome only. The other 9 are refused since Kiln WP-5745.
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not() {
     check("known-wrong", &programs::known_wrong(), MOVE);
@@ -250,10 +251,14 @@ fn a_built_in_operator_beside_an_empty_destination_is_refused() {
 }
 
 /// The refusals above come from the row: without what opens the destination,
-/// verify accepts the same program. It still refuses a constraint that names
-/// something undeclared (`UNRESOLVED`), so those programs show nothing of the
-/// row. Where the class leaves a namespace with the function, GCC's value
-/// changes all the same (`known_wrong_gcc_looks_a_name_up_where_clang_does_not`).
+/// verify accepts the same program. It accepts by outcome only, because a name
+/// stands behind a qualifier that failed (`BEHIND`). It still refuses a
+/// constraint that names something undeclared (`UNRESOLVED`), so those programs
+/// show nothing of the row.
+///
+/// KNOWN WRONG: `source_sum` and `source_late` are WRONG images, and accepted.
+/// The class leaves a namespace with the function, and GCC's value changes all
+/// the same (`known_wrong_gcc_looks_a_name_up_where_clang_does_not`).
 #[test]
 fn the_same_programs_are_accepted_if_nothing_else_opens_the_destination() {
     let programs: Vec<_> = [
@@ -286,6 +291,8 @@ fn the_same_programs_are_accepted_if_nothing_else_opens_the_destination() {
     check("alone", &programs, MOVE);
 }
 
+/// KNOWN WRONG: `second_second_opened`, `known_source` and `known_deduction` are
+/// WRONG images, and accepted at these standards too.
 #[test]
 fn one_program_of_each_family_ends_the_same_at_the_other_standards() {
     let programs = [

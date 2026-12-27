@@ -1,1 +1,2 @@
 indeterminate A::w
+indeterminate A::w::<operands>

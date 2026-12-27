@@ -65,6 +65,7 @@ use crate::kiln::ast::types::{ArgView, BuiltinType, TemplateName, TypeFlags, Typ
 use crate::kiln::ast::written_refs::AdlSet;
 use crate::kiln::ast::{ArgListId, Ast, DeclId, ExprId, QualType, TemplateNameId};
 use crate::kiln::source::fx::{FxHashMap, FxHashSet};
+use crate::whole_sets::{Incomplete, Whole};
 
 /// Bound on type recursion (matches Kiln `kiln_sema::overload::adl::MAX_DEPTH`).
 /// Exceeding it fails closed with [`AssocSetResult::Unknown`].
@@ -91,8 +92,8 @@ pub struct AssocSet {
 }
 
 impl AssocSet {
-    /// Copies Kiln's interned [`AdlSet`] into an [`AssocSet`].
-    pub(crate) fn from_kiln(set: &AdlSet) -> AssocSet {
+    /// Copies Kiln's associated set.
+    pub fn from_kiln(set: &AdlSet) -> AssocSet {
         AssocSet {
             namespaces: set.namespaces().to_vec(),
             classes: set.classes().to_vec(),
@@ -149,6 +150,9 @@ pub enum AssocUnknown {
     /// a `SPEC_BUILTIN` row with none, Kiln `spec/ast.md` §18.13.6–§18.13.7),
     /// so the set would rest on Slip's walk alone (WP-191 fix round 2 MF-A).
     NoKilnSet,
+    /// Kiln marks the set it recorded as not whole ([`Incomplete`]): what
+    /// another compiler searches can be missing from it.
+    KilnSetIncomplete(Incomplete),
 }
 
 impl AssocUnknown {
@@ -164,6 +168,7 @@ impl AssocUnknown {
             Self::DepthLimit => "assoc/depth-limit",
             Self::KilnWalkDisagreement => "assoc/kiln-walk-disagreement",
             Self::NoKilnSet => "assoc/no-kiln-set",
+            Self::KilnSetIncomplete(_) => "assoc/kiln-set-incomplete",
         }
     }
 }
@@ -184,6 +189,15 @@ pub enum AssocSetResult {
 }
 
 impl AssocSetResult {
+    /// Kiln's associated set of a row, [`AssocSetResult::Unknown`] when it is marked
+    /// as not whole.
+    pub(crate) fn from_kiln(set: Whole<&AdlSet>) -> AssocSetResult {
+        match set {
+            Ok(set) => AssocSetResult::Known(AssocSet::from_kiln(set)),
+            Err(cause) => AssocSetResult::Unknown(AssocUnknown::KilnSetIncomplete(cause)),
+        }
+    }
+
     /// The computed set when [`AssocSetResult::Known`], else `None`.
     pub fn as_known(&self) -> Option<&AssocSet> {
         match self {

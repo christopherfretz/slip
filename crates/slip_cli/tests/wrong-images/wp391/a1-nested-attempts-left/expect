@@ -5,4 +5,7 @@ no finding derived_changed bindings in alias kit::enable_if_t<false, int>
 no finding derived_changed bindings in the match of legacy::detector<void, template-parameter-0-0, type-parameter-0-1...> for <void, legacy::HasF, int>
 finding derived_changed legacy::HasF::<operands>
 finding derived_changed legacy::is_detected::<operands>
-findings 2
+finding derived_indeterminate bindings in alias legacy::is_detected<legacy::HasF, int>
+finding derived_indeterminate bindings in deduction of template <class> typename enable_if<is_detected<legacy::HasF, T>::value, int>::type legacy::h(const type-parameter-0-0 &)<int>
+finding derived_indeterminate bindings in the match of legacy::detector<void, template-parameter-0-0, type-parameter-0-1...> for <void, legacy::HasF, int>
+findings 5
