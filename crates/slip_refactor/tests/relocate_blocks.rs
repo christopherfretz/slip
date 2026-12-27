@@ -1538,9 +1538,9 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
 
 /// WP-811: what a plan records for the functions that only a body declares
 /// (`spec/migrate.md` §2.2, kind 4). `g` is used and in no file of the run, so it stays
-/// and holds `f`; `h` moves and takes `k` along. The subjects are the movers, each by its
-/// name: no stayer enters them, and a function without a declaration at namespace scope is
-/// named as any other.
+/// and holds `f`; `h` moves and takes `k` along. Here the subjects are the two movers,
+/// each by its name: no stayer enters them, and `k`, which only a body declares, is named
+/// as `h` is.
 #[test]
 fn the_subjects_of_a_plan_are_the_movers_and_name_what_only_a_body_declares() {
     let stays = "inline int f() { int g(); return g(); }";
@@ -1564,6 +1564,39 @@ fn the_subjects_of_a_plan_are_the_movers_and_name_what_only_a_body_declares() {
     let set = res.edit_set.as_ref().unwrap();
     let subjects: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
     assert_eq!(subjects, BTreeSet::from(["legacy::h()", "legacy::k()"]));
+}
+
+/// WP-811 (`spec/migrate.md` §2.2, kind 4): the `operator==` that a defaulted friend
+/// `operator<=>` declares implicitly is a member of the namespace that moves. A body that
+/// declares it again records it by its name.
+#[test]
+fn a_block_declaration_of_an_implicit_equality_is_named_among_the_subjects() {
+    let body = "struct M { int v; \
+                inline friend std::strong_ordering operator<=>(const M& a, const M& b) \
+                { return a.v <=> b.v; } \
+                inline friend bool operator==(const M& a, const M& b) { return a.v == b.v; } };\n\
+                struct S { M m; friend auto operator<=>(const S&, const S&) = default; };\n\
+                inline bool f() { bool operator==(const S&, const S&); return S{{1}} == S{{1}}; }\n";
+    let a = format!("#include <compare>\nnamespace legacy {{\n{body}}}\n");
+    let post = format!("#include <compare>\nnamespace acme {{\n{body}}}\n");
+    let res = run_inline_case(
+        "wp811-implicit-equality",
+        rule(),
+        "",
+        &[("a.cpp", &a)],
+        &[("a.cpp", &post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    let subjects: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
+    assert!(
+        subjects.contains("legacy::operator==(const legacy::S &, const legacy::S &)"),
+        "{subjects:?}"
+    );
 }
 
 use common::case_scratch;
