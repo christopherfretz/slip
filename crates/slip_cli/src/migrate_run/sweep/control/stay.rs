@@ -5,7 +5,7 @@
 use super::holds::{Place, RowId, StayHold};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, RecheckFailure, Result,
-    Trace, Value, compare, json_obj, json_u64, protocol,
+    Trace, Value, compare, json_obj, json_u64, protocol, relate,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -87,6 +87,9 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
+        let rows = rejected.iter().map(|&reader| (Digest(reader), m.rows.told(reader)));
+        let relations = relate::relate(rows, &self.survey, table, basis, movers);
+        self.trace.relations.push(relate::report(&relations, basis, table, movers));
         // A reader without a key at a place that nothing decided is no better
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
@@ -241,7 +244,9 @@ impl Projection {
         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
         let holds = std::mem::take(&mut self.trace.run).report();
-        [("stays".into(), stays)].into_iter().chain(holds).chain(refused)
+        let relations = Value::Array(std::mem::take(&mut self.trace.relations));
+        let relations = [("relations".into(), relations)];
+        [("stays".into(), stays)].into_iter().chain(holds).chain(relations).chain(refused)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file

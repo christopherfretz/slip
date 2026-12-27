@@ -263,6 +263,14 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
 
 /// [`answer`], and what each row is in every plan.
 fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Vec<holds::RowId>) {
+    let (reader, named, told) = answer_told(change);
+    (reader, named, told.into_iter().map(|(id, _)| id).collect())
+}
+
+/// What each row is in every plan, and what it is about.
+type Told = Vec<(holds::RowId, relate::About)>;
+
+fn answer_told(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Told) {
     let mut judged = gate::Judged::default();
     judged.verdict.checked = true;
     let mut case = Case {
@@ -305,7 +313,7 @@ fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, 
         engine.answers(&image, &judged, &mut requests, &mut rows)
     });
     let reader = answers.remove(&READER.0).unwrap();
-    let ids = rows.ids(&protocol::Readers::from([READER.0])).collect();
+    let told = rows.told(READER.0);
     let named = rows.reasons().into_iter().map(|(row, reason)| {
         let asked = requests.iter().filter(|(_, by)| by[&READER.0].contains(&row));
         let sites: Vec<_> = asked.map(|(at, _)| at.clone()).collect();
@@ -314,7 +322,7 @@ fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, 
         (reason, sites)
     });
     let named = named.collect();
-    (reader, named, ids)
+    (reader, named, told)
 }
 
 /// An error can cause those after it, whatever ids their rows have.
@@ -680,6 +688,85 @@ fn wp820_each_rejection_is_a_row_that_every_plan_knows() {
     assert_eq!(split, [id(issues::SPLIT, Some(Place::Key(ENTITY)))]);
     let (_, _, none) = answer_with_ids(|_| ());
     assert_eq!(none, [id("no_answer", None)]);
+}
+
+/// WP-821. Each row is kept with what it is about: the unit that an error or a
+/// split names, and the site of a binding.
+#[test]
+fn wp821_each_row_is_kept_with_what_it_is_about() {
+    use crate::verify_diagnostics::{Diagnostic, UnitEvidence};
+    let about = |change: fn(&mut Case)| {
+        let (_, _, told) = answer_told(change);
+        told.into_iter().map(|(id, about)| (id.kind.0, about)).collect::<Vec<_>>()
+    };
+    let unit = |key| relate::About { named: Some(key), places: vec![] };
+    let errors = about(|c| {
+        let error = |text: &str| Diagnostic { message: text.into(), sites: vec![] };
+        let diagnostics = vec![error("one"), error("two")];
+        let unit = UnitEvidence { diagnostics, ..UnitEvidence::default() };
+        c.evidence.diagnosed.insert(READER, unit);
+        c.judged.verdict.rejected.insert(READER, publication::Rejection::default());
+        c.judged.blame.diagnostic_units.insert((READER, 1), UNIT);
+    });
+    let mut errors: Vec<_> = errors.into_iter().map(|(_, about)| about.named).collect();
+    errors.sort();
+    assert_eq!(errors, [None, Some(UNIT)]);
+    let split = about(|c| {
+        c.movers = vec![ENTITY];
+        (c.report, c.checked, _) = stale_reader(READER, ENTITY);
+    });
+    assert_eq!(split, [(issues::SPLIT, unit(ENTITY))]);
+    let binding = about(|c| {
+        c.movers = vec![ENTITY];
+        c.judged.bindings.insert(at(10), BTreeSet::from([READER]));
+    });
+    let [("binding", binding)] = &*binding else { panic!("{binding:?}") };
+    let place = |at: &relate::Spot| (at.path.clone(), at.offset, at.mark);
+    let places: Vec<_> = binding.places.iter().map(place).collect();
+    assert_eq!(places, [(b"/src/n.cpp".to_vec(), 10, "slot")]);
+    assert_eq!(binding.named, Some(ENTITY));
+    assert_eq!(about(|_| ()), [("no_answer", relate::About::default())]);
+}
+
+/// WP-821. Of a rejected reader and one that could not answer for a place, only
+/// the first has a relation.
+#[test]
+fn wp821_a_reader_that_is_not_rejected_has_no_relation() {
+    let other = Digest([9; 32]);
+    let mut p = projection();
+    let units = BTreeMap::from([(UNIT, "finding")]);
+    let unread = BTreeMap::from([(other, RecheckFailure::Unit(UNIT))]);
+    let mut m = Measured { units, unread, ..measured(&p, &[], &[]) };
+    m.rows.add(READER, Digest([5; 32]), "finding", Value::Null);
+    let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+    judgment.readers = [(READER.0, protocol::Reader::default())].into();
+    assert!(next_plan(&mut p, &result).0);
+    let [plan] = &*p.trace.relations else { panic!("{:?}", p.trace.relations) };
+    let rows = plan.get("rows").and_then(Value::as_array).unwrap().iter();
+    let kinds: Vec<_> = rows.map(|row| row.get("kind").and_then(Value::as_str).unwrap()).collect();
+    assert_eq!(kinds, ["finding"]);
+}
+
+/// WP-821. A plan has an entry only if its search had nothing left to propose
+/// and its image was rejected, even if nothing stays after that.
+#[test]
+fn wp821_only_a_search_with_nothing_to_propose_writes_relations() {
+    use protocol::Stop;
+    let left = "nothing_to_propose";
+    for (stop, forward_stop, entries) in [
+        (Stop::Rejected, left, 1),
+        (Stop::GateRejected, left, 1),
+        (Stop::Published, left, 0),
+        (Stop::Rejected, "rounds_without_judgment", 0),
+        (Stop::Rejected, "judgments_disagreed", 0),
+        (Stop::BudgetExhausted, "budget", 0),
+    ] {
+        let mut p = projection();
+        let result = ended(measured(&p, &[], &[]), stop, forward_stop);
+        assert!(!next_plan(&mut p, &result).0);
+        assert_eq!(p.trace.relations.len(), entries, "{stop:?} {forward_stop}");
+    }
 }
 
 /// What the ledger of `p` says of its only hold: the state after each plan, and

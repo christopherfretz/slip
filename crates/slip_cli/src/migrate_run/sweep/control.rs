@@ -15,6 +15,7 @@ mod audit;
 mod compare;
 mod prepare;
 mod proposals;
+mod relate;
 mod rows;
 mod stay;
 use compare::Measured;

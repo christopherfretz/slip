@@ -330,14 +330,14 @@ impl StayHold {
     }
 }
 
-fn path_text(path: &[u8]) -> Value {
+pub(super) fn path_text(path: &[u8]) -> Value {
     Value::Str(String::from_utf8_lossy(path).into_owned())
 }
 
 /// By what the rows say. The id of a reader and the key of an entity of one
 /// file have the directory of the tree in them, so their order is not used
 /// where the words differ.
-fn sorted(rows: impl Iterator<Item = Vec<(&'static str, Value)>>) -> Value {
+pub(super) fn sorted(rows: impl Iterator<Item = Vec<(&'static str, Value)>>) -> Value {
     let word = |value: &Value| match value {
         Value::Str(text) => (1, text.clone(), 0),
         Value::Int(n) => (2, String::new(), *n),
