@@ -1,0 +1,30 @@
+programs 161 flips 9
+FLIP ('known-wrong-c++20', 'alias.cpp') {'main': 'ok verified', 'port': 'REFUSED derived_changed 1'}
+FLIP ('known-wrong-c++20', 'alias_and_call.cpp') {'main': 'ok verified', 'port': 'REFUSED derived_changed 1'}
+FLIP ('known-wrong-c++20', 'array_bound.cpp') {'main': 'ok verified', 'port': 'REFUSED unaccounted substitution/unaccounted 1'}
+FLIP ('known-wrong-c++20', 'class_default.cpp') {'main': 'ok verified', 'port': 'REFUSED derived_changed 1'}
+FLIP ('known-wrong-c++20', 'later_alias.cpp') {'main': 'ok verified', 'port': 'REFUSED derived_changed 1'}
+FLIP ('known-wrong-c++20', 'later_class.cpp') {'main': 'ok verified', 'port': 'REFUSED derived_changed 1'}
+FLIP ('known-wrong-c++20', 'noexcept.cpp') {'main': 'ok verified', 'port': 'REFUSED unaccounted substitution/unaccounted 1'}
+FLIP ('known-wrong-c++20', 'return_type.cpp') {'main': 'ok verified', 'port': 'REFUSED unaccounted substitution/unaccounted 2'}
+FLIP ('known-wrong-c++20', 'template_default.cpp') {'main': 'ok verified', 'port': 'REFUSED unaccounted substitution/unaccounted 1'}
+92 WORD REFUSED derived_changed 1 | REFUSED unaccounted substitution/unaccounted 1
+23 WORD ok verified | ok by outcome
+5 same REFUSED unaccounted substitution/unaccounted 1 | REFUSED unaccounted substitution/unaccounted 1
+5 same ok verified | ok verified
+5 WORD ok verified | REFUSED derived_changed 1
+4 same REFUSED unaccounted substitution/row-unresolved 1 | REFUSED unaccounted substitution/row-unresolved 1
+4 WORD REFUSED derived_changed 6 | REFUSED unaccounted substitution/unaccounted 6
+3 same ok by outcome | ok by outcome
+3 WORD ok verified | REFUSED unaccounted substitution/unaccounted 1
+2 WORD REFUSED derived_changed 5 | REFUSED derived_changed 4, unaccounted substitution/unaccounted 1
+2 same REFUSED derived_changed 2 | REFUSED derived_changed 2
+2 WORD REFUSED derived_changed 7 | REFUSED derived_changed 6, unaccounted substitution/unaccounted 1
+2 WORD REFUSED derived_changed 25 | REFUSED unaccounted substitution/unaccounted 25
+2 WORD REFUSED derived_changed 3 | REFUSED unaccounted substitution/unaccounted 3
+2 WORD REFUSED derived_changed 1, derived_only_post 1, unaccounted effects/injected-friend 1 | REFUSED derived_only_post 1, unaccounted effects/injected-friend 1, unaccounted substitution/unaccounted 1
+1 same REFUSED derived_only_post 1 | REFUSED derived_only_post 1
+1 same REFUSED derived_only_pre 1 | REFUSED derived_only_pre 1
+1 WORD ok verified | REFUSED unaccounted substitution/unaccounted 2
+1 same REFUSED derived_changed 1 | REFUSED derived_changed 1
+1 WORD REFUSED derived_changed 1, unaccounted effects/injected-friend 1 | REFUSED unaccounted effects/injected-friend 1, unaccounted substitution/unaccounted 1

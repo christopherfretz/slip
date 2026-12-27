@@ -1,0 +1,26 @@
+none (545 ran) passes
+judge-off (507 ran) KILLED by wp794_records_only_leaves_undecided_rows_refused
+judge-unable-missing (507 ran) KILLED by wp794_only_a_full_comparison_decides_a_reader wp794_without_the_comparison_the_reader_stays_refused
+judge-refuses (507 ran) KILLED by wp794_only_a_full_comparison_decides_a_reader
+nothing-moved (507 ran) KILLED by wp794_an_image_needs_the_answer_for_each_undecided_reader wp794_only_a_full_comparison_decides_a_reader wp794_a_comparison_of_nothing_that_moved_decides_nothing
+on-trust (507 ran) KILLED by wp794_an_image_needs_the_answer_for_each_undecided_reader wp794_only_a_full_comparison_decides_a_reader
+open-world (507 ran) KILLED by wp794_without_the_comparison_the_reader_stays_refused
+option-releases (507 ran) KILLED by wp794_no_option_releases_an_undecided_reader wp794_a_comparison_of_nothing_that_moved_decides_nothing wp794_equal_undecided_rows_are_decided_by_the_compiler wp794_without_the_comparison_the_reader_stays_refused
+old-answer-stands (545 ran) SURVIVED
+gate-asks-once (507 ran) KILLED by wp794_an_image_needs_the_answer_for_each_undecided_reader
+rows-differ (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+causes-differ (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+choices-differ (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+recorded-part (507 ran) KILLED by wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted
+one-side-decided (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+another-finding (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+not-whole (507 ran) KILLED by wp794_undecided_rows_are_equal_only_as_a_whole
+length-anywhere (507 ran) KILLED by wp794_a_length_stands_beside_the_address_of_its_text
+text-anyhow (507 ran) KILLED by wp794_a_length_stands_beside_the_address_of_its_text
+names-by-text (507 ran) KILLED by wp794_a_text_that_two_symbols_have_is_on_trust
+records-compares (507 ran) KILLED by wp794_records_only_leaves_undecided_rows_refused wp794_records_only_needs_no_compiler wp794_records_only_gives_no_second_opinion
+records-accepts-open (545 ran) SURVIVED
+later-reason-lost (507 ran) KILLED by wp794_a_reader_that_verify_accepts_later_gets_the_later_reason
+own-rule-as-decided (507 ran) KILLED by wp794_the_words_that_readers_are_accepted_on_add_up
+needs-second (545 ran) SURVIVED
+end

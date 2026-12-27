@@ -1,0 +1,646 @@
+{
+ "alone-c++20/another_completed_base.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/another_member_argument.cpp": {
+  "main": "ok by outcome",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/another_nested_type.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/operand_argument.cpp": {
+  "main": "ok by outcome",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/operand_argument_after_alias.cpp": {
+  "main": "ok by outcome",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/operand_concept.cpp": {
+  "main": "REFUSED unaccounted substitution/row-unresolved 1",
+  "port": "REFUSED unaccounted substitution/row-unresolved 1"
+ },
+ "alone-c++20/operand_sum.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/operator_comparisons.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/operator_plain.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/right_another_namespace.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/right_call_empty.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/right_empty.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/right_member_template.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/routes_incomplete.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/routes_incomplete_order.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/source_late.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/source_sum.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/use_destructor.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/use_function.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "alone-c++20/way_friend_of_a_template.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "another-namespace-c++20/completed_base.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/member.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/member_argument.cpp": {
+  "main": "REFUSED unaccounted substitution/unaccounted 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/member_comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/nested_type.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/nested_type_after_comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "another-namespace-c++20/outer.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/address.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/conversion.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/destructor.cpp": {
+  "main": "REFUSED derived_changed 5",
+  "port": "REFUSED derived_changed 4, unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/explicit.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/friend.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/function.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/member.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/member_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/nested.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/plain.cpp": {
+  "main": "REFUSED derived_changed 5",
+  "port": "REFUSED derived_changed 4, unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/two_namespaces.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "behind-the-use-c++20/virtual.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "by-the-unit-c++20/owned.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "every-compiler-c++20/deduction_first.cpp": {
+  "main": "REFUSED derived_changed 2",
+  "port": "REFUSED derived_changed 2"
+ },
+ "every-compiler-c++20/later_alias_first.cpp": {
+  "main": "REFUSED derived_changed 7",
+  "port": "REFUSED derived_changed 6, unaccounted substitution/unaccounted 1"
+ },
+ "every-compiler-c++20/later_class_first.cpp": {
+  "main": "REFUSED derived_changed 7",
+  "port": "REFUSED derived_changed 6, unaccounted substitution/unaccounted 1"
+ },
+ "every-compiler-c++20/ordinary_lookup_start.cpp": {
+  "main": "REFUSED derived_only_post 1",
+  "port": "REFUSED derived_only_post 1"
+ },
+ "every-compiler-c++20/requires_first.cpp": {
+  "main": "REFUSED derived_changed 2",
+  "port": "REFUSED derived_changed 2"
+ },
+ "every-compiler-c++20/source_start.cpp": {
+  "main": "REFUSED derived_only_pre 1",
+  "port": "REFUSED derived_only_pre 1"
+ },
+ "families-c++17/another_nested_type.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/empty_operator_comparisons.cpp": {
+  "main": "REFUSED derived_changed 6",
+  "port": "REFUSED unaccounted substitution/unaccounted 6"
+ },
+ "families-c++17/known_deduction.cpp": {
+  "main": "ok verified",
+  "port": "ok verified"
+ },
+ "families-c++17/known_source.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "families-c++17/operand_sum.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/operator_comparisons.cpp": {
+  "main": "REFUSED derived_changed 6",
+  "port": "REFUSED unaccounted substitution/unaccounted 6"
+ },
+ "families-c++17/right_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/routes_incomplete_order.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/second_both_opened.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/second_second_opened.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "families-c++17/source_sum.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/use_function.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "families-c++17/way_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "known-wrong-c++20/alias.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED derived_changed 1"
+ },
+ "known-wrong-c++20/alias_and_call.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED derived_changed 1"
+ },
+ "known-wrong-c++20/array_bound.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "known-wrong-c++20/class_default.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED derived_changed 1"
+ },
+ "known-wrong-c++20/deduction.cpp": {
+  "main": "ok verified",
+  "port": "ok verified"
+ },
+ "known-wrong-c++20/explicit_constraint.cpp": {
+  "main": "ok verified",
+  "port": "ok verified"
+ },
+ "known-wrong-c++20/explicit_deduction.cpp": {
+  "main": "ok verified",
+  "port": "ok verified"
+ },
+ "known-wrong-c++20/later_alias.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED derived_changed 1"
+ },
+ "known-wrong-c++20/later_class.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED derived_changed 1"
+ },
+ "known-wrong-c++20/noexcept.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "known-wrong-c++20/ordinary_lookup.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "known-wrong-c++20/other_class.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "known-wrong-c++20/requires.cpp": {
+  "main": "ok verified",
+  "port": "ok verified"
+ },
+ "known-wrong-c++20/return_type.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED unaccounted substitution/unaccounted 2"
+ },
+ "known-wrong-c++20/source.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "known-wrong-c++20/source_late.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "known-wrong-c++20/template_default.cpp": {
+  "main": "ok verified",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/alias.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/argument.cpp": {
+  "main": "REFUSED unaccounted substitution/unaccounted 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/argument_after_alias.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED derived_changed 1"
+ },
+ "operand-c++20/call.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/concept.cpp": {
+  "main": "REFUSED unaccounted substitution/row-unresolved 1",
+  "port": "REFUSED unaccounted substitution/row-unresolved 1"
+ },
+ "operand-c++20/condition.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/construction.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/extern_c.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/inline_namespace.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/requires_clause.cpp": {
+  "main": "REFUSED unaccounted substitution/row-unresolved 1",
+  "port": "REFUSED unaccounted substitution/row-unresolved 1"
+ },
+ "operand-c++20/sum.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/third.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/third_argument.cpp": {
+  "main": "REFUSED unaccounted substitution/unaccounted 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/third_of_comma.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operand-c++20/using_declaration.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "operators-c++20/comparisons.cpp": {
+  "main": "REFUSED derived_changed 6",
+  "port": "REFUSED unaccounted substitution/unaccounted 6"
+ },
+ "operators-c++20/plain.cpp": {
+  "main": "REFUSED derived_changed 25",
+  "port": "REFUSED unaccounted substitution/unaccounted 25"
+ },
+ "operators-c++20/scoped.cpp": {
+  "main": "REFUSED derived_changed 3",
+  "port": "REFUSED unaccounted substitution/unaccounted 3"
+ },
+ "operators-empty-c++20/comparisons.cpp": {
+  "main": "REFUSED derived_changed 6",
+  "port": "REFUSED unaccounted substitution/unaccounted 6"
+ },
+ "operators-empty-c++20/plain.cpp": {
+  "main": "REFUSED derived_changed 25",
+  "port": "REFUSED unaccounted substitution/unaccounted 25"
+ },
+ "operators-empty-c++20/scoped.cpp": {
+  "main": "REFUSED derived_changed 3",
+  "port": "REFUSED unaccounted substitution/unaccounted 3"
+ },
+ "right-c++20/another_namespace.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/argument.cpp": {
+  "main": "REFUSED unaccounted substitution/unaccounted 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/call_both.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/call_candidate.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/call_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/compared_both.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/compared_candidate.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/compared_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/completed_base.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/concept.cpp": {
+  "main": "REFUSED unaccounted substitution/row-unresolved 1",
+  "port": "REFUSED unaccounted substitution/row-unresolved 1"
+ },
+ "right-c++20/constructor_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/deduction_guide.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/extern_c_types.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/generic_lambda.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/hidden_friend.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/late_directive.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/late_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/late_hidden_friend.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/late_nested.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/member_function.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/member_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/member_template_of_a_class_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/nested_namespace.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/other_function.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/selected.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/source_late.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/source_other_function.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/types.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/using_declaration_of_a_type.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "right-c++20/using_directive.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/complete.cpp": {
+  "main": "REFUSED derived_changed 1, derived_only_post 1, unaccounted effects/injected-friend 1",
+  "port": "REFUSED derived_only_post 1, unaccounted effects/injected-friend 1, unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/complete_order.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/incomplete.cpp": {
+  "main": "REFUSED derived_changed 1, derived_only_post 1, unaccounted effects/injected-friend 1",
+  "port": "REFUSED derived_only_post 1, unaccounted effects/injected-friend 1, unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/incomplete_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/incomplete_order.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "routes-c++20/incomplete_order_empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "second-line-c++20/both_opened.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "second-line-c++20/completed_base.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "second-line-c++20/empty.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "second-line-c++20/second_opened.cpp": {
+  "main": "ok verified",
+  "port": "ok by outcome"
+ },
+ "source-c++20/argument.cpp": {
+  "main": "REFUSED unaccounted substitution/unaccounted 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/class_in_the_destination.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/late.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/late_comparison.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/late_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/late_using_declaration.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/sum.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "source-c++20/using_declaration.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/extern_c.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/friend.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/friend_made_visible.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/friend_of_a_template.cpp": {
+  "main": "REFUSED derived_changed 1, unaccounted effects/injected-friend 1",
+  "port": "REFUSED unaccounted effects/injected-friend 1, unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/global_using_declaration.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/inline_namespace.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/linkage_block.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/two_inline_namespaces.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/using_declaration.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ },
+ "ways-c++20/using_declaration_of_a_template.cpp": {
+  "main": "REFUSED derived_changed 1",
+  "port": "REFUSED unaccounted substitution/unaccounted 1"
+ }
+}
