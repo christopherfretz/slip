@@ -231,6 +231,42 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
     assert_ne!(ids[0], ids[1]);
 }
 
+/// WP-818. The judgment of a kept image speaks of no other one: with one byte
+/// changed in the kept image, or in what its plan gives again, there is nothing
+/// to publish.
+#[test]
+fn wp818_a_changed_byte_in_the_kept_image_publishes_nothing() {
+    let unit = Digest([1; 32]);
+    let image = |change: fn(&mut Prepared)| {
+        with_no_edit("wp818-same", |basis, kept| {
+            let fold = fold_with_movers(&[unit]);
+            let basis = Basis { fold: &fold, ..*basis };
+            with_engine_over(&basis, &[unit], projection(), kept, |engine| {
+                let made = engine.prepare(Some(ENTITY)).unwrap();
+                let mut kept = made.map_err(|e| e.why).unwrap();
+                let again = engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap();
+                change(&mut kept);
+                best::same_image(&kept, &again).map_err(|e| (e.stop, e.why))
+            })
+        })
+    };
+    assert_eq!(image(|_| ()), Ok(()));
+    let differs = |what| {
+        let why = format!("the kept image was made again with another {what}");
+        Err(("kept_image_differs", why))
+    };
+    assert_eq!(image(|kept| kept.id.overlay[0] ^= 1), differs("id"));
+    assert_eq!(image(|kept| kept.set.files[0].path[0] ^= 1), differs("edit set"));
+    assert_eq!(image(|kept| kept.set.files[0].size ^= 1), differs("edit set"));
+    let text =
+        |kept: &mut Prepared| Arc::make_mut(&mut kept.overlay).files[0].post.content.0[0] ^= 1;
+    assert_eq!(image(text), differs("text"));
+    let more = |kept: &mut Prepared| {
+        kept.movers.insert(ENTITY);
+    };
+    assert_eq!(image(more), differs("set of movers"));
+}
+
 /// A last trial without any edit would end the run with nothing published.
 #[test]
 fn there_is_no_last_trial_without_an_edit() {

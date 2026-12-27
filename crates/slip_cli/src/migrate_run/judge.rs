@@ -62,6 +62,9 @@ pub(super) struct Driver {
     needs_second: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
+    pub(super) trial: super::trial::Trial,
+    /// The best image that all readers accepted, if the trial keeps it.
+    pub(super) best: Option<Box<super::sweep::control::Best>>,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -94,6 +97,8 @@ impl Default for Driver {
             needs_second: false,
             second: None,
             images: Images::default(),
+            trial: super::trial::Trial::default(),
+            best: None,
         }
     }
 }
@@ -177,6 +182,16 @@ impl Driver {
                     && (!self.needs_second || self.images.compared(id))
                     && self.images.undecided(id).all(decided)
             })
+    }
+
+    /// Whether the best image is published in place of this end. The first end
+    /// is the one of the run: a second one comes from the plan of that image.
+    pub(super) fn replays(&mut self, stop: &str, why: &str) -> bool {
+        self.best.as_mut().is_some_and(|best| best.end(stop, why))
+    }
+
+    pub(super) fn kept_inputs(&self) -> Option<std::rc::Rc<super::trial::FoldInputs>> {
+        self.best.as_ref().map(|best| std::rc::Rc::clone(&best.inputs))
     }
 
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
@@ -375,6 +390,8 @@ pub(super) struct Basis<'a> {
     pub command_files: &'a super::command_files::CommandFiles,
     /// None where no unit can be asked to stay.
     pub refold: Option<&'a Refold<'a>>,
+    /// What this plan was folded from. None outside of the judged control.
+    pub inputs: Option<&'a std::rc::Rc<super::trial::FoldInputs>>,
 }
 
 impl Basis<'_> {
@@ -1350,6 +1367,7 @@ pub(super) mod tests {
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
             refold: None,
+            inputs: None,
             command_files: &super::super::command_files::CommandFiles::default(),
         })
     }

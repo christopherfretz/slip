@@ -96,6 +96,7 @@ mod requal_chains;
 mod rollback;
 mod second;
 mod sweep;
+mod trial;
 mod unaccepted;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -632,6 +633,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders);
+    if a.judged_control && a.passes == 1 {
+        judge_driver.trial = trial::Trial::from_env()?;
+    }
     judge_driver.second =
         second.map(|judge| second::Second::new(judge, &rule, &ownership, entities, released));
 
@@ -656,12 +660,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
     let mut refolded = None;
+    // TRIAL (WP-818): the plan of the best image, which is made once more.
+    let mut again: Option<std::rc::Rc<trial::FoldInputs>> = None;
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
         round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds
     } {
+        if let Some(kept) = &again {
+            // The round is in the shards and in the edits, so it is the same too.
+            round = kept.round - 1;
+            sweep_replans = round;
+            kept.replace(&mut pins, &mut pinned_by, &mut follows, &mut tracks);
+            refolded = None;
+        }
         round += 1;
+        let tracks_before = if judge_driver.trial.best { tracks.clone() } else { Vec::new() };
         let round_start = if a.site_ladders { plan_start } else { Instant::now() };
         let file_source =
             passes::Base { rule: &rule, bank: bank.as_ref(), pass: round - sweep_replans };
@@ -675,32 +689,48 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
-        let options = |pins: &BTreeSet<Digest>, judged, driver: &judge::Driver| {
+        let options = |inputs: &trial::FoldInputs| {
             let mut fold_opts =
                 FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
             fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
             fold_opts.physical_only = a.site_ladders;
-            fold_opts.judged_pins = judged;
+            fold_opts.judged_pins = inputs.judged;
             fold_opts.policy = policy.clone();
-            fold_opts.pins = pins.iter().copied().collect();
-            fold_opts.frozen.clone_from(&frozen);
-            let sites: BTreeSet<_> =
-                fallback.iter().chain(driver.pair_origins()).cloned().collect();
-            fold_opts.directive_fallback = DirectiveFallback { sites: sites.into_iter().collect() };
+            fold_opts.pins = inputs.pins.iter().copied().collect();
+            fold_opts.frozen.clone_from(&inputs.frozen);
+            let sites = inputs.fallback.iter().cloned().collect();
+            fold_opts.directive_fallback = DirectiveFallback { sites };
             fold_opts.bringer_holders =
-                BringerHolders { units: bringer_holders.iter().copied().collect() };
+                BringerHolders { units: inputs.bringer_holders.iter().copied().collect() };
             fold_opts
+        };
+        let inputs = |of, pins: &BTreeSet<Digest>, driver: &judge::Driver| {
+            trial::FoldInputs::of(of, pins, &frozen, &fallback, &bringer_holders, driver)
         };
         // WP-636: the fold for a unit that stays was made before the last
         // plan was given up.
-        let (mut fold_opts, folded) = refolded.take().map_or_else(
+        let replayed = again.take();
+        let (mut fold_opts, folded, plan_inputs) = refolded.take().map_or_else(
             || {
-                let mut opts = options(&pins.adopted, sweep_replans != 0, &judge_driver);
+                let inputs = replayed.unwrap_or_else(|| {
+                    let of = (round, sweep_replans != 0);
+                    let mut inputs = inputs(of, &pins.adopted, &judge_driver);
+                    inputs.pinned_by.clone_from(&pinned_by);
+                    inputs.follows.clone_from(&follows);
+                    inputs.tracks.clone_from(&tracks_before);
+                    std::rc::Rc::new(inputs)
+                });
+                let mut opts = options(&inputs);
                 let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
-                (opts, folded)
+                (opts, folded, inputs)
             },
-            |(opts, folded)| (opts, Ok(folded)),
+            |(opts, folded, mut inputs): (_, _, trial::FoldInputs)| {
+                inputs.pinned_by.clone_from(&pinned_by);
+                inputs.follows.clone_from(&follows);
+                inputs.tracks.clone_from(&tracks_before);
+                (opts, Ok(folded), std::rc::Rc::new(inputs))
+            },
         );
         let mut fold_out = match folded {
             Ok(fo) => fo,
@@ -716,6 +746,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 return Ok(status::USAGE);
+            }
+            Err(e) if judge_driver.replays("fold_error", &e.to_string()) => {
+                again = judge_driver.kept_inputs();
+                sweep_replans += 1;
+                continue;
             }
             Err(e) => {
                 let reason = fold_kind(&e).to_owned();
@@ -1102,11 +1137,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let adopted = &pins.adopted;
             let refold = |pins: &BTreeSet<Digest>, driver: &judge::Driver| {
                 let pins = pins.union(adopted).copied().collect();
-                let mut opts = options(&pins, true, driver);
+                let next = inputs((round + 1, true), &pins, driver);
+                let mut opts = options(&next);
                 let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
                 let folded = folded.map_err(|e| e.to_string())?;
                 let follows = census::follows(&fold_out, &folded, &pins);
-                next_fold.replace(Some((opts, folded)));
+                next_fold.replace(Some((opts, folded, next)));
                 Ok(follows)
             };
             let basis = judge::Basis {
@@ -1129,6 +1165,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
                 refold: Some(&refold),
+                inputs: Some(&plan_inputs),
             };
             let mut result = match projection.run(
                 &basis,
@@ -1154,6 +1191,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )? {
                 sweep::Outcome::Done(result) => *result,
+                sweep::Outcome::Replan(next) if next.replace.is_some() => {
+                    again = next.replace;
+                    ladder_survey = next.survey;
+                    sweep_trace = next.trace;
+                    sweep_replans += 1;
+                    continue;
+                }
                 sweep::Outcome::Replan(next) => {
                     // These are keys of current movers. Each return to fold
                     // strictly grows its input. No planner refusal can do so.
@@ -1519,6 +1563,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
                 refold: None,
+                inputs: None,
             };
             let (mut winner, metrics) = basis.run(
                 &offers,
@@ -1780,6 +1825,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
                 refold: None,
+                inputs: None,
             };
             let mut checked = basis.publication(
                 edit_set_id,
@@ -2067,6 +2113,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
             refold: None,
+            inputs: None,
         };
         let movers = moved.mover_units.iter().copied().collect();
         let declared = &frame.declared;

@@ -21,6 +21,18 @@ struct Whole {
     held: usize,
 }
 
+/// How much a stay of whole files takes at once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The reader's own file, and all that it reads in the next stay.
+    Narrow,
+    /// TRIAL (WP-818): all that it reads, in one stay. Nothing in it is edited
+    /// then, so the reader is unchanged.
+    Wide,
+    /// The last stay of the budget.
+    Last,
+}
+
 impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
@@ -66,7 +78,7 @@ impl Projection {
         // the names, and whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, Step::Last);
         }
         if !apart.is_empty() {
             units = less;
@@ -117,7 +129,14 @@ impl Projection {
             }
         }
         if units.is_empty() {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
+            let step = if driver.trial.wide { Step::Wide } else { Step::Narrow };
+            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, step);
+            // TRIAL (WP-818): if the fold cannot keep all that these readers
+            // read, then all goes that the readers beside them read, once.
+            if driver.trial.wide && !units.is_empty() && refold(&with(&units), driver).is_err() {
+                let beside = self.beside(rejected, movers, basis.tracks);
+                units.extend(beside.into_iter().map(|key| (key, "inputs")));
+            }
         }
         if units.is_empty() {
             return None;
@@ -177,7 +196,9 @@ impl Projection {
     pub(super) fn stayed(&mut self) -> impl Iterator<Item = (String, Value)> + use<> {
         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
-        [("stays".into(), stays)].into_iter().chain(refused)
+        let plans = std::mem::take(&mut self.trace.plans);
+        let plans = (!plans.is_empty()).then(|| ("plans".into(), Value::Array(plans)));
+        [("stays".into(), stays)].into_iter().chain(refused).chain(plans)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file
@@ -187,14 +208,14 @@ impl Projection {
     /// accepts the reader then may not mind the cause. If all this keeps
     /// nothing back, then every mover of all that the rejected readers read
     /// stays, and at once if this is the `last` stay. Nothing wider is ever
-    /// asked for.
+    /// asked for. In a [`Step::Wide`] a reader's own file does not go first.
     fn whole_files(
         &self,
         m: &Measured,
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
-        last: bool,
+        step: Step,
     ) -> (Units, Vec<Whole>) {
         let read = |track: &UnitTrack| {
             // With the files that only its compiler reads, if it is refused
@@ -222,10 +243,11 @@ impl Projection {
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
             match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
                 Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
+                None if step == Step::Wide => (id, "inputs", m.rows.cause(id), read(track)),
                 None => (id, "file", m.rows.cause(id), own),
             }
         });
-        let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
+        let mut held: Vec<_> = if step == Step::Last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
             let all = rejected().map(|track| {
                 let id = track.observer;
@@ -241,5 +263,20 @@ impl Projection {
             files.push(Whole { reader: id, main, reason, why, held: keys.len(), units: keys });
         }
         (units, files)
+    }
+
+    /// The movers of all files of each reader that reads a file with a mover
+    /// which a rejected reader reads too.
+    fn beside(
+        &self,
+        rejected: &protocol::Readers,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> BTreeSet<Digest> {
+        let moves = |path: &&Vec<u8>| self.survey.moving(path, movers).next().is_some();
+        let own = tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let shared: BTreeSet<_> = own.flat_map(|t| &t.inputs).filter(moves).collect();
+        let near = tracks.iter().filter(|t| t.inputs.iter().any(|path| shared.contains(path)));
+        near.flat_map(|t| &t.inputs).flat_map(|path| self.survey.moving(path, movers)).collect()
     }
 }

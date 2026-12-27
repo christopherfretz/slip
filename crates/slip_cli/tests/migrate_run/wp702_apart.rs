@@ -548,20 +548,17 @@ int main() {
     check(&Program { name: "full-base", policy, main, files }, &stays, 1, 13);
 }
 
-/// Each stay takes the next one away from its lookup: `A` stays by the policy,
-/// so `rate` has to, then `B`, which `rate` is found through as well, and then
-/// `tag`. No unit that stays moves again, so the run ends. What is in no such
-/// lookup is published.
-#[test]
-fn wp702_a_chain_of_classes_and_functions_that_strand_each_other_ends() {
-    let library = "#pragma once
+/// The program of [`wp702_a_chain_of_classes_and_functions_that_strand_each_other_ends`]:
+/// `dep/k.h`, `t.h`, and `m.cpp`, which returns 42.
+pub(super) const CHAIN: [&str; 3] = [
+    "#pragma once
 namespace kit {
 template <class T> int first(const T &t) { return rate(t, 1); }
 template <class T> int second(const T &t) { return rate(1, t); }
 template <class T> int third(const T &t) { return tag(t); }
 }
-";
-    let header = "#pragma once
+",
+    "#pragma once
 #include \"dep/k.h\"
 namespace legacy {
 struct A { int n; A(int v) : n(v) {} };
@@ -570,21 +567,31 @@ inline int rate(const A &a, const B &b) { return a.n + 2 * b.n; }
 inline int tag(const B &b) { return 3 * b.n; }
 inline int beside() { return 4; }
 }
-";
-    let main = "#include \"t.h\"
+",
+    "#include \"t.h\"
 int main() {
   legacy::A a{5};
   legacy::B b{6};
   return kit::first(a) + kit::second(b) + kit::third(b) + legacy::beside();
 }
-";
+",
+];
+pub(super) const CHAIN_POLICY: &str = "stay legacy::A\n";
+pub(super) const CHAIN_STAYS: [&str; 3] = [
+    "lookup_apart: legacy::rate(const legacy::A &, const legacy::B &)",
+    "lookup_apart: legacy::B",
+    "lookup_apart: legacy::tag(const legacy::B &)",
+];
+
+/// Each stay takes the next one away from its lookup: `A` stays by the policy,
+/// so `rate` has to, then `B`, which `rate` is found through as well, and then
+/// `tag`. No unit that stays moves again, so the run ends. What is in no such
+/// lookup is published.
+#[test]
+fn wp702_a_chain_of_classes_and_functions_that_strand_each_other_ends() {
+    let [library, header, main] = CHAIN;
     let files = &[("dep/k.h", library), ("t.h", header)];
-    let stays = [
-        "lookup_apart: legacy::rate(const legacy::A &, const legacy::B &)",
-        "lookup_apart: legacy::B",
-        "lookup_apart: legacy::tag(const legacy::B &)",
-    ];
-    check(&Program { name: "strand", policy: "stay legacy::A\n", main, files }, &stays, 1, 42);
+    check(&Program { name: "strand", policy: CHAIN_POLICY, main, files }, &CHAIN_STAYS, 1, 42);
 }
 
 /// The fold cannot keep a class with a friend of the global namespace

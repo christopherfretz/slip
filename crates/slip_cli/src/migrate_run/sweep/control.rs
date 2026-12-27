@@ -13,11 +13,13 @@ use std::rc::Rc;
 mod apart;
 #[cfg(test)]
 mod audit;
+mod best;
 mod compare;
 mod prepare;
 mod proposals;
 mod rows;
 mod stay;
+pub(in super::super) use best::Best;
 use compare::Measured;
 use image::{Declare, Refused};
 use prepare::Prepared;
@@ -220,6 +222,10 @@ impl Engine<'_, '_> {
         if !complete {
             return Ok(Err("incomplete_verification".into()));
         }
+        if self.driver.trial.abandon == Some(self.basis.round) {
+            let why = "SLIP_TRIAL_ENGINE gives this plan no image".into();
+            return Ok(Err(Refused { stop: "pass_abandoned", why }));
+        }
         match self.prepare(first_id)? {
             Ok(first) => self.search(first).map(Ok),
             Err(why) => Ok(Err(why)),
@@ -257,6 +263,9 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    if driver.best.as_ref().is_some_and(|best| best.ended()) {
+        return replay(p, basis, offers, context, declare, driver, err, movers, &owned, counts);
+    }
     if complete && p.keep_unwritten(basis, first_id, plan, context.table, driver)? {
         return Ok(p.plan_again(basis.round, basis_id, 0, counts, judged));
     }
@@ -265,7 +274,11 @@ pub(super) fn run(
     let mut engine = Engine {
         counts,
         judges: judged,
-        budget: basis.args.judge_rounds.saturating_sub(judged),
+        budget: if driver.trial.budget == Some(basis.round) {
+            0
+        } else {
+            basis.args.judge_rounds.saturating_sub(judged)
+        },
         p: &mut p,
         basis,
         offers,
@@ -283,71 +296,192 @@ pub(super) fn run(
     };
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    if driver.trial.print {
+        let row = p.plan_row(basis, plan, context.table, judges - judged, driver.best.as_deref());
+        let _ = writeln!(err, "{}", best::plan_line(&row));
+        p.trace.plans.push(row);
+    }
     if let Ok(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
-    let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
-    let mut refutations = Vec::new();
-    let mut trace;
-    let stop = match searched {
+    let mut result = match searched {
         Err(Refused { stop, why }) => {
-            trace = no_image(stop, why);
-            stop
-        }
-        Ok(mut result) => {
-            trace = protocol::report(&result);
-            if let Value::Object(fields) = &mut trace {
-                let unavailable = unavailable.iter().map(|(delta, why)| (&steps[delta].0, &**why));
-                fields.extend(left_out(&outside, unavailable));
+            if driver.replays(stop, &why) {
+                return Ok(p.replay_plan(basis, basis_id, driver, counts, judges));
             }
-            let mut stop = result.stop.as_str();
-            if let Some(c) = result.control.take() {
-                let rejected = c.rejected();
-                if let Value::Object(fields) = &mut trace {
-                    let m = &c.judgment.evidence;
-                    fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
-                    fields.extend(m.unchanged(basis)?);
-                }
-                let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
-                let m = answer.evidence;
-                m.frame.restore(&mut p);
-                p.last_round = m.verdict.verify_round;
-                if result.stop == protocol::Stop::Published {
-                    let image = c.image;
-                    basis.publish(&image.set, image.set_id)?;
-                    p.placement = m.evidence;
-                    stop = if image.unchanged { "base_verified" } else { "refusal_free" };
-                    held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
-                    winner = Some(Winner {
-                        carried: None,
-                        set_id: image.set_id,
-                        set: image.set,
-                        final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
-                        sites: image.choices.into_iter().collect(),
-                        rejected: None,
-                    });
-                } else if let Value::Object(fields) = &mut trace {
-                    let why = m.unpublished(&rejected, basis.tracks, &p);
-                    fields.push(("unpublished".into(), why));
-                }
-                gate = Some(m.verdict);
-                refutations = m.refutations;
-            }
-            stop
+            let trace = no_image(stop, why);
+            return Ok(p.end(Ending::none(stop, trace), counts, context.table, &owned, judges));
         }
+        Ok(result) => result,
     };
+    let mut trace = protocol::report(&result);
     if let Value::Object(fields) = &mut trace {
-        fields.extend(p.stayed());
+        let unavailable = unavailable.iter().map(|(delta, why)| (&steps[delta].0, &**why));
+        fields.extend(left_out(&outside, unavailable));
     }
-    let gate = (gate, refutations);
-    let mut pass =
-        p.finish(winner, stop, counts, None, gate, context.table, &owned, held, judges, 1);
-    if let Value::Object(fields) = &mut pass.report {
-        fields.push(("judged_control".into(), trace));
+    let stop = result.stop.as_str();
+    let Some(c) = result.control.take() else {
+        if driver.replays(stop, "") {
+            return Ok(p.replay_plan(basis, basis_id, driver, counts, judges));
+        }
+        return Ok(p.end(Ending::none(stop, trace), counts, context.table, &owned, judges));
+    };
+    let rejected = c.rejected();
+    if let Value::Object(fields) = &mut trace {
+        let m = &c.judgment.evidence;
+        fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+        fields.extend(m.unchanged(basis)?);
     }
-    Ok(Outcome::Done(Box::new(pass)))
+    let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
+    let m = answer.evidence;
+    let accepted = result.stop == protocol::Stop::Published;
+    if accepted && !c.image.unchanged {
+        let first = driver.best.is_none();
+        let fewer = driver.best.as_ref().is_some_and(|b| c.image.movers.len() < b.moved());
+        if driver.trial.probe && driver.trial.best && first {
+            let round = m.verdict.verify_round;
+            m.frame.restore(&mut p);
+            p.pins.clear();
+            driver.best = Best::new(c.image, m, trace, basis, &p.trace).map(Box::new);
+            return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
+        }
+        if fewer && driver.replays("fewer_moved", "") {
+            return Ok(p.replay_plan(basis, basis_id, driver, counts, judges));
+        }
+    } else if driver.replays(if accepted { "nothing_to_publish" } else { stop }, "") {
+        // Refused, or accepted since nothing is left to move.
+        return Ok(p.replay_plan(basis, basis_id, driver, counts, judges));
+    }
+    let ending = if accepted {
+        p.publish(c.image, m, trace, basis)?
+    } else {
+        m.frame.restore(&mut p);
+        p.last_round = m.verdict.verify_round;
+        if let Value::Object(fields) = &mut trace {
+            let why = m.unpublished(&rejected, basis.tracks, &p);
+            fields.push(("unpublished".into(), why));
+        }
+        let gate = (Some(m.verdict), m.refutations);
+        Ending { gate, ..Ending::none(stop, trace) }
+    };
+    Ok(p.end(ending, counts, context.table, &owned, judges))
+}
+
+/// How a run ends: with the image of `winner`, or without one.
+struct Ending {
+    stop: &'static str,
+    trace: Value,
+    winner: Option<Winner>,
+    held: BTreeMap<Digest, Hold>,
+    gate: (Option<publication::Verdict>, Vec<crate::migrate_run::issues::Issue>),
+}
+
+impl Ending {
+    fn none(stop: &'static str, trace: Value) -> Self {
+        Self { stop, trace, winner: None, held: BTreeMap::new(), gate: (None, Vec::new()) }
+    }
+}
+
+impl Projection {
+    /// The image that one comparison accepted whole, with that comparison.
+    fn publish(
+        &mut self,
+        image: Prepared,
+        m: Measured,
+        trace: Value,
+        basis: &Basis<'_>,
+    ) -> Result<Ending> {
+        m.frame.restore(self);
+        self.last_round = m.verdict.verify_round;
+        basis.publish(&image.set, image.set_id)?;
+        self.placement = m.evidence;
+        let stop = if image.unchanged { "base_verified" } else { "refusal_free" };
+        let held = if image.unchanged { std::mem::take(&mut self.held) } else { image.holds };
+        let winner = Some(Winner {
+            carried: None,
+            set_id: image.set_id,
+            set: image.set,
+            final_image: Some((Digest(image.id.overlay), image.overlay, image.lines)),
+            sites: image.choices.into_iter().collect(),
+            rejected: None,
+        });
+        Ok(Ending { stop, trace, winner, held, gate: (Some(m.verdict), m.refutations) })
+    }
+
+    fn end(
+        mut self,
+        ending: Ending,
+        counts: Counts,
+        table: &Physical,
+        owned: &BTreeSet<Digest>,
+        judges: u64,
+    ) -> Outcome {
+        let Ending { stop, mut trace, winner, held, gate } = ending;
+        if let Value::Object(fields) = &mut trace {
+            fields.extend(self.stayed());
+        }
+        let mut pass = self.finish(winner, stop, counts, None, gate, table, owned, held, judges, 1);
+        if let Value::Object(fields) = &mut pass.report {
+            fields.push(("judged_control".into(), trace));
+        }
+        Outcome::Done(Box::new(pass))
+    }
+}
+
+/// The plan of the best image, once more: its image is made and is not judged
+/// again. It is published with the judgment that accepted it if it is the same
+/// one to the byte. If it is not, then nothing is published.
+#[allow(clippy::too_many_arguments)]
+fn replay(
+    mut p: Projection,
+    basis: &Basis<'_>,
+    offers: &Offers,
+    context: Context<'_>,
+    declare: &Declare<'_>,
+    driver: &mut Driver,
+    err: &mut dyn Write,
+    movers: BTreeSet<Digest>,
+    owned: &BTreeSet<Digest>,
+    counts: Counts,
+) -> Result<Outcome> {
+    let mut best = driver.best.take().expect("the caller has seen it");
+    let judges = p.trace.judges;
+    let mut engine = Engine {
+        counts,
+        judges,
+        budget: 0,
+        p: &mut p,
+        basis,
+        offers,
+        context,
+        declare,
+        driver,
+        err,
+        movers,
+        steps: BTreeMap::new(),
+        written: BTreeSet::new(),
+        inputs: BTreeMap::new(),
+        unavailable: BTreeMap::new(),
+        stopped: BTreeMap::new(),
+        outside: BTreeSet::new(),
+    };
+    let made = engine.remake(&best)?;
+    let counts = engine.counts;
+    let report = best.report(&mut p.trace, made.as_ref().err());
+    let _ = writeln!(err, "{}", best::kept_line(&report));
+    let mut ending = match made {
+        Ok(()) => {
+            let Best { image, evidence, trace, .. } = *best;
+            p.publish(image, evidence, trace, basis)?
+        }
+        Err(Refused { stop, why }) => Ending::none(stop, no_image(stop, why)),
+    };
+    if let Value::Object(fields) = &mut ending.trace {
+        fields.push(("kept_image".into(), report));
+    }
+    Ok(p.end(ending, counts, context.table, owned, judges))
 }
 
 /// The units of a last trial that has `image`. There is none for an image
@@ -420,6 +554,9 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     }
     if control.get("why").is_some() {
         let _ = writeln!(out, "no image: {}", field(control, "why"));
+    }
+    if let Some(kept) = control.get("kept_image") {
+        let _ = writeln!(out, "{}", best::kept_line(kept));
     }
     // For a whole file its count is enough here. The report has the units.
     let named = |stay: &Value| {

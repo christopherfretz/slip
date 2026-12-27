@@ -333,6 +333,8 @@ pub(super) struct Replan {
     pub survey: blame::Survey,
     pub pins: BTreeSet<Digest>,
     pub trace: Trace,
+    /// TRIAL (WP-818): the plan is this one again, and `pins` adds nothing.
+    pub replace: Option<std::rc::Rc<super::trial::FoldInputs>>,
 }
 
 #[derive(Default)]
@@ -355,6 +357,8 @@ pub(super) struct Trace {
     unconfirmed: BTreeSet<Digest>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
+    /// TRIAL (WP-818): what each plan held.
+    plans: Vec<Value>,
     /// THROWAWAY: where the memory of refuted edits was used, and in how many
     /// plans it was asked.
     withheld: Vec<Value>,
@@ -996,6 +1000,7 @@ impl Projection {
             survey: self.survey,
             pins: self.pins,
             trace: self.trace,
+            replace: None,
         }))
     }
 

@@ -67,6 +67,20 @@ fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &st
     db
 }
 
+thread_local! {
+    /// `SLIP_TRIAL_ENGINE` of the runs that this test starts (`docs/wp/WP-818.md`).
+    static TRIAL_ENGINE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `run` with `SLIP_TRIAL_ENGINE=parts` in every process that it starts, and
+/// in no other: the variable of this process stays as it is.
+fn with_trial_engine<R>(parts: &str, run: impl FnOnce() -> R) -> R {
+    let before = TRIAL_ENGINE.replace((!parts.is_empty()).then(|| parts.to_owned()));
+    let result = run();
+    TRIAL_ENGINE.set(before);
+    result
+}
+
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
@@ -76,6 +90,11 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
     cmd.env_remove("SLIP_REQUAL_CENSUS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
+    }
+    // `SLIP_TRIAL_ENGINE` of the caller is passed on, so that a whole test run
+    // can be made with it. What a test sets goes before that.
+    if let Some(parts) = TRIAL_ENGINE.with_borrow(Clone::clone) {
+        cmd.env("SLIP_TRIAL_ENGINE", parts);
     }
     let out = cmd.output().unwrap();
     (
@@ -3536,6 +3555,9 @@ mod dependency_friend_programs;
 
 #[path = "migrate_run/dependency_c_callers.rs"]
 mod dependency_c_callers;
+
+#[path = "migrate_run/wp818_bank.rs"]
+mod wp818_bank;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
