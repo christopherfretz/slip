@@ -690,24 +690,32 @@ fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
     );
 }
 
-/// The same with both openings in one unit.
+/// The same with both openings in one unit. The ordinary mode moves nothing, also where a
+/// dependency opens the new namespace, a STATED LIMIT: there `f` alone stayed before aliases
+/// moved.
 #[test]
 fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
-    let main = "#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\nnamespace app {\n\
-                #include \"al.inc\"\n}\nint main() { return one::u() == 7 ? app::u() : 1; }\n";
+    let main = "#include \"dep/d.h\"\n#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\n\
+                namespace app {\n#include \"al.inc\"\n}\n\
+                int main() { return one::u() == 7 ? app::u() : 1; }\n";
     let line = format!("{TARGET}\ninline int u() {{ return L::f(); }}\n");
-    for standard in STANDARDS {
-        for (options, end) in
-            [(JUDGED, "refusal_free"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
-        {
-            let tag = format!("alias-two-openings-{standard}{}", options.concat());
-            let files = [("h.h", OTHER), ("al.inc", &*line)];
-            let run = migrate_at(standard, &tag, main, &files, "", options, None);
-            assert_eq!(run.code, 7, "{tag}");
-            assert_eq!(get_str(&run.summary, "stop_reason"), Some(end), "{tag}: {}", run.patch);
-            if end == "refusal_free" {
-                assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
-                assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);
+    let open = "#pragma once\nnamespace acme::in { struct Other {}; }\n";
+    for (dep, header) in [("alone", ""), ("opened", open)] {
+        for standard in STANDARDS {
+            for (options, end) in
+                [(JUDGED, "refusal_free"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
+            {
+                let tag = format!("alias-two-openings-{dep}-{standard}{}", options.concat());
+                let files = [("dep/d.h", header), ("h.h", OTHER), ("al.inc", &*line)];
+                let run = migrate_at(standard, &tag, main, &files, "", options, None);
+                assert_eq!(run.code, 7, "{tag}");
+                let stop = get_str(&run.summary, "stop_reason");
+                assert_eq!(stop, Some(end), "{tag}: {}", run.patch);
+                assert_eq!(run.patch.is_empty(), end == "base_verified", "{tag}: {}", run.patch);
+                if end == "refusal_free" {
+                    assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
+                    assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);
+                }
             }
         }
     }
