@@ -3814,6 +3814,8 @@ mod tests {
     /// What the classifier reads for the names spelled `name` in `src`, by whether each is
     /// known; `mark` is set by hand on every lookup set.
     fn reads(src: &str, name: &str, mark: u8) -> Vec<Option<Cause>> {
+        use std::collections::{HashMap, HashSet};
+
         use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
         let files = [("m.cpp", src)];
         let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++20" };
@@ -3828,12 +3830,12 @@ mod tests {
             let classifier = super::Classifier::with_after_image(
                 p.unit(),
                 &rule,
-                Default::default(),
-                Default::default(),
+                HashMap::new(),
+                HashSet::new(),
                 Vec::new(),
-                Default::default(),
-                Default::default(),
-                Default::default(),
+                HashSet::new(),
+                HashSet::new(),
+                HashMap::new(),
             );
             let at = |loc| p.sm.offset_of(loc).expect("a place in a file").1 as usize;
             let rows = p.ast.written_refs.iter().filter(|(_, r)| {
