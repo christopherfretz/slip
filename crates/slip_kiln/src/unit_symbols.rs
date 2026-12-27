@@ -5,10 +5,12 @@
 //! Every name is the front end's. Nothing here makes, corrects or completes
 //! one: where it gives none, the row keeps its [`Reason`].
 //!
-//! **For a caller.** The start-up facts of the unit must be recorded (Kiln's
-//! parse option `static_init_facts`). Without them each guard, and the
-//! initialization function of each `thread_local` variable, is
-//! [`Reason::NotComputed`]. [`crate::ParseOptions`] does not ask for them yet.
+//! **For a caller.** Some rows need the start-up facts of the unit. Without
+//! them the guard of an inline variable with external linkage is
+//! [`Reason::NotComputed`], and other rows that depend on how a variable
+//! starts can be. [`crate::ParseOptions::start_up`] records the facts; it is
+//! off by default, and the digest of such a parse is not that of an ordinary
+//! one.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -35,10 +37,14 @@ pub struct Rows {
 /// `-Xclang` after its own, so the last of those counts before any other.
 /// `None`: the value that counts is none of these.
 ///
-/// An option is a whole word of the command. A flag that a word holds in
-/// another way (`-Xclang=<flag>`, `@<file>`) is not seen.
+/// `None` too if a word of the command is `--config`, or begins with
+/// `--config=`, `-Xclang=` or `--abi-version`: it can hold a flag in another
+/// written form. No value is read from it, and no file is opened.
 #[must_use]
 pub fn compiler_of(command: &Command, family: Family, major: u32) -> Option<Compiler> {
+    if command.argv.iter().skip(1).any(|word| holds_flags_unread(word)) {
+        return None;
+    }
     let fabi_version = match last(command, b"-fabi-version=") {
         None => None,
         Some(value) => Some(number(value)?),
@@ -49,6 +55,16 @@ pub fn compiler_of(command: &Command, family: Family, major: u32) -> Option<Comp
     };
     let abi = AbiFlags { fabi_version, clang_abi_compat };
     Some(Compiler { family, version: major, abi })
+}
+
+/// A word that can hold an ABI flag which [`last`] does not read: clang's
+/// `--config <file>`, `--config=<file>` and `-Xclang=<flag>`, and g++'s
+/// `--abi-version=<n>`, which is `-fabi-version=<n>`.
+fn holds_flags_unread(word: &[u8]) -> bool {
+    word == b"--config"
+        || word.starts_with(b"--config=")
+        || word.starts_with(b"-Xclang=")
+        || word.starts_with(b"--abi-version")
 }
 
 /// The value of the option `name` that the compiler takes.

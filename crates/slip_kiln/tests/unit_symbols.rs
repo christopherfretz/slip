@@ -96,7 +96,6 @@ fn flags_of_a_command_are_read() {
     }
     // A whole word, whatever is before it.
     assert_eq!(flags(&["-D-fabi-version=11", "-fabi-version", "11"]), Some((None, None)));
-    assert_eq!(flags(&["-Xclang=-fclang-abi-compat=17", "@flags"]), Some((None, None)));
     // The family and the version are the caller's.
     let gnu = compiler_of(&command(&["-fabi-version=11"]), Family::Gnu, 14).unwrap();
     assert_eq!((gnu.family, gnu.version, gnu.abi.fabi_version), (Family::Gnu, 14, Some(11)));
@@ -107,11 +106,13 @@ fn flags_of_a_command_are_read() {
 #[test]
 fn a_flag_behind_xclang_counts_as_clang_takes_it() {
     const FLAG: &str = "-fclang-abi-compat=";
-    let cases: [(&[&str], u32); 4] = [
+    let cases: [(&[&str], u32); 5] = [
         (&["-Xclang", "-fclang-abi-compat=17"], 17),
         (&["-fclang-abi-compat=18", "-Xclang", "-fclang-abi-compat=17"], 17),
         (&["-Xclang", "-fclang-abi-compat=17", "-fclang-abi-compat=18"], 17),
         (&["-Xclang", "-fclang-abi-compat=16", "-Xclang", "-fclang-abi-compat=17"], 17),
+        // The last word behind `-Xclang` is another option.
+        (&["-Xclang", "-fclang-abi-compat=17", "-Xclang", "-disable-llvm-passes"], 17),
     ];
     for (words, value) in cases {
         assert_eq!(flags(words), Some((None, Some(value))), "{words:?}");
@@ -120,6 +121,42 @@ fn a_flag_behind_xclang_counts_as_clang_takes_it() {
         let said = String::from_utf8(said.unwrap().stderr).unwrap();
         let taken = said.split(FLAG).last().unwrap().split('"').next();
         assert_eq!(taken, Some(&value.to_string()[..]), "{words:?}: {said}");
+    }
+}
+
+/// `spec/landed/exec/WP-851.md`, "The compiler of a command": a word that can
+/// hold a flag in another written form names no compiler, wherever it is.
+#[test]
+fn unit_symbols_abi_flag_in_another_written_form() {
+    let forms: [&[&str]; 6] = [
+        &["--config", "flags.cfg"],
+        &["--config=flags.cfg"],
+        &["-Xclang=-fclang-abi-compat=17"],
+        &["-Xclang=-disable-llvm-passes"],
+        &["--abi-version=11"],
+        &["--abi-version", "11"],
+    ];
+    for form in forms {
+        for family in [Family::Clang, Family::Gnu] {
+            let of = |words: &[&str]| compiler_of(&command(words), family, 19);
+            assert_eq!(of(form), None, "{family:?}: {form:?}");
+            assert_eq!(of(&[&["-c"], form, &["a.cpp"]].concat()), None, "{family:?}: {form:?}");
+            // A flag that is read does not cure it.
+            let read = [form, &["-fclang-abi-compat=latest", "-fabi-version=0"]].concat();
+            assert_eq!(of(&read), None, "{family:?}: {form:?}");
+        }
+    }
+    // The program is no word of its options.
+    let mut program = command(&["-c", "a.cpp"]);
+    program.argv[0] = b"--config".to_vec();
+    assert_eq!(compiler_of(&program, Family::Clang, 19), Some(Compiler::clang(19)));
+    for standard in STANDARDS {
+        parsed(MAIN, standard, 19, |p| {
+            assert!(has_name(&rows(p.ast, 19, clang(&[]))), "{standard}");
+            for form in forms {
+                assert!(!has_name(&rows(p.ast, 19, clang(form))), "{standard}: {form:?}");
+            }
+        });
     }
 }
 
@@ -168,6 +205,26 @@ fn an_unknown_compiler_names_nothing() {
                 assert!(!has_name(&rows), "{standard}: {compiler:?}: {rows:?}");
                 assert_eq!(places(&rows), places(&known), "{standard}: {compiler:?}");
                 assert!(!rows.panicked);
+            }
+        });
+    }
+}
+
+/// `spec/landed/exec/WP-851.md`, "The rows": without a compiler a row that has
+/// no name keeps its own reason.
+#[test]
+fn unit_symbols_without_a_compiler_each_reason_is_kept() {
+    let source = "struct D { D(); };\nstruct E { E() = delete; };\ninline D d;\n";
+    for standard in STANDARDS {
+        parsed(source, standard, 22, |p| {
+            let own = rows(p.ast, 22, Some(Compiler::clang(22)));
+            let none = rows(p.ast, 22, None);
+            assert_eq!(places(&none), places(&own), "{standard}");
+            let reasons = own.rows.iter().filter_map(|(_, _, name)| name.as_ref().err());
+            assert!(reasons.clone().any(|r| *r != Reason::NotModelled), "{standard}: {own:?}");
+            for ((_, _, none), (_, _, own)) in none.rows.iter().zip(&own.rows) {
+                let reason = own.as_ref().err().copied().unwrap_or(Reason::NotModelled);
+                assert_eq!(*none, Err(reason), "{standard}");
             }
         });
     }
@@ -302,6 +359,30 @@ fn rows_without_start_up_facts() {
             assert_eq!(entity(p.ast, *d), "d", "{standard}");
             assert_eq!(*name, Err(Reason::NotComputed), "{standard}");
         });
+    }
+}
+
+/// `spec/landed/exec/WP-851.md`, "Start-up facts": these rows are answered
+/// without the facts, one with a name and one with another reason.
+#[test]
+fn unit_symbols_rows_that_need_no_start_up_facts() {
+    let declared = "extern thread_local int x;\nint f() { return x; }\n";
+    let internal = "struct D { D(); };\nnamespace { inline D d; }\nvoid *f() { return &d; }\n";
+    let answers = |source, standard, compiler, asked: Role| {
+        parsed(source, standard, 19, |p| {
+            let of_role = rows(p.ast, 19, Some(compiler)).rows.into_iter().filter(|r| r.1 == asked);
+            of_role.map(|(_, _, name)| name).collect::<Vec<_>>()
+        })
+    };
+    for standard in STANDARDS {
+        for compiler in [Compiler::clang(19), Compiler::gnu(14)] {
+            let at = format!("{standard}: {compiler:?}");
+            let init = answers(declared, standard, compiler, Role::TlsInit);
+            let [Ok(name)] = &init[..] else { panic!("{at}: {init:?}") };
+            assert_eq!(name.as_bytes(), b"_ZTH1x", "{at}");
+            let guard = answers(internal, standard, compiler, Role::Guard);
+            assert_eq!(guard, [Err(Reason::NoSymbol)], "{at}");
+        }
     }
 }
 
