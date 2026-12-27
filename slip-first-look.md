@@ -5,7 +5,7 @@ component of a private code base, **without changing any source file**, and to r
 error kinds only**. This is a first look: it tells the Slip developers whether the tool's front end reads this
 code and which kinds of refusals it meets. It is not the migration itself.
 
-Status of this text: v0.1 (15:40 ET; three corrections to Part B after a rehearsal on a small project). It was assembled from the project's internal recipe and has been rehearsed on Debian
+Status of this text: v0.1 (2026-12-27; three corrections to Part B after a rehearsal on a small project). It was assembled from the project's internal recipe and has been rehearsed on Debian
 with LLVM as the code base, **not** on RHEL. If a command here is refused as written, that is itself a result:
 report the first error line and stop that part.
 
