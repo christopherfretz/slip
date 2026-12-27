@@ -4538,3 +4538,7 @@ mod store_lock_tests {
         assert!(!work.exists());
     }
 }
+
+#[cfg(test)]
+#[path = "zz_reach_count.rs"]
+mod zz_reach_count;
