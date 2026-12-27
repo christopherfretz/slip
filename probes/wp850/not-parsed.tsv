@@ -151,3 +151,39 @@ judgment	plan	readers	first error: place	first error: text
 5	3	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	expected namespace name
 6	3	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
 6	3	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+7	4	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+7	4	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+7	4	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+7	4	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+7	4	1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	expected namespace name
+7	4	1	src/clang/include/clang/Basic/Sanitizers.def:41:1	use of undeclared identifier 'SanitizerKind'
+7	4	1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17	expected namespace name
+7	4	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+7	4	1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17	expected namespace name
+7	4	1	src/clang/lib/Basic/CharInfo.cpp:11:24	expected namespace name
+7	4	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
+7	4	1	src/clang/lib/Basic/LangStandards.cpp:14:17	expected namespace name
+7	4	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	expected namespace name
+8	4	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+8	4	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+8	4	1	src/clang/include/clang/Basic/Sanitizers.def:41:1	use of undeclared identifier 'SanitizerKind'
+9	5	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+9	5	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+9	5	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+9	5	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+9	5	1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	expected namespace name
+9	5	1	src/clang/include/clang/Basic/Sanitizers.def:41:1	use of undeclared identifier 'SanitizerKind'
+9	5	1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17	expected namespace name
+9	5	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+9	5	1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17	expected namespace name
+9	5	1	src/clang/lib/Basic/CharInfo.cpp:11:24	expected namespace name
+9	5	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
+9	5	1	src/clang/lib/Basic/LangStandards.cpp:14:17	expected namespace name
+9	5	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	expected namespace name
+10	5	41	src/clang/include/clang/Basic/SourceLocation.h:194:16	invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+10	5	32	src/clang/include/clang/Basic/OpenCLOptions.h:123:35	use of undeclared identifier 'isOpenCLVersionContainedInMask'
+10	5	1	src/clang/include/clang/Basic/Sanitizers.def:41:1	use of undeclared identifier 'SanitizerKind'
+11	6	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+11	6	1	src/clang/lib/Basic/Cuda.cpp:160:17	unknown type name 'OffloadArchToStringMap'
+11	6	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
+12	6	1	src/clang/lib/Basic/Cuda.cpp:160:17	unknown type name 'OffloadArchToStringMap'
